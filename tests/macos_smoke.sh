@@ -40,28 +40,27 @@ p.write_text(s.replace(key,key+'\n'+Path(sys.argv[1]).read_text()))
 with Path('Profile/Scripts/__startup.lua').open('a') as f:
     f.write('\nlocal f=assert(io.open(reaper.GetResourcePath().."/boot.log","w")); f:write(reaper.GetOS()," ",reaper.GetLastColorThemeFile()," tracks ",reaper.CountTracks(0)); f:close()\n')
 PY
+if [[ "$(uname -m)" == x86_64 && "${INTEL_NO_SPLASH:-false}" == true ]]; then
+  echo 'Intel diagnostic run without splash screen'
+  sed -i '' 's/set -- -newinst /set -- -newinst -nosplash /' Launch.sh
+fi
 ./Start.command "$sandbox/REAPER.app" > "$sandbox/host.log" 2>&1 &
 host=$!
-for i in {1..150}; do
+for i in {1..85}; do
   if [[ -f Profile/probe.log ]] && grep -q '^PASS' Profile/probe.log; then
     cat Profile/probe.log
     exit 0
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 45 || "$i" == 120 ]]; then
+  if [[ "$i" == 35 ]]; then
     echo "Waiting for REAPER UI ($i seconds)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     ls -1 Profile
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true
-    swift - "$host" <<'SWIFT' || true
-import CoreGraphics
-import Foundation
-let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
-for w in windows where (w[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) {
-    let title = w[kCGWindowName as String] as? String ?? ""
-    print("REAPER window", title, w[kCGWindowBounds as String] ?? "")
-}
-SWIFT
+    # Report just main-thread wait frames of the disposable REAPER process.
+    if sample "$host" 1 -file "$sandbox/startup.txt" ; then
+      awk '/^Call graph:/{n=34} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
+    fi
   fi
   sleep 1
 done
