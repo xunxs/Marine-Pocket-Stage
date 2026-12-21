@@ -15,6 +15,10 @@
 | Windows x64 | [下载 4.1 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) | [从 3.1.3 或 4.0 Preview 升级](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Update_Win64.zip) |
 | macOS · Apple 芯片和 Intel | [下载 4.1 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_macOS.zip) | [从 4.0 Preview 升级](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Update_macOS.zip) |
 
+**4.1 夜场主题更新**　[下载 MarinePocketStage_Night.ReaperThemeZip](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip) · [查看轨道卡片](docs/images/night-tracks.png)
+
+这次更新增强了轨道色的辨识度，居中显示轨名和按钮文字，并提亮爱心推子下的音量滑槽和 0 dB 刻度。上表的 4.1 发行包仍是原版。Windows 和 Mac 用户装好 4.1 后，切到 **DAY**，备份并替换独立版 `Profile/ColorThemes/` 中的同名文件，再点 **NIGHT** 即可。请保留下载文件的原名和扩展名，无需解压。
+
 **独立版**　完整解压到新目录。从 Start 打开十轨示例，日常工作用 Studio。Windows 双击 .cmd 文件，Mac 双击 .command 文件。首次打开默认夜场，原有 REAPER 配置独立保留。
 
 **升级包**　先保存工作，退出对应独立版并备份。按[升级说明](docs/upgrade.md)合并文件，保留原配置。打开后若仍是日版，点 **NIGHT**。请勿整目录替换 Profile，或覆盖自己定制的启动脚本。

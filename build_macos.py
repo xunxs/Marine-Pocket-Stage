@@ -27,6 +27,8 @@ def contents(archive):
                 entries[rel] = source.read(name)
     if len([p for p in entries if p.startswith(BASE+"assets/")]) != 39 or NIGHT not in entries:
         raise ValueError("Missing deck art")
+    # The published Windows ZIP predates the shared night-theme update.
+    entries[NIGHT] = (ROOT / "themes" / Path(NIGHT).name).read_bytes()
     entries[BASE+SCRIPT] = build().encode()
     entries["Profile/Scripts/__startup.lua"] = (ROOT/"src/launcher/Profile/Scripts/__startup.lua").read_bytes()
     for name in ("Profile.ini", "Start.command", "Studio.command", "Launch.sh", "reaper-extstate.ini"):

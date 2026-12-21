@@ -33,6 +33,8 @@ python build_windows.py MARINE_4.0_Preview_Standalone_Win64.zip
 
 构建器检查输入 ZIP 的 SHA-256，使用当前仓库的脚本、Windows 模块和主题生成器，在 build 目录生成独立版、升级版和对应校验文件。夜版颜色与静态底板见 src/theme/midnight_theme.py。独立版与升级包均按明确的文件清单构建，运行后的个人目录不参与打包。
 
+首页的单文件下载和 Mac 构建共用 `themes/MarinePocketStage_Night.ReaperThemeZip`。修改夜版生成器后，请从新构建的 Windows 包中提取 `Profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip`，核对预览后同步到 `themes/`。
+
 ## 构建 4.1 macOS 版
 
 下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。

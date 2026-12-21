@@ -8,3 +8,4 @@ src/macos/*.ini text eol=lf
 *.yml text eol=lf
 *.jpg binary
 *.png binary
+*.ReaperThemeZip binary

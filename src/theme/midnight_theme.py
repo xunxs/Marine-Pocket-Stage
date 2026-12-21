@@ -61,15 +61,64 @@ def theme():
     a.extend(k+'='+str(rgb_int(v)-(2147483648 if k=='col_main_bg' else 0)) for k,v in colors().items())
     a.extend(['timesel_drawmode=139264','itembg_drawmode=196608','col_gridlines1dm=142336','col_gridlines2dm=158720','col_gridlines3dm=167936'])
     return ('\n'.join(a)+'\n').encode()
+def color_field(panel):
+    # Keep the native custom RGB continuous, including user-defined colours.
+    # Cap the gain on saturated tracks, but recover chroma in pastel ones.
+    rect=('h<24 [0] h<28 [2 3 272 20 0 0 1 0] [9 3 265 24 0 0 1 0]'
+          if panel=='tcp' else '[4 3 76 23 0 0 0 0]')
+    return f"""set msRGB [trackcolor_r trackcolor_g trackcolor_b]
+set msHigh trackcolor_r>trackcolor_g trackcolor_r trackcolor_g
+set msHigh msHigh{{0}}>trackcolor_b msHigh trackcolor_b
+set msLow trackcolor_r<trackcolor_g trackcolor_r trackcolor_g
+set msLow msLow{{0}}<trackcolor_b msLow trackcolor_b
+set msRange - msHigh msLow
+set msGain msRange{{0}}>64 / 93 msRange{{0}} 1.46
+set msY / + + * trackcolor_r 270 * trackcolor_g 640 * trackcolor_b 90 1000
+set msLift msY{{0}}>202 4 msY{{0}}<125 -14 * 0.23 - msY 185
+set msBase + [99 90 108] msLift{{0}}
+set msColor + msBase * msGain{{0}} - msRGB [msY{{0}} msY{{0}} msY{{0}}]
+set msWarm trackcolor_r>=trackcolor_g trackcolor_g>trackcolor_b 1 0 0
+custom {panel}.custom.marineField
+set {panel}.custom.marineField ?trackcolor_valid {rect} [0]
+set {panel}.custom.marineField.color [0 0 0 0 msColor{{0}} msColor{{1}} msColor{{2}} 255]
+custom {panel}.custom.marineFade '' 0 '' 'marine_fade'
+custom {panel}.custom.marineDusk '' 0 '' 'marine_dusk'
+set {panel}.custom.marineFade msWarm{{0}}>0 [0] {panel}.custom.marineField
+set {panel}.custom.marineDusk msWarm{{0}}>0 {panel}.custom.marineField [0]
+front {panel}.custom.marineFade {panel}.custom.marineDusk
+"""
+
+def gradient(warm):
+    # The same fade stretches with the name. Bend towards rose on the way
+    # to gold, so opposing blue and yellow never meet in a grey midpoint.
+    fade=Image.new('RGBA',(265,24))
+    d=ImageDraw.Draw(fade)
+    for x in range(162):
+        t=x/162
+        t=t*t*(3-2*t)
+        color=mix((42,102,166),(185,70,144) if warm else (101,96,191),t)
+        d.line((x,0,x,23),(*color,round(255*(1-t*t))))
+    return fade
+
 def rtconfig(b):
     s=b.decode('utf8')
     def label(m):
         key=m.group(1)
         if 'meter.readout' in key and 'master' not in key:return m[0]
         ink='#F8DA91' if 'master.mcp.volume' in key else '#BDC9EC' if any(x in key for x in ('pan','trackidx','volume','meter')) else '#EFF2FF'
+        if key.strip().startswith(('set tcp.label.', 'set mcp.label.', 'set master.mcp.label.')):ink='#F5F6FF'
         return key+' '.join(map(str,rgb(ink)))
     s=re.sub(r'(?m)^( *set [^\n ]+\.color \[)\d+ \d+ \d+',label,s)
     s=re.sub(r'(?m)^(set master\.mcp\.meter\.scale\.color\.unlit\.\w+ \[)104 86 132 215',r'\g<1>168 179 212 245',s)
+    # TCP name bounds already have 4px clearance from both neighbouring keys.
+    s=re.sub(r'(?m)^(set (?:tcp|master\.mcp)\.label\.margin )\[[^\]]+\]',r'\g<1>[2 0 2 0 0.5]',s)
+    # Draw the colour field underneath the original editable label and buttons.
+    for panel,buttons in (('tcp','recarm label mute solo fx'),('mcp','label')):
+        first='set '+panel+'.'+buttons.split()[0]+' '
+        s=s.replace(first,color_field(panel)+first,1)
+        pan='set '+panel+'.pan '
+        s=s.replace(pan,'front '+' '.join(panel+'.'+key for key in buttons.split())+'\n'+pan,1)
+    s=s.replace('tcp_vol_zeroline AA8D70AD','tcp_vol_zeroline FFE4DBFF')
     return s.replace('AA8D70AD','AA899BC7').encode()
 def rr(d,x,y,w,h,k,c):
     d.rounded_rectangle((x,y,x+w-1,y+h-1),radius=k,fill=c)
@@ -93,12 +142,12 @@ def portrait_slot(im,x,y,w,h):
     im.paste(tile,(x+2,y+2),clip)
     sprite(d,'spark',x-1,y+2,'#F0C263')
     sprite(d,'heart5',x+w-6,y+h-7,'#EC87A7')
-def header_tint(t,selected,master):
-    """Premultiplied quadratic path. Let the track colour show only toward the end."""
-    left,bridge,right=(51,107,161),(88,106,182),(51,37,73)
+def header_tint(t,master):
+    """Blend through periwinkle, with a translucent end stop over REAPER's live tint."""
+    left,bridge,right=(42,102,166),(92,101,194),(12,10,23)
     if master:
         left,bridge,right=(52,88,130),(83,93,161),(96,66,126)
-    reveal=0 if master else (92 if selected else 82)/255
+    reveal=0 if master else .43
     a,b,c=(1-t)**2,2*t*(1-t),t*t*(1-reveal)
     opacity=a+b+c
     color=tuple(round((a*l+b*m+c*r)/opacity) for l,m,r in zip(left,bridge,right))
@@ -118,17 +167,23 @@ def tint_card(name,w,h):
     md=ImageDraw.Draw(mask)
     rr(md,q,q,w-2*q-1,36,6,1)
     edge=28 if tcp else 27
-    for x in range(q,w-q-1):
-        t=max(0,min(1,(x-10)/(w*(.72 if tcp else .8))))
+    # Stop the TCP ribbon at the meter well; preserve the outer rounded corner.
+    end=w-26 if tcp else w-q-1
+    span=w*(.80 if master else .44 if tcp else .54)
+    for x in range(q,end):
+        t=max(0,min(1,(x-10)/span))
         t=t*t*(3-2*t)
-        tint,a=header_tint(t,sel,master)
+        tint,a=header_tint(t,master)
         for y in range(q,edge):
             if not mask.getpixel((x,y)):continue
             gloss=(edge-y)/edge*.048
             color=mix(tint,(127,179,221),gloss)
             if y==q:color=mix(color,(137,182,227),.33)
-            im.putpixel((x,y),(*color,a))
-    d.line((5,edge,w-7,edge),fill='#121A2C')
+            # A narrow colour continuation below the name can carry the full
+            # track hue without sacrificing the contrast behind the text.
+            opacity=round(a*(1-.76*t)) if not master and y==edge-1 else a
+            im.putpixel((x,y),(*color,opacity))
+    d.line((5,edge,min(w-7,end-1),edge),fill='#121A2C')
     if tcp:
         d.line((11,58,w-31,58),fill='#3D425E' if sel else '#303950')
         rr(d,w-25,5,18,h-13,5,'#525E82')
@@ -183,9 +238,38 @@ def ui_tone(role,rgba):
     if role=='key' and r>g+17 and b>g-3 and Y>210:return (77,50,78,a)
     v=min(1,max(0,(Y-155)/92))
     return (*mix((97,103,145),(42,50,76) if role!='meter' else (16,22,39),v),a)
+def label_key(name,w,h):
+    """Keep the 5x7 ink fixed on the same centre across all three mouse states."""
+    action=name.split('_')[1].split('.')[0]
+    text={'mute':'M','solo':'S','fx':'FX','io':'I/O','env':'ENV'}[action]
+    face,rim,ink='#2A324C','#586486','#C9D0F4'
+    if name in ('track_mute_off.png','track_solo_off.png'):rim='#BAC4EB'
+    if name=='track_fx_empty.png':rim,ink='#E689AD','#FFAFCA'
+    if name=='track_fx_norm.png':face,rim,ink='#445484','#A5B9EA','#FFF0FA'
+    if name=='track_mute_on.png':face,rim,ink='#FFE6F3','#FFE6F3','#445484'
+    if name=='track_solo_on.png':face,rim,ink='#914368','#914368','#FFE6F3'
+    im=Image.new('RGBA',(w,h))
+    d=ImageDraw.Draw(im)
+    cell=w//3
+    for i in range(3):
+        x=cell*i
+        rr(d,x,0,cell,h,4,rim if i==0 else '#F29BBB')
+        rr(d,x+1,1,cell-2,h-2,3,mix(rgb(face),(220,224,255) if i==1 else (16,18,36),[0,.10,.14][i]))
+        txt(d,text,x+(cell-pxfont.measure(text))//2,(h-7)//2,1,ink)
+    return im
+
 def surface(path,ref):
     name=path.split('/')[-1]
     w,h=ref.size
+    if name=='tcp_volbg.png':
+        # Align with the heart thumb, and stretch only the straight rail.
+        im=Image.new('RGBA',(w,h))
+        d=ImageDraw.Draw(im)
+        rr(d,2,h//2-3,w-4,6,3,'#56638C')
+        rr(d,3,h//2-2,w-6,4,2,'#8596C9')
+        return guides(im,10,10,2,2)
+    if re.fullmatch(r'(track|mcp)_(mute_(on|off)|solo_(on|off)|fx_(norm|off|empty)|io|env)\.png',name):
+        return label_key(name,w,h)
     if name.startswith(('tcp_bg','mcp_bg','mcp_mainbg')):
         im=tint_card(name,w,h)
         if 'mainbg' in name:
@@ -244,6 +328,10 @@ def create(day):
                 assert im.size==ref.size,(path,im.size,ref.size)
                 b=io.BytesIO();im.save(b,format='PNG');data=b.getvalue()
             out.writestr(zipfile.ZipInfo(path.replace('MarinePocketStage',N),(2026,12,21,0,0,0)),data,zipfile.ZIP_DEFLATED)
+        for key in ('marine_fade','marine_dusk'):
+            buf=io.BytesIO()
+            gradient(key=='marine_dusk').save(buf,format='PNG')
+            out.writestr(zipfile.ZipInfo(N+'/'+key+'.png',(2026,12,21,0,0,0)),buf.getvalue(),zipfile.ZIP_DEFLATED)
         surface_bg=io.BytesIO()
         Image.new('RGB',(8,8),S).save(surface_bg,format='PNG')
         for k in ('toolbar_bg','info_bg'):
