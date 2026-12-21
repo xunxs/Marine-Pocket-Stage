@@ -12,7 +12,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 ## 从 4.4 升级
 
-4.5 新增实验性 Mac 壁纸扩展，适用于 macOS 11 及以上的 Apple 芯片和 Intel 64 位设备。自带 4 张日间图和 1 张夜间图。扩展在两种芯片的 Cocoa 测试窗口通过绘制测试，尚未在 Mac 版 REAPER 中实测。扩展为本地临时签名，未经过 Apple 公证。系统可能要求用户确认是否允许加载。
+4.5 的掌机快捷键和编排壁纸共用一个扩展，升级时请同步更新 UserPlugins。适用于 macOS 11 及以上的 Apple 芯片和 Intel 64 位设备。自带 4 张日间图和 1 张夜间图。扩展为实验功能，已在两种芯片的 Cocoa 测试窗口通过绘制测试，尚未在 Mac 版 REAPER 中实测。扩展为本地临时签名，未经过 Apple 公证。系统可能要求用户确认是否允许加载。
 
 - 使用日常 REAPER 时，请运行 4.5 Native 的 Install.lua。保存工作后完整退出并重新打开 REAPER。安装时没选自动启动的用户请从动作列表运行 MARINE_VSTAGE_Panel.lua。
 - 旧独立版请先保存工作并退出，备份后按升级说明将 4.5 Update 的 Profile 合并到旧目录，保留原有设置。从原目录的 Studio.command 运行。首次试用可直接使用 4.5 Standalone。
@@ -40,8 +40,8 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 请遵循 macOS 和设备管理策略。也可以直接使用 REAPER 的原生导入方式。以下步骤会改变当前 REAPER 使用的主题并添加一个动作，建议先记下原来使用的主题。
 
 - 把 Profile/ColorThemes 中两份主题复制到 REAPER 资源目录的 ColorThemes，在主题菜单中选择 MarinePocketStage_Night。
-- 在动作列表中选择加载 ReaScript，选择 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 并运行。保留旁边的 `assets` 目录。请不要覆盖自己已有的 `__startup.lua`。
-- 若需要壁纸，再把 Profile/UserPlugins 里的扩展复制到资源目录的 UserPlugins，保存工作并重启。打开 `Demo/MARINE_PocketStage_10Track_Template.rpp` 即可预览。手动加载时，原来的偏好设置、语言和启动脚本保持不变。需要时切回原主题。
+- 把 Profile/Scripts/MarineVSTAGE 连同 assets 复制到资源目录的 Scripts 下，保留自己已有的 `__startup.lua`。在动作列表中选择加载 ReaScript，运行资源目录下的 `Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua`。
+- 若需要壁纸和快捷键，再把 Profile/UserPlugins 里的扩展复制到资源目录的 UserPlugins，保存工作并重启。打开 `Demo/MARINE_PocketStage_10Track_Template.rpp` 即可预览。手动加载时，原来的偏好设置、语言和启动脚本保持不变。需要时切回原主题。
 
 ## Mac 操作
 
