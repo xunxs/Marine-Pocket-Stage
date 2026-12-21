@@ -18,39 +18,38 @@ python tests/check.py
 python src/theme/build_theme.py
 ```
 
-测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查八种尺寸下的操作区域与状态变化。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。
+测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查十种尺寸下的操作区域与状态变化。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。
 
 主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 macOS 版
+## 构建 4.1 Windows 版
 
-从 [4.0 预览版](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview) 下载原始 Windows 独立包作为素材来源，保留 ZIP 格式。在存放该 ZIP 的仓库根目录运行以下命令。
-
-```sh
-python3 build_macos.py MARINE_4.0_Preview_Standalone_Win64.zip
-```
-
-脚本校验素材来源的 SHA-256，选取主题、掌机贴图、语言包及示例，再加入当前 Lua、Mac 配置与启动器。输出在 `build/`。构建只用 Python 标准库，支持从其他系统打包，ZIP 内保留 Unix 执行权限。
-
-手动运行 GitHub Actions 的 macOS 测试时，默认只验证打包、解压、启动参数与配置复用。接受 REAPER 7.86 的许可协议后，可在分派时勾选额外的宿主测试，在临时 Mac 中打开示例并检查掌机六个页面。
-
-## 编译 Windows 背景模块
-
-安装支持 C++17 的 64 位 MinGW-w64 工具链，确保在 PowerShell 中能执行 `g++.exe`。
+安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术、语言包和示例素材来源。保留 ZIP 格式。
 
 ```powershell
 .\src\canvas\Build.ps1
+python build_windows.py MARINE_4.0_Preview_Standalone_Win64.zip
 ```
 
-输出为 `src/canvas/MarineCanvas.dll`。测试前先关闭独立版，再替换测试副本中 `Profile/Scripts/MarineVSTAGE/assets/arrange` 下的同名文件。该模块负责背景、标尺和底栏分配。
+构建器检查输入 ZIP 的 SHA-256，使用当前仓库的脚本、Windows 模块和主题生成器，在 build 目录生成独立版、升级版和对应校验文件。夜版颜色与静态底板见 src/theme/midnight_theme.py。独立版与升级包均按明确的文件清单构建，运行后的个人目录不参与打包。
 
-## 启动配置与发布校验
+## 构建 4.1 macOS 版
 
-`src/launcher` 保留了独立版使用的启动器、配置模板和启动脚本。请结合完整发行包中的资源使用。运行过的 Profile 会产生本机路径、历史记录和配置，不要提交到仓库。
+下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
 
-每个发行包旁边都有同名的 `.sha256` 文件。在下载目录运行以下命令，将输出与对应文件中的摘要对照。
+```sh
+python3 build_macos.py MARINE_4.1_Preview_Standalone_Win64.zip
+```
+
+构建只需 Python 标准库。两款 Mac ZIP 的输出位于 build 目录，保留 Unix 启动权限，排除 Windows DLL 和批处理脚本。GitHub Actions 的 macOS 测试默认只验证打包、解压、启动参数与配置复用。额外的宿主测试需要在分派时确认接受 REAPER 的许可协议。
+
+## 验证发行文件
+
+解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\MARINE_4.0_Preview_Standalone_Win64.zip
-Get-FileHash -Algorithm SHA256 .\MARINE_4.0_Preview_Update_3.1.3.zip
+python tests/check_rim.py build/MARINE_4.1_Preview_Standalone_Win64
+Get-FileHash -Algorithm SHA256 .\build\MARINE_4.1_Preview_Standalone_Win64.zip
 ```
+
+将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。

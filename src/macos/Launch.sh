@@ -9,7 +9,8 @@ mode=$1
 app=${2:-}
 fail() { printf 'MARINE  ·  %s\n' "$1" >&2; exit 1; }
 [[ -f "$profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua" && -f "$profile/Scripts/__startup.lua" &&
-   -f "$profile/ColorThemes/MarinePocketStage.ReaperThemeZip" && -f "$root/Profile.ini" &&
+   -f "$profile/ColorThemes/MarinePocketStage.ReaperThemeZip" &&
+   -f "$profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip" && -f "$root/Profile.ini" &&
    -f "$project" && -f "$root/Demo/demo_123bpm.wav" ]] || fail '请先将整个 ZIP 完整解压。'
 [[ -w "$profile" ]] || fail '请把解压后的文件夹放在有写入权限的位置。'
 if [[ -z "$app" ]]; then

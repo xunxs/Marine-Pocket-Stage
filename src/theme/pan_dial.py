@@ -45,28 +45,28 @@ def arc(draw,start,end,fill):
     for angle in (a,b):
         dot(draw,point(angle,12.5),1,fill)
 
-@lru_cache(maxsize=3)
-def shell(style):
+@lru_cache(maxsize=6)
+def shell(style,night=False):
     im=Image.new('RGBA',(SIZE*SCALE,)*2)
     d=ImageDraw.Draw(im)
     center=(SIZE/2,SIZE/2)
     if style=='A':
-        dot(d,(13.5,14.4),12.4,'#E4D6EA')
-        dot(d,center,12.3,'#D2BDE7')
-        dot(d,center,11.35,'#FFFEFF')
-        dot(d,(13.5,13.9),9.35,'#F8F1F7')
+        dot(d,(13.5,14.4),12.4,'#14192B' if night else '#E4D6EA')
+        dot(d,center,12.3,'#4B5578' if night else '#D2BDE7')
+        dot(d,center,11.35,'#303953' if night else '#FFFEFF')
+        dot(d,(13.5,13.9),9.35,'#262F49' if night else '#F8F1F7')
     else:
-        arc(d,-SPAN,SPAN,'#E9DDF5')
-        dot(d,(13.5,14.45),9.6,'#E8DCEC')
-        dot(d,center,9.75,'#DCC9EC')
-        dot(d,center,9.0,'#FFFEFF')
+        arc(d,-SPAN,SPAN,'#495578' if night else '#E9DDF5')
+        dot(d,(13.5,14.45),9.6,'#121A29' if night else '#E8DCEC')
+        dot(d,center,9.75,'#586189' if night else '#DCC9EC')
+        dot(d,center,9.0,'#303953' if night else '#FFFEFF')
         if style=='C':
-            dot(d,(13.5,13.8),8.45,'#FCF8FC')
+            dot(d,(13.5,13.8),8.45,'#2B324B' if night else '#FCF8FC')
     return im
 
-def frame(pos,style='C'):
+def frame(pos,style='C',night=False):
     assert -STEPS<=pos<=STEPS and style in KINDS
-    im=shell(style).copy()
+    im=shell(style,night).copy()
     d=ImageDraw.Draw(im)
     degrees=SPAN*pos/STEPS
     ink=color(pos)
@@ -84,10 +84,10 @@ def frame(pos,style='C'):
         pxfont.draw_sprite(ImageDraw.Draw(out),'heart',10,11,1,ImageColor.getrgb(BERRY))
     return out
 
-def stack(style):
+def stack(style,night=False):
     im=Image.new('RGBA',(SIZE,(2*STEPS+1)*SIZE))
     for k in range(-STEPS,STEPS+1):
-        im.paste(frame(k,style),(0,(k+STEPS)*SIZE))
+        im.paste(frame(k,style,night),(0,(k+STEPS)*SIZE))
     return im
 
 def save_all(folder):

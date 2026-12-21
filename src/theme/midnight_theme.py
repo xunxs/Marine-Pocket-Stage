@@ -1,0 +1,317 @@
+"""Night rendering of the Marine WALTER layout. Never writes the source theme."""
+import io, re, sys, zipfile
+from pathlib import Path
+from functools import lru_cache
+from PIL import Image,ImageDraw,ImageColor
+ROOT=Path(__file__).resolve().parent
+REPO=ROOT.parents[1]
+sys.path.insert(0,str(REPO/'src/theme'))
+from light_colors import light_colors
+from stage_art import charm,txt,sprite,wings
+import pxfont,pan_dial
+from build_theme import guides,rgb_int
+N='MarinePocketStage_Night'
+S='#141826'
+F='#1F2438'
+E='#434D6B'
+INK='#EAE6F5'
+B='#303954'
+def rgb(s):
+    return ImageColor.getrgb(s)
+def mix(a,b,t):
+    return tuple(round(x+(y-x)*t) for x,y in zip(a,b))
+def colors():
+    c=light_colors()
+    def layer(color,keys):
+        for k in keys.split():
+            c[k]=rgb(color)
+    layer(S,'col_main_bg col_main_bg2 col_toolbar_bg col_trans_bg windowtab_bg docker_bg docker_shadow col_tracklistbg col_mixerbg midi_trackbg_outer1 midi_trackbg_outer2 midi_leftbg col_main_textshadow io_3dsh inactive_take_overlay_col')
+    layer(F,'col_main_editbk col_transport_editbk col_buttonbg docker_unselface midieditorlist_bg genlist_bg midi_trackbg1 score_bg')
+    layer('#161A29','col_arrangebg col_tr1_bg midi_grid1 midi_trackbg2 midi_inline_trackbg1 midieditorlist_bg2')
+    layer('#1B2032','col_tr2_bg midi_grid2 midi_inline_trackbg2')
+    layer('#222D43','selcol_tr1_bg')
+    layer('#27324A','selcol_tr2_bg')
+    layer('#2C3249','col_tr1_divline col_tr2_divline col_envlane1_divline col_envlane2_divline col_main_3dhl col_main_3dsh docker_selface col_toolbar_frame io_3dhl midi_grid3 genlist_grid midieditorlist_grid')
+    layer('#394260','col_gridlines midi_gridh midi_pkey2 col_main_resize2 col_seltrack2')
+    layer('#495578','col_gridlines2 midi_gridhc col_seltrack midi_pkey3 tcp_list_scrollbar mcp_list_scrollbar')
+    layer('#667499','col_gridlines3')
+    layer('#B6B7D4','col_main_text2 col_offlinetext docker_text genlist_hilite io_text midi_itemctl midi_ofsn midioct midioct_inline midifont_col_dark_unsel midieditorlist_fg2 midieditorlist_selfg2 mcp_sends_normal')
+    layer(INK,'col_main_text col_toolbar_text col_trans_fg col_tsigmark ts_lane_text docker_text_sel genlist_fg genlist_selfg genlist_seliafg midi_ccbut_arrow midi_ccbut_text midi_notefg midifont_col_dark midieditorlist_fg midieditorlist_selfg midieditorlist_seliafg score_fg marker_lane_text region_lane_text col_mi_label col_mi_label_float col_stretchmarker_text col_vuintcol')
+    layer('#F8CE22','playcursor_color marker take_marker midi_noteon_flash col_peaksedgesel col_peaksedgesel2')
+    layer('#F08DAE','col_cursor col_toolbar_text_on col_env1 midi_editcurs col_mi_fade2')
+    layer('#FFE5AC','col_mi_label_sel col_mi_label_float_sel')
+    layer('#B9DCFB','col_tr1_peaks col_tr2_peaks col_mi_fg col_mi_fg2 col_peaksedge col_peaksedge2 mcp_fx_normal mcp_fxparm_normal mcp_sends_levels midi_ofsnsel')
+    layer('#FFF4E0','col_tr1_ps2 col_tr2_ps2')
+    layer('#344468','col_tr1_itembgsel col_tr2_itembgsel col_mi_bg col_mi_bg2 col_peaksbg genlist_selbg genlist_hilite_sel midi_selbg midi_ccbut midi_notebg midieditorlist_selbg midieditorlist_seliabg genlist_seliabg score_timesel')
+    layer('#493759','ts_lane_bg midieditorlist_selbg2 midi_selpitch2 midi_selpitch1')
+    layer('#303653','col_tl_bg midi_rulerbg')
+    layer('#213A51','marker_lane_bg')
+    layer('#36304D','region_lane_bg')
+    layer('#61537A','col_tl_bgsel timesig_sel_bg col_tl_bgsel2')
+    layer('#D1DBF3','col_tl_fg midi_rulerfg')
+    layer('#B0BCD9','col_tl_fg2')
+    layer('#11172A','col_vubg col_vudoint')
+    layer('#927AB2','col_env3 midi_endpt midi_pkey1')
+    layer('#91A8E7','col_env8 col_env15')
+    layer('#EFF0FF','col_tr1_text col_tr2_text col_mi_label_sel col_mi_label_float_sel')
+    layer('#413753','col_tr1_bgsel col_tr2_bgsel')
+    return c
+def theme():
+    a=['[REAPER]','ui_img='+N,'ui_img_path='+N,'','[color theme]']
+    a.extend(k+'='+str(rgb_int(v)-(2147483648 if k=='col_main_bg' else 0)) for k,v in colors().items())
+    a.extend(['timesel_drawmode=139264','itembg_drawmode=196608','col_gridlines1dm=142336','col_gridlines2dm=158720','col_gridlines3dm=167936'])
+    return ('\n'.join(a)+'\n').encode()
+def rtconfig(b):
+    s=b.decode('utf8')
+    def label(m):
+        key=m.group(1)
+        if 'meter.readout' in key and 'master' not in key:return m[0]
+        ink='#F8DA91' if 'master.mcp.volume' in key else '#BDC9EC' if any(x in key for x in ('pan','trackidx','volume','meter')) else '#EFF2FF'
+        return key+' '.join(map(str,rgb(ink)))
+    s=re.sub(r'(?m)^( *set [^\n ]+\.color \[)\d+ \d+ \d+',label,s)
+    s=re.sub(r'(?m)^(set master\.mcp\.meter\.scale\.color\.unlit\.\w+ \[)104 86 132 215',r'\g<1>168 179 212 245',s)
+    return s.replace('AA8D70AD','AA899BC7').encode()
+def rr(d,x,y,w,h,k,c):
+    d.rounded_rectangle((x,y,x+w-1,y+h-1),radius=k,fill=c)
+@lru_cache(None)
+def scene():
+    with Image.open(ROOT/'assets/arrange/MidnightStage.png') as picture:
+        assert picture.size==(1344,756)
+        return picture.convert('RGB')
+def portrait_slot(im,x,y,w,h):
+    # The two native WALTER slots share the same camera width and facial anchor.
+    # Keep the full halo on the master, with the narrower strip centred on the eyes.
+    d=ImageDraw.Draw(im)
+    rr(d,x,y,w,h,6,'#CA83A8' if h<30 else '#9975A5')
+    rr(d,x+1,y+1,w-2,h-2,5,'#352D4B')
+    width,height=w-4,h-4
+    span=384*height/width
+    top=max(0,150-span/2)
+    tile=scene().resize((width,height),Image.Resampling.LANCZOS,box=(356,top,740,top+span))
+    clip=Image.new('L',tile.size)
+    rr(ImageDraw.Draw(clip),0,0,width,height,4,255)
+    im.paste(tile,(x+2,y+2),clip)
+    sprite(d,'spark',x-1,y+2,'#F0C263')
+    sprite(d,'heart5',x+w-6,y+h-7,'#EC87A7')
+def header_tint(t,selected,master):
+    """Premultiplied quadratic path. Let the track colour show only toward the end."""
+    left,bridge,right=(51,107,161),(88,106,182),(51,37,73)
+    if master:
+        left,bridge,right=(52,88,130),(83,93,161),(96,66,126)
+    reveal=0 if master else (92 if selected else 82)/255
+    a,b,c=(1-t)**2,2*t*(1-t),t*t*(1-reveal)
+    opacity=a+b+c
+    color=tuple(round((a*l+b*m+c*r)/opacity) for l,m,r in zip(left,bridge,right))
+    return color,round(255*opacity)
+
+def tint_card(name,w,h):
+    tcp=name.startswith('tcp')
+    sel='sel'in name
+    master='main'in name
+    im=Image.new('RGBA',(w,h),S)
+    d=ImageDraw.Draw(im)
+    rr(d,2,3,w-3,h-4,8,'#0F1322')
+    rr(d,1,1,w-3,h-4,7,'#EA93B6' if sel else '#404965')
+    q=3 if sel else 2
+    rr(d,q,q,w-2*q-1,h-2*q-2,6,'#2B3049' if sel else F)
+    mask=Image.new('1',(w,h))
+    md=ImageDraw.Draw(mask)
+    rr(md,q,q,w-2*q-1,36,6,1)
+    edge=28 if tcp else 27
+    for x in range(q,w-q-1):
+        t=max(0,min(1,(x-10)/(w*(.72 if tcp else .8))))
+        t=t*t*(3-2*t)
+        tint,a=header_tint(t,sel,master)
+        for y in range(q,edge):
+            if not mask.getpixel((x,y)):continue
+            gloss=(edge-y)/edge*.048
+            color=mix(tint,(127,179,221),gloss)
+            if y==q:color=mix(color,(137,182,227),.33)
+            im.putpixel((x,y),(*color,a))
+    d.line((5,edge,w-7,edge),fill='#121A2C')
+    if tcp:
+        d.line((11,58,w-31,58),fill='#3D425E' if sel else '#303950')
+        rr(d,w-25,5,18,h-13,5,'#525E82')
+        rr(d,w-24,6,16,h-15,4,'#12192D')
+        if sel:d.line((6,5,6,23),fill='#F8CE22',width=2)
+        guides(im,14,31,61,11)
+    else:
+        if not master:
+            rr(d,7,h-9,w-16,3,1,(23,29,50,78))
+            for x in (9,w-17):sprite(d,'heart5' if sel else 'spark',x,61,'#ED84AC' if sel else '#565777')
+            for x in (7,w-13):sprite(d,'heart5',x,h-21,'#F894B1' if sel else '#6A6086')
+        else:
+            portrait_slot(im,8,32,52,46)
+            rr(d,6,2,w-13,2,1,'#D9AC48')
+        for x,width in ([(10,34),(45,62)] if master else [(14,30),(47,20)]):
+            rr(d,x,112,width,h-140,5,'#39435F')
+            rr(d,x+1,113,width-2,h-142,4,'#151B2B')
+        guides(im,10 if not master else 62,w-13 if not master else 56,121,36)
+    return im
+def item(name,w,h):
+    sel='_sel' in name
+    im=Image.new('RGBA',(w,h))
+    d=ImageDraw.Draw(im)
+    rr(d,1,1,w-2,h-2,5,'#F6CB4A' if sel else (29,34,62,112))
+    rr(d,2,2,w-4,h-4,4,(33,32,62,155 if sel else 181))
+    d.line((6,2,w-7,2),fill=(102,88,119,60) if not sel else (237,203,111,105))
+    d.line((7,h-4,w-8,h-4),fill=(13,22,40,196))
+    return guides(im,56,9,22,10)
+@lru_cache(None)
+def ui_tone(role,rgba):
+    r,g,b,a=rgba
+    if not a or (r,g,b)==(255,0,255):return rgba
+    Y=(r*30+g*58+b*12)/100
+    if role=='fader':
+        if min(r,g,b)>234:return (255,230,240,a)
+        if g>b+24:return (238,190,69,a)
+        return (*mix((122,55,95),(229,127,160),min(1,max(0,(Y-94)/94))),a)
+    if role=='wings':
+        return (*mix((107,104,153),(211,151,190) if r>g+30 else (163,184,230),max(0,min(1,(Y-155)/90))),a)
+    if role=='groove':return (*mix((61,72,99),(17,23,42),max(0,min(1,(Y-161)/80))),a)
+    if role=='scroll':
+        if min(r,g,b)>248:return (177,188,220,a)
+        if r>g+40:return (186,106,145,a)
+        if b>g+25 and Y>150:return (92,103,155,a)
+    if role=='on':
+        if Y<141:return (255,230,243,a)
+        if r>g+14:return (145,67,104,a)
+        return (68,84,132,a)
+    if Y<148:return (244,148,180,a) if r>g+29 else (201,208,244,a)
+    if r>g+53 and b>g:return (213,119,157,a)
+    if r>b+32 and r>g:return (194,148,67,a)
+    if role=='key' and r>g+17 and b>g-3 and Y>210:return (77,50,78,a)
+    v=min(1,max(0,(Y-155)/92))
+    return (*mix((97,103,145),(42,50,76) if role!='meter' else (16,22,39),v),a)
+def surface(path,ref):
+    name=path.split('/')[-1]
+    w,h=ref.size
+    if name.startswith(('tcp_bg','mcp_bg','mcp_mainbg')):
+        im=tint_card(name,w,h)
+        if 'mainbg' in name:
+            with Image.open(REPO/'src/theme/marine_logo_badge.png') as badge:
+                im.alpha_composite(badge.convert('RGBA').resize((27,20),Image.Resampling.LANCZOS),(84,6))
+        return im
+    if name.startswith('item_bg'):return item(name,w,h)
+    if name in ('tcp_idxbg_sel.png','mcp_master_vol_label.png'):
+        im=Image.new('RGBA',(w,h))
+        d=ImageDraw.Draw(im)
+        rr(d,1,1,w-2,h-2,4,'#9F785A')
+        rr(d,2,2,w-4,h-4,3,'#443342')
+        return guides(im,6,6,6,6)
+    if name=='marine_focus.png':
+        im=Image.new('RGBA',ref.size)
+        portrait_slot(im,0,0,w,h)
+        return im
+    if name.startswith(('meter_clip','meter_strip')):
+        im=Image.new('RGB',(w,h))
+        im.putdata([(20,26,44) if min(v[:3])>=190 else v[:3] for v in ref.getdata()])
+        return im
+    if 'name' in name:
+        im=Image.new('RGBA',ref.size)
+        for x in range(w):
+            for y in range(h):
+                if ref.getpixel((x,y))[:3]==(255,0,255):im.putpixel((x,y),(255,0,255,255))
+        return im
+    if 'pan_knob_stack' in name:
+        style='A' if 'PanA/' in path else 'B' if 'PanB/' in path else 'C'
+        return pan_dial.stack(style,night=True)
+    if name.startswith('meter_bg'):
+        return Image.new('RGBA',(w,h),'#141A2C')
+    if name=='transport_bg.png':
+        im=Image.new('RGBA',(w,h),'#1E253C')
+        for i in range(w):
+            for j in (0,h-1):
+                if ref.getpixel((i,j))[:3]==(255,0,255):im.putpixel((i,j),(255,0,255,255))
+        for i in range(h):
+            for j in (0,w-1):
+                if ref.getpixel((j,i))[:3]==(255,0,255):im.putpixel((j,i),(255,0,255,255))
+        return im
+    role='fader' if 'thumb' in name else 'groove' if 'volbg' in name or 'panbg' in name else 'wings' if 'marine_wings' in name else 'scroll' if name=='scrollbar.png' else 'on' if name.endswith('_on.png') or name=='track_fx_norm.png' else 'key'
+    im=Image.new('RGBA',ref.size)
+    im.putdata([ui_tone(role,x) for x in ref.getdata()])
+    return im
+def create(day):
+    stream=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(day)) as z,zipfile.ZipFile(stream,'w',compression=zipfile.ZIP_DEFLATED) as out:
+        for path in z.namelist():
+            raw=z.read(path)
+            if path.endswith('.ReaperTheme'):data=theme()
+            elif path.endswith('rtconfig.txt'):data=rtconfig(raw)
+            else:
+                ref=Image.open(io.BytesIO(raw)).convert('RGBA')
+                im=surface(path,ref)
+                assert im.size==ref.size,(path,im.size,ref.size)
+                b=io.BytesIO();im.save(b,format='PNG');data=b.getvalue()
+            out.writestr(zipfile.ZipInfo(path.replace('MarinePocketStage',N),(2026,12,21,0,0,0)),data,zipfile.ZIP_DEFLATED)
+        surface_bg=io.BytesIO()
+        Image.new('RGB',(8,8),S).save(surface_bg,format='PNG')
+        for k in ('toolbar_bg','info_bg'):
+            out.writestr(zipfile.ZipInfo(N+'/'+k+'.png',(2026,12,21,0,0,0)),surface_bg.getvalue(),zipfile.ZIP_DEFLATED)
+    return stream.getvalue()
+
+
+def bg(compact=True):
+    w,h=(926,260) if compact else (660,462)
+    im=Image.new('RGBA',(w,h),S)
+    d=ImageDraw.Draw(im)
+    def panel(x,y,b,r,fill=F,bd=E,k=4):
+        rr(d,x,y,b,r,k,bd)
+        rr(d,x+1,y+1,b-2,r-2,k-1,fill)
+    def lcd(x,y,b,r):
+        panel(x,y,b,r,'#1D223B','#535574')
+        for j in range(y+3,y+r-2,4):d.line((x+3,j,x+b-4,j),'#20253F')
+    def dotted(x,y,b,r,fill):
+        panel(x,y,b,r,fill,'#AA7C54')
+        for j in range(y+4,y+r-3,4):
+            for i in range(x+3,x+b-4,4):d.point((i,j),'#E7B951')
+    for x in range(w):
+        t=x/w
+        c=mix(rgb('#214C68'),rgb('#504680'),min(1,t*1.7)) if t<=.588 else mix(rgb('#504680'),rgb('#884469'),(t-.588)/.412)
+        d.line((x,1,x,25 if compact else 30),c)
+        d.point((x,1),mix(c,rgb('#B6BBED'),.38))
+    for x in range(344,w-170,43):
+        y=4+(x*7%14)
+        sprite(d,'spark',x,y,'#A1A9DA' if x%2 else '#F1BCD5')
+    if compact:
+        charm(d,630,6)
+        panel(10,30,204,222,'#75415E','#AF6387',8)
+        panel(17,44,190,189,'#151C2E','#9D5C80',3)
+        panel(24,46,176,181,'#171C30','#674668',2)
+        txt(d,'POCKET STAGE',78,35,1,'#F2CFDD');charm(d,60,32);charm(d,167,32)
+        lcd(222,32,444,84)
+        lcd(672,32,244,84)
+        panel(671,120,246,44,'#232A43','#3F4965')
+        panel(674,138,239,14,'#131C30','#795677',2)
+        panel(658,168,258,82,'#242B42','#565675')
+        d.line((662,169,910,169),'#946281')
+        lcd(222,168,430,82)
+        dotted(560,122,106,40,'#EBC33D')
+        # Leave space for the one live 21 px heart at x=872.
+        wings(d,872,44,gap=7,scale=2,line='#9989C1',shade='#D5C9F6',fill='#F3F0FF')
+    else:
+        panel(0,30,660,23,'#333956')
+        dotted(580,35,70,14,'#EBC33D')
+        panel(14,65,240,360,'#774462','#AC6487',8)
+        panel(22,82,224,238,'#14192A','#593A5B')
+        txt(d,'POCKET STAGE',100,72,1,'#F2CFDD')
+        lcd(264,64,382,92)
+        panel(264,162,344,20,'#1B2039')
+        dotted(566,192,80,44,'#EBC33D')
+        lcd(264,246,382,48)
+        lcd(264,302,382,124)
+        panel(0,432,660,30,'#202940')
+    b=io.BytesIO();im.save(b,format='PNG')
+    return b.getvalue()
+
+
+def day_shell(archive):
+    # Keep the day workspace light even when the separate profile has native dark menus.
+    s=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(archive)) as z,zipfile.ZipFile(s,'w') as out:
+        for entry in z.infolist():
+            data=z.read(entry)
+            if entry.filename.endswith('.ReaperTheme'):
+                data=data.replace(b'col_main_bg=15325924',b'col_main_bg='+str(15325924-2147483648).encode())
+            out.writestr(entry,data)
+    return s.getvalue()

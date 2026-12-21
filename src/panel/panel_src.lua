@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.0 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.1 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -67,8 +67,8 @@ local IVORY       = C(255, 248, 244)
 local LCDBG       = C(54, 46, 92)
 local LCDDIM      = C(78, 72, 124)
 
-local floor, sin, cos, abs, min, max, sqrt, pi, log =
-  math.floor, math.sin, math.cos, math.abs, math.min, math.max, math.sqrt, math.pi, math.log
+local floor, cos, abs, min, max, sqrt, pi, log =
+  math.floor, math.cos, math.abs, math.min, math.max, math.sqrt, math.pi, math.log
 local LN10 = log(10)
 
 local function clamp(v, a, b)
@@ -116,11 +116,11 @@ function fit:layout(ww,hh,dock)
   -- Full-width decks use the actual height as the design scale. Only the
   -- stretchable parts take the additional columns. Small displays keep the
   -- original controls on a 1:1 pixel grid wherever possible.
-  local narrow=dock and ww < 926 and ww*260 < hh*926
+  local narrow=dock and (ww<926 or hh>=320) and ww*260<hh*926
   local w,h=926,260
   if not dock then w,h=W,H
   elseif narrow then
-    w=clamp(floor(ww*max(1,260/hh)),672,926)
+    w=clamp(floor(ww*(hh>=320 and 260/hh or max(1,260/hh))),672,926)
   else
     local k=min(hh/260,ww/926)
     if ww*260<hh*926 and k>=1 and k<1.13 then k=1 end
@@ -221,7 +221,7 @@ function fit:point(x,y)
 end
 function fit:show()
   GFX.dest=-1
-  GFX.set(228/255,218/255,233/255,1,0)
+  if fit.dark then GFX.set(20/255,24/255,38/255,1,0) else GFX.set(228/255,218/255,233/255,1,0) end
   GFX.rect(0,0,self.ww,self.hh)
   for _,p in ipairs(self.parts) do
     -- Integer magnification preserves the original pixel art exactly.
@@ -389,9 +389,67 @@ local function loadimg(slot, path)
   return -1
 end
 
+-- Local variant. The original PNG stays intact. Scale only while rendering.
+local night={on=false,last=-1,art=loadimg(37,A.."/arrange/MidnightStage.png"),
+  face=loadimg(38,A.."/ui/midnight.png"),full=loadimg(39,A.."/ui/midnight_full.png"),
+  frost=C(225,231,251),soft=C(176,187,220),berry=C(245,158,192),key=C(46,55,81),
+  edge=C(82,96,135),shade=C(24,28,47),bg=C(20,24,38)}
+function night:ink(day) return self.on and self.frost or day end
+function night:read(now)
+  if now-self.last<.2 then return end
+  self.last=now
+  if not reaper.GetLastColorThemeFile then return end
+  local file=(reaper.GetLastColorThemeFile() or ""):lower()
+  local state=file:find("marinepocketstage_night.reapertheme",1,true)~=nil
+  if state~=self.on then
+    self.on=state
+    self.new=true
+    self.index=1
+  end
+end
+function night:toggle()
+  if (reaper.GetPlayState()&4)~=0 then return end
+  local name=self.on and 'MarinePocketStage' or 'MarinePocketStage_Night'
+  local file=reaper.GetResourcePath()..'/ColorThemes/'..name..'.ReaperThemeZip'
+  if reaper.file_exists(file) then
+    reaper.OpenColorThemeFile(file)
+    self.last=-1
+  else
+    reaper.MB("请将日版和夜版主题都放入 ColorThemes。","Marine // Pocket Stage",0)
+  end
+end
+function night:switch(x,mx,my,click)
+  local hot=mx>=x and mx<x+64 and my>=3 and my<24
+  local c=self.on and C(44,45,76) or C(86,62,116)
+  rect(x+2,5,60,17,hot and self.berry or self.soft,.8)
+  rect(x,7,64,13,hot and self.berry or self.soft,.8)
+  rect(x+2,6,60,15,c);rect(x+1,7,62,13,c)
+  if self.on then
+    spr("spark",x+9,10,1,YELLOW_L)
+    px("DAY",x+26,10,1,WHITE)
+  else
+    circle_fill(x+12,13,4,YELLOW_L);circle_fill(x+14,11,3,c)
+    px("NIGHT",x+22,10,1,WHITE)
+  end
+  if hot and click then self:toggle() end
+end
+function night:portrait(x,y,w,h)
+  if self.art<0 then return end
+  -- 1344 × 756, show the mic and face inside the display margins.
+  local sw=math.floor(410*w/h)
+  GFX.set(1,1,1,.83,0)
+  GFX.blit(self.art,1,0,553-math.floor(sw/2),0,sw,410,x,y,w,h)
+  for dx=0,24 do
+    local a=(1-dx/25)^2
+    rect(x+dx,y,1,h,C(29,34,59),a)
+    rect(x+w-1-dx,y,1,h,C(29,34,59),a)
+  end
+  for i=0,9 do rect(x,y+h-1-i,w,1,C(25,30,49),.76*(1-i/10)^2) end
+end
+
 -- Optional Windows x64 canvas. The theme and transport work without this companion.
 -- No window is created. Each choice is stored globally and leaves all projects unchanged.
-local glass={slot=loadimg(35,A.."/ui/glass.png"),enabled=true,phase=-1}
+local glass={slot=loadimg(35,A.."/ui/glass.png"),enabled=true}
 if reaper.GetExtState then glass.enabled=reaper.GetExtState("MarinePocketStage","glassSweep")~="0" end
 local canvas = { present=false, attached=false, checked=-1, art=1, level=2 }
 function canvas:init()
@@ -406,6 +464,7 @@ function canvas:init()
     if not self.api[name] then return end
   end
   -- Optional on older installs. The canvas still works without these exports.
+  for _,k in ipairs({"Midnight","Dim","Dusk","Glow","NightCaption","RestoreCaption"}) do self.api[k]=package.loadlib(path,k) end
   self.api.Playback=package.loadlib(path,"Playback")
   self.api.PlaybackEnd=package.loadlib(path,"PlaybackEnd")
   self.api.FitRow=package.loadlib(path,"FitRow")
@@ -422,6 +481,19 @@ function canvas:init()
 
 end
 function canvas:update(now,force)
+  if night.new then
+    night.new=false
+    self.style=nil
+    self.attached=false
+    if self.present then
+      self.api.RulerOff()
+      self.api.Detach()
+      if self.api.NightCaption and self.api.RestoreCaption then
+        if night.on then self.api.NightCaption() else self.api.RestoreCaption() end
+      end
+    end
+    force=true
+  end
   if not self.present or (not force and now-self.checked < 0.25) then return end
   self.checked=now
   local theme = reaper.GetLastColorThemeFile() or ""
@@ -435,6 +507,20 @@ function canvas:update(now,force)
     style=marked and "RulerQuiet" or "Ruler"
   end
   if style~=self.style then self.api[style](); self.style=style end
+  if night.on and self.api.Midnight then
+    if not self.moon then self.moon=clamp(tonumber(reaper.GetExtState("MarinePocketStage","moonlight")) or 2,0,3) end
+    if self.moon>0 and marine then
+      if not self.attached or force then
+        self.api.Midnight()
+        self.api[({"Dim","Dusk","Glow"})[self.moon]]()
+      end
+      self.attached=true
+    else
+      if self.attached then self.api.Detach() end
+      self.attached=false
+    end
+    return
+  end
   local show=self.level>0 and marine
   if force or show~=self.attached then
     if show then
@@ -459,6 +545,23 @@ function canvas:control(now,x,mx,my,click,rclick)
   if not self.present then return end
   self:update(now,false)
   local hot = mx>=x and mx<x+82 and my>=5 and my<=22
+  if night.on and self.api.Midnight then
+    if hot and (click or rclick) then
+      local labels={"关闭暗场背景","暗场  6%","暗场  10%","暗场  15%"}
+      labels[1+self.moon]="!"..labels[1+self.moon]
+      GFX.x,GFX.y=fit:point(x,23)
+      local pick=rclick and ((self.moon+1)%4+1) or GFX.showmenu(table.concat(labels,"|").."||"..(self.ribbon and "!" or "").."星空标尺|"..(glass.enabled and "!" or "").."静态玻璃高光|"..(self.mixerFirst and "!" or "").."宽屏优先显示混音台")
+      if pick>=1 and pick<=4 then self.moon=pick-1;reaper.SetExtState("MarinePocketStage","moonlight",tostring(self.moon),true)
+      elseif pick==5 then self.ribbon=not self.ribbon;reaper.SetExtState("MarinePocketStage","skyRuler",self.ribbon and "1" or "0",true)
+      elseif pick==6 then glass.enabled=not glass.enabled;reaper.SetExtState("MarinePocketStage","glassSweep",glass.enabled and "1" or "0",true)
+      elseif pick==7 then self.mixerFirst=not self.mixerFirst;reaper.SetExtState("MarinePocketStage","mixerFirst",self.mixerFirst and "1" or "0",true) end
+      self:update(now,true)
+    end
+    rect(x,6,82,15,night.bg,hot and .86 or .59)
+    px("BG "..({"OFF","06%","10%","15%"})[1+(self.moon or 2)],x+8,10,1,night.frost)
+    rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
+    return
+  end
   if hot and (click or rclick) then
     if rclick then
       self.art=self.art%4+1
@@ -470,7 +573,7 @@ function canvas:control(now,x,mx,my,click,rclick)
       labels[pick]="!" .. labels[pick]
       GFX.x, GFX.y = fit:point(x,23)
       local row=self.api.FitRow and ("||"..(self.mixerFirst and "!" or "").."宽屏优先显示混音台") or ""
-      local sel=GFX.showmenu(table.concat(labels,"|",1,4) .. "||" .. table.concat(labels,"|",5,8) .. "||" .. (self.ribbon and "!" or "") .. "星空标尺|" .. (glass.enabled and "!" or "") .. "播放流光"..row)
+      local sel=GFX.showmenu(table.concat(labels,"|",1,4) .. "||" .. table.concat(labels,"|",5,8) .. "||" .. (self.ribbon and "!" or "") .. "星空标尺|" .. (glass.enabled and "!" or "") .. "静态玻璃高光"..row)
       if sel==0 then return end
       if sel<=4 then self.art=sel; if self.level==0 then self.level=2 end
       elseif sel<=7 then self.level=sel-4
@@ -501,6 +604,7 @@ if reaper.atexit then
     if reaper.DeleteExtState then reaper.DeleteExtState("MarinePocketStage","deckRunning",false) end
     if canvas.present then
       if canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
+      if canvas.api.RestoreCaption then canvas.api.RestoreCaption() end
       canvas.api.RulerOff(); canvas.api.Detach()
     end
   end)
@@ -534,12 +638,21 @@ end
 if onMac then
   function canvas:control(now,x,mx,my,click,rclick)
     local hot=mx>=x and mx<x+82 and my>=5 and my<=22
+    if night.on then
+      if hot and click then
+        glass.enabled=not glass.enabled
+        reaper.SetExtState("MarinePocketStage","glassSweep",glass.enabled and "1" or "0",true)
+      end
+      rect(x,6,82,15,night.bg,.6)
+      px(glass.enabled and "GLOW ON" or "GLOW OFF",x+9,10,1,night.frost)
+      return
+    end
     if hot and rclick then advance_art(1)
     elseif hot and click then
       local labels={"走带 · 张翼","走带 · 眨眼","走带 · 微笑","走带 · 祈祷"}
       labels[scene_idx]="!"..labels[scene_idx]
       GFX.x,GFX.y=fit:point(x,23)
-      local pick=GFX.showmenu(table.concat(labels,"|").."||"..(glass.enabled and "!" or "").."播放流光")
+      local pick=GFX.showmenu(table.concat(labels,"|").."||"..(glass.enabled and "!" or "").."静态玻璃高光")
       if pick>=1 and pick<=4 then advance_art(pick-scene_idx)
       elseif pick==5 then
         glass.enabled=not glass.enabled
@@ -569,30 +682,14 @@ local function blit(slot, sx, sy, sw, sh, dx, dy, dw, dh)
 end
 
 -- ============================================================================
--- One shared phase for the title, badge and filled part of the scrub bar.
--- The three time windows never overlap. Pausing, stopping or recording clears the pass.
-function glass:begin(st,dt)
-  if self.slot<0 or not self.enabled or not st.playing or st.paused or st.recing then
-    self.phase=-1
-  else
-    self.phase=(max(0,self.phase)+dt)%6.8
-  end
-end
-function glass:sweep(x,y,w,h,band,start,duration)
-  local p=(self.phase-start)/duration
-  if p<0 or p>=1 or w<2 then return end
-  local dx=floor((w+band)*p)-band
-  local left,right=max(dx,0),min(dx+band,w)
-  if right<=left then return end
-  local u,v=floor((left-dx)*144/band),floor((right-dx)*144/band)
-  if v>u then blit(self.slot,216+u,0,v-u,48,x+left,y,right-left,h) end
-end
+-- Static reflections only. Playback never modulates decoration brightness.
 function glass:screen(x,y,sz)
+  if not self.enabled then return end
   blit(self.slot,0,0,214,214,x,y,sz,sz)
 end
 function glass:badge(x,y,w,h)
+  if not self.enabled then return end
   blit(self.slot,216,100,106,40,x,y,w,h)
-  self:sweep(x+1,y+1,w-2,h-2,57,2.17,.78)
 end
 
 --  4.  Interactive elements (ALL action IDs verified via kbd_getTextFromCmd!)
@@ -681,7 +778,6 @@ local pkL_t, pkR_t = 0, 0
 local clipL, clipR = false, false
 local scope_gain   = 1.0        -- click SCOPE toggles 1.0 / 3.0
 local tap_times    = {}
-local tap_flash    = 0
 local tap_msg      = nil
 local tap_msg_t    = 0
 local work = {page="VU", pins={}, slots={}, marks={}, regions={}}
@@ -771,7 +867,6 @@ local function step_track(delta)
 end
 
 local function handle_tap(now)
-  tap_flash = 1.0
   local n = #tap_times
   if n > 0 and now - tap_times[n] > 2.2 then
     tap_times = {}
@@ -827,13 +922,13 @@ local function read_timing_state(now)
   end
   if bpm <= 0 then bpm = 120 end
 
-  local disp_bar, disp_beat, beat_frac
+  local disp_bar, disp_beat
   if reaper.TimeMap2_timeToBeats then
     local ok, rv, measures, cml, fullbeats, cdenom = pcall(reaper.TimeMap2_timeToBeats, 0, pos)
     if ok and measures ~= nil and rv ~= nil then
       disp_bar = floor(measures) + 1
       disp_beat = floor(rv) + 1
-      beat_frac = rv - floor(rv)
+
       if not reaper.TimeMap_GetTimeSigAtTime and cml and cml>0 then ts_num=floor(cml+.5) end
       if cdenom and cdenom > 0 then ts_den = floor(cdenom + 0.5) end
     end
@@ -842,27 +937,17 @@ local function read_timing_state(now)
     local dbeat = pos * bpm / 60
     disp_bar = floor(dbeat / ts_num) + 1
     disp_beat = (floor(dbeat) % ts_num) + 1
-    beat_frac = dbeat - floor(dbeat)
+
   end
 
-  local beat_bar = clamp(disp_beat, 1, max(1, ts_num))
-  -- Freeze beat animation completely when stopped or paused!
-  local pulse
-  if active then
-    pulse = (1 - (beat_frac or 0)) ^ 2.2
-  elseif paused then
-    pulse = 0.25  -- calm static glow on the exact paused beat
-  else
-    pulse = 0.0   -- completely still when stopped
-  end
   local projlen = max(reaper.GetProjectLength(0) or 0, 0)
   local srate = get_srate()
 
   return {
     ps = ps, playing = playing, paused = paused, recing = recing, active = active,
     pos = pos, bpm = bpm, ts_num = ts_num, ts_den = ts_den,
-    disp_bar = disp_bar, disp_beat = disp_beat, beat_bar = beat_bar,
-    pulse = pulse, projlen = projlen, srate = srate,
+    disp_bar = disp_bar, disp_beat = disp_beat,
+    projlen = projlen, srate = srate,
   }
 end
 
@@ -932,6 +1017,13 @@ local function inside(b, mx, my)
 end
 
 local function draw_keycap(x, y, w, h, base, bd, hi, sh, pressed, hovered)
+  if night.on then
+    if base==CREAM_L or base==CREAM or base==WHITE or (base[1]>.77 and base[2]>.86 and base[3]>.8) then
+      base=hovered and C(65,70,106) or night.key
+      bd=hovered and PINK_D or night.edge
+      hi=mix(base,night.frost,.12); sh=night.shade
+    else hi=mix(base,hi,.23) end
+  end
   local r = h >= 26 and 4 or 2
   rect(x + r, y, w - 2*r, h, bd)
   rect(x, y + r, w, h - 2*r, bd)
@@ -1021,7 +1113,6 @@ end
 -- ============================================================================
 local function draw_full(now, dt, key_ch)
   local st = read_timing_state(now)
-  glass:begin(st,dt)
   local master, master_muted = update_meters(dt)
   local tr = work:target()
   local tname = tr and "TRACK" or "NO TRACK"
@@ -1078,10 +1169,10 @@ local function draw_full(now, dt, key_ch)
   status = work:tempoTip(hot_bpm,st,mx,F_BPM) or work.beatHover or work:hint(status,false,now)
   status = work:truncate(status,340)
 
-  if IMG_BG ~= -1 then blit(IMG_BG, 0, 0, W, H, 0, 0, W, H)
+  if night.on then blit(night.full,0,0,W,H,0,0,W,H);night:portrait(396,65,115,90)
+  elseif IMG_BG ~= -1 then blit(IMG_BG, 0, 0, W, H, 0, 0, W, H)
   else rect(0, 0, W, H, BORDER_LAV); rect(1, 1, W - 2, H - 2, CREAM) end
 
-  glass:sweep(2,3,656,26,129,.24,1.81)
   -- Title bar
   rect(10, 8, 16, 16, YELLOW_D); rect(11, 9, 14, 14, YELLOW)
   rect(11, 9, 14, 2, YELLOW_L); rect(11, 21, 14, 2, C(222, 178, 44))
@@ -1089,14 +1180,15 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.0", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.1", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
-    spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.25 + 0.6 * (0.5 + 0.5 * sin(now * 2.4 + TW[i][3])))
+    spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
   end
   for _, b in ipairs(WINB) do draw_winbtn(b, hot_win == b, down and hot_win == b) end
 
   local rdown = (buttons & 2) == 2
+  night:switch(392,mx,my,clicked)
   canvas:control(now, 479, mx, my, clicked, rdown and not was_rdown)
   was_rdown = rdown
 
@@ -1124,9 +1216,10 @@ local function draw_full(now, dt, key_ch)
     rect(SX, SY, 214, 214, MIST); spr("heart", SX + 100, SY + 100, 2, PINK)
   end
   for yy = SY, SY + 211, 3 do rect(SX, yy, 214, 1, C(40, 32, 68), 0.04) end
+  if night.on then rect(SX,SY,fit.dock and 164 or 214,fit.dock and 164 or 214,night.bg,.33) end
   glass:screen(SX,SY,214)
   rect(SX, SY, 214, 2, C(40, 32, 68), 0.22)
-  frame(SX - 3, SY - 3, 220, 232, mix(PINK, YELLOW, clamp(st.pulse * 1.15, 0, 1)), 0.22 + 0.6 * st.pulse, 2)
+  frame(SX - 3, SY - 3, 220, 232, PINK, 0.22, 2)
 
   local fills = (st.playing or st.recing) and 3 or (st.paused and 2 or 1)
   for i = 1, 3 do
@@ -1135,22 +1228,22 @@ local function draw_full(now, dt, key_ch)
   end
   local hud_lbl = (view_mode == "debut") and "HOT DEBUT !!!" or (GALLERY[hero_idx] and GALLERY[hero_idx].label or "OFFICIAL HERO")
   px_r(hud_lbl, 212, 305, 1, C(255, 236, 242), 0.95)
-  spr("batt", 222, 305, 1, MINT, 0.55 + 0.4 * st.pulse)
+  spr("batt", 222, 305, 1, MINT, 0.72)
 
   for _, t in ipairs(TABS) do
     local active, hov = (view_mode == t.id), (hot_tab == t)
     local pressed = hov and down
-    local base = active and YELLOW or (hov and WHITE or CREAM_L)
+    local base = active and YELLOW or (night.on and night.key or (hov and WHITE or CREAM_L))
     if pressed then base = active and YELLOW_D or CREAM_D end
     draw_keycap(t.x, t.y, t.w, t.h, base, active and YELLOW_D or (hov and PINK_D or BORDER_ROSE),
                 active and YELLOW_L or WHITE, active and YELLOW_D or CREAM_D, pressed,hov)
     local tw, iw = px_w(t.label, 2), spr_w(t.icon, 2)
     local cx0 = t.x + floor((t.w - (iw + 6 + tw)) / 2) + (pressed and 1 or 0)
     spr(t.icon, cx0, t.y + 9 + (pressed and 1 or 0), 2, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
-    px(t.label, cx0 + iw + 6, t.y + 7 + (pressed and 1 or 0), 2, active and DEEP or PLUM)
+    px(t.label, cx0 + iw + 6, t.y + 7 + (pressed and 1 or 0), 2, active and DEEP or night:ink(PLUM))
   end
   rect(73, 393, 8, 8, DEEP)
-  rect(74, 394, 6, 6, mix(MINT, WHITE, st.pulse * 0.6), 0.55 + 0.45 * st.pulse)
+  rect(74, 394, 6, 6, MINT, 0.7)
   rect(74, 394, 2, 2, WHITE, 0.7)
 
   blit(glass.slot,216,50,224,48,266,66,207,47)
@@ -1166,28 +1259,26 @@ local function draw_full(now, dt, key_ch)
   if st.recing then st_txt, st_col = "RECORDING", PINK
   elseif st.playing then st_txt, st_col = "PLAYING", MINT
   elseif st.paused then st_txt, st_col = "PAUSED", YELLOW end
-  local st_a = st.recing and (0.35 + 0.65 * abs(sin(now * 6.5))) or (0.55 + 0.45 * st.pulse)
+  local st_a = st.recing and 1 or (st.active and .85 or .6)
   rect(279, 122, 8, 8, mix(st_col, DEEP, 1 - st_a)); rect(281, 124, 2, 2, WHITE, 0.55)
   px(st_txt, 293, 119, 2, st_col)
 
   work:plate(st,F_BPM,hot_bpm,mx,now)
 
-  -- Progress (scrolling stripes only animate while playing/recording!)
+  -- Pin the stripe texture. Only the project progress edge moves.
   do
     local f = (st.projlen > 0) and clamp(st.pos / st.projlen, 0, 1) or 0
     local fw = floor(336 * f + 0.5)
     if fw > 0 then
       rect(268, 166, fw, 12, PINK); rect(268, 166, fw, 1, PINK_LL, 0.8); rect(268, 176, fw, 2, PINK_D, 0.95)
-      local phase = st.active and (floor(now * 16) % 8) or 0
-      local bx = -8 + phase
+      local bx = 0
       while bx < fw do
         local x0, x1 = max(0, bx), min(fw, bx + 3)
         if x1 > x0 then rect(268 + x0, 167, x1 - x0, 9, PINK_L, 0.85) end
         bx = bx + 8
       end
     end
-    glass:sweep(268,166,fw,12,78,3.06,.93)
-    px_r(string.format("%d%%", floor(f * 100 + 0.5)), 640, 168, 1, PLUM)
+    px_r(string.format("%d%%", floor(f * 100 + 0.5)), 640, 168, 1, night:ink(PLUM))
   end
 
   -- Transport keys
@@ -1198,7 +1289,7 @@ local function draw_full(now, dt, key_ch)
     local base = CREAM_L
     local bd = BORDER_LAV
     if active then
-      if b.id == "play" then base, bd = YELLOW, YELLOW_D
+      if b.id == "play" then base, bd = night.on and C(43,83,87) or C(140,219,200), night.on and C(85,149,149) or C(85,174,161)
       elseif b.id == "pause" then base, bd = MIST, INDIGO_L
       elseif b.id == "stop" then base, bd = PERI, INDIGO
       else base, bd = PINK, PINK_D end
@@ -1209,17 +1300,20 @@ local function draw_full(now, dt, key_ch)
     local ox, oy = pressed and 1 or 0, pressed and 1 or 0
     local cx, cy = b.x + 27 + ox, b.y + 22 + oy
     local ink = b.id == "rec" and (active and WHITE or CORAL) or (b.id == "play" and not active and C(43,131,123) or DEEP)
+    if night.on then
+      if b.id=="play" then ink=active and C(196,244,229) or MINT
+      elseif not active then ink=b.id=="rec" and PINK or ICE end
+    end
     if b.id == "home" then rect(cx - 8, cy - 7, 3, 14, ink); px("\6", cx - 4, cy - 7, 2, ink)
     elseif b.id == "play" then px("\6", cx - 5, cy - 7, 2, ink)
     elseif b.id == "pause" then rect(cx - 7, cy - 7, 5, 14, ink); rect(cx + 2, cy - 7, 5, 14, ink)
     elseif b.id == "stop" then rect(cx - 6, cy - 6, 12, 12, ink); rect(cx - 6, cy - 6, 12, 1, WHITE, 0.25)
     else circle_fill(cx, cy, 6, ink); rect(cx - 2, cy - 3, 2, 2, WHITE, 0.35) end
-    if b.id == "play" and st.playing then frame(b.x - 2, b.y - 2, b.w + 4, b.h + 4, YELLOW_L, 0.25 + 0.5 * st.pulse, 1) end
   end
 
   glass:badge(566,192,80,44)
   spr("crown", 597, 198, 2, DEEP); px_c("V STAGE", 606, 216, 1, DEEP)
-  spr("spark", 622, 196, 1, DEEP, 0.75 * (0.4 + 0.6 * st.pulse))
+  spr("spark", 622, 196, 1, DEEP, 0.54)
 
   -- Beat panel (follows REAL project time signature st.ts_num; still when stopped/paused!)
   px("BEAT", 276, 257, 1, PLUM)
@@ -1229,37 +1323,19 @@ local function draw_full(now, dt, key_ch)
     local step=work:lightSpacing(nb,true)
     local start_x = 330
     local sc = (nb <= 8) and 2 or 1
-    local show_lit = st.active or st.paused
     local compound = (st.ts_den == 8 and nb >= 6 and (nb % 3 == 0))
     for i = 1, nb do
       local lx = start_x + (i - 1) * step
-      local is_cur = show_lit and (i == st.beat_bar)
-      local is_past = show_lit and (i < st.beat_bar)
-      local is_acc = (i == 1) or (compound and ((i - 1) % 3 == 0))
-      if is_cur then
-        if st.active then spr("spark", lx - 2, 251, 1, YELLOW, 0.25 + 0.6 * st.pulse) end
-        spr("heart", lx, sc == 2 and 258 or 262, sc,
-            st.active and mix(YELLOW, YELLOW_L, 0.15 + 0.55 * st.pulse) or YELLOW,
-            st.active and 1 or 0.72)
-      elseif is_past then
-        spr("heart", lx, sc == 2 and 258 or 262, sc, PINK, st.active and 0.92 or 0.52)
-      else
-        spr("heart_o", lx, sc == 2 and 258 or 262, sc, is_acc and PINK_D or LAV, is_acc and 0.85 or 0.65)
-      end
+      local hot = work.beatIndex == i
+      local accent = i == 1 or (compound and (i-1)%3 == 0)
+      spr(hot and "heart" or "heart_o", lx, sc == 2 and 258 or 262, sc,
+          hot and MINT or (accent and PINK_D or LAV), hot and 1 or .78)
       if nb <= 12 then
-        if nb<=16 or i%4==1 then px_c(tostring(i),lx+(sc==2 and 7 or 3),276,1,is_cur and RASPBERRY or PLUM,is_cur and .95 or .55) end
+        px_c(tostring(i),lx+(sc==2 and 7 or 3),276,1,night:ink(PLUM),hot and 1 or .8)
       end
     end
   end
-  do
-    local hc = st.active and mix(PINK, YELLOW, clamp((st.pulse - 0.12) * 1.7, 0, 1)) or PINK_L
-    if st.active then
-      spr("heart", 589, 253, 5, hc, 0.10 * st.pulse + 0.03)
-      spr("heart", 592, 256, 4, hc, 0.20 * st.pulse + 0.05)
-    end
-    spr("heart", 596, 259, 3, hc, st.active and 0.92 or (st.paused and 0.62 or 0.42))
-    if st.active then rect(599, 261, 2, 2, WHITE, 0.45 + 0.3 * st.pulse) end
-  end
+  spr("heart", 596, 259, 3, night.on and C(149,137,172) or LAV, 0.85)
 
   -- True dB SIGNAL
   px("SIGNAL", 276, 309, 1, LAV)
@@ -1298,9 +1374,9 @@ local function draw_full(now, dt, key_ch)
   end
 
   spr("note", 8, 442, 1, PINK_D)
-  work:text(status,20,443,340,status_c)
-  px_r(tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE OFF",466,443,1,PLUM,.95)
-  px_c("V STAGE", 511, 443, 1, RASPBERRY)
+  work:text(status,20,443,340,night:ink(status_c))
+  px_r(tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE OFF",466,443,1,night:ink(PLUM),.95)
+  px_c("V STAGE", 511, 443, 1, night.on and PINK or RASPBERRY)
   px_r(fmt_srate(st.srate), 650, 443, 1, PLUM)
 end
 
@@ -1364,9 +1440,7 @@ local function draw_compact(now, dt, key_ch)
   local center,side,extra=fit.middle,fit.side,fit.extra
   local cw, ch = DK_W+extra, DK_H
   local st = read_timing_state(now)
-  glass:begin(st,dt)
   local master, master_muted = update_meters(dt)
-  if tap_flash > 0 then tap_flash = max(0, tap_flash - dt * 3.8) end
   if tap_msg_t > 0 then tap_msg_t = max(0, tap_msg_t - dt) elseif tap_msg then work:cancelTap() end
 
   -- Selected track info & live controls
@@ -1453,7 +1527,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- Right-click actions
   if rclicked then
-    if hot_art then advance_art(-1) end
+    if hot_art then if night.on then night.alt=nil else advance_art(-1) end end
     if hot_vstage then reaper.Main_OnCommand(CMD_MIXER, 0) end
     if hot_title then work.page="FAV" end
   end
@@ -1462,7 +1536,13 @@ local function draw_compact(now, dt, key_ch)
   local hot_screen = inside({ x = 30, y = 50, w = 164, h = 164 }, mx, my)
   if clicked then
     if hot_win then quit(); return end
-    if hot_art then advance_art(1) end
+    if hot_art then
+      if night.on then
+        night.alt=(night.alt or 0)+1
+        if night.alt>4 then night.alt=nil end
+      end
+      if not night.on or night.alt then advance_art(1) end
+    end
     if hot_btn then reaper.Main_OnCommand(hot_btn.cmd, 0) end
     if hot_screen then
       if view_mode == "debut" then view_mode = "hero"; hero_idx = 1
@@ -1536,6 +1616,7 @@ local function draw_compact(now, dt, key_ch)
   if (canvas.present or onMac) and mx>=762+extra and mx<844+extra and my>=5 and my<=22 then tip=onMac and "ART MENU / RIGHT: NEXT" or "BG OPTIONS / RIGHT: NEXT"
   elseif hot_win then tip = "CLOSE PANEL"
   elseif hot_btn then tip = hot_btn.tip
+  elseif hot_art and night.on then tip="STAGE / RIGHT: MIDNIGHT"
   elseif hot_art then tip = string.format("ART %d/%d  %s  < / >",scene_idx,#BACKDROPS,BACKDROPS[scene_idx].label)
   elseif hot_screen then tip = "CLICK: NEXT MARINE CARD"
   elseif hot_tab then tip = (hot_tab.id == "debut") and "VIEW: DEBUT ANIM" or "CLICK: CYCLE 6 CARDS"
@@ -1559,7 +1640,15 @@ local function draw_compact(now, dt, key_ch)
   tip = work:tempoTip(hot_bpm,st,mx,C_BPM) or work.beatHover or work:hint(tip,hot_bpm,now)
   -- ---------------- backdrop + baked compact bg
   rect(0, 0, cw, ch, C(228, 218, 233))
-  if BACKDROPS[scene_idx].slot ~= -1 then
+  if night.on then
+    fit:backdrop(night.face)
+    if not night.alt then night:portrait(410+center,33,150,130)
+    else
+      local slot=BACKDROPS[scene_idx].slot
+      blit(slot,440,32,119,130,440+center,32,119,130)
+      rect(440+center,32,119,130,night.bg,.32)
+    end
+  elseif BACKDROPS[scene_idx].slot ~= -1 then
     fit:backdrop(BACKDROPS[scene_idx].slot)
     if hot_art then
       rect(462+center,146,76,13,DEEP,0.76)
@@ -1569,18 +1658,17 @@ local function draw_compact(now, dt, key_ch)
     frame(0, 0, cw, ch, BORDER_LAV, 1, 1); frame(1, 1, cw - 2, ch - 2, CREAM, 1, 1)
   end
 
-  glass:sweep(2,3,cw-4,22,144,.24,1.81)
   -- ---------------- title bar (embedded — NO fake window buttons!)
   rect(10, 7, 14, 14, YELLOW_D); rect(11, 8, 12, 12, YELLOW)
   rect(11, 8, 12, 2, YELLOW_L); rect(11, 18, 12, 2, C(222, 178, 44))
   spr("heart", 13, 11, 1, RASPBERRY)
-  px_sh("HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
-  local t2x = 28 + px_w("HOT DEBUT !!!", 2) + 9
+  px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
+  local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.1", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
-    spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.25 + 0.6 * (0.5 + 0.5 * sin(now * 2.4 + TWc[i][3])))
+    spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
   end
   if close_zone then
     draw_winbtn(CCLOSE_BTN, hot_win == CCLOSE_BTN, down and hot_win == CCLOSE_BTN)
@@ -1592,6 +1680,7 @@ local function draw_compact(now, dt, key_ch)
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
+  night:switch(685+extra,mx,my,clicked)
   canvas:control(now,762+extra,mx,my,clicked,rclicked)
 
   -- ---------------- handheld screen (164x164 pastel spotlight MARINE)
@@ -1607,30 +1696,31 @@ local function draw_compact(now, dt, key_ch)
     rect(SX, SY, 164, 164, MIST); spr("heart", SX + 75, SY + 75, 2, PINK)
   end
   for yy = SY, SY + 162, 3 do rect(SX, yy, 164, 1, C(40, 32, 68), 0.04) end
+  if night.on then rect(SX,SY,fit.dock and 164 or 214,fit.dock and 164 or 214,night.bg,.33) end
   glass:screen(SX,SY,164)
   rect(SX, SY, 164, 2, C(40, 32, 68), 0.22)
-  frame(SX - 3, SY - 3, 170, 170, mix(PINK, YELLOW, clamp(st.pulse * 1.15, 0, 1)), 0.22 + 0.6 * st.pulse, 2)
+  frame(SX - 3, SY - 3, 170, 170, PINK, 0.22, 2)
 
   local fills = (st.playing or st.recing) and 3 or (st.paused and 2 or 1)
   for i = 1, 3 do
     if i <= fills then spr("heart5", 29 + (i - 1) * 7, 217, 1, PINK)
     else spr("heart5o", 29 + (i - 1) * 7, 217, 1, LAV, 0.55) end
   end
-  local chud = (view_mode == "debut") and "HOT DEBUT !!!" or (GALLERY[hero_idx] and GALLERY[hero_idx].label or "OFFICIAL HERO")
+  local chud = night.on and view_mode=="debut" and "MIDNIGHT STAGE" or (view_mode == "debut") and "HOT DEBUT !!!" or (GALLERY[hero_idx] and GALLERY[hero_idx].label or "OFFICIAL HERO")
   px_r(chud, 176, 217, 1, C(255, 236, 242), 0.95)
-  spr("batt", 182, 217, 1, MINT, 0.55 + 0.4 * st.pulse)
+  spr("batt", 182, 217, 1, MINT, 0.72)
 
   for _, t in ipairs(CTABS) do
     local active, hov = (view_mode == t.id), (hot_tab == t)
     local pressed = hov and down
-    local base = active and YELLOW or (hov and WHITE or CREAM_L)
+    local base = active and YELLOW or (night.on and night.key or (hov and WHITE or CREAM_L))
     if pressed then base = active and YELLOW_D or CREAM_D end
     rect(t.x, t.y, t.w, t.h, active and YELLOW_D or (hov and PINK_D or BORDER_ROSE))
     rect(t.x + 1, t.y + 1, t.w - 2, t.h - 2, base)
     local tw, iw = px_w(t.label, 1), spr_w(t.icon, 1)
     local cx0 = t.x + floor((t.w - (iw + 4 + tw)) / 2) + (pressed and 1 or 0)
     spr(t.icon, cx0, t.y + 6 + (pressed and 1 or 0), 1, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
-    px(t.label, cx0 + iw + 4, t.y + 5 + (pressed and 1 or 0), 1, active and DEEP or PLUM)
+    px(t.label, cx0 + iw + 4, t.y + 5 + (pressed and 1 or 0), 1, active and DEEP or night:ink(PLUM))
   end
 
   blit(glass.slot,216,50,224,48,224,34,184,44)
@@ -1649,7 +1739,7 @@ local function draw_compact(now, dt, key_ch)
   if st.recing then st_txt, st_col = "RECORDING", PINK
   elseif st.playing then st_txt, st_col = "PLAYING", MINT
   elseif st.paused then st_txt, st_col = "PAUSED", YELLOW end
-  local st_a = st.recing and (0.35 + 0.65 * abs(sin(now * 6.5))) or (0.55 + 0.45 * st.pulse)
+  local st_a = st.recing and 1 or (st.active and .85 or .6)
   local chip = mix(st_col, DEEP, 1 - st_a)
   rect(234, 40, 6, 6, chip)
   -- Top LCD row shows accurate state + sample rate, OR live hover tip!
@@ -1687,8 +1777,8 @@ local function draw_compact(now, dt, key_ch)
     if i <= fills then spr("heart", hx, 78, 1, PINK, 0.95) else spr("heart_o", hx, 78, 1, LAV, 0.6) end
   end
 
-  -- ---------------- BEAT PULSE + 4 WORKFLOW PILLS (672,32,244,84)
-  -- Follows REAL project time signature (ts_num/ts_den); freezes when paused/stopped!
+  -- ---------------- BEAT TARGETS + 4 WORKFLOW PILLS (672,32,244,84)
+  -- The meter controls the target count. Only hovering highlights a target.
   px("BEAT",680+center,38,1,LAV,.95)
   rect(708+center,34,49,15,work.beatHover and INDIGO or LCDDIM,.88)
   px(string.format("%d/%d",st.ts_num,st.ts_den),712+center,38,1,PINK_LL)
@@ -1699,43 +1789,20 @@ local function draw_compact(now, dt, key_ch)
     local step = work:lightSpacing(nb,false)
     local rad = (nb<=6) and 4 or (nb<=9 and 3 or nb>20 and 1 or 2)
     local lcy = 60
-    local show_lit = st.active or st.paused
     local compound = (st.ts_den == 8 and nb >= 6 and (nb % 3 == 0))
     for i = 1, nb do
       local lx = area_x + rad + (i - 1) * step
-      local is_cur = show_lit and (i == st.beat_bar)
-      local is_past = show_lit and (i < st.beat_bar)
-      local is_acc = (i == 1) or (compound and ((i - 1) % 3 == 0))
-      if is_cur then
-        if st.active then
-          spr("spark", lx - 2, lcy - 12, 1, YELLOW, 0.25 + 0.6 * st.pulse)
-          circle_fill(lx, lcy, rad + 2, YELLOW, 0.28 + 0.32 * st.pulse)
-        else
-          circle_fill(lx, lcy, rad + 1, YELLOW, 0.28)
-        end
-        circle_fill(lx, lcy, rad, st.active and mix(YELLOW, YELLOW_L, 0.15 + 0.55 * st.pulse) or YELLOW, st.active and 1 or 0.78)
-        if rad >= 3 then rect(lx - 1, lcy - 1, 2, 2, WHITE, st.active and (0.55 + 0.3 * st.pulse) or 0.4) end
-      elseif is_past then
-        circle_fill(lx, lcy, rad, PINK, st.active and 0.92 or 0.55)
-      else
-        -- accented beat gets a brighter ring; inactive beat stays crisp & dark when stopped
-        circle_fill(lx, lcy, rad, is_acc and PINK_D or LAV, is_acc and 0.85 or 0.52)
-        if rad >= 3 then circle_fill(lx, lcy, rad - 1, C(46, 38, 84), 1) end
+      -- Beat positions are seek targets. Live bar/beat numbers stay on the clock.
+      local hot = work.beatIndex == i
+      local accent = i == 1 or (compound and (i-1)%3 == 0)
+      circle_fill(lx, lcy, rad, hot and MINT or (accent and PINK_D or LAV), hot and .95 or .68)
+      if rad >= 3 and not hot then
+        circle_fill(lx, lcy, rad - 1, night.on and C(29,34,59) or C(46,38,84))
       end
     end
   end
-  do
-    local hcx, hcy = 872+extra, 54
-    local hc = st.active and mix(PINK, YELLOW, clamp((st.pulse - 0.12) * 1.7, 0, 1)) or (st.paused and PINK_L or LAV)
-    if st.active then
-      spr("heart", hcx - 14, hcy - 12, 4, hc, 0.16 * st.pulse + 0.04)
-    end
-    spr("heart", hcx - 10, hcy - 9, 3, hc, st.active and 0.98 or 0.78)
-    if st.active then
-      rect(hcx - 7, hcy - 7, 2, 2, WHITE, 0.45 + 0.3 * st.pulse)
-      spr("spark", 844+extra, 46, 1, WHITE, 0.25 + 0.5 * (0.5 + 0.5 * sin(now * 2.7)))
-    end
-  end
+  -- The wings are part of the plate. Draw exactly one unlit heart.
+  spr("heart", 862+extra, 45, 3, night.on and C(149,137,172) or LAV, night.on and 1 or .78)
   -- 4 cute 1-click workflow keycaps: LOOP / CLIK / UNDO / SAVE
   for _, p in ipairs(CPIL) do
     local hov = (hot_pill == p)
@@ -1768,7 +1835,7 @@ local function draw_compact(now, dt, key_ch)
     elseif b.id == "rec" then base, bd = PINK_LL, PINK_D
     elseif b.id == "pause" then base, bd = C(234,230,255), C(174,163,218) end
     if active then
-      if b.id == "play" then base, bd = YELLOW, YELLOW_D
+      if b.id == "play" then base, bd = night.on and C(43,83,87) or C(140,219,200), night.on and C(85,149,149) or C(85,174,161)
       elseif b.id == "pause" then base, bd = MIST, INDIGO_L
       elseif b.id == "stop" then base, bd = PERI, INDIGO
       else base, bd = PINK, PINK_D end
@@ -1779,6 +1846,10 @@ local function draw_compact(now, dt, key_ch)
     local ox, oy = pressed and 1 or 0, pressed and 1 or 0
     local cx, cy = b.x + floor(b.w/2) + ox, b.y + floor(b.h/2) + oy
     local ink = b.id == "rec" and (active and WHITE or CORAL) or (b.id == "play" and not active and C(43,131,123) or DEEP)
+    if night.on then
+      if b.id=="play" then ink=active and C(196,244,229) or MINT
+      elseif not active then ink=b.id=="rec" and PINK or ICE end
+    end
     if center>=160 then
       local label=b.id:upper()
       local d=center>=410 and 2 or 1
@@ -1790,22 +1861,19 @@ local function draw_compact(now, dt, key_ch)
     elseif b.id == "pause" then rect(cx - 6, cy - 6, 4, 12, ink); rect(cx + 2, cy - 6, 4, 12, ink)
     elseif b.id == "stop" then rect(cx - 5, cy - 5, 10, 10, ink); rect(cx - 5, cy - 5, 10, 1, WHITE, 0.25)
     else circle_fill(cx, cy, 5, ink); rect(cx - 2, cy - 2, 2, 2, WHITE, 0.35) end
-    if b.id == "play" and st.playing then frame(b.x - 2, b.y - 2, b.w + 4, b.h + 4, YELLOW_L, 0.25 + 0.5 * st.pulse, 1) end
   end
 
   -- Tap Tempo and the scrub lane share their geometry with the input hit tests.
   do
     local v = C_VSTAGE
     glass:badge(v.x,v.y,v.w,v.h)
-    if tap_flash > 0.02 then
-      rect(v.x+1, v.y+1, v.w-2, v.h-2, WHITE, 0.55 * tap_flash)
-    elseif hot_vstage then
+    if hot_vstage then
       frame(v.x-1, v.y-1, v.w+2, v.h+2, PINK_D, 0.65, 1)
     end
     spr("crown", v.x+19, 132, 1, DEEP)
     px_c(tap_msg and "TAP!" or "V STAGE", v.x+59, 133, 1, DEEP)
     px_c(work.preview and string.format("TAP %.2f",work.preview) or "TAP TEMPO", v.x+53, 146, 1, RASPBERRY, 0.95)
-    spr("spark", v.x+92, 127, 1, DEEP, 0.45 + 0.55 * max(st.pulse, tap_flash))
+    spr("spark", v.x+92, 127, 1, DEEP, 0.54)
   end
   do
     work:sectionTitle(st,hot_seek)
@@ -1815,23 +1883,22 @@ local function draw_compact(now, dt, key_ch)
       rect(SEEK_X,143,fw,6,PINK)
       rect(SEEK_X,143,fw,1,PINK_LL,0.85)
       rect(SEEK_X,148,fw,1,PINK_D,0.92)
-      local bx = -6 + (st.active and (floor(now * 14) % 6) or 0)
+      local bx = 0
       while bx < fw do
         local x0, x1 = max(0, bx), min(fw, bx+2)
         if x1 > x0 then rect(SEEK_X+x0,144,x1-x0,4,PINK_L,0.88) end
         bx = bx+6
       end
     end
-    glass:sweep(SEEK_X,143,fw,6,64,3.06,.93)
     local mark = SEEK_X + fw - 1
     rect(mark,140,3,12,WHITE)
     frame(mark,140,3,12,PINK_DD,0.95,1)
     if hot_seek then
       local hf = seek_fraction(mx)
       rect(SEEK_X + floor(hf*SEEK_W),139,1,14,INDIGO,0.85)
-      px_r(fmt_time(hf * st.projlen),914+extra,126,1,RASPBERRY)
+      px_r(fmt_time(hf * st.projlen),914+extra,126,1,(night.on and PINK or RASPBERRY))
     else
-      px_r(string.format("%d%%",floor(f*100+0.5)),914+extra,126,1,DEEP)
+      px_r(string.format("%d%%",floor(f*100+0.5)),914+extra,126,1,night:ink(DEEP))
     end
   end
 
@@ -1843,18 +1910,18 @@ local function draw_compact(now, dt, key_ch)
   -- Row 1: <  [color dot] Track Name  >
   draw_keycap(C_TR_PREV.x, C_TR_PREV.y, C_TR_PREV.w, C_TR_PREV.h,
               hot_prev and WHITE or CREAM_L, hot_prev and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_prev and down,hot_prev)
-  px_c("<", C_TR_PREV.x + 8, C_TR_PREV.y + 5, 1, DEEP)
+  px_c("<", C_TR_PREV.x + 8, C_TR_PREV.y + 5, 1, night:ink(DEEP))
   draw_keycap(C_TR_NEXT.x, C_TR_NEXT.y, C_TR_NEXT.w, C_TR_NEXT.h,
               hot_next and WHITE or CREAM_L, hot_next and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_next and down,hot_next)
-  px_c(">", C_TR_NEXT.x + 8, C_TR_NEXT.y + 5, 1, DEEP)
+  px_c(">", C_TR_NEXT.x + 8, C_TR_NEXT.y + 5, 1, night:ink(DEEP))
   -- Track color dot + crisp name
   rect(687+center, 179, 8, 10, BORDER_LAV)
   rect(688+center, 180, 6, 8, tcol)
-  work:text(tname,699+center,180,149+side,DEEP)
+  work:text(tname,699+center,180,149+side,night:ink(DEEP))
   work:key(C_TR_TITLE.x+C_TR_TITLE.w-39,175,38,18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
   if not tr then
-    px("SELECT A TRACK",677+center,205,1,PLUM)
-    px(work.lock and "CLICK LOCK TO RELEASE" or "OR CHOOSE A FAVORITE",677+center,229,1,INDIGO)
+    px("SELECT A TRACK",677+center,205,1,night:ink(PLUM))
+    px(work.lock and "CLICK LOCK TO RELEASE" or "OR CHOOSE A FAVORITE",677+center,229,1,night:ink(INDIGO))
     return
   end
 
@@ -1863,7 +1930,7 @@ local function draw_compact(now, dt, key_ch)
     local pressed = hot and down
     local base = on and on_bg or (hot and WHITE or CREAM_L)
     local bd   = on and on_bd or (hot and PINK_D or BORDER_LAV)
-    local ink  = on and on_ink or PLUM
+    local ink  = on and on_ink or night:ink(PLUM)
     draw_keycap(b.x, b.y, b.w, b.h, base, bd, on and mix(on_bg, WHITE, 0.45) or WHITE,
                 on and on_bd or CREAM_D, pressed,hot)
     px_c(label, b.x + floor(b.w / 2) + (pressed and 1 or 0), b.y + 6 + (pressed and 1 or 0), 1, ink)
@@ -1876,14 +1943,14 @@ local function draw_compact(now, dt, key_ch)
   spr("heart5", C_TR_FX.x+C_TR_FX.w+11, 206, 1, PINK_D, 0.92)
   local vdb = amp_to_db(tr_vol)
   local vdb_s = (vdb <= -59.5) and "-INF DB" or (fmt_db(vdb) .. " DB")
-  px_r(vdb_s, 908+extra, 205, 1, (vdb > 0.05) and CORAL or DEEP, 0.94)
+  px_r(vdb_s, 908+extra, 205, 1, (vdb > 0.05) and CORAL or night:ink(DEEP), 0.94)
 
   -- Row 3: Draggable Volume Fader (0 dB unity tick!) + Pan Pill + Track num
   do
     local fx, fy, fw, fh = C_TR_VOL.x, C_TR_VOL.y, C_TR_VOL.w, C_TR_VOL.h
     local gy, gh = fy + 5, 8
-    rect(fx, gy, fw, gh, BORDER_LAV)
-    rect(fx + 1, gy + 1, fw - 2, gh - 2, C(230, 220, 238))
+    rect(fx, gy, fw, gh, night.on and night.edge or BORDER_LAV)
+    rect(fx + 1, gy + 1, fw - 2, gh - 2, (night.on and night.bg or C(230, 220, 238)))
     local vn = fader_vol_to_norm(tr_vol)
     local fill_w = floor((fw - 6) * vn + 0.5)
     if fill_w > 0 then rect(fx + 3, gy + 2, fill_w, gh - 4, PINK) end
@@ -1900,9 +1967,9 @@ local function draw_compact(now, dt, key_ch)
     local pstr = (pct < 2) and "C" or ((tr_pan < 0 and "L" or "R") .. pct)
     draw_keycap(C_TR_PAN.x, C_TR_PAN.y + 1, C_TR_PAN.w, C_TR_PAN.h - 2,
                 hot_pan and WHITE or CREAM_L, hot_pan and PINK_D or BORDER_LAV, WHITE, CREAM_D, drag_mode == "pan")
-    px_c(pstr, C_TR_PAN.x + floor(C_TR_PAN.w / 2), C_TR_PAN.y + 5, 1, DEEP)
+    px_c(pstr, C_TR_PAN.x + floor(C_TR_PAN.w / 2), C_TR_PAN.y + 5, 1, night:ink(DEEP))
   end
-  px_r(tnum_s, 908+extra, 229, 1, PLUM, 0.94)
+  px_r(tnum_s, 908+extra, 229, 1, night:ink(PLUM), 0.94)
 end
 
 -- ============================================================================
@@ -1919,6 +1986,7 @@ local function loop()
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 then quit();return end
   local now = reaper.time_precise()
+  night:read(now)
   canvas:transport()
   if not dock_tried and now - t_start >= 0.45 then
     dock_tried = true
@@ -1944,6 +2012,7 @@ local function loop()
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
       if running then
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
+        fit.dark=night.on
         fit:show()
         work:dispatch()
       end

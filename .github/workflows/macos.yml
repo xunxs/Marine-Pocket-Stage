@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - name: Build the Mac archive from published art
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/windows.zip" https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/windows.zip" https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip
           python3 build_macos.py "$RUNNER_TEMP/windows.zip"
       - name: Check Mac launchers and optional REAPER session
         env:

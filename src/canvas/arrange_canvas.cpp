@@ -175,7 +175,7 @@ bool loadSource(int index){
     if(!n || n>1980) return false;
     wchar_t *slash=wcsrchr(path,L'\\');
     if(!slash) return false;
-    const wchar_t *leaves[]={L"stage.jpg",L"wings.jpg",L"sing.jpg",L"wink.png"};
+    const wchar_t *leaves[]={L"stage.jpg",L"wings.jpg",L"sing.jpg",L"wink.png",L"MidnightStage.png"};
     wcscpy(slash+1,leaves[index]);
     ULONG_PTR gd=0;
     Gdiplus::GdiplusStartupInput input;
@@ -199,6 +199,7 @@ bool loadSource(int index){
 // selected lanes and time selection fills. Notes, peaks, ticks and grid stay native.
 inline bool lane(uint32_t c){
     switch(c&0xffffff){
+    case 0x161a29: case 0x1b2032: case 0x222d43: case 0x27324a:
     case 0xefe9f2: case 0xe7dfee: case 0xe8e1f4: case 0xe1d9f0:
     case 0xe6dae9: case 0xdfd1e5: case 0xdacce7: case 0xe0d4eb:
     case 0xdfd2eb: case 0xdfd3eb: case 0xe0d3eb: case 0xe0d3ea: case 0xe0d4ea: return true;
@@ -222,7 +223,7 @@ bool prepareCanvas(HWND hwnd){
         if(!scaled.resize(dw,dh))return false;
         const int sw=max(1,min(original.w,int(double(original.h)*W/H+0.5)));
         const int sh=max(1,min(original.h,int(double(original.w)*H/W+0.5)));
-        const int cropY[]={19,25,25,50};
+        const int cropY[]={19,25,25,50,6};
         const int sx=(original.w-sw)/2,sy=(original.h-sh)*cropY[choice]/100;
         SetStretchBltMode(scaled.dc,HALFTONE);
         SetBrushOrgEx(scaled.dc,0,0,nullptr);
@@ -339,6 +340,46 @@ int strength(void* L,int a){
 }
 }
 #define ENTRY(name) extern "C" __declspec(dllexport) int name(void* L)
+// Only style the main window of this REAPER instance, on its own UI thread.
+// Older Windows versions reject the two attributes and keep their original colors.
+#include <dwmapi.h>
+namespace stagecaption {
+constexpr DWORD background=35, text=36;
+HWND target=nullptr;
+COLORREF savedBg=0xffffffffu, savedText=0xffffffffu;
+bool valid(HWND h){
+    return h && IsWindow(h) && GetWindowThreadProcessId(h,nullptr)==GetCurrentThreadId();
+}
+void restore(){
+    if(valid(target)){
+        DwmSetWindowAttribute(target,background,&savedBg,sizeof(savedBg));
+        DwmSetWindowAttribute(target,text,&savedText,sizeof(savedText));
+    }
+    target=nullptr;
+}
+void apply(){
+    HWND child=nullptr;
+    EnumThreadWindows(GetCurrentThreadId(),findView,(LPARAM)&child);
+    if(!child)return;
+    HWND main=GetAncestor(child,GA_ROOT);
+    if(!valid(main) || main==target)return;
+    restore();
+    // Some Windows builds expose caption colors only as setters.
+    if(FAILED(DwmGetWindowAttribute(main,background,&savedBg,sizeof(savedBg))))savedBg=0xffffffffu;
+    if(FAILED(DwmGetWindowAttribute(main,text,&savedText,sizeof(savedText))))savedText=0xffffffffu;
+    target=main;
+    COLORREF bg=RGB(20,24,38),fg=RGB(234,230,245);
+    if(FAILED(DwmSetWindowAttribute(main,background,&bg,sizeof(bg))) ||
+       FAILED(DwmSetWindowAttribute(main,text,&fg,sizeof(fg))))restore();
+}
+}
+ENTRY(NightCaption){(void)L;stagecaption::apply();return 0;}
+ENTRY(RestoreCaption){(void)L;stagecaption::restore();return 0;}
+
+ENTRY(Midnight){return attach(L,4);}
+ENTRY(Dim){return strength(L,15);}
+ENTRY(Dusk){return strength(L,26);}
+ENTRY(Glow){return strength(L,38);}
 ENTRY(Stage){return attach(L,0);}
 ENTRY(Wings){return attach(L,1);}
 ENTRY(Sing){return attach(L,2);}

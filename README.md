@@ -1,38 +1,38 @@
 # MARINE // POCKET STAGE
 
-**REAPER 7 · Windows x64 / macOS · 4.0 Preview**　｜　DJMAX RESPECT V 非官方同人主题
+**REAPER 7 · Windows x64 / macOS · 4.1 Preview**　｜　DJMAX RESPECT V 非官方同人主题
 
-把播放、变速、循环、标记和常用插件放进右下角的像素掌机。左边留给混音台，掌机根据右侧的可用宽度重排按键。
+把播放、变速、循环、标记和常用插件放进右下角的像素掌机。4.1 加入 **Midnight Stage 夜场版**。点掌机上沿的 **DAY / NIGHT** 就能切换两套配色，工程保持打开，录音期间暂时锁定换肤。
 
-![4.0 实机画面，掌机显示 155.37 BPM、6/8 拍和 REAPER 原生标记](docs/images/mark.png)
+![4.1 夜场掌机，右上角 DAY 可切回日版](docs/images/midnight.png)
 
-[**macOS 独立版**](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_macOS.zip)　·　[**Windows 独立版**](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip)　·　[Windows 3.1.3 升级](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Update_3.1.3.zip)　·　[操作指南](docs/guide.md)　·　[校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
+## 下载
 
-## 选一个包就能开始
+请先安装 [REAPER 7](https://www.reaper.fm/download.php)。Mac 请选择 macOS Universal，Windows 请选择 x64。包内不含 REAPER 程序和许可证。
 
-请先安装 [REAPER 7](https://www.reaper.fm/download.php)。Mac 请选择 macOS Universal，Windows 请选择 x64。包内不含 REAPER 程序及许可证。
-
-| 使用场景 | 选择 | 怎么打开 |
+| 系统 | 首次使用或想试用另一套独立配置 | 已在使用 MARINE 独立版 |
 | --- | --- | --- |
-| Mac · Apple 芯片或 Intel | **Standalone macOS** | 完整解压，双击 `Start.command` 打开十轨示例，平时用 `Studio.command`。[Mac 使用说明](docs/macos.md) |
-| Windows · 初次使用或旧版试用 | **Standalone Win64** | 完整解压到新的可写目录。双击 `Start.cmd` 打开十轨示例，平时用 `Studio.cmd` |
-| Windows · 已在使用 **3.1.3** | **Update 3.1.3** | 先关闭掌机并备份原脚本。将 `Scripts` 合并到独立版的 `Profile` 或当前 REAPER 资源目录，再运行同名动作 |
+| Windows x64 | [下载 4.1 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) | [从 3.1.3 或 4.0 Preview 升级](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Update_Win64.zip) |
+| macOS · Apple 芯片和 Intel | [下载 4.1 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_macOS.zip) | [从 4.0 Preview 升级](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Update_macOS.zip) |
 
-两个独立版都包含简体中文菜单、启动画面、主题、掌机和示例工程。直接打开原来的 REAPER 即可回到原配置。Windows 升级包附有 `Rollback_3.1.3`，里面的同名 Lua 可用于回退。
+**独立版**　完整解压到新目录。从 Start 打开十轨示例，日常工作用 Studio。Windows 双击 .cmd 文件，Mac 双击 .command 文件。首次打开默认夜场，原有 REAPER 配置独立保留。
 
-**Mac 的显示差异**　掌机支持 Retina、Control 点按与四张走带图，右上角的 ART 菜单可切图和开关播放流光。Mac 使用 REAPER 原生编排区和标尺，可手动拖动混音台分隔线。整幅编排底图、星空标尺与自动移动分隔线由 Windows 专用模块提供。
+**升级包**　先保存工作，退出对应独立版并备份。按[升级说明](docs/upgrade.md)合并文件，保留原配置。打开后若仍是日版，点 **NIGHT**。请勿整目录替换 Profile，或覆盖自己定制的启动脚本。
 
-**Intel Mac 首次启动**　若 REAPER 提示安装 ReWire，掌机本身不依赖这个组件。无需使用 ReWire 时，可以取消该安装。
+[Windows 说明](docs/windows.md) · [Mac 说明](docs/macos.md) · [掌机操作](docs/guide.md) · [发行说明与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.1-preview) · [旧版 4.0](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
 
-在 [REAPER 7.86 启动测试](https://github.com/xunxs/Marine-Pocket-Stage/actions/runs/50769926967) 中，macOS 15 的 Apple 芯片和 Intel 测试机均加载了十轨示例与掌机六页。macOS 26 Intel 测试机通过启动器和文件校验，停在 ReWire 安装授权窗口，尚未验证进入工程后的表现。
+## 两套配色，同一套操作
 
-<details>
-<summary>查看 Windows 版编排区、轨道卡片和混音台全景</summary>
+![Windows 夜场实机，深靛工具栏、马林编排背景、轨道卡片和底部混音台](docs/images/midnight-workspace.png)
 
-![粉紫标尺、半透明编排背景和底部混音台](docs/images/theme-3.1.3.png)
+| DAY · 奶油日版 | NIGHT · Midnight Stage |
+| --- | --- |
+| ![日版总线与选中轨道](docs/images/day-portraits.png) | ![夜版总线与选中轨道共用持麦侧脸](docs/images/midnight-portraits.png) |
 
-上图展示沿用的 3.1.3 主题布局。4.0 的掌机以本页顶部截图为准。
-</details>
+- 保留左屏动画与 HERO 图库。取消跟拍闪黄的外框，夜场羽翼中间的心保持灰紫色，播放键稳定显示薄荷色。BEAT 拍点仅在悬停时高亮，当前拍位看 BAR 数字。
+- Windows 夜场底图默认 10%。点 **BG** 可选 6%、10%、15% 或关闭。独立版预设深色原生菜单，菜单不随日夜按钮切换。原生深色选项改变后需重启一次 REAPER。自绘插件的配色取决于插件自身。
+- Mac 使用原生编排区和标尺，手动拖动混音台分隔线。夜版点 **GLOW** 开关静态玻璃高光，日版点 **ART** 换图。若首次启动询问是否安装 ReWire，无需使用时可取消。
+- Windows 版已在 REAPER 7.86 中实测。Mac 版的日夜切换、六页交互与 Retina 布局已通过模拟测试，4.1 尚未在 Mac 版 REAPER 中实测。
 
 ## 试着改一段鼓
 

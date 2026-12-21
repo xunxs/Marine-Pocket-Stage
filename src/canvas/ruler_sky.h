@@ -7,12 +7,13 @@ constexpr UINT_PTR ident=0x4d535432;
 HWND ruler=nullptr;
 HMODULE pin=nullptr;
 void* actor=nullptr;
+bool night=false;
 bool quiet=false, busy=false;
 Surface art, sample;
 int divide=-1;
 inline bool upper(unsigned c) {
     c&=0xffffff;
-    return c==0xf7bdd3 || c==0xffd4e2 || c==0xfbc9dc;
+    return c==0x213a51 || c==0x36304d || c==0x493759 || c==0xf7bdd3 || c==0xffd4e2 || c==0xfbc9dc;
 }
 struct Glyph { unsigned char rows[7]; };
 Glyph letter(char c) { // 5 x 7 subset of pxfont.py
@@ -81,11 +82,15 @@ struct Sky {
         for(int d=-r*2;d<=r*2;d++){
             int n=int(std::sqrt(r*r-0.25*d*d))-r/4-layer*2;
             if(n<=0)continue;
-            box(cx+d,h-n-1,1,n,0xffe6f9,layer?64:37);
-            dot(cx+d,h-n-1,0xfff6ff,layer?138:185);
+            box(cx+d,h-n-1,1,n,0xffe6f9,night?(layer?24:16):(layer?64:37));
+            dot(cx+d,h-n-1,0xfff6ff,night?(layer?68:85):(layer?138:185));
         }
     }
     unsigned background(int x,int y) const {
+        if(night){
+            unsigned grad=x*10<w*6?blend(0x504680,0x214c68,x*2560/(6*w)):blend(0x884469,0x504680,(10*x-6*w)*256/(4*w));
+            return quiet?blend(0x1e2036,grad,110):grad;
+        }
         unsigned grad=blend(0x7c78d7,0xdf5d94,x*256/w);
         if(quiet)grad=blend(0xfff2fa,grad,179);
         return blend(0xffd5f4,grad,(h-y)*18/h);
@@ -102,6 +107,7 @@ struct Sky {
                     val=blend(0x63539f,0x7968af,std::min(238,q*7));
                     if(q==0)val=0x917cc2;
                     if(q==1)val=0x8774b6;
+                    if(night)val=q==0?0x626486:blend(0x282e4c,0x343b5c,std::min(245,q*9));
                     if(q>3 && q%4==0)val=blend(0x54448e,val,25);
                 }
                 art.data[y*w+x]=val;
@@ -169,9 +175,9 @@ struct Sky {
                 }
             }
         }
-        box(0,0,w,1,0x9d80ba); box(1,1,w-2,1,0xfff5fd,220);
+        box(0,0,w,1,0x9d80ba); box(1,1,w-2,1,0xfff5fd,night?67:220);
         box(1,2,w-2,2,0xffebff,42);
-        box(0,h-2,w,1,0xffeefc,165); box(0,h-1,w,1,0xa384bd);
+        box(0,h-2,w,1,0xffeefc,night?48:165); box(0,h-1,w,1,0xa384bd);
         box(0,1,1,h-2,0xa885bc); box(w-1,1,1,h-2,0x9986c9);
     }
 };
@@ -193,7 +199,7 @@ void draw(HWND hwnd,HDC dc,RECT dirty){
             auto row=sample.data+y*w;
             for(int x=0;x<dx;++x) {
                 auto v=row[x]&0xffffff;
-                hits+=(v==0x7767ae || v==0xac75ad);
+                if(v==0x303653 || v==0x61537a){hits++;night=true;}else if(v==0x7767ae || v==0xac75ad){hits++;night=false;}
             }
             if(hits>dx/3){ edge=y; break; }
         }
@@ -213,7 +219,7 @@ void draw(HWND hwnd,HDC dc,RECT dirty){
         auto src=art.data+(r.top+j)*w+r.left;
         for(int i=0;i<dx;i++){
             bool onTop=(j+r.top<divide);
-            if(onTop ? !upper(dst[i]) : (dst[i]&0xffffff)!=0x7767ae)continue;
+            if(onTop ? !upper(dst[i]) : (dst[i]&0xffffff)!=(night?0x303653u:0x7767aeu))continue;
             dst[i]=src[i]; change=true;
         }
     }

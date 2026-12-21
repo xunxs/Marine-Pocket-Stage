@@ -5,9 +5,11 @@ set -euo pipefail
 probe="$PWD/tests/macos_probe.lua"
 sandbox=$(mktemp -d "$RUNNER_TEMP/Marine.XXXXXX")
 mkdir -p "$sandbox/音乐 & Stage"
-ditto -x -k build/MARINE_4.0_Preview_Standalone_macOS.zip "$sandbox/音乐 & Stage"
-cd "$sandbox/音乐 & Stage/MARINE_4.0_Preview_Standalone_macOS"
+ditto -x -k build/MARINE_4.1_Preview_Standalone_macOS.zip "$sandbox/音乐 & Stage"
+cd "$sandbox/音乐 & Stage/MARINE_4.1_Preview_Standalone_macOS"
 shasum -a 256 -c SHA256SUMS.txt
+for f in Profile/ColorThemes/MarinePocketStage{,_Night}.ReaperThemeZip; do unzip -tq "$f"; done
+test -s Profile/Scripts/MarineVSTAGE/assets/arrange/MidnightStage.png
 for f in Start.command Studio.command Launch.sh; do test -x "$f"; bash -n "$f"; done
 # Validate argument boundaries and fresh/reused configs with a harmless stand-in.
 fake="$sandbox/Test App.app"
@@ -16,7 +18,7 @@ printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@"' > "$fake/Contents/MacOS/REAPER"
 chmod 755 "$fake/Contents/MacOS/REAPER"
 ./Start.command "$fake" > "$sandbox/args"
 printf '%s\n' -newinst -cfgfile "$PWD/Profile/reaper.ini" "$PWD/Demo/MARINE_PocketStage_10Track_Template.rpp" | diff - "$sandbox/args"
-grep -Fx "lastthemefn5=$PWD/Profile/ColorThemes/MarinePocketStage.ReaperThemeZip" Profile/reaper.ini
+grep -Fx "lastthemefn5=$PWD/Profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip" Profile/reaper.ini
 shasum Profile/reaper.ini > "$sandbox/initial"
 ./Studio.command "$fake" > "$sandbox/args"
 printf '%s\n' -newinst -cfgfile "$PWD/Profile/reaper.ini" | diff - "$sandbox/args"

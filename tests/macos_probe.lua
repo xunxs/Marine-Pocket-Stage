@@ -11,6 +11,7 @@
               assert(reaper.GetLastColorThemeFile():find("MarinePocketStage",1,true),"theme")
               assert(reaper.GetMediaSourceLength(reaper.GetMediaItemTake_Source(
                 reaper.GetActiveTake(reaper.GetTrackMediaItem(reaper.GetTrack(0,0),0))))>0,"WAV")
+              assert(night.on and night.art>=0 and night.face>=0 and night.full>=0,"night art")
               assert(IMG_BG_DOCK>=0 and IMG_HERO>=0 and glass.slot>=0, "main graphics")
               for _,img in ipairs(IMG_LOOP) do assert(img>=0,"animation") end
               for _,img in ipairs(BACKDROPS) do assert(img.slot>=0,"transport art") end

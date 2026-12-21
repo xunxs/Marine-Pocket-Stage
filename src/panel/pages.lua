@@ -64,6 +64,7 @@ function work:key(x,y,w,h,s,style,tip,off)
   local hot=not off and self:hit(x,y,w,h,tip)
   local active=hot and self.down
   local a=colors[off and "dim" or style or "normal"]
+  if night.on and a==colors.light then a={night.key,night.edge,night.edge,night.shade,night.frost} end
   if hot and (not style or style=="normal") then a=colors.indigo end
   draw_keycap(x,y,w,h,a[1],a[2],a[3],a[4],active,hot)
   self:text(s,x+3+(active and 1 or 0),y+floor((h-7)/2)+(active and 1 or 0),w-6,a[5],true)
@@ -93,7 +94,7 @@ function work:sectionTitle(st,hot)
       for _,m in ipairs(self.marks) do if m.a>st.pos then break end;label=m.text end
     end
   end
-  self:text(label,C_SEEK.x,126,C_SEEK.w-63,hot and RASPBERRY or DEEP)
+  self:text(label,C_SEEK.x,126,C_SEEK.w-63,hot and (night.on and PINK or RASPBERRY) or night:ink(DEEP))
 end
 function work:map(st)
   if not self:hasMap() then return end

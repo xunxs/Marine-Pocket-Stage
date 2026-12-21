@@ -36,7 +36,7 @@ function work:hint(base,tempo,now)
 end
 function work:cancelTap()
   self.preview=nil
-  tap_times={};tap_msg=nil;tap_msg_t=0;tap_flash=0
+  tap_times={};tap_msg=nil;tap_msg_t=0
 end
 function work:measure(t)
   if r.TimeMap2_timeToBeats then

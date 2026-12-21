@@ -66,6 +66,11 @@ function r.TrackFX_GetFloatingWindow() return nil end
 function r.TrackFX_Show(t,i,mode) H.show=i end
 function gfx.showmenu(items) H.menu=items;return H.response or 0 end
 function r.atexit(f) H.exit=f end
+H.theme="MarinePocketStage.ReaperThemeZip"
+function r.GetResourcePath() return "MARINE" end
+function r.GetLastColorThemeFile() return H.theme end
+function r.file_exists(path) return true end
+function r.OpenColorThemeFile(path) H.theme=path end
 '''
 BASE_MOCK=gfx.MOCK_LUA
 def exercise(size,platform="Other",pixel_ratio=1):
@@ -105,6 +110,15 @@ end
         click(784+fit.extra,13,33)
         assert h["global"].deckArt is not None
         assert fit.rectW==683 if size[0]==683*pixel_ratio else fit.rectW>=926
+    for destination in [True,False,True]:
+        click(711+fit.extra,12)
+        step(dt=.25)
+        assert f.night.on==destination and ("_Night." in h.theme)==destination,(h.theme,size)
+        assert h.version==0 and not h.writes and not len(h.clicks)
+    h.ps=5
+    click(711+fit.extra,12)
+    assert "_Night." in h.theme
+    h.ps=0
     W=fit.meter-18
     def cell(i,n,y,b=1):click(229+int(W*(i-.5)/n),y,b)
     def page(j):
@@ -192,7 +206,7 @@ end
     assert h.setTempo==155.39
     h.exit()
     print("Passed",platform,pixel_ratio,size)
-for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(1920,520)]:
+for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(960,390),(1389,390),(1920,520)]:
     exercise(size)
 for platform in ("macOS-arm64","OSX64"):
     exercise((683,260),platform,2)

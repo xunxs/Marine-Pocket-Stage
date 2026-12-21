@@ -176,7 +176,7 @@ function work:plate(st,b,hot,mx,now)
     local tx=x+6
     if ed.select then rect(tx-1,base-2,max(4,px_w(ed.s,d)+3),7*d+4,INDIGO) end
     px(ed.s,tx,base,d,tint)
-    if not ed.select and now%1<.62 then
+    if not ed.select then
       rect(tx+(ed.pos>0 and px_w(ed.s:sub(1,ed.pos),d)+1 or 0),base-1,1,7*d+2,IVORY)
     end
   else
@@ -243,7 +243,7 @@ function work:beatInput(st,mx,my,click,right,wheel,shift,full)
   local y=full and 250 or 32
   local w=full and 302 or 163+fit.side
   local h=full and 42 or 42
-  self.beatHover=nil
+  self.beatHover,self.beatIndex=nil,nil
   if mx<x or mx>=x+w or my<y or my>=y+h or self.dragBpm then return end
   if st.recing then self.beatHover="LOCKED WHILE RECORDING";return end
   local head=(full and mx<320) or (not full and my<51)
@@ -262,6 +262,7 @@ function work:beatInput(st,mx,my,click,right,wheel,shift,full)
   local step,origin=self:lightSpacing(n,full)
   local i=floor((mx-origin)/step+.5)
   if i>=0 and i<n then
+    self.beatIndex=i+1
     self.beatHover="GO TO BEAT "..(i+1).." / R METER"
     if click and r.TimeMap2_beatsToTime then
       seek_to(r.TimeMap2_beatsToTime(0,i,self:measure(st.pos)))
