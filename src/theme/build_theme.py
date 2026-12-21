@@ -344,7 +344,7 @@ def build_scrollbar():
     save(im,'scrollbar.png')
 
 def build_meters():
-    import mixer
+    import mixer, piano
     for name, image in mixer.meter_images(False).items():
         save(image, name)
 
@@ -965,7 +965,7 @@ def zip_theme():
     import mixer
     from pathlib import Path
     path = Path(zp)
-    path.write_bytes(mixer.apply(path.read_bytes(), False))
+    path.write_bytes(piano.apply(mixer.apply(path.read_bytes(), False), False))
     return zp
 
 def contact_sheet():

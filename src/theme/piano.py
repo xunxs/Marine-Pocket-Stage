@@ -1,0 +1,244 @@
+"""Native MIDI editor colours, note lookup table and scalable piano keys."""
+import io
+import zipfile
+from PIL import Image, ImageDraw, ImageColor
+
+# Each pair is DEBUT / MIDNIGHT. The ruler doubles as the CC lane canvas.
+PALETTE = {
+    "midi_rulerbg":        ("EDE7F6", "1B2136"),
+    "midi_rulerfg":        ("493966", "DAE1FA"),
+    "midi_trackbg1":       ("FCF8FD", "21283F"),
+    "midi_trackbg2":       ("EBE6F4", "181E32"),
+    "midi_trackbg_outer1": ("DAD5E9", "14192A"),
+    "midi_trackbg_outer2": ("D4CFE4", "111626"),
+    "midi_selpitch1":      ("FFDDE9", "493851"),
+    "midi_selpitch2":      ("F4CFE3", "3D2F4C"),
+    "midi_selbg":          ("8671C6", "A6A2FB"),
+    "midi_grid2":          ("89568B", "B18AB3"),  # bar
+    "midi_grid3":          ("7976AA", "667EB1"),  # beat
+    "midi_grid1":          ("787FB3", "758DC4"),  # subdivision
+    "midioct":             ("B8AED0", "424E70"),
+    "midi_gridh":          ("B0A2CA", "5A668C"),
+    "midi_gridhc":         ("9686B9", "6677A0"),
+    "midi_ccbut":          ("B3A4CF", "697CA6"),
+    "midi_ccbut_text":     ("443458", "F0EBFF"),
+    "midi_ccbut_arrow":    ("7D4370", "F5ACBF"),
+    "midi_inline_trackbg1":("FCF8FD", "21283F"),
+    "midi_inline_trackbg2":("EBE6F4", "181E32"),
+    "midioct_inline":      ("B8AED0", "424E70"),
+    "midi_endpt":          ("714E8D", "E3BE90"),
+    "midi_editcurs":       ("D42968", "FF92B2"),
+    "midi_itemctl":        ("5A467E", "BECFEF"),
+    "midi_ofsn":           ("465EA6", "86C6F2"),
+    "midi_ofsnsel":        ("BC295F", "FFCB90"),
+    "midi_leftbg":         ("EEE6F5", "1B2136"),
+    "midi_pkey1":          ("FFF9FE", "BECBE5"),
+    "midi_pkey2":          ("40395F", "1A2037"),
+    "midi_pkey3":          ("B7A6CC", "5B688B"),
+    "midi_noteon_flash":   ("E27CA6", "CA8FA7"),
+    "midi_notebg":         ("475DB2", "84C9EE"),
+    "midi_notefg":         ("C12864", "FFCD91"),
+    "midi_notemute":       ("9D98B0", "6E7896"),
+    "midi_notemute_sel":   ("956276", "B9979C"),
+    "midifont_col_light":  ("FFF9FC", "FFF7EF"),
+    "midifont_col_dark":   ("311D39", "352239"),
+    "midifont_col_light_unsel": ("FCFBFF", "FBF8FF"),
+    "midifont_col_dark_unsel":  ("251D42", "121D34"),
+}
+
+# Normal compositing. Preserve key-row shading through a time selection.
+OPACITY = {
+    "midi_griddm2": 1, "midi_griddm3": .66, "midi_griddm1": .27,
+    "midi_gridhdm": .38, "midi_gridhcdm": .86, "midi_selbg_drawmode": .14,
+    "midifont_mode": .90, "midifont_mode_unsel": .85,
+}
+
+
+def rgb(h):
+    return ImageColor.getrgb("#" + h)
+
+
+def piano_colors(night):
+    return {k: rgb(pair[night]) for k, pair in PALETTE.items()}
+
+
+def mix(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def ramp(stops, t):
+    x = t * (len(stops) - 1)
+    i = min(int(x), len(stops) - 2)
+    return mix(rgb(stops[i]), rgb(stops[i + 1]), x - i)
+
+
+def colormap(night):
+    # x = pitch class, velocity (0..127), muted, channel (1..16).
+    # Each state has 64 fill samples and one dedicated outline sample.
+    im = Image.new("RGB", (157, 130))
+    channels = (
+        "235991 87349D 16746C A43955 4F509F 946019 356393 9D366C "
+        "49702D 7749A1 A3462F 146F84 8D517B 5B609B 805638 40745D",
+        "62DDD7 CE9AFA 76D7B6 FF96AB 929EFA F5CD8C 82B5FA E5A0D1 "
+        "B2D98B B09BFA F5A48F 6EC4CF D597B4 ADADEE D9B18A 90C7AA",
+    )[night].split()
+    velocity = (("157383", "266EAB", "405EB2", "574BAD", "703B9D"),
+                ("59C6AB", "5CC8E4", "7DB3FF", "A79AFF", "D2A0F1"))[night]
+    selected = (("BB367A", "CD285B", "B93147"),
+                ("FFAC9D", "FFCA92", "FFE0A0"))[night]
+    for active in (False, True):
+        start = 65 if active else 0
+        for x in range(157):
+            if 12 <= x < 140:
+                body = ramp(selected if active else velocity, (x-12)/127)
+            elif x == 140:
+                body = rgb(PALETTE["midi_notemute_sel" if active else "midi_notemute"][night])
+            else:
+                body = rgb(channels[x-141 if x > 140 else x])
+                if active:
+                    body = mix(body, rgb("FFE4AD" if night else "6A153C"), .56)
+                    if x == 141:  # Also used for CC on the default MIDI channel.
+                        body = rgb("FFCB87" if night else "BF2153")
+            for y in range(64):
+                # A slim inner highlight gives selected notes a second visual cue.
+                shine = .40 if active and 1 <= y < 11 else .11 if y < 6 else .045 * (1-y/63)
+                fill = mix(body, (255, 255, 255), shine)
+                im.putpixel((x, start+y), mix(fill, (29, 19, 58), .11 if y > 56 else 0))
+            edge = (rgb("FFF0C9" if night else "78173E") if active
+                    else mix(body, rgb("192342" if night else "242044"), .46))
+            im.putpixel((x, start+64), edge)
+    return im
+
+
+def piano_key(night, black, selected):
+    """Stretch the flat key centre only, including at very small row heights."""
+    key = Image.new("RGBA", (18, 12))
+    d = ImageDraw.Draw(key)
+    # Top/left and bottom/right pink guides are stripped by REAPER.
+    for run in ((0, 0, 3, 0), (0, 0, 0, 2), (13, 11, 17, 11), (17, 9, 17, 11)):
+        d.line(run, "#FF00FF")
+    if black:
+        base, top, lip, edge = (("544971", "706595", "413759", "BAA6DC"),
+                                ("232A44", "3F496A", "151A32", "8294C5"))[night]
+        if selected:
+            base, top, lip, edge = (("AC3664", "CE5283", "8F244D", "F695AC"),
+                                    ("884967", "B47994", "5B3659", "FBCF94"))[night]
+        d.rectangle((1, 1, 14, 10), "#"+base)
+        d.rectangle((15, 2, 16, 9), "#"+base)
+        d.line((1, 1, 14, 1), "#"+top)
+        d.line((1, 10, 14, 10), "#"+lip)
+        d.rectangle((13, 3, 14, 8), "#"+edge)
+    else:
+        base, top, lip, edge = (("FFFAFE", "FFFFFF", "CBBEDD", "E2D6EE"),
+                                ("AFBCD9", "CCD5EE", "56617F", "94A2CA"))[night]
+        if selected:
+            base, top, lip, edge = (("FFBDCF", "FFEAF3", "C47996", "E76891"),
+                                    ("F4D39E", "FFE7B3", "9B6E69", "E4A476"))[night]
+        d.rectangle((1, 1, 16, 10), "#"+base)
+        d.line((1, 1, 16, 1), "#"+top)
+        d.line((1, 10, 16, 10), "#"+lip)
+        d.rectangle((15, 1, 16, 9), "#"+edge)
+    return key
+
+
+def toolbar_icon(kind, night, enabled=False):
+    """Three native button states, aligned with the transport's pixel keycaps."""
+    strip = Image.new("RGBA", (90, 30))
+    for state in range(3):
+        cap = Image.new("RGBA", (30, 30))
+        d = ImageDraw.Draw(cap)
+        if enabled or state == 2:
+            face, rim, ink, accent = (("#FCE0E8", "#D38CAA", "#993960", "#A53668"),
+                                      ("#914368", "#B26084", "#FFE6F3", "#FFDBA3"))[night]
+        else:
+            face, rim, ink, accent = (("#FAF7FD", "#BEADD2", "#5E589D", "#AF4873"),
+                                      ("#2B334F", "#576489", "#CBD5F6", "#F69DB7"))[night]
+        d.rounded_rectangle((2, 2, 27, 27), 5, face, accent if state == 1 else rim)
+        if state != 2:
+            d.line((6, 3, 23, 3), "#677193" if night else "#FFFFFF")
+            d.line((6, 26, 23, 26), rim)
+        if kind == "piano_roll":
+            d.rectangle((7, 8, 22, 21), outline=ink, width=2)
+            for x in (12, 17):
+                d.line((x, 9, x, 20), ink)
+                d.rectangle((x-1, 9, x+1, 15), ink)
+        elif kind in ("named_notes", "event_list"):
+            for y, length in ((9, 9), (14, 6), (19, 10)):
+                d.rectangle((7, y, 9, y+2), accent)
+                d.rectangle((12, y, 12+length, y+1), ink)
+            if kind == "event_list":
+                d.rectangle((17, 8, 18, 21), face)
+                d.rectangle((19, 14, 22, 15), ink)
+        elif kind == "musical_notation":
+            for x, y in ((10, 19), (19, 17)):
+                d.ellipse((x-3, y-2, x+2, y+2), ink)
+                d.rectangle((x+1, 10, x+2, y), ink)
+            d.polygon([(11, 10), (21, 7), (21, 10), (11, 13)], ink)
+        elif kind == "normal_rectangle":
+            for x, y in ((7, 18), (11, 13), (15, 8)):
+                d.rectangle((x, y, x+7, y+3), accent if y == 13 else ink)
+        elif kind == "drum_triangle":
+            d.polygon([(9, 7), (22, 14), (9, 22)], ink)
+        elif kind == "drum_diamond":
+            d.polygon([(7, 14), (14, 7), (22, 14), (14, 22)], ink)
+            d.rectangle((13, 13, 15, 15), face)
+        elif kind == "step":
+            for x, y in ((7, 19), (12, 15), (17, 11)):
+                d.rectangle((x, y, x+4, y+2), ink)
+            d.line((7, 9, 13, 9), accent, 2)
+            d.polygon([(11, 6), (15, 9), (11, 12)], accent)
+        elif kind == "quant":
+            d.ellipse((7, 7, 20, 20), outline=ink, width=2)
+            d.line((16, 16, 22, 22), ink, 3)
+        elif kind == "tracksel":
+            for y in (8, 13, 18):
+                d.rectangle((7, y, 22, y+2), accent if y == 13 else ink)
+        elif kind == "itemsel":
+            d.rectangle((7, 8, 22, 21), outline=ink, width=2)
+            d.rectangle((10, 14, 14, 17), accent)
+            d.rectangle((15, 11, 19, 13), ink)
+        strip.paste(cap, (state*30, 0))
+    return strip
+
+
+def assets(night):
+    yield "midi_note_colormap.png", colormap(night)
+    for black in (False, True):
+        for selected in (False, True):
+            name = "piano_" + ("black" if black else "white") + "_key"
+            yield name + ("_sel.png" if selected else ".png"), piano_key(night, black, selected)
+    for mode in ("piano_roll", "named_notes", "event_list", "musical_notation"):
+        yield "toolbar_midi_mode_"+mode+".png", toolbar_icon(mode, night)
+    for shape in ("normal_rectangle", "drum_triangle", "drum_diamond"):
+        yield "toolbar_midi_events_mode_"+shape+".png", toolbar_icon(shape, night)
+    yield "toolbar_midi_step.png", toolbar_icon("step", night)
+    for kind in ("tracksel", "itemsel", "quant"):
+        prefix = "toolbar_" if kind == "quant" else "toolbar_midi_"
+        for on in (False, True):
+            yield prefix+kind+("_on.png" if on else "_off.png"), toolbar_icon(kind, night, on)
+
+
+def apply(archive, night):
+    colors = {k: int.from_bytes(bytes(v), "little") for k, v in piano_colors(night).items()}
+    colors.update({k: 0x20000 + round(a * 256) * 256 for k, a in OPACITY.items()})
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(archive)) as src, zipfile.ZipFile(out, "w") as dst:
+        folder, = (p.rsplit("/", 1)[0] for p in src.namelist() if p.endswith("/rtconfig.txt"))
+        images = {folder+"/"+name: im for name, im in assets(night)}
+        for entry in src.infolist():
+            if entry.filename in images:
+                continue
+            data = src.read(entry)
+            if entry.filename.endswith(".ReaperTheme"):
+                newline = "\r\n" if b"\r\n" in data else "\n"
+                lines = data.decode().splitlines()
+                lines = [line for line in lines if line.partition("=")[0] not in colors]
+                i = lines.index("[color theme]") + 1
+                lines[i:i] = [f"{k}={v}" for k, v in colors.items()]
+                data = (newline.join(lines) + newline).encode()
+            dst.writestr(entry, data)
+        for path, im in images.items():
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            dst.writestr(zipfile.ZipInfo(path, (2026, 12, 21, 0, 0, 0)), buf.getvalue(), zipfile.ZIP_DEFLATED)
+    return out.getvalue()

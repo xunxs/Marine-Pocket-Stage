@@ -9,7 +9,7 @@ sys.path.insert(0,str(REPO/'src/theme'))
 from light_colors import light_colors
 from stage_art import charm,txt,sprite,wings
 import pxfont,pan_dial
-from src.theme import mixer, night_transport
+from src.theme import mixer, night_transport, piano
 from build_theme import guides,rgb_int
 N='MarinePocketStage_Night'
 S='#141826'
@@ -26,33 +26,34 @@ def colors():
     def layer(color,keys):
         for k in keys.split():
             c[k]=rgb(color)
-    layer(S,'col_main_bg col_main_bg2 col_toolbar_bg col_trans_bg windowtab_bg docker_bg docker_shadow col_tracklistbg col_mixerbg midi_trackbg_outer1 midi_trackbg_outer2 midi_leftbg col_main_textshadow io_3dsh inactive_take_overlay_col')
-    layer(F,'col_main_editbk col_transport_editbk col_buttonbg docker_unselface midieditorlist_bg genlist_bg midi_trackbg1 score_bg')
-    layer('#161A29','col_arrangebg col_tr1_bg midi_grid1 midi_trackbg2 midi_inline_trackbg1 midieditorlist_bg2')
-    layer('#1B2032','col_tr2_bg midi_grid2 midi_inline_trackbg2')
+    layer(S,'col_main_bg col_main_bg2 col_toolbar_bg col_trans_bg windowtab_bg docker_bg docker_shadow col_tracklistbg col_mixerbg col_main_textshadow io_3dsh inactive_take_overlay_col')
+    layer(F,'col_main_editbk col_transport_editbk col_buttonbg docker_unselface midieditorlist_bg genlist_bg score_bg')
+    layer('#161A29','col_arrangebg col_tr1_bg midieditorlist_bg2')
+    layer('#1B2032','col_tr2_bg')
     layer('#222D43','selcol_tr1_bg')
     layer('#27324A','selcol_tr2_bg')
-    layer('#2C3249','col_tr1_divline col_tr2_divline col_envlane1_divline col_envlane2_divline col_main_3dhl col_main_3dsh docker_selface col_toolbar_frame io_3dhl midi_grid3 genlist_grid midieditorlist_grid')
-    layer('#394260','col_gridlines midi_gridh midi_pkey2 col_main_resize2 col_seltrack2')
-    layer('#495578','col_gridlines2 midi_gridhc col_seltrack midi_pkey3 tcp_list_scrollbar mcp_list_scrollbar')
+    layer('#2C3249','col_tr1_divline col_tr2_divline col_envlane1_divline col_envlane2_divline col_main_3dhl col_main_3dsh docker_selface col_toolbar_frame io_3dhl genlist_grid midieditorlist_grid')
+    layer('#394260','col_gridlines col_main_resize2 col_seltrack2')
+    layer('#495578','col_gridlines2 col_seltrack tcp_list_scrollbar mcp_list_scrollbar')
     layer('#667499','col_gridlines3')
-    layer('#B6B7D4','col_main_text2 col_offlinetext docker_text genlist_hilite io_text midi_itemctl midi_ofsn midioct midioct_inline midifont_col_dark_unsel midieditorlist_fg2 midieditorlist_selfg2 mcp_sends_normal')
-    layer(INK,'col_main_text col_toolbar_text col_trans_fg col_tsigmark ts_lane_text docker_text_sel genlist_fg genlist_selfg genlist_seliafg midi_ccbut_arrow midi_ccbut_text midi_notefg midifont_col_dark midieditorlist_fg midieditorlist_selfg midieditorlist_seliafg score_fg marker_lane_text region_lane_text col_mi_label col_mi_label_float col_stretchmarker_text col_vuintcol')
-    layer('#F8CE22','playcursor_color marker take_marker midi_noteon_flash col_peaksedgesel col_peaksedgesel2')
-    layer('#F08DAE','col_cursor col_toolbar_text_on col_env1 midi_editcurs col_mi_fade2')
+    layer('#B6B7D4','col_main_text2 col_offlinetext docker_text genlist_hilite io_text midieditorlist_fg2 midieditorlist_selfg2 mcp_sends_normal')
+    layer(INK,'col_main_text col_toolbar_text col_trans_fg col_tsigmark ts_lane_text docker_text_sel genlist_fg genlist_selfg genlist_seliafg midieditorlist_fg midieditorlist_selfg midieditorlist_seliafg score_fg marker_lane_text region_lane_text col_mi_label col_mi_label_float col_stretchmarker_text col_vuintcol')
+    layer('#F8CE22','playcursor_color marker take_marker col_peaksedgesel col_peaksedgesel2')
+    layer('#F08DAE','col_cursor col_toolbar_text_on col_env1 col_mi_fade2')
     layer('#FFE5AC','col_mi_label_sel col_mi_label_float_sel')
-    layer('#B9DCFB','col_tr1_peaks col_tr2_peaks col_mi_fg col_mi_fg2 col_peaksedge col_peaksedge2 mcp_fx_normal mcp_fxparm_normal mcp_sends_levels midi_ofsnsel')
+    layer('#B9DCFB','col_tr1_peaks col_tr2_peaks col_mi_fg col_mi_fg2 col_peaksedge col_peaksedge2 mcp_fx_normal mcp_fxparm_normal mcp_sends_levels')
     layer('#FFF4E0','col_tr1_ps2 col_tr2_ps2')
-    layer('#344468','col_tr1_itembgsel col_tr2_itembgsel col_mi_bg col_mi_bg2 col_peaksbg genlist_selbg genlist_hilite_sel midi_selbg midi_ccbut midi_notebg midieditorlist_selbg midieditorlist_seliabg genlist_seliabg score_timesel')
-    layer('#493759','ts_lane_bg midieditorlist_selbg2 midi_selpitch2 midi_selpitch1')
-    layer('#303653','col_tl_bg midi_rulerbg')
+    layer('#344468','col_tr1_itembgsel col_tr2_itembgsel col_mi_bg col_mi_bg2 col_peaksbg genlist_selbg genlist_hilite_sel midieditorlist_selbg midieditorlist_seliabg genlist_seliabg score_timesel')
+    layer('#493759','ts_lane_bg midieditorlist_selbg2')
+    layer('#303653','col_tl_bg')
     layer('#213A51','marker_lane_bg')
     layer('#36304D','region_lane_bg')
     layer('#61537A','col_tl_bgsel timesig_sel_bg col_tl_bgsel2')
-    layer('#D1DBF3','col_tl_fg midi_rulerfg')
+    layer('#D1DBF3','col_tl_fg')
     layer('#B0BCD9','col_tl_fg2')
     c.update(mixer.meter_colors(True))
-    layer('#927AB2','col_env3 midi_endpt midi_pkey1')
+    c.update(piano.piano_colors(True))
+    layer('#927AB2','col_env3')
     layer('#91A8E7','col_env8 col_env15')
     layer('#EFF0FF','col_tr1_text col_tr2_text col_mi_label_sel col_mi_label_float_sel')
     layer('#413753','col_tr1_bgsel col_tr2_bgsel')
@@ -341,7 +342,7 @@ def create(day):
         Image.new('RGB',(8,8),S).save(surface_bg,format='PNG')
         for k in ('toolbar_bg','info_bg'):
             out.writestr(zipfile.ZipInfo(N+'/'+k+'.png',(2026,12,21,0,0,0)),surface_bg.getvalue(),zipfile.ZIP_DEFLATED)
-    return mixer.apply(stream.getvalue(), True)
+    return piano.apply(mixer.apply(stream.getvalue(), True), True)
 
 
 def bg(compact=True):
@@ -407,4 +408,4 @@ def day_shell(archive):
             if entry.filename.endswith('.ReaperTheme'):
                 data=data.replace(b'col_main_bg=15325924',b'col_main_bg='+str(15325924-2147483648).encode())
             out.writestr(entry,data)
-    return mixer.apply(s.getvalue(), False)
+    return piano.apply(mixer.apply(s.getvalue(), False), False)

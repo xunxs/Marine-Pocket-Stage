@@ -1,5 +1,5 @@
--- MARINE 4.5 Preview • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 4.5"
+-- MARINE 4.6 Preview • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 4.6"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -90,7 +90,7 @@ local function install()
     error("请下载对应系统的 Native 安装包。当前包适用于 " .. platform, 0)
   end
   if r.GetPlayState() ~= 0 or r.GetExtState(ns, "deckRunning") == "1" then
-    error("请先停止播放或录音，并退出掌机再运行 Install.lua。4.5 版若已隐藏，请先唤回，再按住 Shift 点击掌机画面右上角的 ×。", 0)
+    error("请先停止播放或录音，并退出掌机再运行 Install.lua。4.5 及以上版本若已隐藏，请先唤回，再按住 Shift 点击掌机画面右上角的 ×。", 0)
   end
   local src = assert(debug.getinfo(1,"S").source:match("^@(.*)[/\\]")) .. "/REAPER/"
   local root = r.GetResourcePath() .. "/"

@@ -54,8 +54,10 @@ def light_colors():
 
     if __package__:
         from .mixer import meter_colors
+        from .piano import piano_colors
     else:
         from mixer import meter_colors
+        from piano import piano_colors
 
     c = {
         # ---------------- Tier 1: top level chrome & toolbars (#E4DAE9)
@@ -136,22 +138,8 @@ def light_colors():
 
         **meter_colors(False),
 
-        # ---------------- MIDI editor (matching 3-tier pastel + lavender ruler)
-        'midi_rulerbg': (119, 103, 174), 'midi_rulerfg': (253, 248, 252),
-        'midi_grid1': CANVAS1, 'midi_grid2': CANVAS2, 'midi_grid3': BORDER_LAV,
-        'midi_gridh': (214, 200, 224), 'midi_gridhc': (196, 182, 210),
-        'midi_trackbg1': CARD, 'midi_trackbg2': CANVAS1,
-        'midi_trackbg_outer1': SHELL, 'midi_trackbg_outer2': SHELL,
-        'midi_inline_trackbg1': CANVAS1, 'midi_inline_trackbg2': CANVAS2,
-        'midi_selpitch1': PINK_LL, 'midi_selpitch2': PINK_L,
-        'midi_noteon_flash': YELLOW, 'midi_editcurs': PINK_D, 'midi_endpt': INDIGO_L,
-        'midi_notebg': CARD_L, 'midi_notefg': INDIGO, 'midi_notemute': LAV, 'midi_notemute_sel': PINK_D,
-        'midi_pkey1': WHITE, 'midi_pkey2': (98, 84, 118), 'midi_pkey3': BORDER_LAV,
-        'midi_selbg': MIST, 'midi_ccbut': LAV_L, 'midi_ccbut_arrow': PLUM, 'midi_ccbut_text': INK,
-        'midi_itemctl': PLUM, 'midi_leftbg': SHELL, 'midi_ofsn': LAV_D, 'midi_ofsnsel': INDIGO,
-        'midioct': INDIGO, 'midioct_inline': INDIGO,
-        'midifont_col_dark': INK, 'midifont_col_dark_unsel': PLUM,
-        'midifont_col_light': WHITE, 'midifont_col_light_unsel': ICE,
+        # ---------------- MIDI editor
+        **piano_colors(False),
         'midieditorlist_bg': CARD, 'midieditorlist_bg2': CANVAS1, 'midieditorlist_fg': INK, 'midieditorlist_fg2': PLUM,
         'midieditorlist_grid': HAIRLINE, 'midieditorlist_selbg': PINK_LL, 'midieditorlist_selbg2': PINK_L,
         'midieditorlist_selfg': INK, 'midieditorlist_selfg2': PLUM,
