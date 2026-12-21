@@ -415,7 +415,11 @@ function work:sync(now,compact)
     pcall(r.DestroyAudioAccessor,acc);acc=nil;acc_tr=nil;acc_dead=false
   end
 end
-canvas.cleanup=function()
+canvas.cleanup=function(exiting)
+  work:clearDrop()
+  if exiting or not running then work:peakTick(true) end
+  work:stopSample()
+  work:saveListenSettings()
   work:wet();work:stopPicker();work:clearTempo()
   if acc then pcall(r.DestroyAudioAccessor,acc);acc=nil;acc_tr=nil end
 end

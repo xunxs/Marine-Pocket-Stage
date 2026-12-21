@@ -1,94 +1,42 @@
--- A session-only audio directory. Read one level in small batches, only while
--- visible. The native Media Explorer remains available for audition and import.
 do
 local r=reaper
-local audio={wav=true,wave=true,flac=true,aif=true,aiff=true,mp3=true,ogg=true,
-             opus=true,m4a=true,wv=true,caf=true,mp2=true,w64=true}
-local function parent(path)
-  local up=path:gsub("[/\\]+$",""):match("^(.*[/\\])")
-  return up and up~=path and up or nil
+-- Only request peaks for a committed take. A long source may need several
+-- defer cycles. Never keep using a source after undo, replacement or close.
+local pending={}
+local function current(job)
+  return r.ValidatePtr(job.proj,"ReaProject*") and
+         r.ValidatePtr2(job.proj,job.take,"MediaItem_Take*") and
+         r.GetMediaItemTake_Source(job.take)==job.source
 end
-function work:fileFilter(s)
-  self.fileQuery=s
-  local result={}
-  local needle=s:lower()
-  for _,row in ipairs(self.files or {}) do
-    if (not self.fileType or self.fileType==row.type) and
-       row.name:lower():find(needle,1,true) then result[#result+1]=row end
-  end
-  self.fileRows=result
-  self.offsets[3],self.rackNext=0,nil
+local function finish(job)
+  r.PCM_Source_BuildPeaks(job.source,2)
+  r.UpdateItemInProject(job.item)
+  r.UpdateArrange()
 end
-function work:fileFolder(dir,refresh)
-  if not dir then
-    local ok,path=r.GetUserFileNameForRead(self.directory or "","选择任意音频文件以浏览所在文件夹","")
-    if not ok or not self:same() then return end
-    dir=path:match("^(.*[/\\])")
-  end
-  if not dir then return end
-  if not refresh then self.fileType,self.fileQuery=nil,"" end
-  self.directory,self.files,self.fileTypes=dir,{},{}
-  self.scan={dir=dir,i=0,dirs=true}
-  r.EnumerateFiles(dir,-1)
-  r.EnumerateSubdirectories(dir,-1)
-  self:fileFilter(self.fileQuery or "")
-end
-function work:scanFiles()
-  local scan=self.scan
-  if not scan then return end
-  self.rackNext=nil
-  for j=1,128 do
-    local read=scan.dirs and r.EnumerateSubdirectories or r.EnumerateFiles
-    local name=read(scan.dir,scan.i)
-    if not name then
-      if scan.dirs then scan.dirs=false;scan.i=0
+function work:peakTick(closing)
+  if #pending==0 then return end
+  local untilTime=r.time_precise()+.002
+  for _=1,closing and #pending or 12 do
+    local job=pending[1]
+    if current(job) then
+      if not closing and r.PCM_Source_BuildPeaks(job.source,1)~=0 then
+        if r.time_precise()>=untilTime then return end
       else
-        self.scan=nil
-        table.sort(self.files,function(a,b)
-          if a.dir~=b.dir then return a.dir end
-          return a.sort<b.sort
-        end)
-        self:fileFilter(self.fileQuery)
-        break
+        finish(job)
+        table.remove(pending,1)
       end
-    else
-      scan.i=scan.i+1
-      local ext=(name:match("%.([^.]+)$") or ""):lower()
-      if not name:match("^%.") and (scan.dirs or audio[ext]) then
-        local tag=scan.dirs and "DIR" or ext:upper()
-        self.fileTypes[tag]=(self.fileTypes[tag] or 0)+1
-        self.files[#self.files+1]={name=name,sort=name:lower(),type=tag,dir=scan.dirs,
-          path=scan.dir..name..(scan.dirs and scan.dir:sub(-1) or "")}
-      end
-    end
+    else table.remove(pending,1) end
+    if #pending==0 or (not closing and r.time_precise()>=untilTime) then return end
   end
 end
-function work:fileAction(cmd,right)
-  if cmd=="open" then
-    if self.fileOpen then self.fileOffset=self.offsets[3];self.offsets[3]=self.routeOffset
-    else self.routeOffset=self.offsets[3];self.offsets[3]=self.fileOffset end
-    self.fileOpen=not self.fileOpen
-    self.fileRows=self.fileRows or {}
-    self.fileQuery=self.fileQuery or ""
-  elseif cmd=="pick" then self:fileFolder(right and self.directory or nil,right)
-  elseif cmd=="up" then
-    local dir=self.directory and parent(self.directory)
-    if dir then self:fileFolder(dir) end
-  elseif cmd=="find" then
-    local ok,s=r.GetUserInputs("MARINE  /  FILES",1,"在当前目录查找,extrawidth=180",self.fileQuery)
-    if ok and self:same() then self:fileFilter(s) end
-  elseif cmd=="clear" then self:fileFilter("")
-  elseif cmd=="type" and self.fileTypes then
-    local keys,menu={},{"全部格式 / ALL"}
-    for key in pairs(self.fileTypes) do keys[#keys+1]=key end
-    table.sort(keys)
-    for _,key in ipairs(keys) do menu[#menu+1]=key.."   "..self.fileTypes[key] end
-    local i=right and 1 or self:menu(menu)
-    if i>0 then self.fileType=keys[i-1];self:fileFilter(self.fileQuery) end
+local function buildPeaks(item,take)
+  if not r.PCM_Source_BuildPeaks then return end
+  local source=r.GetMediaItemTake_Source(take)
+  if source and r.PCM_Source_BuildPeaks(source,0)~=0 then
+    pending[#pending+1]={source=source,take=take,item=item,proj=r.EnumProjects(-1,"")}
+    work:peakTick()
   end
-  self.rackNext=nil
 end
-
 -- Dropping is explicit. No temporary changes to selection, edit cursor, clipboard
 -- or transport. Never create an item until the source and destination are valid.
 local function placeAudio(tr,row,pos,lane)
@@ -107,6 +55,7 @@ local function placeAudio(tr,row,pos,lane)
   r.SetMediaItemInfo_Value(item,"D_LENGTH",length)
   if lane then r.SetMediaItemInfo_Value(item,"I_FIXEDLANE",lane) end
   r.GetSetMediaItemTakeInfo_String(take,"P_NAME",row.name,true)
+  buildPeaks(item,take)
   r.UpdateItemInProject(item)
   return nil,"Insert audio"
 end
@@ -135,7 +84,10 @@ local function commit(self,d,tr,pos,lane)
   if (r.GetPlayState()&4)~=0 or d.recording then return self:notice("RECORDING") end
   local err,undo
   if d.kind=="ADD FX" then return self:insertFromLibrary(tr,d.data,true)
-  elseif d.kind=="SAMPLE" then err,undo=placeAudio(tr,d.data,pos,lane)
+  elseif d.kind=="SAMPLE" then
+    self:stopSample()
+    err,undo=placeAudio(tr,d.data,pos,lane)
+    if undo then self:rememberSample(d.data.path) end
   elseif d.kind=="COPY FX" then
     if d.src==tr then return self:notice("SAME TRACK") end
     if not d.guid or r.TrackFX_GetFXGUID(d.src,d.data)~=d.guid then return self:notice("FX CHANGED") end
@@ -154,6 +106,81 @@ local function commit(self,d,tr,pos,lane)
     self.rackNext,self.index=nil,nil
   end
   self:notice(err or (d.kind.." OK"))
+end
+-- A frame has four signed arrange-client edges and one theme flag. The
+-- optional waveform is sent just once per drag. The canvas never handles
+-- input or gets a project pointer, path, or mutable audio object.
+local function dropRenderer()
+  if r.MarineCanvas_Drop then return r.MarineCanvas_Drop end
+  if not canvas.modulePath then return false end
+  -- The Windows canvas has zero-argument Lua exports, so send bounded
+  -- hex digits without linking against the host's private Lua runtime.
+  local function load(sym) return package.loadlib(canvas.modulePath,"Drop"..sym) end
+  local start,paint,hide=load("Begin"),load("Paint"),load("Hide")
+  if not (start and paint and hide) then return false end
+  local digits={}
+  for i=0,15 do
+    local digit=string.format("%X",i)
+    digits[digit:byte()]=load(digit)
+    if not digits[digit:byte()] then return false end
+  end
+  return function(x,y,right,bottom,dark,wave)
+    if right<=x or bottom<=y then hide();return end
+    local packet=string.format("%08X%08X%08X%08X%X",x&0xffffffff,y&0xffffffff,
+      right&0xffffffff,bottom&0xffffffff,dark)..wave
+    start()
+    for i=1,#packet do digits[packet:byte(i)]() end
+    paint()
+  end
+end
+local function encode(wave)
+  if not wave or #wave==0 then return "0" end
+  local out={}
+  for i=1,192 do
+    local peak=0
+    local first=floor((i-1)*#wave/192)+1
+    for j=first,max(first,floor(i*#wave/192)) do peak=max(peak,wave[j]) end
+    out[i]=string.format("%X",floor(math.sqrt(peak)*15+.5))
+  end
+  return table.concat(out)
+end
+function work:hideClip()
+  if self.clipShown then
+    self.clipShown=nil
+    self.renderDrop(0,0,0,0,0,"")
+  end
+end
+function work:clearDrop()
+  self.cargo=nil
+  self:hideClip()
+  if self.ghostActive then
+    self.ghostActive=nil
+    if r.TrackCtl_SetToolTip then r.TrackCtl_SetToolTip("",0,0,false) end
+  end
+end
+local function showClip(self,d,tr,pos,lane)
+  if self.renderDrop==nil then self.renderDrop=dropRenderer() end
+  if not self.renderDrop or not r.GetHZoomLevel then return end
+  local y=get_tr_num(tr,"I_TCPY",0)
+  local height=get_tr_num(tr,"I_TCPH",0)
+  local zoom=r.GetHZoomLevel()
+  if height<=0 or zoom<=0 then return self:hideClip() end
+  if lane and get_tr_num(tr,"C_LANESCOLLAPSED",0)==0 then
+    local count=max(1,get_tr_num(tr,"I_NUMFIXEDLANES",1))
+    if lane>=count then return self:hideClip() end
+    height=height/count
+    y=y+height*lane
+  end
+  local start=r.GetSet_ArrangeView2(0,false,0,0)
+  local x=(pos-start)*zoom
+  local function edge(v) return floor(max(-1e9,min(1e9,v))+.5) end
+  local left,top=edge(x),edge(y)
+  local right,bottom=max(left+3,edge(x+d.audio.duration*zoom)),edge(y+height)
+  local dark=night.on and 1 or 0
+  local key=table.concat({left,top,right,bottom,dark},":")
+  if self.clipShown==key then return end
+  self.renderDrop(left,top,right,bottom,dark,self.clipShown and "" or d.peaks)
+  self.clipShown=key
 end
 function work:beginDrop(kind,src,data,label)
   self.cargo={kind=kind,src=src,data=data,label=label,x=self.x,y=self.y,shift=self.shift,
@@ -179,11 +206,12 @@ function work:dropFrame()
   local d=self.cargo
   if not d then return end
   if self.right or not self:same() or not self.rackWide then
-    self.cargo=nil;drag_mode=nil;return
+    self:clearDrop();drag_mode=nil;return
   end
   if abs(self.x-d.x)+abs(self.y-d.y)>=6 then d.moved=true end
-  if not self.down then self.cargo=nil end
+  if not self.down then self:clearDrop() end
   if not d.moved then
+    if not self.down and d.kind=="SAMPLE" then self:listen(d.data,0) end
     if not self.down and self:validTrack(d.src) then
       if d.kind=="SEND" then self:chooseTrack(d.src,d.shift)
       elseif d.kind=="COPY FX" and self:target()==d.src and
@@ -195,13 +223,41 @@ function work:dropFrame()
   local outside=GFX.mouse_x<0 or GFX.mouse_x>=GFX.w or GFX.mouse_y<0 or GFX.mouse_y>=GFX.h
   if outside then tr,pos,lane=external() end
   if not self:validTrack(tr) or get_tr_num(tr,"IP_TRACKNUMBER",0)<=0 or d.src==tr then tr=nil end
+  local blocked=d.recording or (r.GetPlayState()&4)~=0
+  if blocked then tr=nil end
   pos=pos or r.GetCursorPosition()
   if not self.down then
-    if tr then commit(self,d,tr,pos,lane) else self:notice("DROP CANCELLED") end
+    if tr then commit(self,d,tr,pos,lane) else self:notice(blocked and "RECORDING" or "DROP CANCELLED") end
     return
   end
   local line=d.kind.."   "..(tr and (">  "..floor(get_tr_num(tr,"IP_TRACKNUMBER",0)).."  "..self:trackLabel(tr)) or " / DRAG TO TRACK")
-  if tr and d.kind=="SAMPLE" then line=line.."   AT "..string.format("%.3f",pos).." S" end
+  if d.kind=="SAMPLE" then
+    if d.audio==nil and not blocked then
+      d.audio=self:readSample(d.data) or false
+      if d.audio then d.peaks=encode(d.audio.wave) end
+    end
+    if tr and d.audio then
+      local bars=r.format_timestr_pos and r.format_timestr_pos(pos,"",2)
+      line=line.."   "..(bars and (bars.."  /  ") or "")..string.format("%.3f",pos).." S"
+      if lane then line=line.."  /  LANE "..(lane+1) end
+      showClip(self,d,tr,pos,lane)
+    else
+      self:hideClip()
+      if blocked then line="RECORDING"
+      elseif not d.audio then line="CANNOT OPEN AUDIO"
+      elseif outside then line="NO TARGET  /  RELEASE TO CANCEL" end
+    end
+    if r.TrackCtl_SetToolTip and r.GetMousePosition then
+      local x,y=r.GetMousePosition()
+      local duration=d.audio and string.format("  [%.2f s]",d.audio.duration) or ""
+      local tip=line..duration.."\n"..d.label
+      if x~=d.tipX or y~=d.tipY or tip~=d.tip then
+        r.TrackCtl_SetToolTip(tip,x+16,y+(onMac and 26 or 22),false)
+        d.tipX,d.tipY,d.tip=x,y,tip
+        self.ghostActive=true
+      end
+    end
+  end
   local w=fit.rectW
   rect(10,260,w-20,25,tr and MINT or PINK_LL)
   self:text(line.."    /    "..d.label,19,269,w-38,DEEP)

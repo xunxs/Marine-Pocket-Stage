@@ -1,8 +1,8 @@
-# MARINE 4.7 Preview · 安装到正在使用的 REAPER 7
+# MARINE 4.8 Preview · 安装到正在使用的 REAPER 7
 
 ## 收起掌机，留住壁纸
 
-Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
+Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。试听或拖放采样时，Esc 先停止试听或取消拖放。
 
 收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
 
@@ -18,7 +18,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并立即开启夜场与掌机。选“取消”不安装。
 5. 安装后保存工作并重启一次 REAPER，加载掌机快捷键扩展。看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，可从动作列表运行 MARINE_VSTAGE_Panel.lua。安装完成后可从动作列表移除 Install.lua。
 
-Windows 快捷键由 UserPlugins/reaper_marine_deck.dll 提供。Mac 快捷键和壁纸共用 UserPlugins/reaper_marine_canvas.dylib。安装器不会覆盖 reaper-kb.ini。
+Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。Mac 快捷键、采样试听、拖放预览和壁纸共用 UserPlugins/reaper_marine_canvas.dylib。安装器不会覆盖 reaper-kb.ini。旧版扩展可能仍在运行，安装后请保存工作并完整重启一次 REAPER。
 
 ## 保留自己的工作区
 

@@ -43,10 +43,10 @@ struct Surface {
         return true;
     }
 };
-// A large native WM_PAINT presents the untextured lanes before the second
+// A native WM_PAINT can present untextured lanes before the second
 // GDI pass. During a burst keep only complete client frames on the track
 // view's own DirectComposition target. No new HWND or input surface.
-// Ordinary playback, editing, printing and idle time use the native DC.
+// Ordinary playback, printing and idle time use the native DC.
 class FrameBuffer {
     FrameBuffer *peer=nullptr;
     ID3D11Device *gpu=nullptr;
@@ -57,7 +57,7 @@ class FrameBuffer {
     IDCompositionSurface *surface=nullptr;
     HWND window=nullptr;
     int width=0,height=0;
-    bool shown=false,scrolling=false;
+    bool shown=false,tracking=false;
     ULONGLONG retryAt=0,until=0;
     template<typename T> static void drop(T*&p){if(p){p->Release();p=nullptr;}}
     bool create(HWND hwnd){
@@ -127,28 +127,28 @@ public:
         if(window)KillTimer(window,timer);
         if(target){target->SetRoot(nullptr);device->Commit();}
         drop(surface);drop(visual);drop(target);drop(device);drop(ctx);drop(gpu);
-        window=nullptr;shown=false;scrolling=false;retryAt=0;
+        window=nullptr;shown=false;tracking=false;retryAt=0;
     }
     void finish(){
         if(!shown)return;
         KillTimer(window,timer);
-        shown=false;scrolling=false;
+        shown=false;tracking=false;
         if(FAILED(target->SetRoot(nullptr)) || FAILED(device->Commit()))fail();
     }
     void tick(){
         if(shown && GetTickCount64()>=until){
-            // A slow thumb drag can pause for many frames before reversing.
-            if(scrolling && GetCapture()==window && (GetKeyState(VK_LBUTTON)&0x8000))return;
+            // A scrollbar or gain drag can pause before reversing direction.
+            if(tracking && GetCapture()==window && (GetKeyState(VK_LBUTTON)&0x8000))return;
             finish();
         }
     }
-    void before(HWND hwnd,HDC native,Surface &frame,RECT r,bool scroll=false){
+    void before(HWND hwnd,HDC native,Surface &frame,RECT r,bool track=false){
         if(shown && (frame.w!=width || frame.h!=height))finish();
         if(!native || GetTickCount64()<retryAt || !IsWindowVisible(hwnd)
             || IsIconic(GetAncestor(hwnd,GA_ROOT)))return;
-        if(!scroll && !scrolling && ((r.right-r.left)*3<frame.w || (r.bottom-r.top)*4<frame.h))return;
+        if(!track && !tracking && ((r.right-r.left)*3<frame.w || (r.bottom-r.top)*4<frame.h))return;
         if(!shown && !start(hwnd,native,frame)){fail();return;}
-        scrolling|=scroll;
+        tracking|=track;
         until=GetTickCount64()+80;
         if(!SetTimer(hwnd,timer,85,nullptr))finish();
     }
@@ -320,7 +320,13 @@ LRESULT CALLBACK paintProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DW
     else if(!GetUpdateRect(hwnd,&dirty,FALSE)) return DefSubclassProc(hwnd,msg,wp,lp);
     painting=true;
     HDC dc=wp ? (HDC)wp : GetDC(hwnd);
-    if(!wp && msg==WM_PAINT && prepareCanvas(hwnd))frames.before(hwnd,dc,work,dirty);
+    if(!wp && msg==WM_PAINT && prepareCanvas(hwnd)){
+        // REAPER captures the arrange view while turning an item's volume
+        // knob. Each step repaints a wide strip only one track high, often
+        // below the normal height threshold. Protect it from the first step.
+        const bool rowDrag=GetCapture()==hwnd && (dirty.right-dirty.left)*3>=work.w;
+        frames.before(hwnd,dc,work,dirty,rowDrag);
+    }
     LRESULT r=DefSubclassProc(hwnd,msg,wp,lp);
     if(view==hwnd && IsWindow(hwnd) && dc)render(hwnd,dc,dirty,!wp);
     if(!wp && dc)ReleaseDC(hwnd,dc);
@@ -410,6 +416,7 @@ ENTRY(Detach){
 }
 #include "ruler_sky.h"
 #include "deck_row.h"
+#include "drop_overlay.h"
 
 // REAPER 7 also restores strips directly from its backing store when moving
 // the play cursor. Those writes bypass WM_PAINT. Look for the actual themed

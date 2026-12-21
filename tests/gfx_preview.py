@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONT_DIR = 'C:/Windows/Fonts/'
 FONT_FILES = {
+    'microsoft yahei ui': {'': 'msyh.ttc', 'b': 'msyhbd.ttc'},
     'segoe ui': {'': 'segoeui.ttf', 'b': 'segoeuib.ttf', 'i': 'segoeuii.ttf', 'bi': 'segoeuiz.ttf', 'sb': 'seguisb.ttf', 'sbi': 'seguisbi.ttf', 'l': 'segoeuil.ttf'},
     'consolas': {'': 'consola.ttf', 'b': 'consolab.ttf', 'i': 'consolai.ttf', 'bi': 'consolaz.ttf'},
     'georgia': {'': 'georgia.ttf', 'b': 'georgiab.ttf', 'i': 'georgiai.ttf', 'bi': 'georgiaz.ttf'},
@@ -45,8 +46,8 @@ function gfx.circle(x,y,r,fill,aa) py_circle(x,y,r,fill,aa) end
 function gfx.line(x1,y1,x2,y2,aa) py_line(x1,y1,x2,y2) end
 function gfx.triangle(...) py_triangle({...}) end
 function gfx.setfont(idx,face,sz,flags) py_setfont(idx,face,sz,flags) end
-function gfx.measurestr(s) local t = py_measure(s); return t[1], t[2] end
-function gfx.measurechar(c) local t = py_measurechar(c); return t[1], t[2] end
+function gfx.measurestr(s) return py_measure(s) end
+function gfx.measurechar(c) return py_measurechar(c) end
 function gfx.drawstr(s,flags,right,bottom) py_drawstr(s,flags,right,bottom) end
 function gfx.loadimg(slot,path) return py_loadimg(slot,path) end
 function gfx.blit(a,b,c,d,e,f,g,h,i,j,k) py_blit(a,b,c,d,e,f,g,h,i,j,k) end
@@ -136,7 +137,7 @@ class PanelPreview:
         loader = self.rt.eval('function(src, name) return load(src, name) end')
         lf = loader(src, '@' + self.lua_path.replace('\\', '/'))
         if isinstance(lf, tuple):
-            lf = lf[0] if lf else None
+            raise RuntimeError('load failed: ' + str(lf[1]))
         if lf is None:
             raise RuntimeError('load failed: ' + self.lua_path)
         self.exec_func = lf
@@ -250,6 +251,8 @@ class PanelPreview:
         face = args[1] if len(args) > 1 else 'Segoe UI'
         size = args[2] if len(args) > 2 else 12
         flags = args[3] if len(args) > 3 else ''
+        if isinstance(flags, (int, float)):
+            flags = ''.join(chr(int(flags) >> shift & 255) for shift in range(0, 32, 8))
         face = face or 'Segoe UI'
         flags = flags or ''
         key = (str(face).lower(), str(flags).lower(), int(round(float(size) * self.S)))
@@ -283,8 +286,8 @@ class PanelPreview:
         s = str(s)
         f = self._font()
         g = self.rt.globals()
-        gx = float(g.gfx_x or 0)
-        gy = float(g.gfx_y or 0)
+        gx = float(g.gfx.x or 0)
+        gy = float(g.gfx.y or 0)
         S = self.S
         w, h = self.py_measure(s)
         x, y = gx, gy
@@ -301,8 +304,8 @@ class PanelPreview:
             elif fl & 8:
                 y = by - h
         self.draw.text((x * S, y * S), s, font=f, fill=self._rgba(), anchor='la')
-        g.gfx_x = x + w
-        g.gfx_y = y
+        g.gfx.x = x + w
+        g.gfx.y = y
 
     # ------------------------------------------------------------------ images
     def py_loadimg(self, slot, path):

@@ -14,8 +14,11 @@ def build():
         ("TABLES", "tables_snippet.lua"),
         ("WORKFLOW", "workflow.lua"),
         ("NAVIGATOR", "navigator.lua"),
+        ("LIBRARY", "library.lua"),
         ("TRANSFER", "transfer.lua"),
+        ("SAMPLES", "samples.lua"),
         ("PAGES", "pages.lua"),
+        ("FOCUS", "sample_focus.lua"),
         ("TEMPO", "tempo.lua"),
     ):
         slot = "--@@" + tag + "@@"

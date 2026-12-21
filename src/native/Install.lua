@@ -1,5 +1,5 @@
--- MARINE 4.7 Preview • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 4.7"
+-- MARINE 4.8 Preview • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 4.8"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -108,7 +108,7 @@ local function install()
     queue(path, data)
   end
   local answer = r.MB("将安装日夜主题和掌机，启用夜间版。保留原有语言、设备和工具栏。\n"
-    .. root .. "\n含掌机快捷键扩展。请在安装后保存工作并重启一次 REAPER。"
+    .. root .. "\n含掌机快捷键和采样试听扩展。请在安装后保存工作并重启一次 REAPER。"
     .. "\n\n是否同时启用掌机自启动？\n是  ·  合并启动脚本，仅使用 MARINE 主题时启动\n"
     .. "否  ·  安装并打开掌机，不改自启动设置\n取消  ·  不安装\n\n同名旧文件会备份到 MARINE_Backups。", title, 3)
   if answer ~= 6 and answer ~= 7 then return end
@@ -119,13 +119,25 @@ local function install()
   for _, t in ipairs(tasks) do
     if t.old then
       if r.file_exists(backup .. t.path) then error("备份已存在，请稍后重试。", 0) end
-      write(backup .. t.path, t.old)
+      -- REAPER keeps the old Windows modules mapped even after the deck
+      -- closes. Move them to their backup names before writing new files.
+      if not mac and (t.path == "UserPlugins/reaper_marine_deck.dll" or
+          t.path == "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll") then
+        t.moveTo = backup .. t.path
+        r.RecursiveCreateDirectory(t.moveTo:match("^(.*)/[^/]+$"), 0)
+      else
+        write(backup .. t.path, t.old)
+      end
       saved = true
     end
   end
   local count = 0
   local ok, cmd = pcall(function()
     for i, t in ipairs(tasks) do
+      if t.moveTo then
+        local moved, why = os.rename(root .. t.path, t.moveTo)
+        if not moved then error(why or t.path, 0) end
+      end
       count = i
       write(root .. t.path, t.data)
     end

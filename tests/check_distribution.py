@@ -6,7 +6,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from release_zip import VERSION, archive
+from release_zip import BASE, MAC_CANVAS, SCRIPT, VERSION, WIN_DECK, archive, mac_canvas
+from build_panel import DST
 
 
 def check_guards():
@@ -42,13 +43,20 @@ def check_files(out):
                 if kind == "Standalone":
                     assert b"MarinePocketStage_Night" in z.read(path.stem + "/Profile.ini")
                 base = path.stem + ("/REAPER/" if kind == "Native" else "/Profile/")
+                deck = base + BASE.removeprefix("Profile/") + SCRIPT
+                assert z.read(deck) == (DST / SCRIPT).read_bytes()
+                if platform == "macOS":
+                    assert z.read(base + MAC_CANVAS) == mac_canvas()
+                else:
+                    assert z.read(base + WIN_DECK) == (ROOT / "src/canvas/reaper_marine_deck.dll").read_bytes()
                 for theme in ("MarinePocketStage", "MarinePocketStage_Night"):
                     filename = theme + ".ReaperThemeZip"
                     assert z.read(base + "ColorThemes/" + filename) == (ROOT / "themes" / filename).read_bytes()
                 if platform == "Win64":
                     dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
                     assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
-                    for name in ("arrange_canvas.cpp", "ruler_sky.h"):
+                    for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "deck_preview.h",
+                                 "preview_guard.h", "preview_source_api.h"):
                         assert z.read(path.stem + "/Source/" + name) == (ROOT / "src/canvas" / name).read_bytes()
             print("PASS", path.name)
 

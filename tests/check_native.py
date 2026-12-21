@@ -70,6 +70,9 @@ def test(pack, osname):
         before = {STARTUP:original, NIGHT:b"old", "reaper.ini":b"[reaper]\nlangpack=Custom.ReaperLangPack\n",
                   "LangPack/Custom.ReaperLangPack":b"user translation", "reaper-kb.ini":b"user keys",
                   "reaper-menu.ini":b"toolbar", "Scripts/Other.lua":b"untouched"}
+        modules = [k for k in files if k.endswith(".dll")]
+        for k in modules:
+            before[k] = b"previous version"
         for key, data in before.items():
             (p/key).parent.mkdir(parents=True, exist_ok=True)
             (p/key).write_bytes(data)
@@ -78,6 +81,8 @@ def test(pack, osname):
         # Rollback after action registration failure leaves a backup in this second.
         backups = p/"MARINE_Backups"
         assert any(k.read_bytes()==original for k in backups.rglob("__startup.lua"))
+        for k in modules:
+            assert any((d/k).read_bytes()==before[k] for d in backups.iterdir())
         backups.rename(folder/"saved")
         broken = source/"REAPER"/PANEL
         broken.write_bytes(b" " * len(files[PANEL]))
@@ -90,6 +95,8 @@ def test(pack, osname):
         assert merged.startswith(original[:3]) and merged.endswith(original[3:])
         assert merged.count(b"-- BEGIN MARINE POCKET STAGE")==1
         assert snapshot(p)=={**before,**files,STARTUP:merged}
+        for k in modules:
+            assert any((d/k).read_bytes()==before[k] for d in backups.iterdir())
         assert install(source,p,osname)[0] and (p/STARTUP).read_bytes()==merged
         clean=folder/"manual"
         assert install(source,clean,osname,answer=7)[0] and snapshot(clean)==files
@@ -99,4 +106,4 @@ def test(pack, osname):
 if __name__ == "__main__":
     base=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build"
     for osname in ("Win64","macOS-arm64","OSX64"):
-        test(base/("MARINE_4.7_Preview_Native_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)
+        test(base/("MARINE_4.8_Preview_Native_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)

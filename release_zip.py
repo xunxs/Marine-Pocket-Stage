@@ -11,7 +11,7 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.7_Preview_"
+VERSION = "MARINE_4.8_Preview_"
 WIN_DECK = "UserPlugins/reaper_marine_deck.dll"
 MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
 WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
@@ -22,13 +22,18 @@ def windows_modules():
     # their artwork comes from different historical releases.
     canvas = ROOT / "src/canvas"
     binary = (canvas/"reaper_marine_deck.dll").read_bytes()
-    if not binary.startswith(b"MZ") or b"MARINEPOCKETSTAGE" not in binary:
+    if (not binary.startswith(b"MZ") or b"MARINEPOCKETSTAGE" not in binary
+            or b"API_MarineDeck_Audition" not in binary):
         raise ValueError("Rebuild the Win64 Pocket Stage action")
+    renderer = (canvas/"MarineCanvas.dll").read_bytes()
+    if not renderer.startswith(b"MZ") or b"DropPaint" not in renderer:
+        raise ValueError("Rebuild the Win64 canvas with sample drop preview")
     return {"Profile/"+WIN_DECK: binary,
-            ART+"arrange/MarineCanvas.dll": (canvas/"MarineCanvas.dll").read_bytes(),
+            ART+"arrange/MarineCanvas.dll": renderer,
             **{"Source/"+name: (canvas/name).read_bytes()
-               for name in ("deck_action.cpp","deck_action.h","Build.ps1",
-                            "arrange_canvas.cpp","deck_row.h","ruler_sky.h")}}
+               for name in ("deck_action.cpp","deck_action.h","deck_preview.h","Build.ps1",
+                            "preview_guard.h","preview_source_api.h",
+                            "arrange_canvas.cpp","deck_row.h","ruler_sky.h","drop_overlay.h")}}
 
 
 def mac_canvas():
@@ -38,6 +43,11 @@ def mac_canvas():
     cpus = {int.from_bytes(binary[i:i+4], "big") for i in (8, 28)}
     if cpus != {0x01000007, 0x0100000c}:
         raise ValueError("Both Intel and arm64 are required")
+    for header in (8, 28):
+        offset = int.from_bytes(binary[header+8:header+12], "big")
+        size = int.from_bytes(binary[header+12:header+16], "big")
+        if any(name not in binary[offset:offset+size] for name in (b"API_MarineDeck_Audition", b"API_MarineCanvas_Drop")):
+            raise ValueError("Rebuild the Mac canvas with sample audition and drop preview for both architectures")
     return binary
 
 

@@ -10,6 +10,7 @@ static NSView *mainView;
 static const char *root;
 static void *(*script)(void **,int);
 static int (*set)(int,int);
+static int (*drop)(int,int,int,int,int,const char *);
 static int nread;
 struct Entry { struct { unsigned char flags; unsigned short key,id; } accel; const char *desc; };
 static bool (*hook)(int,int);
@@ -32,6 +33,8 @@ static int registration(const char *name,void *ptr) {
     if (!strcmp(name,"APIvararg_MarineCanvas_Set")) script=(decltype(script))ptr;
     if (!strcmp(name,"API_MarineCanvas_Set")) set=(decltype(set))ptr;
     if (!strcmp(name,"-API_MarineCanvas_Set")) set=nullptr;
+    if (!strcmp(name,"API_MarineCanvas_Drop")) drop=(decltype(drop))ptr;
+    if (!strcmp(name,"-API_MarineCanvas_Drop")) drop=nullptr;
     return 1;
 }
 static void *get(const char *name) {
@@ -83,6 +86,13 @@ int main(int argc,char **argv) {
         printf("PASS Pocket Stage action, open and toggle\n");
         assert(set(1,17)==-1 && !surface.subviews.count);
         surface.tag=1000;
+        char wave[193]={};
+        memset(wave,'B',192);
+        assert(drop && drop(-20,40,120,120,1,wave)==1);
+        assert(surface.subviews.count==1 && surface.subviews.lastObject.frame.size.width==120);
+        assert([surface hitTest:NSMakePoint(40,300)]==surface);
+        assert(drop(300,120,530,200,0,"")==1 && surface.subviews.count==1);
+        assert(drop(0,0,0,0,0,"")==0 && !surface.subviews.count);
         for (int i=1;i<=5;i++) {
             void *args[]={(void *)(intptr_t)i,(void *)10};
             assert((intptr_t)script(args,2)==1);
@@ -116,7 +126,7 @@ int main(int argc,char **argv) {
         assert(!set(0,0) && !surface.subviews.count);
         root="/nonexistent/marine-test";
         assert(set(5,10)==-2 && !surface.subviews.count);
-        assert(entry(nullptr,nullptr)==0 && !set);
+        assert(entry(nullptr,nullptr)==0 && !set && !drop);
         assert(!registered && !hook);
         puts("PASS cached geometry, overlapping items, scrolling, resize, detach, missing image, unload");
     }

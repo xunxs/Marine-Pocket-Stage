@@ -7,6 +7,7 @@ local function ask(title,caption,value)
 end
 
 function work:resetNavigator()
+  self:stopSample(true)
   self.navAnchor,self.navFocus,self.navFirst=nil,nil,nil
   self.query,self.matches,self.queryCount="",nil,nil
   self.catalogOpen,self.rackNext=false,nil
@@ -16,7 +17,8 @@ function work:resetNavigator()
   self.chainQuery,self.routeQuery="",""
   self.chainIndex,self.routeIndex,self.scrollGrab=nil,nil,nil
   self.wideOffsets,self.rackTrack=nil,nil
-  self.cargo,self.fileOpen=nil,false
+  self:clearDrop()
+  self.fileOpen=false
   self.fileOffset,self.routeOffset=0,0
   self.bookmarks={chain=0,library=0}
 end
@@ -361,8 +363,9 @@ function work:insertFromLibrary(tr,name,drop)
   r.TrackFX_Show(tr,idx,3)
 end
 
-function work:media()
-  if not r.OpenMediaExplorer or not r.OpenMediaExplorer("",false) then
+function work:media(path)
+  self:stopSample()
+  if not r.OpenMediaExplorer or not r.OpenMediaExplorer(path or "",false) then
     self:notice("MEDIA EXPLORER UNAVAILABLE")
   end
 end

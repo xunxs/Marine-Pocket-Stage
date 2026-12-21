@@ -301,6 +301,237 @@ function work:markerPage(x,w,st)
     self.markPage=floor(((current or 1)-1)/2)
   end
 end
+local focus={sizes={15,18,21,24}}
+-- Tabs never move when the active list is short, empty or being filtered.
+-- The right side is reserved for the same search and paging controls on both pages.
+local function browserHeader(self,k,x,w,library,files)
+  local fx=k==2
+  local second=fx and library or not fx and files
+  local left=fx and "FX CHAIN" or "ROUTING"
+  local right=fx and "FX LIBRARY" or "SAMPLES"
+  local a=fx and 73 or 64
+  local b=fx and 85 or 64
+  local tabX=x+6
+  local function tab(tx,bw,name,on,tip)
+    local action=self:key(tx,263,bw,20,name,on and "rose" or "normal",tip)
+    if on then rect(tx+4,283,bw-8,1,night.on and PINK or RASPBERRY) end
+    return action
+  end
+  local l=tab(tabX,a,left,not second,fx and "TRACK FX CHAIN" or "SENDS AND RECEIVES")
+  local rtab=tab(tabX+a+3,b,right,second,fx and "INSTALLED FX / RIGHT REFRESH" or "BROWSE AND DRAG AUDIO")
+  if l==1 and second or rtab==1 and not second or fx and rtab==2 then
+    if fx then self:browseFX(rtab==2) else self:showSamples(not second) end
+    return
+  end
+  local cursor=tabX+a+b+8
+  if not fx and files then
+    if focus.toggle(self,cursor,263,false) then return end
+    cursor=cursor+30
+  end
+  if library and fx then
+    if self:key(cursor,264,40,18,"INST",self.instruments and "gold" or "light","INSTRUMENTS ONLY")==1 then
+      self.instruments=not self.instruments
+      self:filterFX(self.fxQuery)
+      return
+    end
+    cursor=cursor+44
+  end
+  local q=fx and (library and self.fxQuery or self.chainQuery) or (files and self.fileQuery or self.routeQuery)
+  local edge=x+w-60
+  if q~="" or (not fx and files and (self.fileType or self.fileCategory or self.fileKind)) then
+    if self:key(edge-19,264,19,18,"X","rose","CLEAR SEARCH")==1 then
+      if fx and library then self:filterFX("")
+      elseif not fx and files then self:fileAction("clear")
+      else self:filterRows(k,nil,true) end
+      return
+    end
+    edge=edge-22
+  end
+  local bw=min(146,edge-cursor)
+  local samples=not fx and files
+  local needsFolder=samples and (not self.directory or self.scan)
+  if self:key(edge-bw,264,bw,18,q~="" and q or "FIND",q~="" and "indigo" or "light",
+      samples and "SEARCH SUBFOLDERS" or "SEARCH CURRENT LIST",needsFolder)==1 then
+    if fx and library then self:findFX()
+    elseif not fx and files then self:fileAction("find")
+    else self:filterRows(k) end
+  end
+end
+
+local function listenStrip(self,x,y,w,ink,dim)
+  local db=self.listenDB
+  local auto=self.listenAuto
+  local width=math.min(w-106,260)
+  local sx=x+2
+  if w>=210 then
+    px("VOL",sx,y+6,1,dim);sx=sx+23
+    width=math.min(w-129,260)
+  end
+  local c=night.on and MINT or INDIGO
+  local hot=self:hit(sx-2,y,width+51,19,"PREVIEW VOL / WHEEL 1 DB / RIGHT RESET")
+  if hot and self.left and self.x<=sx+width+2 then drag_mode="listen" end
+  if drag_mode=="listen" and self.down then
+    self:setListen(-49+37*clamp((self.x-sx)/width,0,1),auto)
+  elseif hot and self.wheel~=0 then
+    self:setListen(db+(self.wheel>0 and 1 or -1),auto)
+  elseif hot and self.right then self:setListen(-18,auto) end
+  db=self.listenDB
+  local fill=floor(width*(db+49)/37+.5)
+  rect(sx,y+7,width,5,night.on and night.edge or BORDER_LAV)
+  if fill>0 then rect(sx,y+7,fill,5,c) end
+  rect(sx+fill-2,y+3,5,13,hot and ink or c)
+  px_r(db<=-49 and "MUTE" or db.." DB",sx+width+47,y+6,1,db<=-49 and CORAL or ink)
+  if self:key(x+w-49,y,49,19,"AUTO",auto and "mint" or "light","TAME LOUD SAMPLES / PEAK LIMIT ALWAYS ON")==1 then
+    self:setListen(db,not auto)
+  end
+end
+
+local function sampleBar(self,x,w,range,ink,dim,small)
+  local dir=self.directory
+  local spare=min(w-32,460)
+  local unit=floor((spare-238)/6)
+  local cx=x+6
+  local function button(name,width,tip,style,off)
+    local key=self:key(cx,286,width,19,name,style or "light",tip,off)
+    cx=cx+width+4
+    return key
+  end
+  local key=button("OPEN",42+unit,"CHOOSE LIBRARY / RIGHT REFRESH","normal")
+  if key then self:fileAction("pick",key==2) end
+  if button(self.returnSearch and "BACK" or "UP",36+unit,"BACK TO RESULTS OR PARENT",nil,
+      not self.returnSearch and (not dir or dir==self.libraryRoot))==1 then self:fileAction("up") end
+  if button("ROOT",38+unit,"LIBRARY ROOT",nil,not dir)==1 then self:fileAction("root") end
+  key=button("FAV",33+unit,"STARRED SAMPLES / RIGHT: FOLDERS",self.starSamples and "gold" or "light")
+  if key==1 and dir and not self.scan then self:favoriteSamples();return
+  elseif key==2 or (key==1 and not dir) then self:sampleMenu(false);return end
+  if button("RECENT",48+unit,"RECENT FILES AND FOLDERS","light",#self.recent==0)==1 then self:sampleMenu(true) end
+  if button("MEDIA",min(84,x+w-6-cx),"OPEN MEDIA EXPLORER","normal")==1 then
+    self:media(self.sample and self.sample.path or dir)
+  end
+  if x+w-cx>=92 and dir then self:text(self.starSamples and "STARRED" or self.fileDeep and "SUBFOLDERS" or "LIBRARY",cx+7,292,x+w-cx-16,dim) end
+  local bw=min(74,floor(w*.2))
+  local locked=not dir or self.scan~=nil
+  key=self:key(x+6,308,bw,18,self.fileCategory or "SOUND",self.fileCategory and "rose" or "normal","SOUND / RIGHT RESET",locked)
+  if key then self:fileAction("category",key==2);return end
+  key=self:key(x+10+bw,308,47,18,self.fileKind or self.fileType or "TYPE",(self.fileType or self.fileKind) and "rose" or "light","LOOP / ONE SHOT / FORMAT",locked)
+  if key then self:fileAction("type",key==2) end
+  -- Once the parent scrolls out of view its fold control stays in the path bar.
+  local first=not self.fileDeep and self.fileRows[self.offsets[3]+1]
+  local parentIndex=first and first.parentIndex
+  local parent=parentIndex and self.fileRows[parentIndex]
+  local folder=parent and parent.name or dir and dir:match("([^/\\]+)[/\\]$") or dir or "NO FOLDER"
+  if self.searchBusy then range="SCAN "..#self.fileRows end
+  local start=x+bw+61
+  local space=x+w-start-16-px_w(range,1)
+  if small and dir then
+    if space<143 then
+      listenStrip(self,start,308,x+w-start-7,ink,dim)
+      return
+    end
+    listenStrip(self,start,308,space,ink,dim)
+  elseif dir then
+    local title=self.starSamples and "STARRED" or self.fileDeep and folder or (self.rootClosed and "+ " or "- ")..folder
+    key=self:key(start,308,max(18,space),18,title,"light",self.fileDeep and "JUMP TO FOLDER" or "FOLD / RIGHT: JUMP TO FOLDER")
+    if key==1 and not self.fileDeep then self:toggleFolder(parent,parentIndex)
+    elseif key and parent then self:fileFolder(parent.path)
+    elseif key then self:fileAction("path") end
+  else self:text(folder,start,314,space,dim) end
+  px_r(range,x+w-9,314,1,dim)
+end
+
+-- Keep identifying suffixes (numbers, key and variation) visible in long names.
+local function fileLabel(self,label,w)
+  if w<74 or size(label)<=w or not utf8.len(label) then return label end
+  local n=utf8.len(label)
+  local lo,hi,best=1,n-1,"..."
+  while lo<=hi do
+    local k=(lo+hi)//2
+    local tail=min(22,floor(k*.43))
+    local head=label:sub(1,utf8.offset(label,k-tail+1)-1)
+    local suffix=label:sub((utf8.offset(label,n-tail+1)))
+    local short=head.."..."..suffix
+    if size(short)<=w then best=short;lo=k+1 else hi=k-1 end
+  end
+  return best
+end
+local function folderIcon(x,y,dark)
+  local edge=dark and C(178,124,69) or C(166,100,54)
+  local gold=dark and C(234,189,125) or C(240,179,95)
+  rect(x,y-2,7,3,edge)
+  rect(x,y,15,10,edge)
+  rect(x+1,y-1,5,3,gold)
+  rect(x+1,y+1,13,8,gold)
+  rect(x+2,y+2,11,2,CREAM_L)
+  rect(x+1,y+4,13,1,edge)
+end
+local starRuns=(function()
+  local shapes={[false]={},[true]={}}
+  for j,line in ipairs({"     #     ","    #+#    ","    #+#    ","####+++####"," #+++++++# ",
+                         "  #+++++#  ","  #+++++#  ","  #++#++#  "," #+## ##+# "," ##     ## "}) do
+    for filled,runs in pairs(shapes) do
+      for start,run in line:gmatch(filled and "()([#+]+)" or "()(#+)") do
+        runs[#runs+1]={5+start,j-1,#run}
+      end
+    end
+  end
+  return shapes
+end)()
+local function sampleStar(self,row,x,y,h,dim)
+  local saved=self.starSet[row.path]
+  local hot=not self.cargo and not self.scrollGrab and self:hit(x,y,23,h,saved and "REMOVE FROM FAVORITES" or "STAR SAMPLE")
+  local gold=night.on and YELLOW or C(188,109,30)
+  local color=hot and (night.on and PINK or RASPBERRY) or saved and gold or dim
+  local sy=y+floor((h-10)/2)
+  for _,run in ipairs(starRuns[saved or false]) do rect(x+run[1],sy+run[2],run[3],1,color) end
+  if hot and self.left then self:starSample(row);return true end
+end
+local function waveform(self,x,y,w,h,ink,dim,stripe)
+  if h<20 then return end
+  rect(x,y,w,h,stripe)
+  if h>=64 then
+    listenStrip(self,x+5,y+h-20,w-10,ink,dim)
+    h=h-22
+  end
+  local s=self.sample
+  if not s then
+    self:text("SELECT A SAMPLE TO PREVIEW",x+3,y+floor((h-7)/2),w-6,dim,true)
+    return
+  end
+  local playing=self.playingFile==s.path
+  local full=h>=40
+  local by=y+floor((h-19)/2)
+  local start=x+6
+  local time=string.format("%.2f S",s.duration)
+  local tw=px_w(time,1)
+  local extent=w-12
+  if full then
+    sampleStar(self,s,x+1,y,17,dim)
+    self:text(r.MarineDeck_Audition and fileLabel(self,s.name,extent-tw-27) or "RESTART FOR PREVIEW",start+20,y+5,extent-tw-27,ink)
+  end
+  px_r(time,x+w-5,full and y+5 or by+6,1,dim)
+  local sy,wh=y+(full and 17 or 3),h-(full and 21 or 6)
+  local sw=extent-(full and 0 or tw+7)
+  local mid=sy+floor(wh/2)
+  local wave=s.wave
+  if not wave then self:text("NO WAVEFORM",start,mid-3,sw,dim);return end
+  local hover=not self.cargo and self:hit(start,sy,sw,wh,"PLAY FROM HERE / RIGHT OR ESC: STOP")
+  if hover and self.left then self:listen(s,(self.x-start)/sw)
+  elseif hover and self.right then self:stopSample() end
+  local progress=clamp((self.samplePos or 0)/(s.duration*1000),0,1)
+  local bars=max(1,min(#wave,floor(sw/3)))
+  for i=0,bars-1 do
+    local peak=0
+    for j=1+floor(i*#wave/bars),floor((i+1)*#wave/bars) do peak=max(peak,wave[j]) end
+    local bh=min(wh,max(1,floor(sqrt(peak)*wh+.5)))
+    local u=floor(i*sw/bars)
+    rect(start+u,mid-floor(bh/2),max(1,floor((i+1)*sw/bars)-u-1),bh,
+        i/bars<progress and (night.on and PINK or RASPBERRY) or (night.on and MINT or INDIGO))
+  end
+  if playing then rect(start+floor(progress*(sw-1)),sy,1,wh,ink) end
+  if hover then rect(floor(self.x),sy,1,wh,night.on and YELLOW or RASPBERRY) end
+end
+
+--@@FOCUS@@
 -- The wide browser lives entirely below the deck. Narrow docks retain the
 -- original chain and routing views without any hidden filter actions.
 function work:rack(tr,now)
@@ -312,16 +543,19 @@ function work:rack(tr,now)
      self.rackTrack==tr and self.rackProject==self.proj and self.rackDark==night.on and
      self.rackWidth==width and self.rackHeight==height then return end
   self.rackWidth,self.rackHeight,self.rackDark=width,height,night.on
+  self.rackText=nil
   self.rackOver,self.rackNext=over,now+.15
   local wide=width>=926 and height>=105
   local top=wide and 309 or 286
   local available=height-(top-260)-10
   local rows=max(1,min(48,floor(available/(wide and 21 or 23))))
   local rowH=min(32,floor(available/rows))
-  local library=wide and self.catalogOpen
   local files=wide and self.fileOpen
+  local expanded=files and self.sampleWide
+  local library=wide and not expanded and self.catalogOpen
   local count,matches
-  if wide then count,matches=self:trackRows() else count=r.CountTracks(0) end
+  if expanded then count=0
+  elseif wide then count,matches=self:trackRows() else count=r.CountTracks(0) end
   local dark=night.on
   local ink=night:ink(DEEP)
   local dim=dark and night.soft or PLUM
@@ -336,7 +570,7 @@ function work:rack(tr,now)
     elseif wide and self.wideOffsets then self.offsets=self.wideOffsets;self.wideOffsets=nil end
     offsets=self.offsets
   end
-  if self.rackTrack~=tr then
+  if not expanded and self.rackTrack~=tr then
     self.rackTrack=tr
     self.bookmarks.chain=0
     if not library then offsets[2]=0 end
@@ -362,11 +596,46 @@ function work:rack(tr,now)
   local cols=width>=880 and 3 or 2
   local edge=cols==3 and {10,floor(.30*width),floor(.68*width),width-4}
                          or {10,floor(.53*width),width-4}
+  if expanded then edge[3]=clamp(floor(width*.265),258,390) end
   local accents={dark and PINK or RASPBERRY,dark and MINT or INDIGO,dark and YELLOW or PLUM}
   local function column(k,title,full,empty,indices)
     local j=k-3+cols
     local x,w=edge[j],edge[j+1]-edge[j]-6
     local accent=accents[k]
+    local samples=k==3 and files
+    local top,available,rows,rowH=top,available,rows,rowH
+    local footer=0
+    if samples then
+      top=expanded and 326 or 331
+      available=height-(top-260)-10
+      if not expanded and available>=66 and self.directory and (self.fileDeep or self.hasAudio) then
+        footer=available>=112 and min(84,max(64,floor(available*.41))) or 25
+        available=available-footer-3
+      end
+      rows=max(1,min(64,floor(available/(expanded and focus.sizes[self.sampleSize]+(available<90 and 8 or 10) or 21))))
+      rowH=min(expanded and 38 or 32,floor(available/rows))
+      if self.keepSample and self.sample then
+        for i=offsets[k]+1,min(full,offsets[k]+(self.sampleRows or 0)) do
+          if self.fileRows[i].path==self.sample.path then offsets[k]=max(offsets[k],i-rows);break end
+        end
+      end
+      self.keepSample=nil
+      self.sampleTop,self.sampleRows,self.sampleH=top,rows,rowH
+      self.sampleLeft,self.sampleRight=x,x+w-16
+      self.waveY,self.waveHeight=top+available+3,footer
+      if self.restoreOffset and (not self.searchBusy or full>=self.restoreOffset+rows) then
+        offsets[k],self.restoreOffset=self.restoreOffset,nil
+      end
+      if self.folderAnchor and not self.fileDeep then
+        local i=self.folderAnchor
+        offsets[k]=max(offsets[k],i+1-rows)
+        if not (self.fileRows[i] and self.fileRows[i].reading) then self.folderAnchor=nil end
+      end
+      if self.fileReveal then
+        offsets[k]=max(0,self.fileReveal-1-rows//2)
+        self.fileReveal=nil
+      end
+    end
     local n=full
     if wide and (k==3 and not files or k==2 and not library) then n,indices=self:rowIndex(k,tr,full,ns,nr) end
     local last=max(0,n-rows)
@@ -377,16 +646,20 @@ function work:rack(tr,now)
     rect(x,262,w,height-12,line)
     rect(x+1,263,w-2,height-14,paper)
     rect(x+3,261,w-6,24,stripe)
-    rect(x+8,268,3,10,accent)
+    if not wide or k==1 then rect(x+8,268,3,10,accent) end
     local edgeX=x+w-(last>0 and 59 or 3)
     local function tool(label,bw,hint,style)
       edgeX=edgeX-bw-3
       return self:key(edgeX,264,bw,18,label,style or "normal",hint)
     end
-    local query=""
-    if wide then
-      query=k==1 and self.query or k==3 and (files and self.fileQuery or self.routeQuery) or library and self.fxQuery or self.chainQuery
-      if k==1 then
+    if expanded then
+      if focus.header(self,x,w,height,ink,dim,line,paper,stripe) then return end
+    elseif wide and k~=1 then
+      browserHeader(self,k,x,w,library,files)
+      if not self.rackNext and (self.left or self.right) and self.y<285 and self.x>=x and self.x<x+w then return end
+    else
+      local query=wide and self.query or ""
+      if wide then
         if last>0 and tool(page.."/"..pages,48,"GO TO PAGE")==1 then
           local ok,p=r.GetUserInputs("MARINE  /  TRACKS",1,"页码  1-"..pages,tostring(page))
           if ok and self:same() then
@@ -396,44 +669,32 @@ function work:rack(tr,now)
           end
         end
         if tool("GO",30,"GO TO TRACK NUMBER")==1 then self:jumpTrack();return end
-      elseif k==3 then
-        if tool("MEDIA",48,"OPEN MEDIA EXPLORER","light")==1 then self:media() end
-        if tool(files and "IO" or "FILES",42,"SAMPLES / ROUTING",files and "rose" or "normal")==1 then
-          self:fileAction("open");return
-        end
+        if query~="" and tool("X",18,"CLEAR SEARCH","rose")==1 then self:setQuery("");return end
+        if tool("FIND",40,"FIND TRACK / #NUMBER","light")==1 then self:findTrack();return end
       end
-      if query~="" and tool("X",18,"CLEAR SEARCH","rose")==1 then
-        if k==1 then self:setQuery("") elseif k==2 and library then self:filterFX("")
-        elseif k==3 and files then self:fileAction("clear") else self:filterRows(k,nil,true) end
-        return
+      local space=edgeX-x-20
+      local heading=query~="" and query or title.." / "..n
+      if wide and size(heading)>space and size(title)<=space and query=="" then heading=title end
+      if size(heading)>space and query=="" then
+        heading=(k==1 and "TR " or k==3 and "IO " or "FX ")..n
       end
-      if tool("FIND",40,k==1 and "FIND TRACK / #NUMBER" or k==3 and "FIND ROUTE" or "FIND FX","light")==1 then
-        if k==1 then self:findTrack() elseif k==2 and library then self:findFX()
-        elseif k==3 and files then self:fileAction("find") else self:filterRows(k) end
-        return
-      end
-      if k==2 then
-        local toggle=tool(library and "CHAIN" or "BROWSE",52,"FX LIBRARY / RIGHT REFRESH",library and "rose" or "light")
-        if toggle then self:browseFX(toggle==2);return end
-        if library and tool(self.instruments and "ALL" or "INST",39,"FILTER INSTRUMENTS / ALL FX",self.instruments and "rose" or "normal")==1 then
-          self.instruments=not self.instruments;self:filterFX(self.fxQuery);return
-        end
-      end
+      self:text(heading,x+16,270,space,ink)
     end
-    local space=edgeX-x-20
-    local heading=query~="" and query or title.." / "..n
-    if wide and size(heading)>space and size(title)<=space and query=="" then heading=title end
-    if size(heading)>space and query=="" then
-      heading=(k==1 and "TR " or k==3 and "IO " or "FX ")..n
+    if last==0 and wide and k~=1 and not expanded then
+      self:key(x+w-56,264,24,18,"<","normal",nil,true)
+      self:key(x+w-29,264,24,18,">","normal",nil,true)
     end
-    self:text(heading,x+16,270,space,ink)
     if last>0 then
-      if self:hit(x,260,w,height-8) and self.wheel~=0 and not self.scrollGrab and (not self.cargo or k==1) then
+      if self:hit(x,top,w,rows*rowH) and self.wheel~=0 and not self.scrollGrab and (not self.cargo or k==1) then
         local stride=self.shift and rows or max(1,floor(abs(self.wheel)/120+.5))
         at=at+(self.wheel<0 and stride or -stride)
       end
-      if self:key(x+w-56,264,24,18,"<","normal","PREVIOUS ROWS")==1 then at=(page-2)*rows end
-      if self:key(x+w-29,264,24,18,">","normal","NEXT ROWS")==1 then at=page*rows end
+      if expanded then
+        at=at+focus.pages(self,x+w,at,last,rows,n)*rows
+      else
+        if self:key(x+w-56,264,24,18,"<","normal","PREVIOUS ROWS")==1 then at=(page-2)*rows end
+        if self:key(x+w-29,264,24,18,">","normal","NEXT ROWS")==1 then at=page*rows end
+      end
       at=clamp(at,0,last)
       -- This gutter is never part of a row, even at the last page.
       local bx,bh=x+w-15,rows*rowH-2
@@ -456,9 +717,13 @@ function work:rack(tr,now)
       for d=-2,2,2 do rect(bx+3,y+floor(thumb/2)+d,5,1,paper) end
     end
     offsets[k]=at
-    if wide then
+    if expanded then
+      focus.range(self,x+w,at,rows,n)
+      focus.list(self,x,w,top,available,at,rowH,rows,ink,dim,line,stripe)
+      return
+    elseif wide then
       local range=n==0 and "0 / 0" or (at+1).."-"..min(n,at+rows).." / "..n
-      px_r(range,x+w-9,293,1,dim)
+      if not samples then px_r(range,x+w-9,293,1,dim) end
       local cx=x+6
       local room=w-22-max(79,px_w(range,1))
       local function chip(name,selected,bw,hint)
@@ -486,17 +751,11 @@ function work:rack(tr,now)
         if self:key(cx,286,45,19,"FAV",self.starOnly and "gold" or "light","FAVORITES / RIGHT CLICK A ROW TO STAR")==1 then
           self.starOnly=not self.starOnly;self:filterFX(self.fxQuery);return
         end
-      elseif k==3 and files then
-        local choose=self:key(cx,286,43,19,"PICK","light","CHOOSE FILE / RIGHT REFRESH")
-        if choose then self:fileAction("pick",choose==2);return end
-        cx=cx+47
-        if self:key(cx,286,30,19,"UP","light","PARENT DIRECTORY",not self.directory)==1 then self:fileAction("up");return end
-        cx=cx+34
-        local key=chip("TYPE",self.fileType,min(74,room-81),"FILTER AUDIO")
-        if key then self:fileAction("type",key==2);return end
-        if self.directory and room>175 then
-          self:text(self.directory:match("([^/\\]+)[/\\]$") or self.directory,cx+1,293,room-159,dim)
-        end
+      elseif samples then
+        sampleBar(self,x,w,range,ink,dim,footer<64 and (self.fileDeep or self.hasAudio))
+        if #self.fileRows~=n then return end
+        waveform(self,x+4,top+available+3,w-8,footer,ink,dim,stripe)
+        if #self.fileRows~=n then return end
       else
         if k==3 then
           local key=chip("ROUTES",self.routeKind,min(94,floor(room*.46)),"SEND / RECEIVE / HARDWARE")
@@ -509,6 +768,16 @@ function work:rack(tr,now)
       end
     end
     if n==0 then
+      if samples and not self.directory then
+        local cy=top+floor(available/2)
+        if self:key(x+floor((w-146)/2),cy-10,146,20,"OPEN LIBRARY","rose","CHOOSE A FOLDER")==1 then
+          self:fileFolder()
+        end
+        if available>=66 then
+          self:text("CHOOSE A SAMPLE FOLDER",x+6,cy+17,w-12,dim,true)
+        end
+        return
+      end
       self:text((indices or k==2 and library) and "NO MATCHES" or empty,x+4,top+floor(available/2)-4,w-8,dim,true)
       return
     end
@@ -551,9 +820,12 @@ function work:rack(tr,now)
         object=self.fileRows[i+1]
         index=object.type
         label=object.name
-        value=object.dir and "OPEN >" or "DRAG"
+        active=self.sample and object.path==self.sample.path
+        indent=self.fileDeep and 0 or min(8,object.depth or 0)*(w>=400 and 13 or 10)
+        value=object.dir and (object.reading and "..." or object.open and tostring(#object.children) or "")
+          or object.category~="OTHER" and object.category or object.type
         color=object.dir and accent or accents[2]
-        tip=object.dir and "OPEN DIRECTORY" or "DRAG TO TRACK"
+        tip=object.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: AUDITION / DRAG: INSERT"
       else
         local mute,kind,idx
         index,label,mute,object,kind,idx=self:route(tr,real,ns,nr)
@@ -567,7 +839,10 @@ function work:rack(tr,now)
       if target then
         self.dropRow=object
       end
-      if hot or active then rect(x+3,y,right-x-6,rowH-1,dark and night.key or PINK_LL)
+      if samples and object.dir then
+        rect(x+3,y,right-x-6,rowH-1,dark and (hot and C(78,69,74) or C(47,46,61)) or
+             (hot and C(251,223,191) or C(252,241,228)))
+      elseif hot or active then rect(x+3,y,right-x-6,rowH-1,dark and night.key or PINK_LL)
       elseif (i-at)%2==1 then rect(x+3,y,right-x-6,rowH-1,stripe) end
       if target then
         rect(x+3,y,right-x-6,1,accent)
@@ -577,10 +852,27 @@ function work:rack(tr,now)
       end
       if group and group~=previous and i>at then rect(x+7,y-1,right-x-15,1,line) end
       previous=group
-      rect(x+7,cy-2,3,11,color)
-      px(index,x+16,cy,1,dim)
-      local pad=max(39,23+px_w(index,1))+(indent or 0)
-      self:text(label,x+pad,cy,right-x-pad-73,ink)
+      if not samples then rect(x+7,cy-2,3,11,color)
+      elseif indent>0 then rect(x+11+indent-8,y,1,rowH,line) end
+      if samples and active then rect(x+3,y,2,rowH-1,dark and PINK or RASPBERRY) end
+      if samples and object.dir then
+        local dx=x+8+indent
+        for j=0,3 do
+          if object.open then rect(dx+j,cy+2+j,7-2*j,1,dim)
+          else rect(dx+1+j,cy+j,1,7-2*j,dim) end
+        end
+        folderIcon(dx+10,cy,dark)
+        if hot and self.right then self:fileFolder(object.path);return end
+      elseif samples then
+        if sampleStar(self,object,x+10+indent,y,rowH,dim) then return end
+        if self.playingFile==object.path then rect(x+6,cy-2,2,11,color) end
+      else px(index,x+16,cy,1,dim) end
+      local pad=(samples and 38 or max(39,23+px_w(index,1)))+(indent or 0)
+      if samples then
+        local room=right-x-pad-(object.dir and max(24,15+px_w(value,1)) or 57)
+        self:text(fileLabel(self,label,room),x+pad,cy,room,object.dir and (dark and YELLOW or PLUM) or ink)
+        if hot and self.right and not object.dir and self.fileDeep then self:revealSample(object);return end
+      else self:text(label,x+pad,cy,right-x-pad-73,ink) end
       if k==2 and library then
         if self:key(right-58,cy-6,50,19,"+ ADD",hot and "mint" or "light","ADD TO CURRENT TRACK",not tr or (r.GetPlayState()&4)~=0)==1 then
           self:insertFromLibrary(tr,object)
@@ -589,12 +881,12 @@ function work:rack(tr,now)
         elseif hot and self.right and self.x<right-58 and not self.cargo then
           self:fxStar(object);self:filterFX(self.fxQuery);self.offsets[2]=at;return
         end
-      else px_r(value,right-10,cy,1,k==2 and color or dim) end
+      else px_r(value,right-10,cy,1,(k==2 or samples and not object.dir) and color or dim) end
       if hot and self.left and self:same() and not (k==2 and library) then
         if k==2 and wide then self:beginDrop("COPY FX",tr,real,label)
         elseif k==2 then self:fx(tr,real,"show")
         elseif k==3 and files then
-          if object.dir then self:fileFolder(object.path);return end
+          if object.dir then self:toggleFolder(object,i+1);return end
           self:beginDrop("SAMPLE",nil,object,label)
         elseif k==1 and wide and self.x<x+pad then self:beginDrop("SEND",object,nil,label)
         elseif k==3 then
@@ -604,12 +896,23 @@ function work:rack(tr,now)
       end
     end
   end
-  if cols==3 then column(1,"TRACKS",count,"NO TRACKS",matches) end
-  if library then column(2,"FX LIBRARY",#self.fxResults,"NO MATCHES")
-  else column(2,"FX CHAIN",nf,tr and "NO FX ON TRACK" or "SELECT A TRACK") end
+  if cols==3 and not expanded then column(1,"TRACKS",count,"NO TRACKS",matches) end
+  if not expanded then
+    if library then column(2,"FX LIBRARY",#self.fxResults,"NO MATCHES")
+    else column(2,"FX CHAIN",nf,tr and "NO FX ON TRACK" or "SELECT A TRACK") end
+  end
   if files then
-    column(3,"FILES",#self.fileRows,self.scan and "READING FOLDER" or self.directory and "NO MATCHES" or "PICK A FILE TO BROWSE ITS FOLDER")
+    column(3,"SAMPLES",#self.fileRows,self.scan and "READING FOLDER" or self.searchBusy and "SEARCHING SUBFOLDERS" or
+      self.starSamples and #self.starPaths==0 and "STAR A SAMPLE TO SAVE IT" or
+      self.rootClosed and not self.fileDeep and "CLICK FOLDER NAME TO EXPAND" or
+      self.files and #self.files>0 and "NO MATCHES" or "NO AUDIO / CHECK FOLDER")
   else column(3,"ROUTING",ns+nr+nh,tr and "NO SENDS OR RECEIVES" or "SELECT A TRACK") end
+  -- Repaint after a gesture changes an index or a tab. Do not present an
+  -- intermediate blank column or process the same mouse edge twice.
+  if not self.rackNext and (self.left or self.right) and self.y>=260 and self:same() then
+    self.left,self.right,self.wheel=false,false,0
+    self:rack(tr,now)
+  end
 end
 function work:paint(st,tr,master,muted)
   local x,w=229,fit.meter-21

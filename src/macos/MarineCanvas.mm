@@ -198,8 +198,97 @@ static void *vararg(void **args,int n) {
     return reinterpret_cast<void *>((intptr_t)update((intptr_t)args[0],(intptr_t)args[1]));
 }
 static char definition[]="int\0int,int\0art,percent\0Show MARINE arrange art 1-5. Zero detaches it.";
+// Separate from the wallpaper. The drop outline must remain visible when
+// the wallpaper is off, and never take focus or receive pointer events.
+static MarineStageCanvasView *ghost;
+static CAShapeLayer *peaks;
+static CALayer *marker;
+static unsigned char bins[192];
+static bool hasWave;
+static void hideDrop(){
+    [ghost removeFromSuperview];
+    ghost=nil;
+    peaks=nil;
+    marker=nil;
+}
+static int drawDrop(int left,int top,int right,int bottom,int dark,const char *data) {
+    if (![NSThread isMainThread]) return -1;
+    if (right<=left || bottom<=top) { hideDrop();return 0; }
+    if (data && *data) {
+        hasWave=strlen(data)==sizeof bins;
+        if (hasWave) for (int i=0;i<192;++i) {
+            char c=data[i];
+            bins[i]=(c>='0' && c<='9') ? c-'0' : (c>='A' && c<='F') ? c-'A'+10 : 0;
+        }
+    }
+    NSView *target=arrangeView();
+    if (!target) { hideDrop();return -1; }
+    NSRect bounds=target.bounds;
+    CGFloat x=std::max(0,left),y=std::max(0,top);
+    CGFloat w=std::min<CGFloat>(bounds.size.width,right)-x;
+    CGFloat h=std::min<CGFloat>(bounds.size.height,bottom)-y;
+    if (w<1 || h<1) { hideDrop();return 0; }
+    if (ghost.superview!=target) {
+        hideDrop();
+        ghost=[[MarineStageCanvasView alloc] initWithFrame:NSZeroRect];
+        ghost.wantsLayer=YES;
+        ghost.layer.masksToBounds=YES;
+        peaks=[CAShapeLayer layer];
+        marker=[CALayer layer];
+        [ghost.layer addSublayer:peaks];
+        [ghost.layer addSublayer:marker];
+        [target addSubview:ghost positioned:NSWindowAbove relativeTo:nil];
+    }
+    ghost.frame=NSMakeRect(NSMinX(bounds)+x,target.isFlipped ? NSMinY(bounds)+y : NSMaxY(bounds)-y-h,w,h);
+    auto color=[](int rgb,double alpha) {
+        return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:alpha];
+    };
+    ghost.layer.backgroundColor=color(dark ? 0x305668 : 0xdaedff,.70).CGColor;
+    ghost.layer.borderWidth=1;
+    ghost.layer.borderColor=color(dark ? 0x79e7d3 : 0x514398,1).CGColor;
+    marker.frame=CGRectMake(left-x,0,3,h);
+    marker.backgroundColor=color(dark ? 0xffce9d : 0xc73467,1).CGColor;
+    peaks.frame=ghost.bounds;
+    peaks.fillColor=color(dark ? 0xb0f4ed : 0x6353ad,.88).CGColor;
+    CGMutablePathRef path=CGPathCreateMutable();
+    if (hasWave && h>=9) {
+        double scale=192./(double(right)-left);
+        for (int i=0;i<w;++i) {
+            double a=x+i-left;
+            if (w>=120 && int64_t(a)%4==3) continue;
+            int start=std::min(191,int(a*scale));
+            int end=std::min(192,std::max(start+1,int((a+1)*scale)));
+            CGFloat radius=(h-7)*(*std::max_element(bins+start,bins+end))/39.;
+            CGPathAddRect(path,nullptr,CGRectMake(i,h/2-radius,1,2*radius+1));
+        }
+    }
+    peaks.path=path;
+    CGPathRelease(path);
+    return 1;
+}
+static int drop(int l,int t,int r,int b,int dark,const char *data) {
+    @autoreleasepool {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        int result;
+        @try { result=drawDrop(l,t,r,b,dark,data); }
+        @catch (NSException *error) { hideDrop();result=-1; }
+        @finally { [CATransaction commit]; }
+        return result;
+    }
+}
+static void *dropArgs(void **a,int n){
+    if (n!=6) return nullptr;
+    auto num=[&](int i){return int((intptr_t)a[i]);};
+    return (void *)(intptr_t)drop(num(0),num(1),num(2),num(3),num(4),(const char *)a[5]);
+}
+static char dropDef[]="int\0int,int,int,int,int,const char*\0left,top,right,bottom,dark,peaks\0Preview sample bounds in arrange coordinates. Empty bounds hide the preview.";
 static void unregisterAPI() {
     if (!reg) return;
+    hideDrop();
+    reg("-APIvararg_MarineCanvas_Drop",(void *)dropArgs);
+    reg("-APIdef_MarineCanvas_Drop",dropDef);
+    reg("-API_MarineCanvas_Drop",(void *)drop);
     reg("-APIvararg_MarineCanvas_Set",(void *)vararg);
     reg("-APIdef_MarineCanvas_Set",definition);
     reg("-API_MarineCanvas_Set",(void *)update);
@@ -228,7 +317,10 @@ int ReaperPluginEntry(void *,MarineHost *host) {
     reg=host->reg;
     if (!reg("API_MarineCanvas_Set",(void *)update) ||
         !reg("APIvararg_MarineCanvas_Set",(void *)vararg) ||
-        !reg("APIdef_MarineCanvas_Set",definition)) {
+        !reg("APIdef_MarineCanvas_Set",definition) ||
+        !reg("API_MarineCanvas_Drop",(void *)drop) ||
+        !reg("APIvararg_MarineCanvas_Drop",(void *)dropArgs) ||
+        !reg("APIdef_MarineCanvas_Drop",dropDef)) {
         unregisterAPI();
         return 0;
     }

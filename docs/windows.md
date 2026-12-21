@@ -1,4 +1,4 @@
-MARINE // POCKET STAGE 4.7     MIDNIGHT STAGE     预览版
+MARINE // POCKET STAGE 4.8     MIDNIGHT STAGE     预览版
 
 首次启动为夜场版。在掌机上沿点 DAY 切回奶油日版，点 NIGHT 返回夜场。
 切换不保存工程，不重启 REAPER。录音期间暂时锁定换肤。
@@ -11,7 +11,7 @@ Windows x64
 启动器调用本机 REAPER 创建独立配置。包内没有 REAPER 程序、许可证或个人工程。
 ## 收起掌机，留住壁纸
 
-Windows 按 Ctrl + Shift + P。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
+Windows 按 Ctrl + Shift + P。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。试听或拖放采样时，Esc 先停止试听或取消拖放。
 
 收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 BG 菜单关闭背景。
 

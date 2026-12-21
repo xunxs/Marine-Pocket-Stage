@@ -311,11 +311,11 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert h.sel==63 and h.scroll==63 and work.query=="" and work.offsets[1]==62//rows*rows
         h.text="#999";click(t-166,272)
         assert h.sel==63 and not h.reads
-        click(fx-124,272)
+        click(t+120,272)
         assert work.catalogOpen and h.reads==41 and not h.added
-        click(fx-184,272)
+        click(t+195,272)
         assert work.instruments and len(work.fxResults)==1
-        click(fx-128,272)
+        click(t+195,272)
         assert not work.instruments and len(work.fxResults)==40
         h.text="synth";click(fx-86,272)
         assert len(work.fxResults)==1 and not h.added
@@ -337,9 +337,12 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert not h.added
         h.ps=0;click(fx-34,work.rackTop+9)
         assert (h.added,h.onTrack,h.show)==("VSTi: Synth",63,5)
-        click(fit.rectW-40,272)
+        click(fx+110,272)
+        assert work.fileOpen and not h.media
+        click(fit.rectW-42,295)
+        click(fx+31,272)
         assert h.media and h.reads==41
-        click(fx-110,272)
+        click(t+33,272)
         assert not work.catalogOpen
         # Stress the actual painted hit regions at 1x and Retina 2x.
         p.rt.execute('''
@@ -353,21 +356,66 @@ function r.EnumInstalledFX(i)
 end
 function r.GetTrackNumSends(t,k) return k==0 and 28 or k==-1 and 7 or 2 end
 function r.GetTrackSendName(t,i) return true,"OUT "..i end
-function r.GetUserFileNameForRead() return true,"C:/Test/Kit.wav" end
-function r.EnumerateSubdirectories(path,i) if i==0 then return "Perc" end end
+function r.GetUserFileName(mode,title,start,ext)
+  assert(mode==3 and ext==""); H.rootStart=start;return not H.cancelFolder,"C:/Test"
+end
+function r.EnumerateSubdirectories(path,i)
+  if path=="C:/Test/" then return ({"peaks","Perc","PEAKS"})[i+1] end
+  if path=="C:/Test/Perc/" and i==0 then return "Peaks" end
+end
 function r.EnumerateFiles(path,i)
   if i<0 then return end
+  assert(not path:lower():match("/peaks/$"),"scanned a REAPER peaks cache")
+  if path=="C:/Test/Perc/" then
+    return ({"Clap_House_2.wav","Clap_House_10.wav","深夜_Snare_Loop_150.wav"})[i+1]
+  end
   if i==0 then return "readme.txt" end
   if i<=320 then return "Kick"..i..".wav" end
 end
 function r.GetMousePosition() return 991,300 end
 function r.GetThingFromPoint(x,y) return H.tr[33],H.place or "arrange" end
-function r.GetTrackFromPoint(x,y) return H.tr[33],0 end
-function r.GetSet_ArrangeView2(_,set,x,x2) assert(not set and x==991 and x2==992);return 3.44,3.46 end
+function r.GetTrackFromPoint(x,y) return H.tr[33],H.hitFlags or 0 end
+function r.GetSet_ArrangeView2(_,set,x,x2)
+  if x==0 and x2==0 then return 1,11 end
+  assert(not set and x==991 and x2==992);return 3.44,3.46
+end
+function r.GetHZoomLevel() return 100 end
+H.tr[33].I_TCPY=80;H.tr[33].I_TCPH=60
+function r.MarineCanvas_Drop(x,y,b,bottom,dark,peaks)
+  if b==0 then H.clip=nil;return end
+  H.clip={x,y,b,bottom,peaks}
+end
+function r.TrackCtl_SetToolTip(s) H.dropTip=s end
+function r.ValidatePtr(p,kind) return p==H.project and kind=="ReaProject*" end
+function r.GetMediaItemTake_Source(it) return it.file end
+function r.PCM_Source_BuildPeaks(src,mode)
+  assert(src==H.item.file)
+  if mode==0 then H.build=0;return 1 end
+  if H.slowPeaks then return 80 end
+  if mode==1 then H.build=H.build+1;return H.build<14 and 80 or 0 end
+  assert(mode==2 and H.build==14);H.peakDone=(H.peakDone or 0)+1
+end
 function r.GetToggleCommandState(cmd) return cmd==1157 and 1 or 0 end
 function r.SnapToGrid(_,pos) assert(pos==3.44);return 3.5 end
 function r.PCM_Source_CreateFromFile(path) return path end
 function r.GetMediaSourceLength() return 1.25,false end
+function r.GetMediaSourceNumChannels() return 2 end
+function r.PCM_Source_Destroy() H.freed=(H.freed or 0)+1 end
+function r.PCM_Source_GetPeaks(src,rate,at,ch,n,other,buf)
+  assert(ch==2 and at==0)
+  if n==256 then return 0 end -- uncached stereo source
+  for i=1,n*ch do buf[i]=.25;buf[n*ch+i]=i%2==0 and -.78 or -.06 end
+  return n | 0x100000
+end
+function r.MarineDeck_Audition(path,gain,ms,auto)
+  if ms==-2 then H.listening=nil;return -1 end
+  if ms==-1 then return H.listening and H.cue or -1 end
+  assert(gain>=-49 and gain<=-12)
+  H.gain,H.auto=gain,auto
+  if path~="" then H.listening=path;H.starts=(H.starts or 0)+1 end
+  if ms>=0 then H.cue=ms end
+  return H.cue
+end
 function r.AddMediaItemToTrack(t) H.drops=(H.drops or 0)+1;H.item={track=t.IP_TRACKNUMBER};return H.item end
 function r.AddTakeToMediaItem(it) return it end
 function r.SetMediaItemTake_Source(it,s) it.file=s;return true end
@@ -401,12 +449,12 @@ end
         assert work.routeKind=="HW" and len(work.routeIndex)==2
         h.text="out 1";click(end-118,272)
         assert len(work.routeIndex)==1 and work.routeIndex[1]==36
-        click(end-108,272)
+        click(end-70,272)
         click(io,295,2)
         assert work.routeQuery=="" and not work.routeKind
         # Clear previous search and re-read the library just once.
         work.filterFX(work,"")
-        click(fx-125,272,2)
+        click(t+120,272,2)
         assert len(work.fxResults)==320 and h.reads==362
         h.response=3;click(x,295)
         assert work.format=="VST3" and len(work.fxResults)==160
@@ -430,23 +478,254 @@ end
         p.rt.globals().gfx.mouse_wheel=-120
         step(*point(x,y))
         assert work.offsets[2]==1 and h.reads==362 and h.added==saved
-        click(end-130,272)
+        click(fx+110,272)
         assert work.fileOpen
+        h.text="Kick1";click(end-108,272)
+        assert work.fileQuery=="" and not work.directory
         click(io,295)
         for _ in range(4):step()
         assert len(work.fileRows)==321 and work.fileRows[1].dir
-        drag(io+26,y+22,-1,-1)
+        assert work.directory==work.libraryRoot=="C:/Test/" and not work.sample and not h.freed
+        assert work.fileRows[3].name=="Kick2.wav" and work.fileRows[11].name=="Kick10.wav"
+        h.cancelFolder=True;click(io,295);h.cancelFolder=False
+        assert work.directory==h.rootStart=="C:/Test/" and len(work.fileRows)==321
+        fy=work.sampleTop+work.sampleH+9
+        click(io+90,fy)
+        assert work.sample.name=="Kick1.wav" and len(work.sample.wave)==256 and work.sample.wave[1]==.78 and h.freed==1
+        assert h.listening=="C:/Test/Kick1.wav" and not h.drops and h.starts==1
+        # Opening a folder or a file never takes over the other two columns.
+        assert not work.sampleWide
+        before=list(work.offsets.values())
+        click(fx+158,272)
+        assert work.sampleWide and work.sampleLeft<t and work.rackText
+        assert h.starts==1 and h.listening==work.sample.path and not h.drops
+        def rack_sizes():
+            return {a[1]:a[6] for a in work.rackText.values()}
+        sizes=rack_sizes()
+        assert all(sizes[s]==0 for s in ("OPEN","UP","ROOT","FAV","RECENT","SOUND","TYPE","MEDIA","AUTO"))
+        assert sizes["Find samples..."]==16 and sizes["Kick1.wav"]==18
+        if fit.rackH>=298:
+            # The same word (e.g. KICK) can also be a non-button metadata tag.
+            keys={a[1] for a in work.rackText.values() if a[6]==0}
+            assert {cat[1] for cat in work.soundCategories.values()} <= keys
+        origin=work.sampleLeft
+        click(origin+436,308)
+        assert work.sampleSize==3 and h["global"].sampleSize=="3"
+        assert rack_sizes()["Find samples..."]==19 and rack_sizes()["Kick1.wav"]==21
+        # Exercise actual string drawing, including Lua versions where
+        # utf8.offset returns a second value for the end of a character.
+        if fit.rackH>=298:
+            row=work.fileRows[2]
+            original=row.name
+            row.name="鼓组_Mix_"+("long_"*35)+"140_Bb.wav"
+            p.rt.execute("""
+                local draw=gfx.drawstr
+                H.unhook=function() gfx.drawstr=draw end
+                function gfx.drawstr(s,...)
+                    if s:find("^鼓组") then H.shortened=s end
+                    return draw(s,...)
+                end
+            """)
+            click(origin+436,308)
+            assert work.sampleSize==4 and "..." in h.shortened and h.shortened.endswith(".wav")
+            h.unhook()
+            row.name=original
+            click(origin+402,308)
+        click(origin+402,308)
+        assert work.sampleSize==2
+        click(31,275)
+        assert work.fileOpen and not work.sampleWide and list(work.offsets.values())==before
+        assert h.listening=="C:/Test/Kick1.wav" and h.starts==1 and not h.drops
+        fy=work.sampleTop+work.sampleH+9
+        click(io,fy)
+        assert h.listening==h["global"].sampleStars1=="C:/Test/Kick1.wav" and h.starts==1 and not h.drops
+        work.sampleFav=None
+        work.sampleHistory(work)
+        assert work.starSet[h.listening] and len(work.starPaths)==1
+        assert h.gain==-18 and h.auto==1
+        if work.waveHeight>=64:
+            vy=work.waveY+work.waveHeight-11
+            before=h.starts
+            click(fx+23,work.waveY+8)
+            assert not work.starSet[h.listening] and not h["global"].sampleStars1
+            click(fx+23,work.waveY+8)
+            assert work.starSet[h.listening] and h.starts==before
+            click(fx+141,work.waveY+23)
+            assert 0<h.cue<1250 and h.starts==before and not h.drops
+            click(io+90,fy)
+            assert h.cue==0 and h.starts==before and h.listening==work.sample.path
+            p.rt.globals().gfx.mouse_wheel=-120
+            step(*point(fx+91,vy))
+            assert h.gain==-19 and work.offsets[3]==0
+            drag(fx+84,vy,end-63,vy)
+            assert h.gain==-12 and h.starts==before
+            click(end-30,vy)
+            assert h.auto==0 and h.gain==-12
+            click(fx+88,vy,2)
+            assert h.gain==-18
+            click(end-30,vy)
+            assert h.auto==1 and not h.drops
+        click(fx+34,272)
+        assert not h.listening and not work.fileOpen
+        click(fx+110,272)
+        click(io+90,fy+work.sampleH)
+        assert h.listening==work.sample.path and work.sample.name=="Kick2.wav" and not h.drops
+        click(io+90,fy)
+        h.ps=5;step();assert not h.listening
+        h.ps=0;click(io+90,fy)
+        h.ch=27;step();h.ch=0
+        assert not h.listening and h.freed==3
+        unit=(min(end-fx-38,460)-238)//6
+        favButton=fx+152+3*unit
+        click(favButton,295)
+        assert work.starSamples and len(work.fileRows)==1 and work.fileRows[1].name=="Kick1.wav"
+        click(io+90,work.sampleTop+8)
+        click(io,work.sampleTop+8)
+        assert len(work.fileRows)==0 and h.listening=="C:/Test/Kick1.wav"
+        if work.waveHeight>=64:
+            click(fx+23,work.waveY+8)
+            assert len(work.fileRows)==1 and h.listening==work.fileRows[1].path
+            click(fx+141,work.waveY+23,2)
+            assert not h.listening
+        else:
+            h.ch=27;step();h.ch=0
+        click(favButton,295)
+        assert not work.starSamples and len(work.fileRows)==321
+        h.response=1;click(favButton,295,2)
+        assert work.sampleFav[1]=="C:/Test/"
+        h.text="Kick1";click(end-108,272)
+        assert work.fileQuery=="Kick1"
+        p.rt.globals().gfx.mouse_wheel=-120
+        step(*point(io,fy))
+        assert work.offsets[3]==1
+        click(fx+34,272)
+        assert work.offsets[3]==0 and not work.routeQuery
+        click(fx+110,272)
+        assert work.offsets[3]==1 and work.fileQuery=="Kick1"
+        click(end-70,272)
+        assert not work.fileQuery
+        before=h.starts
+        a,b=point(io+26,fy)
+        step(a,b,1);step(-75,-75,1)
+        assert h.clip and [h.clip[i] for i in range(1,5)]==[250,80,375,140]
+        assert len(h.clip[5])==192 and "Kick1.wav" in h.dropTip and "3.500" in h.dropTip
+        assert not h.build and not h.drops and not h.listening
+        h.hitFlags=1;step(-75,-75,1)
+        assert not h.clip and "NO TARGET" in h.dropTip
+        h.tr[33].I_FREEMODE=2;h.tr[33].I_NUMFIXEDLANES=3;h.hitFlags=256
+        step(-75,-75,1)
+        assert h.clip and h.clip[2]==100 and h.clip[4]==120 and "LANE 2" in h.dropTip
+        h.tr[33].I_FREEMODE=0;h.hitFlags=0
+        h.ch=27;step(-75,-75,1);h.ch=0;step(-75,-75)
+        assert not h.clip and not h.dropTip and not h.drops and not h.build
+        drag(io+26,fy,-1,-1)
+        assert not h.listening and h.starts==before
+        assert h.peakDone==1 and not h.clip and not h.dropTip
         assert h.item.track==33 and h.item.D_POSITION==3.5 and h.item.D_LENGTH==1.25
         assert h.item.file=="C:/Test/Kick1.wav" and h.sel==63
-        h.ps=5;drag(io+26,y+22,80,y);h.ps=0
-        h.place="ruler";drag(io+26,y+22,-1,-1)
-        drag(io+26,y+22,x+30,y)
+        h.ps=5;drag(io+26,fy,80,y);h.ps=0
+        h.place="ruler";drag(io+26,fy,-1,-1)
+        drag(io+26,fy,x+30,y)
         assert h.drops==1
-        drag(io+26,y+22,80,y)
-        assert h.drops==2 and h.item.track==1 and h.item.D_POSITION==h.pos
-        click(end-131,272)
+        drag(io+26,fy,80,y)
+        assert h.drops==2 and h.item.track==1 and h.item.D_POSITION==h.pos and h.peakDone==2
+        # The waveform has its own reserved footer. Scrolling must reach the
+        # last audio row, never treat a thumb release as an audition or drop.
+        last_y=work.sampleTop+work.sampleRows*work.sampleH-4
+        drag(end-10,work.sampleTop+4,end-10,last_y)
+        assert work.offsets[3]==321-work.sampleRows and h.drops==2 and not h.listening
+        click(fx+115,last_y-4)
+        assert work.sample.path==work.fileRows[321].path
+        chosen=work.sample.path
+        h.response=1
+        click(fx+195+4*unit,295)
+        for _ in range(4):step()
+        assert work.sample.path==chosen and work.offsets[3]==321-work.sampleRows
+        click(io+90,last_y-4)
+        assert h.listening==chosen
+        oldTrack=h.sel
+        h.ch=30064;step(*point(io,last_y-4));h.ch=0
+        assert h.listening==work.fileRows[320].path and h.sel==oldTrack
+        h.ch=1685026670;step(*point(io,last_y-4));h.ch=0
+        assert h.listening==chosen and h.sel==oldTrack and h.drops==2
+        p.resize(960*pixel_ratio,260*pixel_ratio)
+        step(dt=.3)
+        assert not h.listening and not fit.rackH
+        p.resize(*size);step(dt=.3)
+        assert work.fileOpen and work.offsets[3]==321-work.sampleRows
+        p.rt.execute('''
+reaper.MarineDeck_Audition=nil
+function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;return 1 end
+''')
+        click(io+90,last_y-4)
+        assert not h.opened and not h.audition and not work.playingFile
+        click(end-28,295)
+        assert h.opened==chosen and not h.audition
+        click(fx+158,272)
+        assert work.sampleWide and work.sampleLeft<fx and work.sampleLeft>0
+        origin=work.sampleLeft
+        h.text="perc 深夜 150";click(end-110,272)
+        for _ in range(4):step()
+        assert len(work.fileRows)==1 and work.fileRows[1].kind=="LOOP"
+        assert work.fileRows[1].category=="SNARE" and work.fileRows[1].rel=="Perc/"
+        click(origin+90,work.sampleTop+8,2)
+        assert work.directory=="C:/Test/Perc/" and work.returnSearch
+        click(origin+85,277)
+        assert work.directory=="C:/Test/" and work.fileQuery=="perc 深夜 150"
+        click(end-20,277)
+        h.response=2;click(origin+185,308)
+        assert len(work.fileRows)==320 and work.fileCategory=="KICK"
+        click(end-20,277)
+        assert not work.fileDeep and len(work.fileRows)==321
+        cached=p.rt.eval('function(w) return tostring(w.rootIndex) end')
+        previous=cached(work)
+        drag(end-10,work.sampleTop+work.sampleRows*work.sampleH-5,end-10,work.sampleTop+1)
+        click(origin+76,work.sampleTop+8)
+        assert work.directory=="C:/Test/" and len(work.fileRows)==324 and work.fileRows[1].open
+        assert work.fileRows[2].depth==1 and work.fileRows[2].name=="Clap_House_2.wav"
+        assert work.fileRows[3].name=="Clap_House_10.wav" and work.fileRows[5].depth==0
+        assert work.fileRows[3].parentIndex==1 and not work.fileRows[5].parentIndex
+        if work.waveHeight>=64:
+            p.rt.globals().gfx.mouse_wheel=-120
+            step(*point(origin+90,work.sampleTop+8))
+            assert work.offsets[3]==1
+            click(origin+211,277)
+            assert not work.fileRows[1].open and work.offsets[3]==0
+            click(origin+76,work.sampleTop+8)
+            assert len(work.branchQueue)==0 and len(work.fileRows)==324
+        click(origin+76,work.sampleTop+8)
+        assert not work.fileRows[1].open and len(work.fileRows)==321 and not work.fileRows[1].reading
+        click(origin+76,work.sampleTop+8,2)
+        assert work.directory=="C:/Test/Perc/" and len(work.fileRows)==3
+        if work.waveHeight>=64:
+            click(origin+211,277)
+            assert work.rootClosed and len(work.fileRows)==0
+            click(origin+211,277)
+            assert not work.rootClosed and len(work.fileRows)==3
+        click(origin+85,277)
+        assert work.directory=="C:/Test/" and len(work.fileRows)==321 and cached(work)==previous
+        if work.sampleRows>1:
+            a,b=point(origin+85,work.sampleTop+work.sampleH+8)
+            step(a,b,1)
+            sx,sy=point(80,306)
+            step(sx,sy,1)
+            assert work.dropRow and work.cargo.moved
+            h.ch=27;step(sx,sy,1);h.ch=0;step()
+            assert not work.cargo and h.drops==2
+        click(31,275)
+        assert not work.sampleWide
+        click(fx+34,272)
         assert not work.fileOpen
 
+        # Replacing a take mid-build must not finish peaks on the replacement.
+        p.rt.execute("H.slowPeaks=true")
+        click(fx+110,272)
+        drag(io+55,work.sampleTop+work.sampleH+9,80,y)
+        assert h.drops==3 and h.peakDone==2
+        h.item.file="other.wav"
+        h.slowPeaks=False;step()
+        assert h.peakDone==2
+        click(fx+34,272)
         h.project="B";step()
         assert not work.query and not work.navFocus
     # Native close, keyboard focus and the custom close button all release

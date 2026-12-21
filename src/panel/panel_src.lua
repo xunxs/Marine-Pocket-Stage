@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.7 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.8 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -516,6 +516,7 @@ function canvas:init()
   self.api.PlaybackEnd=package.loadlib(path,"PlaybackEnd")
   self.api.FitRow=package.loadlib(path,"FitRow")
   self.api.ReleaseRow=package.loadlib(path,"ReleaseRow")
+  self.modulePath=path
   self.mixerFirst=reaper.GetExtState("MarinePocketStage","mixerFirst")~="0"
   self.present=true
   local function number(key,default,a,b)
@@ -648,7 +649,7 @@ canvas:init()
 if reaper.atexit then
   reaper.atexit(function()
     if canvas.mac then pcall(reaper.MarineCanvas_Set,0,0) end
-    if canvas.cleanup then pcall(canvas.cleanup) end
+    if canvas.cleanup then pcall(canvas.cleanup,true) end
     if reaper.DeleteExtState then
       reaper.DeleteExtState("MarinePocketStage","deckRunning",false)
       reaper.DeleteExtState("MarinePocketStage","deckHidden",false)
@@ -1246,7 +1247,9 @@ end
 -- ============================================================================
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
+--@@LIBRARY@@
 --@@TRANSFER@@
+--@@SAMPLES@@
 --@@PAGES@@
 --@@TEMPO@@
 
@@ -1321,7 +1324,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.7", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.8", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1611,6 +1614,8 @@ local function draw_compact(now, dt, key_ch)
   local dirty    = is_dirty()
 
   -- ---------------- keyboard shortcuts (when panel is focused)
+  local mx, my = fit:mouse(drag_mode and fit.drag)
+  if (key_ch==30064 or key_ch==1685026670) and work:stepSample(key_ch,mx,my) then key_ch=0 end
   if key_ch and key_ch > 0 then
     if key_ch == 32 then reaper.Main_OnCommand(st.playing and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
     elseif key_ch == 114 or key_ch == 82 then reaper.Main_OnCommand(CMD_REC, 0)       -- R
@@ -1625,7 +1630,6 @@ local function draw_compact(now, dt, key_ch)
   end
 
   -- ---------------- mouse input
-  local mx, my = fit:mouse(drag_mode and fit.drag)
   local cap = fit:buttons()
   local down = (cap & 1) == 1
   local rdown = (cap & 2) == 2
@@ -1806,7 +1810,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.7", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.8", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
@@ -2129,6 +2133,7 @@ local dock_tried = false
 local function loop()
   if not running then return end
   local now = reaper.time_precise()
+  work:peakTick()
   night:read(now)
   canvas:transport()
   if reaper.GetExtState and reaper.GetExtState("MarinePocketStage","deckRequest")=="toggle" then
@@ -2145,7 +2150,8 @@ local function loop()
   end
   local ch = GFX.getchar()
   if ch==-1 then closeDeck(false);return reaper.defer(loop) end
-  if ch==27 and work.cargo then work.cargo=nil;drag_mode=nil;fit.drag=nil;ch=0
+  if ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
+  elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 then
@@ -2165,28 +2171,31 @@ local function loop()
     if dt > 0.12 then dt = 0.12 end
     last_draw = now
     local ww, hh = GFX.w or W, GFX.h or H
-    if ww<=0 or hh<=0 then return reaper.defer(loop) end
+    if ww<=0 or hh<=0 then work:clearDrop();return reaper.defer(loop) end
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
       canvas.lastDock=dock
       local compact = (dock & 1)~=0 or ww/hh>=1.95
       local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
-        work:clearTempo();drag_mode=nil;work.cargo=nil;work.scrollGrab=nil
+        work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
       end
       fit:arrange(ww,hh,compact,ratio)
       work:sync(now,compact)
+      work:sampleTick(now,compact and fit.rackH>=105 and fit.rectW>=926 and work.fileOpen)
       GFX.dest=fit.slot
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
       if running and not canvas.hidden then
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on
         fit:show()
+        if compact and fit.rackH>=105 and fit.rectW>=926 then work:drawRackText() end
         work:dispatch()
       end
     end)
     if running and not canvas.hidden then GFX.dest=-1 end
     if not ok then
+      work:clearDrop()
       if not _G.__mv_err then
         _G.__mv_err = true
         reaper.ShowConsoleMsg("[MARINE POCKET STAGE] draw error: " .. tostring(err) .. "\n" .. debug.traceback() .. "\n")
