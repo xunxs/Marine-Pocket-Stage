@@ -14,6 +14,7 @@ def build():
         ("TABLES", "tables_snippet.lua"),
         ("WORKFLOW", "workflow.lua"),
         ("NAVIGATOR", "navigator.lua"),
+        ("TRANSFER", "transfer.lua"),
         ("PAGES", "pages.lua"),
         ("TEMPO", "tempo.lua"),
     ):

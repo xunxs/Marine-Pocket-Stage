@@ -916,6 +916,7 @@ local function closeDeck(stop)
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   acc,acc_tr,acc_dead=nil,nil,false
   was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
+  work.cargo,work.scrollGrab=nil,nil
   fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","1",false) end
   GFX.quit()
@@ -1245,6 +1246,7 @@ end
 -- ============================================================================
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
+--@@TRANSFER@@
 --@@PAGES@@
 --@@TEMPO@@
 
@@ -2044,7 +2046,13 @@ local function draw_compact(now, dt, key_ch)
   work:input(mx,my,clicked,rclicked,down,shift,wheel)
   work:map(st)
   work:paint(st,tr,master,master_muted)
-  if fit.rackH>0 then work:rack(tr,now) else work.rackNext,work.rackWide=nil,nil end
+  if fit.rackH>0 then
+    work:rack(tr,now)
+    work:dropFrame()
+  else
+    if work.rackWide then work.wideOffsets=work.offsets;work.offsets={0,0,0} end
+    work.rackNext,work.rackWide=nil,nil
+  end
   -- The channel strip always targets the track shown at the beginning of this frame.
   -- ---------------- LIVE SELECTED TRACK CHANNEL STRIP (658,168,258,82)
   -- Row 1: <  [color dot] Track Name  >
@@ -2137,7 +2145,8 @@ local function loop()
   end
   local ch = GFX.getchar()
   if ch==-1 then closeDeck(false);return reaper.defer(loop) end
-  if work:editKey(ch) then ch=0
+  if ch==27 and work.cargo then work.cargo=nil;drag_mode=nil;fit.drag=nil;ch=0
+  elseif work:editKey(ch) then ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 then
     closeDeck((GFX.mouse_cap & 8)~=0)
@@ -2162,7 +2171,9 @@ local function loop()
       canvas.lastDock=dock
       local compact = (dock & 1)~=0 or ww/hh>=1.95
       local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
-      if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then work:clearTempo();drag_mode=nil end
+      if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
+        work:clearTempo();drag_mode=nil;work.cargo=nil;work.scrollGrab=nil
+      end
       fit:arrange(ww,hh,compact,ratio)
       work:sync(now,compact)
       GFX.dest=fit.slot

@@ -22,4 +22,4 @@ Windows 更新包适用于本项目的 3.1.3、4.0、4.1、4.2、4.3、4.4、4.5
 
 Windows 和 Mac 版都可在掌机的 BG 菜单开启编排区壁纸。若曾替换过 `Profile/Scripts/MarineVSTAGE/assets/arrange` 中的同名图片，合并前请单独备份。Mac 版需一并合并 Profile/UserPlugins 下的实验性壁纸扩展，适用于 macOS 11 及以上。重启对应配置后，运行掌机并查看 BG。若仍显示 GLOW 或 ART，说明扩展未加载，请核对当前资源路径和系统提示。
 
-升级后，掌机标题栏应显示 V4.7。将混音台拉高并给右侧留出足够宽度，三列列表上方会出现 FIND、BROWSE 和 MEDIA。缩回紧凑布局后，这些按钮会自动收起。
+升级后，掌机标题栏应显示 V4.7。将混音台拉高并给右侧留出足够宽度，三列列表上方会出现 FIND、BROWSE、FILES 和 MEDIA。缩回紧凑布局后，这些按钮会自动收起。

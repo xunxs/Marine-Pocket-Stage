@@ -122,7 +122,7 @@ end
         assert 0<a<size[0] and 0<b<size[1],(size,x,y,a,b)
         return a,b
     def click(x,y,cap=1):
-        a,b=point(x,y);step(a,b,cap);step()
+        a,b=point(x,y);step(a,b,cap);step(a,b)
     if platform in ("macOS-arm64","OSX64"):
         if canvas:
             assert (h.art,h.pct)==(1,28)
@@ -170,14 +170,14 @@ end
         end_fx=math.floor(fit.rectW*(.68 if fit.rectW>=880 else .53))-6
         click(end_fx-18,272)
         assert work.offsets[2]>0
-        click(end_fx-105,294)
+        click(end_fx-105,work.rackTop+9)
         assert h.show==work.offsets[2] and not h.writes
         h.show=None
         h.fxcount=5
         if fit.rectW>=880 and work.rackRows>=2:
-            click(55,316)
+            click(55,work.rackTop+32)
             assert h.sel==2
-            click(55,294)
+            click(55,work.rackTop+9)
             assert h.sel==1
     W=fit.meter-18
     def cell(i,n,y,b=1):click(229+int(W*(i-.5)/n),y,b)
@@ -298,11 +298,11 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert rows>=8 and work.rackWide and not h.reads
         h.text="bAsS";click(t-166,272)
         assert len(work.matches)==45 and h.sel==1
-        click(74,294)
+        click(74,work.rackTop+9)
         assert h.sel==2 and h.scroll==2
         click(t-17,272)
         assert work.offsets[1]==rows
-        click(74,294,9)
+        click(74,work.rackTop+9,9)
         assert h.scroll==2*(rows+1) and work.navFocus.IP_TRACKNUMBER==h.scroll
         assert set(h.selection.keys())==set(range(2,h.scroll+1,2))
         h.text="1";click(t-86,272)
@@ -311,7 +311,7 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert h.sel==63 and h.scroll==63 and work.query=="" and work.offsets[1]==62//rows*rows
         h.text="#999";click(t-166,272)
         assert h.sel==63 and not h.reads
-        click(fx-88,272)
+        click(fx-124,272)
         assert work.catalogOpen and h.reads==41 and not h.added
         click(fx-184,272)
         assert work.instruments and len(work.fxResults)==1
@@ -332,15 +332,121 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         p.resize(*size)
         step(dt=.3)
         assert work.rackWide and work.catalogOpen and len(work.fxResults)==1 and h.reads==41
-        click(fx-98,296)
-        h.ps=5;click(fx-34,296)
+        click(fx-98,work.rackTop+9)
+        h.ps=5;click(fx-34,work.rackTop+9)
         assert not h.added
-        h.ps=0;click(fx-34,296)
+        h.ps=0;click(fx-34,work.rackTop+9)
         assert (h.added,h.onTrack,h.show)==("VSTi: Synth",63,5)
         click(fit.rectW-40,272)
         assert h.media and h.reads==41
         click(fx-110,272)
         assert not work.catalogOpen
+        # Stress the actual painted hit regions at 1x and Retina 2x.
+        p.rt.execute('''
+local r=reaper
+H.tr[4].I_FOLDERDEPTH=1; H.tr[6].I_FOLDERDEPTH=1
+H.tr[9].I_FOLDERDEPTH=-2; H.tr[4].name="Drums | > < # !"
+function r.EnumInstalledFX(i)
+  H.reads=H.reads+1
+  if i<320 then return true,(i%2==1 and "VST3: EQ " or "JS: Delay ")..i.." (Maker "..(i%4)..")" end
+  return false
+end
+function r.GetTrackNumSends(t,k) return k==0 and 28 or k==-1 and 7 or 2 end
+function r.GetTrackSendName(t,i) return true,"OUT "..i end
+function r.GetUserFileNameForRead() return true,"C:/Test/Kit.wav" end
+function r.EnumerateSubdirectories(path,i) if i==0 then return "Perc" end end
+function r.EnumerateFiles(path,i)
+  if i<0 then return end
+  if i==0 then return "readme.txt" end
+  if i<=320 then return "Kick"..i..".wav" end
+end
+function r.GetMousePosition() return 991,300 end
+function r.GetThingFromPoint(x,y) return H.tr[33],H.place or "arrange" end
+function r.GetTrackFromPoint(x,y) return H.tr[33],0 end
+function r.GetSet_ArrangeView2(_,set,x,x2) assert(not set and x==991 and x2==992);return 3.44,3.46 end
+function r.GetToggleCommandState(cmd) return cmd==1157 and 1 or 0 end
+function r.SnapToGrid(_,pos) assert(pos==3.44);return 3.5 end
+function r.PCM_Source_CreateFromFile(path) return path end
+function r.GetMediaSourceLength() return 1.25,false end
+function r.AddMediaItemToTrack(t) H.drops=(H.drops or 0)+1;H.item={track=t.IP_TRACKNUMBER};return H.item end
+function r.AddTakeToMediaItem(it) return it end
+function r.SetMediaItemTake_Source(it,s) it.file=s;return true end
+function r.SetMediaItemInfo_Value(it,k,v) it[k]=v end
+function r.GetSetMediaItemTakeInfo_String(it,k,v) it[k]=v end
+function r.UpdateItemInProject() end
+function r.UpdateArrange() end
+function r.TrackFX_GetEnabled(t,i) return i~=3 end
+function r.TrackFX_GetFXGUID(t,i) return "fx"..i end
+function r.TrackFX_CopyToTrack(t,i,d,j,move)
+  assert(not move);H.copied=i;H.copyTarget=d.IP_TRACKNUMBER;H.fxcount=H.fxcount+1
+end
+''')
+        x=t+26; io=fx+30; end=fit.rectW-10
+        y=work.rackTop+9
+        def drag(x0,y0,x1,y1):
+            a,b=point(x0,y0);step(a,b,1)
+            a,b=point(x1,y1) if x1>0 else (-75,-75)
+            step(a,b,1);step(a,b);step()
+        h.response=2;click(120,295)
+        assert len(work.matches)==6 and work.matches[6]==8 and h.menu.count("|")==2
+        click(120,295,2)
+        assert not work.folder
+        h.response=3;click(x,295) # BYPASS row is really slot 3
+        click(x+30,y)
+        assert h.show==3
+        drag(x+30,y,80,y)
+        assert h.copied==3 and h.copyTarget==work.offsets[1]+1
+        click(x,295,2)
+        h.response=4;click(io,295)
+        assert work.routeKind=="HW" and len(work.routeIndex)==2
+        h.text="out 1";click(end-118,272)
+        assert len(work.routeIndex)==1 and work.routeIndex[1]==36
+        click(end-108,272)
+        click(io,295,2)
+        assert work.routeQuery=="" and not work.routeKind
+        # Clear previous search and re-read the library just once.
+        work.filterFX(work,"")
+        click(fx-125,272,2)
+        assert len(work.fxResults)==320 and h.reads==362
+        h.response=3;click(x,295)
+        assert work.format=="VST3" and len(work.fxResults)==160
+        h.response=2;click(x+87,295)
+        assert len(work.fxResults)==80
+        click(x,295,2);click(x+87,295,2)
+        assert len(work.fxResults)==320
+        saved=h.added
+        dest=work.offsets[1]+1
+        drag(x+44,y,78,y)
+        assert h.onTrack==dest and h.sel==63 and h.added==work.fxResults[1]
+        saved=h.added
+        bottom=work.rackTop+rows*min(32,math.floor((fit.rackH-59)/rows))-4
+        for k,edge,n in [(1,t,90),(2,fx,320),(3,end,37)]:
+            before=list(work.offsets.values())
+            drag(edge-10,y,edge-10,bottom)
+            assert work.offsets[k]==n-rows,(k,rows,list(work.offsets.values()))
+            drag(edge-10,bottom,t+50,y-8)
+            assert work.offsets[k]==0
+            assert all(before[j-1]==work.offsets[j] for j in (1,2,3) if j!=k)
+        p.rt.globals().gfx.mouse_wheel=-120
+        step(*point(x,y))
+        assert work.offsets[2]==1 and h.reads==362 and h.added==saved
+        click(end-130,272)
+        assert work.fileOpen
+        click(io,295)
+        for _ in range(4):step()
+        assert len(work.fileRows)==321 and work.fileRows[1].dir
+        drag(io+26,y+22,-1,-1)
+        assert h.item.track==33 and h.item.D_POSITION==3.5 and h.item.D_LENGTH==1.25
+        assert h.item.file=="C:/Test/Kick1.wav" and h.sel==63
+        h.ps=5;drag(io+26,y+22,80,y);h.ps=0
+        h.place="ruler";drag(io+26,y+22,-1,-1)
+        drag(io+26,y+22,x+30,y)
+        assert h.drops==1
+        drag(io+26,y+22,80,y)
+        assert h.drops==2 and h.item.track==1 and h.item.D_POSITION==h.pos
+        click(end-131,272)
+        assert not work.fileOpen
+
         h.project="B";step()
         assert not work.query and not work.navFocus
     # Native close, keyboard focus and the custom close button all release
