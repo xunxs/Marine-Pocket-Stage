@@ -40,13 +40,9 @@ p.write_text(s.replace(key,key+'\n'+Path(sys.argv[1]).read_text()))
 with Path('Profile/Scripts/__startup.lua').open('a') as f:
     f.write('\nlocal f=assert(io.open(reaper.GetResourcePath().."/boot.log","w")); f:write(reaper.GetOS()," ",reaper.GetLastColorThemeFile()," tracks ",reaper.CountTracks(0)); f:close()\n')
 PY
-if [[ "$(uname -m)" == x86_64 && "${INTEL_NO_SPLASH:-false}" == true ]]; then
-  echo 'Intel diagnostic run without splash screen'
-  sed -i '' 's/set -- -newinst /set -- -newinst -nosplash /' Launch.sh
-fi
 ./Start.command "$sandbox/REAPER.app" > "$sandbox/host.log" 2>&1 &
 host=$!
-for i in {1..85}; do
+for i in {1..65}; do
   if [[ -f Profile/probe.log ]] && grep -q '^PASS' Profile/probe.log; then
     cat Profile/probe.log
     exit 0

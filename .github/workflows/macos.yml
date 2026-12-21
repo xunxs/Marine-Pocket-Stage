@@ -6,10 +6,6 @@ on:
         description: "Run REAPER 7.86 on both Macs. Check only if you agree to the Cockos REAPER EULA for this test."
         type: boolean
         default: false
-      intel_no_splash:
-        description: "Diagnostic only. On Intel launch REAPER without its startup image."
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -31,5 +27,4 @@ jobs:
       - name: Check Mac launchers and optional REAPER session
         env:
           TEST_REAPER: ${{ inputs.test_reaper }}
-          INTEL_NO_SPLASH: ${{ inputs.intel_no_splash }}
         run: bash tests/macos_smoke.sh
