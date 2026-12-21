@@ -48,14 +48,20 @@ for i in {1..65}; do
     exit 0
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 35 ]]; then
+  if [[ "$i" == 20 ]]; then
     echo "Waiting for REAPER UI ($i seconds)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     ls -1 Profile
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true
-    # Report just main-thread wait frames of the disposable REAPER process.
+    # A fresh Intel VM may ask to install ReWire even with mixer support off.
+    # Only in this disposable test desktop, decline that optional install.
     if sample "$host" 1 -file "$sandbox/startup.txt" ; then
-      awk '/^Call graph:/{n=34} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
+      if [[ ! -f Profile/boot.log && "$(uname -m)" == x86_64 ]] &&
+         grep -q 'doRewireDeviceInstall' "$sandbox/startup.txt" &&
+         grep -q 'AuthorizationCopyRights' "$sandbox/startup.txt"; then
+        echo 'Intel host requests the optional ReWire install. Sending Cancel (Escape).'
+        osascript -e 'tell application "System Events" to key code 53' || echo 'Cancel unavailable on this runner.'
+      fi
     fi
   fi
   sleep 1
