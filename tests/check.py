@@ -67,7 +67,17 @@ function r.TrackFX_Show(t,i,mode) H.show=i end
 function gfx.showmenu(items) H.menu=items;return H.response or 0 end
 function r.atexit(f) H.exit=f end
 '''
-def exercise(size):
+BASE_MOCK=gfx.MOCK_LUA
+def exercise(size,platform="Other",pixel_ratio=1):
+    gfx.MOCK_LUA=BASE_MOCK+f'''
+function reaper.GetOS() return "{platform}" end
+local setup=gfx.init
+function gfx.init(...)
+  setup(...)
+  if gfx.ext_retina==1 then gfx.ext_retina={pixel_ratio} end
+end
+'''
+    size=tuple(a*pixel_ratio for a in size)
     p=gfx.PanelPreview(str(DST/SCRIPT),scale=1,dock_size=size,auto_dock=False)
     h=p.H; h.projlen=20
     f=p.rt.eval('''function()
@@ -80,6 +90,7 @@ def exercise(size):
         p.set_state(mx=x,my=y,cap=b);p.step(dt)
         assert not h.err,(size,h.err)
     step();step()
+    assert fit.ratio==pixel_ratio
     assert h.version==0
     def point(x,y):
         a,b=fit.point(fit,x,y)
@@ -87,6 +98,13 @@ def exercise(size):
         return a,b
     def click(x,y,cap=1):
         a,b=point(x,y);step(a,b,cap);step()
+    if platform in ("macOS-arm64","OSX64"):
+        h.response=5
+        click(784+fit.extra,13)
+        assert h["global"].glassSweep=="0"
+        click(784+fit.extra,13,33)
+        assert h["global"].deckArt is not None
+        assert fit.rectW==683 if size[0]==683*pixel_ratio else fit.rectW>=926
     W=fit.meter-18
     def cell(i,n,y,b=1):click(229+int(W*(i-.5)/n),y,b)
     def page(j):
@@ -156,6 +174,7 @@ def exercise(size):
     key(13);assert h.setTempo==128.06
     edit();key(27);assert not h.quit and h.setTempo==128.06
     for xx,dy,new in ((579,-12,158.37),(614,12,155.34),(614,-8,155.39)):
+        dy*=pixel_ratio
         x,y=point(xx+fit.middle,55)
         u=h.undos
         step(x,y,1);step(x+35,y+int(dy/2),1);step(x-45,y+dy,1);step()
@@ -172,6 +191,10 @@ def exercise(size):
     x,y=point(580+fit.middle,53);step(x,y,1);step(x,y-16,1);step()
     assert h.setTempo==155.39
     h.exit()
-    print("Passed",size)
+    print("Passed",platform,pixel_ratio,size)
 for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(1920,520)]:
     exercise(size)
+for platform in ("macOS-arm64","OSX64"):
+    exercise((683,260),platform,2)
+    exercise((960,260),platform,1)
+    exercise((960,260),platform,2)

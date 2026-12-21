@@ -117,7 +117,7 @@ function work:tempoInput(st,b,now,mx,my,click,rclick,down,wheel)
   if self.dragBpm then
     local a=self.dragBpm
     if not down then self:finishDrag();return end
-    local delta=(a.y-GFX.mouse_y)/4
+    local delta=(a.y-GFX.mouse_y)/(4*fit.ratio)
     local steps=delta<0 and -floor(-delta) or floor(delta)
     if steps~=a.steps then
       self.firstClick=nil

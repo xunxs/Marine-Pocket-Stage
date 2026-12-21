@@ -1,0 +1,22 @@
+name: macOS REAPER smoke test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the Mac archive from published art
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/windows.zip" https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip
+          python3 build_macos.py "$RUNNER_TEMP/windows.zip"
+      - name: Verify both launchers and run REAPER 7.86
+        run: bash tests/macos_smoke.sh

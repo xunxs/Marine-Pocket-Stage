@@ -12,10 +12,11 @@ local colors={
   dim={LCDBG,C(96,89,138),LCDDIM,LCDBG,LAV_D},
   indigo={PERI,INDIGO_L,ICE,INDIGO_L,DEEP}
 }
+local textFace=onMac and "PingFang SC" or "SimSun"
 local function unicode(s) return s:find("[\128-\255]")~=nil end
 local function size(s)
   if unicode(s) then
-    GFX.setfont(4,"SimSun",12)
+    GFX.setfont(4,textFace,12)
     return GFX.measurestr(s)
   end
   return px_w(s,1)
@@ -37,7 +38,7 @@ function work:text(s,x,y,w,c,center)
   if center then x=x+floor((w-size(s))/2) end
   if unicode(s) then
     -- Only literal multilingual user data uses the 12-pixel CJK system face.
-    GFX.setfont(4,"SimSun",12)
+    GFX.setfont(4,textFace,12)
     GFX.set(c[1],c[2],c[3],1)
     GFX.x,GFX.y=x,y-3;GFX.drawstr(s)
   else px(s,x,y,1,c) end

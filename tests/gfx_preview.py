@@ -256,7 +256,10 @@ class PanelPreview:
         if key == self.font_key and self.font is not None:
             return
         path = self._pick_font_file(face, flags)
-        self.font = ImageFont.truetype(path, max(1, key[2]))
+        if not os.path.exists(path):
+            path = next((p for p in ['/System/Library/Fonts/Helvetica.ttc',
+                '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'] if os.path.exists(p)), None)
+        self.font = ImageFont.truetype(path, max(1, key[2])) if path else ImageFont.load_default(size=max(1,key[2]))
         self.font_key = key
         self.font_px = key[2]
 

@@ -15,6 +15,9 @@ if not reaper then return end
 -- Session-only flag. A manual launch during startup takes precedence.
 if reaper.GetExtState and reaper.GetExtState("MarinePocketStage","deckRunning")=="1" then return end
 local GFX = gfx
+local platform = reaper.GetOS and reaper.GetOS() or ""
+local onMac = platform == "macOS-arm64" or platform:sub(1,3) == "OSX"
+if onMac then GFX.ext_retina = 1 end
 
 local W, H = 660, 462
 GFX.init("MARINE // POCKET STAGE", W, H, 1 + (2 << 8))
@@ -95,9 +98,19 @@ function fit:part(sx,sy,sw,sh,x,y,w,h)
     self.parts[#self.parts+1]={sx,sy,sw,sh,x1,y1,x2-x1,y2-y1}
   end
 end
-function fit:arrange(ww,hh,dock)
-  if self.ww==ww and self.hh==hh and self.dock==dock then return end
-  self.ww,self.hh,self.dock=ww,hh,dock
+function fit:arrange(ww,hh,dock,ratio)
+  if self.ww==ww and self.hh==hh and self.dock==dock and self.ratio==ratio then return end
+  self.ww,self.hh,self.dock,self.ratio=ww,hh,dock,ratio
+  -- Breakpoints are in points. Convert just the destination rectangles back
+  -- to backing pixels so clicks, menu origins and blits share one map.
+  self:layout(max(1,floor(ww/ratio+.5)),max(1,floor(hh/ratio+.5)),dock)
+  if ratio~=1 then
+    for _,p in ipairs(self.parts) do
+      for j=5,8 do p[j]=floor(p[j]*ratio+.5) end
+    end
+  end
+end
+function fit:layout(ww,hh,dock)
   self.parts={}
   self.drag=nil
   -- Full-width decks use the actual height as the design scale. Only the
@@ -176,6 +189,14 @@ function fit:arrange(ww,hh,dock)
   self.meter=right-left
   self:part(220,166,self.meter-6,94,left,166)
   self:part(650,166,6,94,right-6,166)
+end
+function fit:buttons()
+  local cap=GFX.mouse_cap or 0
+  if not onMac then return cap end
+  -- Keep Control-click a secondary click until mouse-up, even if Ctrl lifts first.
+  if (cap&1)==0 then self.controlClick=nil
+  elseif self.controlClick==nil then self.controlClick=(cap&32)~=0 end
+  return self.controlClick and ((cap&(~1))|2) or cap
 end
 function fit:mouse(drag)
   local x,y=GFX.mouse_x or -100,GFX.mouse_y or -100
@@ -508,6 +529,28 @@ local function advance_art(direction)
     if BACKDROPS[scene_idx].slot ~= -1 then break end
   end
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage", "deckArt", tostring(scene_idx), true) end
+end
+-- The Mac deck can select the transport artwork without the Win32 canvas.
+if onMac then
+  function canvas:control(now,x,mx,my,click,rclick)
+    local hot=mx>=x and mx<x+82 and my>=5 and my<=22
+    if hot and rclick then advance_art(1)
+    elseif hot and click then
+      local labels={"走带 · 张翼","走带 · 眨眼","走带 · 微笑","走带 · 祈祷"}
+      labels[scene_idx]="!"..labels[scene_idx]
+      GFX.x,GFX.y=fit:point(x,23)
+      local pick=GFX.showmenu(table.concat(labels,"|").."||"..(glass.enabled and "!" or "").."播放流光")
+      if pick>=1 and pick<=4 then advance_art(pick-scene_idx)
+      elseif pick==5 then
+        glass.enabled=not glass.enabled
+        reaper.SetExtState("MarinePocketStage","glassSweep",glass.enabled and "1" or "0",true)
+      end
+    end
+    rect(x,6,82,15,DEEP,hot and .74 or .56)
+    rect(x+1,6,80,1,WHITE,.65)
+    px("ART 0"..scene_idx.." / 04",x+6,10,1,WHITE)
+    rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
+  end
 end
 local GALLERY = {
   { slot = loadimg(30, A .. "/marine_cards/pixel_wink.png"), label = "PIXEL WINK",    sx = 0, sy = 0,  sw = 214, sh = 214 },
@@ -988,7 +1031,8 @@ local function draw_full(now, dt, key_ch)
   end
 
   local mx, my = fit:mouse(drag_mode and fit.drag)
-  local down = ((GFX.mouse_cap or 0) & 1) == 1
+  local buttons = fit:buttons()
+  local down = (buttons & 1) == 1
   local clicked = down and not was_down
   local wheel = GFX.mouse_wheel or 0
   if wheel ~= 0 then GFX.mouse_wheel = 0 end
@@ -1022,7 +1066,7 @@ local function draw_full(now, dt, key_ch)
   if drag_mode == "f_seek" and st.projlen > 0 then
     seek_to(clamp((mx - 268) / 336, 0, 1) * st.projlen)
   end
-  local right=((GFX.mouse_cap or 0)&2)~=0 and not was_rdown
+  local right=(buttons&2)~=0 and not was_rdown
   work:tempoInput(st,F_BPM,now,mx,my,clicked,right,down,wheel)
   work:beatInput(st,mx,my,clicked,right,wheel,((GFX.mouse_cap or 0)&8)~=0,true)
   local status, status_c = tname, DEEP
@@ -1052,7 +1096,7 @@ local function draw_full(now, dt, key_ch)
   end
   for _, b in ipairs(WINB) do draw_winbtn(b, hot_win == b, down and hot_win == b) end
 
-  local rdown = ((GFX.mouse_cap or 0) & 2) == 2
+  local rdown = (buttons & 2) == 2
   canvas:control(now, 479, mx, my, clicked, rdown and not was_rdown)
   was_rdown = rdown
 
@@ -1367,7 +1411,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- ---------------- mouse input
   local mx, my = fit:mouse(drag_mode and fit.drag)
-  local cap = GFX.mouse_cap or 0
+  local cap = fit:buttons()
   local down = (cap & 1) == 1
   local rdown = (cap & 2) == 2
   local shift = (cap & 8) == 8
@@ -1489,7 +1533,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- Contextual hover tip (displayed cleanly in the LCD subtitle slot — zero clutter!)
   local tip = nil
-  if canvas.present and mx>=762+extra and mx<844+extra and my>=5 and my<=22 then tip="BG OPTIONS / RIGHT: NEXT"
+  if (canvas.present or onMac) and mx>=762+extra and mx<844+extra and my>=5 and my<=22 then tip=onMac and "ART MENU / RIGHT: NEXT" or "BG OPTIONS / RIGHT: NEXT"
   elseif hot_win then tip = "CLOSE PANEL"
   elseif hot_btn then tip = hot_btn.tip
   elseif hot_art then tip = string.format("ART %d/%d  %s  < / >",scene_idx,#BACKDROPS,BACKDROPS[scene_idx].label)
@@ -1892,8 +1936,9 @@ local function loop()
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
       local compact = (dock & 1)~=0 or ww/hh>=1.95
-      if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock then work:clearTempo();drag_mode=nil end
-      fit:arrange(ww,hh,compact)
+      local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
+      if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then work:clearTempo();drag_mode=nil end
+      fit:arrange(ww,hh,compact,ratio)
       work:sync(now,compact)
       GFX.dest=fit.slot
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
