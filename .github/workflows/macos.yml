@@ -1,5 +1,11 @@
 name: macOS REAPER smoke test
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      test_reaper:
+        description: "Run REAPER 7.86 on both Macs. Check only if you agree to the Cockos REAPER EULA for this test."
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -18,5 +24,7 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/windows.zip" https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip
           python3 build_macos.py "$RUNNER_TEMP/windows.zip"
-      - name: Verify both launchers and run REAPER 7.86
+      - name: Check Mac launchers and optional REAPER session
+        env:
+          TEST_REAPER: ${{ inputs.test_reaper }}
         run: bash tests/macos_smoke.sh

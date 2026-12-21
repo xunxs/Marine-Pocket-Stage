@@ -22,7 +22,19 @@ python src/theme/build_theme.py
 
 主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 编译背景模块
+## 构建 macOS 版
+
+从 [4.0 预览版](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview) 下载原始 Windows 独立包作为素材来源，保留 ZIP 格式。在存放该 ZIP 的仓库根目录运行以下命令。
+
+```sh
+python3 build_macos.py MARINE_4.0_Preview_Standalone_Win64.zip
+```
+
+脚本校验素材来源的 SHA-256，选取主题、掌机贴图、语言包及示例，再加入当前 Lua、Mac 配置与启动器。输出在 `build/`。构建只用 Python 标准库，支持从其他系统打包，ZIP 内保留 Unix 执行权限。
+
+手动运行 GitHub Actions 的 macOS 测试时，默认只验证打包、解压、启动参数与配置复用。接受 REAPER 7.86 的许可协议后，可在分派时勾选额外的宿主测试，在临时 Mac 中打开示例并检查掌机六个页面。
+
+## 编译 Windows 背景模块
 
 安装支持 C++17 的 64 位 MinGW-w64 工具链，确保在 PowerShell 中能执行 `g++.exe`。
 

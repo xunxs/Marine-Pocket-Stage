@@ -21,9 +21,11 @@ shasum Profile/reaper.ini > "$sandbox/initial"
 ./Studio.command "$fake" > "$sandbox/args"
 printf '%s\n' -newinst -cfgfile "$PWD/Profile/reaper.ini" | diff - "$sandbox/args"
 shasum -c "$sandbox/initial"
+echo 'PASS both launchers / isolated profile'
+if [[ "${TEST_REAPER:-false}" != true ]]; then exit 0; fi
 curl -fsSL --retry 3 -o "$sandbox/reaper.dmg" https://www.reaper.fm/files/7.x/reaper786_universal.dmg
 echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $sandbox/reaper.dmg" | shasum -a 256 -c -
-hdiutil attach -readonly -nobrowse -mountpoint "$sandbox/vol" "$sandbox/reaper.dmg"
+hdiutil attach -readonly -nobrowse -mountpoint "$sandbox/vol" "$sandbox/reaper.dmg" <<< 'Y'
 ditto "$sandbox/vol/REAPER.app" "$sandbox/REAPER.app"
 hdiutil detach "$sandbox/vol"
 # The probe runs only in this test copy, after the deck has displayed a frame.
