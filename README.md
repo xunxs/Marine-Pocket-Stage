@@ -1,27 +1,31 @@
 # MARINE // POCKET STAGE
 
-**REAPER 7 · Windows x64 · 4.0 Preview**　｜　DJMAX RESPECT V 非官方同人主题
+**REAPER 7 · Windows x64 / macOS · 4.0 Preview**　｜　DJMAX RESPECT V 非官方同人主题
 
-把播放、变速、循环、标记和常用插件放进右下角的像素掌机。左边留给混音台，窗口变宽时，混音台可以显示更多通道。
+把播放、变速、循环、标记和常用插件放进右下角的像素掌机。左边留给混音台，掌机根据右侧的可用宽度重排按键。
 
 ![4.0 实机画面，掌机显示 155.37 BPM、6/8 拍和 REAPER 原生标记](docs/images/mark.png)
 
-[**下载完整独立版**](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip)　·　[**从 3.1.3 升级**](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Update_3.1.3.zip)　·　[操作指南](docs/guide.md)　·　[版本与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
+[**macOS 独立版**](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_macOS.zip)　·　[**Windows 独立版**](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip)　·　[Windows 3.1.3 升级](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Update_3.1.3.zip)　·　[操作指南](docs/guide.md)　·　[校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
 
 ## 选一个包就能开始
 
-请先安装 [REAPER 7 x64](https://www.reaper.fm/download.php)。本项目在 7.86 x64 上测试，下载包不含 REAPER 程序及许可证。
+请先安装 [REAPER 7](https://www.reaper.fm/download.php)。Mac 请选择 macOS Universal，Windows 请选择 x64。包内不含 REAPER 程序及许可证。
 
 | 使用场景 | 选择 | 怎么打开 |
 | --- | --- | --- |
-| 第一次用，或想单独试用 | **Standalone Win64** | 完整解压到可写的固定目录。双击 `Start.cmd` 打开十轨示例，平时用 `Studio.cmd` |
-| 已在使用 **3.1.3** | **Update 3.1.3** | 先关闭掌机并备份原脚本。将 `Scripts` 合并到独立版的 `Profile` 或当前 REAPER 资源目录，再运行同名动作 |
-| 从更早版本试用 | **Standalone Win64** | 解压到新目录，保留旧版工程和配置 |
+| Mac · Apple 芯片或 Intel | **Standalone macOS** | 完整解压，双击 `Start.command` 打开十轨示例，平时用 `Studio.command`。[Mac 使用说明](docs/macos.md) |
+| Windows · 初次使用或旧版试用 | **Standalone Win64** | 完整解压到新的可写目录。双击 `Start.cmd` 打开十轨示例，平时用 `Studio.cmd` |
+| Windows · 已在使用 **3.1.3** | **Update 3.1.3** | 先关闭掌机并备份原脚本。将 `Scripts` 合并到独立版的 `Profile` 或当前 REAPER 资源目录，再运行同名动作 |
 
-独立版使用单独的资源目录，包含简体中文菜单、启动画面、主题、掌机和示例工程。第一次启动时，若出现文件选择框，请指定本机的 `reaper.exe`。用原有快捷方式启动 REAPER 即可回到原配置。升级包中附有 `Rollback_3.1.3`，里面的同名 Lua 可用于回退。
+两个独立版都包含简体中文菜单、启动画面、主题、掌机和示例工程。直接打开原来的 REAPER 即可回到原配置。Windows 升级包附有 `Rollback_3.1.3`，里面的同名 Lua 可用于回退。
+
+**Mac 的显示差异**　掌机支持 Retina、Control 点按与四张走带图，右上角的 ART 菜单可切图和开关播放流光。Mac 使用 REAPER 原生编排区和标尺，可手动拖动混音台分隔线。整幅编排底图、星空标尺与自动移动分隔线由 Windows 专用模块提供。
+
+**Intel Mac 首次启动**　若 REAPER 提示安装 ReWire，掌机本身不依赖这个组件。无需使用 ReWire 时，可以取消该安装。
 
 <details>
-<summary>查看编排区、轨道卡片和混音台全景</summary>
+<summary>查看 Windows 版编排区、轨道卡片和混音台全景</summary>
 
 ![粉紫标尺、半透明编排背景和底部混音台](docs/images/theme-3.1.3.png)
 
