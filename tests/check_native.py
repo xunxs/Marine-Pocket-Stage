@@ -57,6 +57,9 @@ def test(pack, osname):
         assert PANEL in files and len([k for k in files if "/marine_loop/" in k]) == 24
         assert not any(k.startswith("LangPack/") or k.endswith((".ini", ".exe", "__startup.lua")) for k in files)
         assert any(k.endswith("MarineCanvas.dll") for k in files) == (osname == "Win64")
+        assert ("UserPlugins/reaper_marine_canvas.dylib" in files) == (osname != "Win64")
+        for wallpaper in ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png"):
+            assert len(files["Scripts/MarineVSTAGE/assets/arrange/"+wallpaper]) > 10000
         manifest = (source/"SHA256SUMS.txt").read_text().splitlines()
         for line in manifest:
             digest, key = line.split("  ", 1)
@@ -94,4 +97,4 @@ def test(pack, osname):
 if __name__ == "__main__":
     base=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build"
     for osname in ("Win64","macOS-arm64","OSX64"):
-        test(base/("MARINE_4.3_Preview_Native_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)
+        test(base/("MARINE_4.4_Preview_Native_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)

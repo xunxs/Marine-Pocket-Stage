@@ -5,11 +5,16 @@ set -euo pipefail
 probe="$PWD/tests/macos_probe.lua"
 sandbox=$(mktemp -d "$RUNNER_TEMP/Marine.XXXXXX")
 mkdir -p "$sandbox/音乐 & Stage"
-ditto -x -k build/MARINE_4.3_Preview_Standalone_macOS.zip "$sandbox/音乐 & Stage"
-cd "$sandbox/音乐 & Stage/MARINE_4.3_Preview_Standalone_macOS"
+ditto -x -k build/MARINE_4.4_Preview_Standalone_macOS.zip "$sandbox/音乐 & Stage"
+cd "$sandbox/音乐 & Stage/MARINE_4.4_Preview_Standalone_macOS"
 shasum -a 256 -c SHA256SUMS.txt
 for f in Profile/ColorThemes/MarinePocketStage{,_Night}.ReaperThemeZip; do unzip -tq "$f"; done
-test -s Profile/Scripts/MarineVSTAGE/assets/arrange/MidnightStage.png
+for art in wings.jpg stage.jpg sing.jpg wink.png MidnightStage.png; do
+  test -s "Profile/Scripts/MarineVSTAGE/assets/arrange/$art"
+done
+dylib=Profile/UserPlugins/reaper_marine_canvas.dylib
+lipo "$dylib" -verify_arch arm64 x86_64
+codesign --verify --strict --all-architectures "$dylib"
 for f in Start.command Studio.command Launch.sh; do test -x "$f"; bash -n "$f"; done
 # Validate argument boundaries and fresh/reused configs with a harmless stand-in.
 fake="$sandbox/Test App.app"

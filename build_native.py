@@ -6,7 +6,7 @@ from zlib import crc32
 
 from build_macos import EXPECTED, WIN
 from build_panel import ROOT, SCRIPT, build
-from release_zip import ART, BASE, STARTUP, VERSION, archive, digest, mixer_files
+from release_zip import ART, BASE, STARTUP, VERSION, archive, digest, mixer_files, MAC_CANVAS, WALLPAPERS, mac_canvas
 
 NATIVE = VERSION + "Native_"
 
@@ -39,9 +39,11 @@ def build_packages(windows_zip, out):
         for key, data in files.items():
             if not key.startswith("Profile/"):
                 continue
-            if platform == "macOS" and key.startswith(ART + "arrange/") and not key.endswith("MidnightStage.png"):
+            if platform == "macOS" and key.startswith(ART + "arrange/") and Path(key).name not in WALLPAPERS:
                 continue
             payload[key[len("Profile/"):]] = data
+        if platform == "macOS":
+            payload[MAC_CANVAS] = mac_canvas()
         items = {"REAPER/" + key: data for key, data in payload.items()}
         items["Install.lua"] = installer(payload, platform)
         if platform == "Win64":

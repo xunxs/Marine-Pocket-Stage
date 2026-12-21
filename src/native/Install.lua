@@ -1,5 +1,5 @@
--- MARINE 4.3 Preview • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 4.3"
+-- MARINE 4.4 Preview • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 4.4"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -27,11 +27,24 @@ end
 
 local function write(path, data)
   r.RecursiveCreateDirectory(path:match("^(.*)/[^/]+$"), 0)
-  local f, err = io.open(path, "wb")
+  -- An older image may still be mapped by a running Mac host.
+  local target = path
+  if platform == "macOS" and path:match("/reaper_marine_canvas%.dylib$") then
+    target = path .. ".marine-" .. os.time() .. ".tmp"
+    if r.file_exists(target) then error("临时文件已存在，请稍后重试。", 0) end
+  end
+  local f, err = io.open(target, "wb")
   if not f then error(err or path, 0) end
   local ok, msg = f:write(data)
   local closed, reason = f:close()
-  if not ok or not closed or read(path) ~= data then error(msg or reason or path, 0) end
+  if not ok or not closed or read(target) ~= data then
+    if target ~= path then os.remove(target) end
+    error(msg or reason or path, 0)
+  end
+  if target ~= path then
+    local moved, why = os.rename(target, path)
+    if not moved then os.remove(target); error(why or path, 0) end
+  end
 end
 
 -- Compare the decompressed bytes as well as their length before writing anything.
@@ -95,7 +108,8 @@ local function install()
     queue(path, data)
   end
   local answer = r.MB("将安装日夜主题和掌机，启用夜间版。保留原有语言、设备和工具栏。\n"
-    .. root .. "\n\n是否同时启用掌机自启动？\n是  ·  合并启动脚本，仅使用 MARINE 主题时启动\n"
+    .. root .. (mac and "\n包含编排壁纸扩展，安装后请自行保存工作并重启 REAPER 一次。" or "")
+    .. "\n\n是否同时启用掌机自启动？\n是  ·  合并启动脚本，仅使用 MARINE 主题时启动\n"
     .. "否  ·  安装并打开掌机，不改自启动设置\n取消  ·  不安装\n\n同名旧文件会备份到 MARINE_Backups。", title, 3)
   if answer ~= 6 and answer ~= 7 then return end
   if answer == 6 then queue(startup, merge(read(root .. startup) or "")) end
@@ -159,6 +173,9 @@ local function install()
           notes[#notes+1] = "背景和标尺模块未加载。请按 README.txt 检查 MarineCanvas.dll。"
         end
       end
+    end
+    if mac then
+      notes[#notes+1] = "五张壁纸已安装。保存工作后重启 REAPER 一次，再从掌机上沿 BG 选择壁纸。若没有启用自启动，请手动运行掌机。"
     end
     if saved then notes[#notes+1] = "备份在 " .. backup end
     r.MB(table.concat(notes, "\n"), title, 0)

@@ -5,7 +5,8 @@
             local path=reaper.GetResourcePath().."/probe.log"
             local f=assert(io.open(path,"a"))
             local ok,err=pcall(function()
-              assert(onMac and not canvas.present, "Mac host detection")
+              assert(onMac and canvas.mac, "Mac extension API")
+              assert(reaper.MarineCanvas_Set(5,10)==1, "Mac arrange view")
               assert(compact and (dock&1)~=0, "dock")
               assert(reaper.CountTracks(0)==10, "demo tracks")
               assert(reaper.GetLastColorThemeFile():find("MarinePocketStage",1,true),"theme")

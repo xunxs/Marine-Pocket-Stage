@@ -61,7 +61,6 @@ ITEM_BG = (58, 51, 92, 255)        # #3A335C soft deep berry-indigo
 ITEM_SEL= (71, 63, 114, 255)       # #473F72
 ITEM_BD = (142, 128, 186, 255)     # #8E80BA
 LCDBG   = (58, 51, 92, 255)        # #3A335C soft deep berry-indigo
-METER_BG= (223, 212, 232, 255)     # #DFD4E8 light recessed lilac meter slot!
 GROOVE  = (220, 208, 230, 255)     # #DCD0E6 fader recessed track
 GROOVE_S= (191, 174, 208, 255)     # #BFAED0 top/left inner shadow
 MAGENTA = (255, 0, 255, 255)
@@ -344,59 +343,10 @@ def build_scrollbar():
                 if j==4: R(d,cx,cy-3,1,7,ink)
     save(im,'scrollbar.png')
 
-# ============================================================================ meter strip & bg (light lilac slot + slim pastel LED!)
 def build_meters():
-    # meter_bg_v / meter_bg_h (6x6 light lilac slot w/ delicate 1px micro-segment seam!)
-    mv_bg = Image.new('RGB', (6, 6), (223, 212, 232))
-    mh_bg = Image.new('RGB', (6, 6), (223, 212, 232))
-    for k in range(6):
-        mv_bg.putpixel((k, 5), (236, 229, 242)) # crisp 1px horizontal segment seam
-        mh_bg.putpixel((5, k), (236, 229, 242))
-    save(mv_bg, 'meter_bg_v.png')
-    save(mh_bg, 'meter_bg_h.png')
-
-    # meter_strip_v.png: 32x2 RGB -> 8 cols of 4px (4 pairs: unlit, lit)
-    # Soft lilac unlit slots (ZERO dark maroon/black cap!) + Mint -> Yellow -> Strawberry Pink!
-    bands = [
-        (221, 210, 230), # 0..3   unlit normal (#DDD2E6)
-        (87, 209, 188),  # 4..7   lit normal (mint #57D1BC)
-        (223, 211, 232), # 8..11  unlit recarm
-        (248, 206, 34),  # 12..15 lit recarm (butter yellow #F8CE22)
-        (228, 211, 228), # 16..19 unlit warn
-        (248, 206, 34),  # 20..23 lit warn (butter yellow #F8CE22)
-        (232, 212, 224), # 24..27 unlit clip / readout box (soft blush-lilac!)
-        (240, 106, 150), # 28..31 lit clip (strawberry pink #F06A96)
-    ]
-    mv = Image.new('RGB', (32, 2))
-    mh = Image.new('RGB', (2, 32))
-    for bi, col in enumerate(bands):
-        for k in range(4):
-            mv.putpixel((bi * 4 + k, 0), col)
-            mv.putpixel((bi * 4 + k, 1), col)
-            mh.putpixel((0, bi * 4 + k), col)
-            mh.putpixel((1, bi * 4 + k), col)
-    save(mv, 'meter_strip_v.png')
-    save(mh, 'meter_strip_h.png')
-    # Custom soft pastel meter clip/readout cap (exact Default 7 dimensions!)
-    # meter_clip_v.png: (4, 8) RGB — top 4px unlit, bottom 4px clipped
-    clip_v = Image.new('RGB', (4, 8))
-    for x in range(4):
-        for y in range(4):
-            clip_v.putpixel((x, y), (223, 212, 232)) # soft lilac unlit (#DFD4E8)
-        for y in range(4, 8):
-            clip_v.putpixel((x, y), (240, 106, 150)) # strawberry pink clip (#F06A96)
-    save(clip_v, 'meter_clip_v.png')
-    # meter_clip_v_rms2.png: (4, 4) RGB — soft lilac RMS readout cap
-    clip_rms = Image.new('RGB', (4, 4), (223, 212, 232))
-    save(clip_rms, 'meter_clip_v_rms2.png')
-    # meter_clip_h.png: (8, 4) RGB — left 4px unlit, right 4px clipped
-    clip_h = Image.new('RGB', (8, 4))
-    for y in range(4):
-        for x in range(4):
-            clip_h.putpixel((x, y), (223, 212, 232))
-        for x in range(4, 8):
-            clip_h.putpixel((x, y), (240, 106, 150))
-    save(clip_h, 'meter_clip_h.png')
+    import mixer
+    for name, image in mixer.meter_images(False).items():
+        save(image, name)
 
 # ============================================================================ fader rails (6px rounded recessed pill grooves!)
 def pill_h(d, x0, y0, x1, y1, rad, col):

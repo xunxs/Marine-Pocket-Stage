@@ -1,9 +1,9 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.3 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.4 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
-  Engine    : Lua gfx deck, optional Windows x64 MarineCanvas.dll for the arrange surface
+  Engine    : Lua gfx deck, optional Windows and macOS companions for the arrange surface
   Features  : Verified transport IDs (40042/1007/1008/1016/1013), true log dB metering
               (-48..+6 dB + sticky clip LED), TimeMap2 BAR/BEAT & time sig, real project SR,
               seek/scrub progress bar, BPM ±/wheel/Tap Tempo, LOOP/CLIK/UNDO/SAVE pills,
@@ -643,6 +643,7 @@ end
 canvas:init()
 if reaper.atexit then
   reaper.atexit(function()
+    if canvas.mac then pcall(reaper.MarineCanvas_Set,0,0) end
     if canvas.cleanup then pcall(canvas.cleanup) end
     if reaper.DeleteExtState then
       reaper.DeleteExtState("MarinePocketStage","deckRunning",false)
@@ -683,9 +684,70 @@ local function advance_art(direction)
   end
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage", "deckArt", tostring(scene_idx), true) end
 end
--- The Mac deck can select the transport artwork without the Win32 canvas.
+-- The Mac extension registers a read-only arrange display API at REAPER startup.
+-- Keep the original ART and GLOW controls when the optional extension is unavailable.
 if onMac then
+  canvas.mac=type(reaper.MarineCanvas_Set)=="function"
+  if canvas.mac then
+    local function setting(name,default,lo,hi)
+      local n=tonumber(reaper.GetExtState("MarinePocketStage",name))
+      return n and n==math.floor(n) and n>=lo and n<=hi and n or default
+    end
+    canvas.art=setting("canvasArt",1,1,4)
+    canvas.level=setting("canvasLevel",2,0,3)
+    canvas.moon=setting("moonlight",2,0,3)
+    function canvas:syncMac(now,force)
+      if not force and now-self.checked<(self.macError and 1 or .06) then return end
+      self.checked=now
+      local theme=(reaper.GetLastColorThemeFile() or ""):lower()
+      local enabled=theme:find("marinepocketstage",1,true)~=nil
+      local pct=night.on and ({0,6,10,15})[1+self.moon] or ({0,17,28,39})[1+self.level]
+      self.pct=enabled and pct or 0
+      if self.pct==0 and self.macOff then return end
+      local ok,status=pcall(reaper.MarineCanvas_Set,self.pct==0 and 0 or (night.on and 5 or self.art),self.pct)
+      self.macOff=ok and self.pct==0
+      self.macError=not ok or (self.pct>0 and status~=1)
+      self.macImageMissing=status==-2
+    end
+    function canvas:macControl(now,x,mx,my,click,rclick)
+      self:syncMac(now,false)
+      local hot=mx>=x and mx<x+82 and my>=5 and my<=22
+      if hot and (click or rclick) then
+        GFX.x,GFX.y=fit:point(x,23)
+        if night.on then
+          local levels={"关闭编排背景","暗场  6%","暗场  10%","暗场  15%"}
+          levels[1+self.moon]="!"..levels[1+self.moon]
+          local pick=rclick and ((self.moon+1)%4+1) or GFX.showmenu(table.concat(levels,"|").."||"..(glass.enabled and "!" or "").."静态玻璃高光")
+          if pick>=1 and pick<=4 then self.moon=pick-1
+          elseif pick==5 then glass.enabled=not glass.enabled end
+        elseif rclick then
+          advance_art(1)
+        else
+          local labels={"张翼巨心","白翼舞台","闭眼歌唱","眨眼比 V","柔雾  17%","标准  28%","明亮  39%","关闭编排背景",
+                        "走带 · 张翼","走带 · 眨眼","走带 · 微笑","走带 · 祈祷","静态玻璃高光"}
+          for _,i in ipairs({self.art,self.level==0 and 8 or 4+self.level,8+scene_idx}) do labels[i]="!"..labels[i] end
+          if glass.enabled then labels[13]="!"..labels[13] end
+          local pick=GFX.showmenu(table.concat(labels,"|",1,4).."||"..table.concat(labels,"|",5,8).."||"..table.concat(labels,"|",9,12).."||"..labels[13])
+          if pick>=1 and pick<=4 then self.art=pick; if self.level==0 then self.level=2 end
+          elseif pick>=5 and pick<=7 then self.level=pick-4
+          elseif pick==8 then self.level=0
+          elseif pick>=9 and pick<=12 then advance_art(pick-8-scene_idx)
+          elseif pick==13 then glass.enabled=not glass.enabled end
+        end
+        for key,val in pairs({canvasArt=self.art,canvasLevel=self.level,moonlight=self.moon,glassSweep=glass.enabled and 1 or 0}) do
+          reaper.SetExtState("MarinePocketStage",key,tostring(val),true)
+        end
+        self:syncMac(now,true)
+      end
+      local label=self.macError and (self.macImageMissing and "BG FILE?" or "BG WAIT") or
+                  (self.pct==0 and "BG OFF" or (night.on and "BG " or "BG 0"..self.art.." ")..self.pct.."%")
+      rect(x,6,82,15,night.on and night.bg or DEEP,hot and .84 or .62)
+      px(label,x+7,10,1,WHITE)
+      rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
+    end
+  end
   function canvas:control(now,x,mx,my,click,rclick)
+    if self.mac then return self:macControl(now,x,mx,my,click,rclick) end
     local hot=mx>=x and mx<x+82 and my>=5 and my<=22
     if night.on then
       if hot and click then
@@ -1230,7 +1292,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.3", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.4", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1663,7 +1725,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- Contextual hover tip (displayed cleanly in the LCD subtitle slot — zero clutter!)
   local tip = nil
-  if (canvas.present or onMac) and mx>=762+extra and mx<844+extra and my>=5 and my<=22 then tip=onMac and "ART MENU / RIGHT: NEXT" or "BG OPTIONS / RIGHT: NEXT"
+  if (canvas.present or onMac) and mx>=762+extra and mx<844+extra and my>=5 and my<=22 then tip=(onMac and not canvas.mac) and "ART MENU / RIGHT: NEXT" or "BG OPTIONS / RIGHT: NEXT"
   elseif hot_win then tip = "CLOSE PANEL"
   elseif hot_btn then tip = hot_btn.tip
   elseif hot_art and night.on then tip="STAGE / RIGHT: MIDNIGHT"
@@ -1715,7 +1777,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.3", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.4", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)

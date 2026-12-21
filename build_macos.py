@@ -4,7 +4,7 @@ from pathlib import Path
 import zipfile
 
 from build_panel import ROOT, SCRIPT, build
-from release_zip import BASE, NIGHT, digest, packages, mixer_files
+from release_zip import BASE, NIGHT, digest, packages, mixer_files, MAC_CANVAS, WALLPAPERS, mac_canvas
 
 WIN = "MARINE_4.1_Preview_Standalone_Win64"
 EXPECTED = "c2a703e2ded5f9beacbced32e94c583a57e1666491e2db8ab3c7f0e3dc51ef7c"
@@ -20,14 +20,15 @@ def contents(archive):
             folder, _, rel = name.partition("/")
             if folder != WIN:
                 raise ValueError(name)
-            if rel == BASE+"assets/arrange/MidnightStage.png":
+            if rel in {BASE+"assets/arrange/"+f for f in WALLPAPERS}:
                 entries[rel] = source.read(name)
             elif rel.startswith(("Demo/", "Profile/ColorThemes/", "Profile/LangPack/",
                                "Profile/Data/", BASE+"assets/")) and not rel.startswith(BASE+"assets/arrange/"):
                 entries[rel] = source.read(name)
-    if len([p for p in entries if p.startswith(BASE+"assets/")]) != 39 or NIGHT not in entries:
+    if len([p for p in entries if p.startswith(BASE+"assets/")]) != 43 or NIGHT not in entries:
         raise ValueError("Missing deck art")
     entries.update(mixer_files())
+    entries["Profile/"+MAC_CANVAS] = mac_canvas()
     entries[BASE+SCRIPT] = build().encode()
     entries["Profile/Scripts/__startup.lua"] = (ROOT/"src/launcher/Profile/Scripts/__startup.lua").read_bytes()
     for name in ("Profile.ini", "Start.command", "Studio.command", "Launch.sh", "reaper-extstate.ini"):

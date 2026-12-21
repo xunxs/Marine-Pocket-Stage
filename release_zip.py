@@ -11,7 +11,19 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.3_Preview_"
+VERSION = "MARINE_4.4_Preview_"
+MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
+WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
+
+
+def mac_canvas():
+    binary = (ROOT / "build" / "reaper_marine_canvas.dylib").read_bytes()
+    if not binary.startswith(bytes.fromhex("cafebabe00000002")):
+        raise ValueError("Build the Universal Mac canvas with src/macos/build_canvas.sh")
+    cpus = {int.from_bytes(binary[i:i+4], "big") for i in (8, 28)}
+    if cpus != {0x01000007, 0x0100000c}:
+        raise ValueError("Both Intel and arm64 are required")
+    return binary
 
 
 def mixer_files():
@@ -38,11 +50,14 @@ def archive(files, name, out):
                     p.name.lower() in ("reaper.ini", "running.txt", "reaperpath.txt", "marine.pid") or
                     key.lower().endswith((".exe", ".log", ".rpp-bak", ".reapeaks"))):
                 raise ValueError(key)
-            if name.endswith("_macOS") and key.lower().endswith((".dll", ".cmd", ".ps1", ".dylib")):
+            if key.lower().endswith(".dylib") and not (name.endswith("_macOS") and
+                    key in ("Profile/"+MAC_CANVAS, "REAPER/"+MAC_CANVAS)):
+                raise ValueError(key)
+            if name.endswith("_macOS") and key.lower().endswith((".dll", ".cmd", ".ps1")):
                 raise ValueError(key)
             info = zipfile.ZipInfo(name + "/" + key, (2026, 12, 21, 0, 0, 0))
             info.create_system = 3
-            mode = 0o755 if key.endswith((".command", ".sh")) else 0o644
+            mode = 0o755 if key.endswith((".command", ".sh", ".dylib")) else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(dest) as z:
@@ -56,11 +71,16 @@ def archive(files, name, out):
 def packages(files, osname, out):
     # Upgrade existing portable profiles without replacing their INI, project or launchers.
     archive(files, VERSION+"Standalone_"+osname, out)
-    keys = [DAY, NIGHT, STARTUP, BASE + SCRIPT, ART + "arrange/MidnightStage.png",
+    keys = [DAY, NIGHT, STARTUP, BASE + SCRIPT,
             ART + "ui/midnight.png", ART + "ui/midnight_full.png"]
+    keys.extend(ART + "arrange/" + name for name in WALLPAPERS)
     if osname == "Win64":
         keys.append(ART + "arrange/MarineCanvas.dll")
         keys.extend(k for k in files if k.startswith("Source/"))
+    elif osname == "macOS":
+        keys.append("Profile/" + MAC_CANVAS)
+    else:
+        raise ValueError(osname)
     patch = {k: files[k] for k in keys}
     patch["README.txt"] = (ROOT/"docs/upgrade.md").read_text("utf-8").encode("utf-8-sig")
     archive(patch, VERSION+"Update_"+osname, out)

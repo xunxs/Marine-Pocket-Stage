@@ -78,7 +78,7 @@ function r.file_exists(path) return true end
 function r.OpenColorThemeFile(path) H.theme=path end
 '''
 BASE_MOCK=gfx.MOCK_LUA
-def exercise(size,platform="Other",pixel_ratio=1):
+def exercise(size,platform="Other",pixel_ratio=1,canvas=False):
     gfx.MOCK_LUA=BASE_MOCK+f'''
 function reaper.GetOS() return "{platform}" end
 local setup=gfx.init
@@ -87,6 +87,14 @@ function gfx.init(...)
   if gfx.ext_retina==1 then gfx.ext_retina={pixel_ratio} end
 end
 '''
+    if canvas:
+        gfx.MOCK_LUA+="""
+function reaper.MarineCanvas_Set(art,percent)
+  H.art=art; H.pct=percent
+  if art==0 then return 0 end
+  return H.missing and -2 or 1
+end
+"""
     size=tuple(a*pixel_ratio for a in size)
     p=gfx.PanelPreview(str(DST/SCRIPT),scale=1,dock_size=size,auto_dock=False)
     h=p.H; h.projlen=20
@@ -115,7 +123,22 @@ end
     def click(x,y,cap=1):
         a,b=point(x,y);step(a,b,cap);step()
     if platform in ("macOS-arm64","OSX64"):
-        h.response=5
+        if canvas:
+            assert (h.art,h.pct)==(1,28)
+            h.response=4
+            click(784+fit.extra,13)
+            assert (h.art,h.pct)==(4,28)
+            h.response=8
+            click(784+fit.extra,13)
+            assert (h.art,h.pct)==(0,0)
+            h.response=6
+            click(784+fit.extra,13)
+            assert (h.art,h.pct)==(4,28)
+            h.missing=True;step(dt=.3)
+            assert f.canvas.macError
+            h.missing=False;step(dt=1.1)
+            assert not f.canvas.macError
+        h.response=13 if canvas else 5
         click(784+fit.extra,13)
         assert h["global"].glassSweep=="0"
         click(784+fit.extra,13,33)
@@ -125,6 +148,16 @@ end
         click(711+fit.extra,12)
         step(dt=.25)
         assert f.night.on==destination and ("_Night." in h.theme)==destination,(h.theme,size)
+        if canvas:
+            step(dt=.1)
+            assert (h.art,h.pct)==((5,10) if destination else (4,28))
+            if destination:
+                h.response=1
+                click(784+fit.extra,13)
+                assert h.art==0 and h.pct==0
+                h.response=3
+                click(784+fit.extra,13)
+                assert h.art==5 and h.pct==10
         assert h.version==0 and not h.writes and not len(h.clicks)
     h.ps=5
     click(711+fit.extra,12)
@@ -310,10 +343,12 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         h.project="B";step()
         assert not work.query and not work.navFocus
     h.exit()
+    if canvas: assert h.art==0 and h.pct==0
     print("Passed",platform,pixel_ratio,size)
 for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(960,390),(1389,390),(1920,520)]:
     exercise(size)
 for platform in ("macOS-arm64","OSX64"):
+    exercise((960,260),platform,2,canvas=True)
     exercise((683,260),platform,2)
     exercise((960,260),platform,1)
     exercise((960,260),platform,2)

@@ -1,6 +1,16 @@
-# MARINE // POCKET STAGE 4.3 · macOS 预览版
+# MARINE // POCKET STAGE 4.4 · macOS 预览版
 
 适用于 Apple 芯片与 Intel Mac。请先从 https://www.reaper.fm/download.php 安装 REAPER 7 的 macOS Universal 版。包中不含 REAPER 程序、许可证或 Windows 插件。
+
+## 从 4.3 开启编排区壁纸
+
+4.4 新增实验性 Mac 壁纸扩展，适用于 macOS 11 及以上的 Apple 芯片和 Intel 64 位设备。自带 4 张日间图和 1 张夜间图。扩展在两种芯片的 Cocoa 测试窗口通过绘制测试，尚未在 Mac 版 REAPER 中实测。扩展为本地临时签名，未经过 Apple 公证。系统可能要求用户确认是否允许加载。
+
+- 使用日常 REAPER 时，请运行 4.4 Native 的 Install.lua。保存工作后完整退出并重新打开 REAPER。安装时没选自动启动的用户请从动作列表运行 MARINE_VSTAGE_Panel.lua。
+- 旧独立版请先保存工作并退出，备份后按升级说明将 4.4 Update 的 Profile 合并到旧目录，保留原有设置。从原目录的 Studio.command 运行。首次试用可直接使用 4.4 Standalone。
+- 选择 MARINE 主题。掌机上沿应显示 BG，夜间选择 10% 或 15%。切回日间可选其他图片。关闭掌机或切换到其他主题时，壁纸会自动隐藏。插件只读取当前工程布局，不创建轨道或媒体项。
+- 若仍显示 ART 或 GLOW，说明扩展没有加载。检查当前 REAPER 资源目录中的 UserPlugins/reaper_marine_canvas.dylib，再检查系统提示。BG FILE? 表示缺图，请核对 Scripts/MarineVSTAGE/assets/arrange 下的文件。BG WAIT 表示暂未找到可用的编排视图。请反馈 Mac 芯片、系统版本、REAPER 版本和掌机按钮文字。
+- 只需关闭壁纸时请在 BG 菜单选择关闭。要移除模块，退出 REAPER 后移出上述 dylib 文件即可。原生标尺、混音台和其他掌机功能可以独立使用。
 
 ## 昼夜切换
 
@@ -8,7 +18,7 @@
 
 ## 启动
 
-1. 下载 `MARINE_4.3_Preview_Standalone_macOS.zip`。用系统归档实用工具完整解压，将得到的文件夹放在可写的固定位置，例如个人目录的“音乐”文件夹。
+1. 下载 `MARINE_4.4_Preview_Standalone_macOS.zip`。用系统归档实用工具完整解压，将得到的文件夹放在可写的固定位置，例如个人目录的“音乐”文件夹。
 2. 确保 REAPER.app 已安装到“应用程序”中。双击 `Start.command` 打开十轨示例。若安装在其他位置，可以在弹窗中选择 REAPER。启动器会打开终端，使用期间请保留该窗口，正常退出 REAPER 后再关闭。
 3. 等待首次插件扫描和掌机加载。第一次使用请在 REAPER 偏好设置中选择自己的音频设备。示例请另存，不要直接覆盖。
 4. 退出示例后，双击 `Studio.command` 打开同一套独立配置。直接从“应用程序”打开 REAPER 仍使用原配置。
@@ -23,15 +33,15 @@
 
 - 把 Profile/ColorThemes 中两份主题复制到 REAPER 资源目录的 ColorThemes，在主题菜单中选择 MarinePocketStage_Night。
 - 在动作列表中选择加载 ReaScript，选择 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 并运行。保留旁边的 `assets` 目录。请不要覆盖自己已有的 `__startup.lua`。
-- 打开 `Demo/MARINE_PocketStage_10Track_Template.rpp` 即可预览。手动加载时，原来的偏好设置、语言和启动脚本保持不变。需要时切回原主题。
+- 若需要壁纸，再把 Profile/UserPlugins 里的扩展复制到资源目录的 UserPlugins，保存工作并重启。打开 `Demo/MARINE_PocketStage_10Track_Template.rpp` 即可预览。手动加载时，原来的偏好设置、语言和启动脚本保持不变。需要时切回原主题。
 
 ## Mac 操作
 
 - 使用鼠标右键、触控板辅助点按，或按住 Control 点按。BPM 小数点左右分别对应整数和百分位，按住上下拖动。每 4 个逻辑点调一步。
-- 夜版点 GLOW 开关静态玻璃高光，点中间肖像换图。日版点 ART 选择走带插画和静态玻璃高光，辅助点按切到下一张。走带插画在底部停靠模式中显示。
+- BG 菜单可以调整壁纸和静态玻璃高光。日间还可选掌机走带插画，辅助点按切到下一张。夜间辅助点按 BG 切换透明度。
 - 点 MARK 的 ALL 浏览标记，辅助点按 ALL 搜索。标记与时间线共用，删除会影响工程。
 - 掌机自动适配自己的停靠宽度。若要给混音台留更多空间，请直接拖动两栏间的分隔线。建议掌机宽 680 到 960 点，高约 260 点。
-- Windows 的编排区整幅底图、星空标尺、自动移动混音台分隔线依赖 MarineCanvas.dll。本版使用原生编排区与标尺，保留日夜双主题、掌机动画、六页工作流和四张走带图。
+- 星空标尺和自动移动混音台分隔线仍为 Windows 功能。
 - 若误关掌机，从动作列表再次运行 MARINE_VSTAGE_Panel.lua。若仍未出现，确认完整解压且使用的是独立版启动器。
 
 ## 致谢

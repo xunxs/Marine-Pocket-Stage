@@ -9,7 +9,7 @@ sys.path.insert(0,str(REPO/'src/theme'))
 from light_colors import light_colors
 from stage_art import charm,txt,sprite,wings
 import pxfont,pan_dial
-from src.theme import mixer
+from src.theme import mixer, night_transport
 from build_theme import guides,rgb_int
 N='MarinePocketStage_Night'
 S='#141826'
@@ -51,7 +51,7 @@ def colors():
     layer('#61537A','col_tl_bgsel timesig_sel_bg col_tl_bgsel2')
     layer('#D1DBF3','col_tl_fg midi_rulerfg')
     layer('#B0BCD9','col_tl_fg2')
-    layer('#11172A','col_vubg col_vudoint')
+    c.update(mixer.meter_colors(True))
     layer('#927AB2','col_env3 midi_endpt midi_pkey1')
     layer('#91A8E7','col_env8 col_env15')
     layer('#EFF0FF','col_tr1_text col_tr2_text col_mi_label_sel col_mi_label_float_sel')
@@ -109,6 +109,7 @@ def rtconfig(b):
     def label(m):
         key=m.group(1)
         if 'meter.readout' in key and 'master' not in key:return m[0]
+        if key.strip()=='set trans.bpm.edit.color [':return key+'49 37 59'
         ink='#F8DA91' if 'master.mcp.volume' in key else '#BDC9EC' if any(x in key for x in ('pan','trackidx','volume','meter')) else '#EFF2FF'
         if key.strip().startswith(('set tcp.label.', 'set mcp.label.', 'set master.mcp.label.')):ink='#F5F6FF'
         return key+' '.join(map(str,rgb(ink)))
@@ -124,6 +125,7 @@ def rtconfig(b):
         s=s.replace(pan,'front '+' '.join(panel+'.'+key for key in buttons.split())+'\n'+pan,1)
     s=s.replace('tcp_vol_zeroline AA8D70AD','tcp_vol_zeroline FFE4DBFF')
     s=s.replace('mcp_vol_zeroline AA8D70AD','mcp_vol_zeroline FFCBBDEB')
+    s=night_transport.layout(s)
     return s.replace('AA8D70AD','AA899BC7').encode()
 def rr(d,x,y,w,h,k,c):
     d.rounded_rectangle((x,y,x+w-1,y+h-1),radius=k,fill=c)
@@ -298,10 +300,6 @@ def surface(path,ref):
         im=Image.new('RGBA',ref.size)
         portrait_slot(im,0,0,w,h)
         return im
-    if name.startswith(('meter_clip','meter_strip')):
-        im=Image.new('RGB',(w,h))
-        im.putdata([(20,26,44) if min(v[:3])>=190 else v[:3] for v in ref.getdata()])
-        return im
     if 'name' in name:
         im=Image.new('RGBA',ref.size)
         for x in range(w):
@@ -311,17 +309,8 @@ def surface(path,ref):
     if 'pan_knob_stack' in name:
         style='A' if 'PanA/' in path else 'B' if 'PanB/' in path else 'C'
         return pan_dial.stack(style,night=True)
-    if name.startswith('meter_bg'):
-        return Image.new('RGBA',(w,h),'#141A2C')
-    if name=='transport_bg.png':
-        im=Image.new('RGBA',(w,h),'#1E253C')
-        for i in range(w):
-            for j in (0,h-1):
-                if ref.getpixel((i,j))[:3]==(255,0,255):im.putpixel((i,j),(255,0,255,255))
-        for i in range(h):
-            for j in (0,w-1):
-                if ref.getpixel((j,i))[:3]==(255,0,255):im.putpixel((j,i),(255,0,255,255))
-        return im
+    if name.startswith('transport_'):
+        return night_transport.surface(name,ref.size)
     role='fader' if 'thumb' in name else 'groove' if 'volbg' in name or 'panbg' in name else 'wings' if 'marine_wings' in name else 'scroll' if name=='scrollbar.png' else 'on' if name.endswith('_on.png') or name=='track_fx_norm.png' else 'key'
     im=Image.new('RGBA',ref.size)
     im.putdata([ui_tone(role,x) for x in ref.getdata()])
@@ -333,12 +322,17 @@ def create(day):
             raw=z.read(path)
             if path.endswith('.ReaperTheme'):data=theme()
             elif path.endswith('rtconfig.txt'):data=rtconfig(raw)
+            elif path.rsplit('/',1)[-1].startswith('meter_'):data=raw  # mixer.apply rebuilds these
             else:
                 ref=Image.open(io.BytesIO(raw)).convert('RGBA')
                 im=surface(path,ref)
                 assert im.size==ref.size,(path,im.size,ref.size)
                 b=io.BytesIO();im.save(b,format='PNG');data=b.getvalue()
             out.writestr(zipfile.ZipInfo(path.replace('MarinePocketStage',N),(2026,12,21,0,0,0)),data,zipfile.ZIP_DEFLATED)
+        for key,art in night_transport.pieces(scene()):
+            buf=io.BytesIO()
+            art.save(buf,format='PNG')
+            out.writestr(zipfile.ZipInfo(N+'/'+key+'.png',(2026,12,21,0,0,0)),buf.getvalue(),zipfile.ZIP_DEFLATED)
         for key in ('marine_fade','marine_dusk'):
             buf=io.BytesIO()
             gradient(key=='marine_dusk').save(buf,format='PNG')

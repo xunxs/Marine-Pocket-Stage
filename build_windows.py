@@ -4,7 +4,7 @@ from pathlib import Path
 import zipfile
 
 from build_panel import ROOT, SCRIPT, build
-from release_zip import ART, BASE, DAY, NIGHT, STARTUP, digest, packages
+from release_zip import ART, BASE, DAY, NIGHT, STARTUP, VERSION, WALLPAPERS, archive, digest, packages
 from src.theme import midnight_theme
 
 EXPECTED = "f1276e612df3bf01e4f383dcd0543dd6c1a81c889719604dda44c3012ee23aeb"
@@ -42,4 +42,8 @@ if __name__ == "__main__":
     parser.add_argument("previous_zip", type=Path)
     parser.add_argument("--out", type=Path, default=ROOT/"build")
     args = parser.parse_args()
-    packages(contents(args.previous_zip), "Win64", args.out)
+    files = contents(args.previous_zip)
+    packages(files, "Win64", args.out)
+    art = {name: files[ART+"arrange/"+name] for name in WALLPAPERS}
+    art["README.txt"] = (ROOT/"docs/wallpapers.md").read_text("utf8").encode("utf-8-sig")
+    archive(art, VERSION+"Wallpapers", args.out)

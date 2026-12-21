@@ -1,8 +1,8 @@
 # MARINE // POCKET STAGE
 
-**REAPER 7 · Windows x64 / macOS · 4.3 Preview**　｜　DJMAX RESPECT V 非官方同人主题
+**REAPER 7 · Windows x64 / macOS · 4.4 Preview**　｜　DJMAX RESPECT V 非官方同人主题
 
-把播放、变速、循环、标记和常用插件放进右下角的像素掌机。4.3 在宽调音台里加入了轨道搜索、跨页多选、插件库和采样入口。缩小掌机时，这些操作自动收起。点掌机上沿的 **DAY / NIGHT** 就能切换两套配色，工程保持打开，录音期间暂时锁定换肤。
+把播放、变速、循环、标记和常用插件放进右下角的像素掌机。4.4 为 Mac 加入编排区壁纸预览，日夜两套主题都用上了掌机风格的分段电平表。点掌机上沿的 **DAY / NIGHT** 就能切换两套配色，工程保持打开，录音期间暂时锁定换肤。
 
 ![4.3 夜场掌机，48 轨工程的轨道列表、插件链和发送](docs/images/deck-43.png)
 
@@ -10,30 +10,44 @@
 
 请先安装 [REAPER 7](https://www.reaper.fm/download.php)。Mac 请选择 macOS Universal，Windows 请选择 x64。包内不含 REAPER 程序和许可证。
 
-**已经导入皮肤却没有掌机？** 选 **Native**，可直接补齐主题、脚本和素材，保留自己的插件、语言和工作区。Windows 版还包含编排背景和标尺模块。
+**已经导入皮肤却没有掌机？** 选 **Native**，可直接补齐主题、脚本和素材，保留自己的插件、语言和工作区。
+
+**编排区壁纸**　两平台的三个安装包均带 4 张日间图和 1 张夜景图。使用 MARINE 主题时，保持掌机打开，点上沿 **BG** 选择底图和透明度。单独导入主题文件不会加载壁纸。
+
+**Mac 从 4.3 升级**　日常 REAPER 请重跑 4.4 Native 的 `Install.lua`，保存工作并重启 REAPER 一次。旧独立版请退出后备份并合并 4.4 Update 的 `Profile`，从原目录启动。Mac 壁纸扩展目前为实验功能，详见 [Mac 说明](docs/macos.md)。
+
+[另存五张原尺寸壁纸](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Wallpapers.zip) · [缺图时如何恢复](docs/wallpapers.md)
 
 | 系统 | 装进日常 REAPER | 单独试用预设布局 | 升级旧独立版 |
 | --- | --- | --- | --- |
-| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Standalone_Win64.zip) | [Update · 3.1.3 / 4.0 / 4.1 / 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Update_Win64.zip) |
-| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Standalone_macOS.zip) | [Update · 4.0 / 4.1 / 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Update_macOS.zip) |
+| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Standalone_Win64.zip) | [Update · 3.1.3 / 4.0 / 4.1 / 4.2 / 4.3](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Update_Win64.zip) |
+| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Standalone_macOS.zip) | [Update · 4.0 / 4.1 / 4.2 / 4.3](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.4-preview/MARINE_4.4_Preview_Update_macOS.zip) |
 
 **Native 安装**　完整解压 ZIP，保留 `Install.lua` 旁边的 `REAPER` 文件夹。停止播放，关闭已打开的掌机。在动作列表点 **新建动作 → 加载 ReaScript**，选择 `Install.lua` 后点 **运行**。选“是”可让掌机随 MARINE 主题启动。具体步骤和回退方法见[安装到日常 REAPER](docs/native.md)。
 
 **只换外观**　[日间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage.ReaperThemeZip) · [夜间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip) · [轨道卡片](docs/images/night-tracks.png)
 
-单个主题文件包含更细的插件槽滚动条和更清晰的夜间推子轨道。需要新版掌机的用户请下载上表的完整安装包或独立版升级包。已有 Native 版可关闭掌机后再次运行新版 Native 的 `Install.lua`。
+两份主题文件含分段电平、相互错开的插件状态色块与插件名。夜版还包含自适应的原生走带插画。需要新版掌机的用户请下载上表的完整安装包或独立版升级包。已有 Native 版可关闭掌机后再次运行新版 Native 的 `Install.lua`。
 
 **独立版**　完整解压到新目录。从 Start 打开十轨示例，日常工作用 Studio。Windows 双击 .cmd 文件，Mac 双击 .command 文件。首次打开默认夜场，原有 REAPER 配置独立保留。
 
 **升级包**　先保存工作，退出对应独立版并备份。按[升级说明](docs/upgrade.md)合并文件，保留原配置。打开后若仍是日版，点 **NIGHT**。请勿整目录替换 Profile，或覆盖自己定制的启动脚本。
 
-[Windows 说明](docs/windows.md) · [Mac 说明](docs/macos.md) · [掌机操作](docs/guide.md) · [发行说明与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.3-preview) · [旧版 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.2-preview) · [旧版 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.1-preview) · [旧版 4.0](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
+[Windows 说明](docs/windows.md) · [Mac 说明](docs/macos.md) · [掌机操作](docs/guide.md) · [发行说明与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.4-preview) · [旧版 4.3](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.3-preview) · [旧版 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.2-preview) · [旧版 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.1-preview) · [旧版 4.0](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
 
 ## 把混音台拉高
 
 轨名、总线头像和按钮留在卡片顶部。拉高混音台后，插件和发送列表出现在声像旋钮与推子之间。列表高度有上限，长链可以滚动。空间不足时收起列表，仍能通过 FX 和 I/O 按钮打开。
 
-![4.3 夜场混音台，插件槽、发送和推子分开排列](docs/images/mixer-43.png)
+左右声道各有一列 24 格灯条，薄荷青逐渐过渡到香槟金。顶部粉色表示削波，电平和峰值保持由 REAPER 控制。总线的 RMS 条保留连续色带。
+
+![4.4 夜场电平与总线刻度](docs/images/meters-44.png)
+
+[日版电平与插件名](docs/images/meters-44-day.png) · [夜场长插件链](docs/images/mixer-44.png)
+
+原生走带的右侧会根据可用宽度显示星轨、徽标和马林侧脸。空间不足时先收起装饰，给播放控件留位置。
+
+![4.4 夜场走带](docs/images/transport-44.png)
 
 ## 在宽调音台里找轨道、乐器和采样
 
@@ -57,8 +71,8 @@
 
 - 保留左屏动画与 HERO 图库。取消跟拍闪黄的外框，夜场羽翼中间的心保持灰紫色，播放键稳定显示薄荷色。BEAT 拍点仅在悬停时高亮，当前拍位看 BAR 数字。
 - Windows 夜场底图默认 10%。点 **BG** 可选 6%、10%、15% 或关闭。独立版预设深色原生菜单，菜单不随日夜按钮切换。原生深色选项改变后需重启一次 REAPER。自绘插件的配色取决于插件自身。
-- Mac 使用原生编排区和标尺，手动拖动混音台分隔线。夜版点 **GLOW** 开关静态玻璃高光，日版点 **ART** 换图。若首次启动询问是否安装 ReWire，无需使用时可取消。
-- Windows 版已在 REAPER 7.86 中实测。Mac 版的日夜切换、六页交互与 Retina 布局已通过模拟测试，4.3 尚未在 Mac 版 REAPER 中实测。
+- Mac 版保留原生标尺，手动拖动混音台分隔线。扩展未加载时仍可使用 **GLOW** 和 **ART**。首次启动询问是否安装 ReWire 时可按需选择。
+- Windows 版已在 REAPER 7.86 中实测。Mac 壁纸扩展在 Apple 芯片和 Intel 的 Cocoa 测试窗口通过了绘制、遮挡、点击穿透和尺寸变化测试。4.4 尚未在 Mac 版 REAPER 中实测。
 
 ## 试着改一段鼓
 
@@ -83,7 +97,7 @@
 
 ## 源码与反馈
 
-[构建与测试](docs/build.md) · [Lua 掌机](src/panel) · [主题生成器](src/theme) · [Windows 背景模块](src/canvas) · [反馈问题](https://github.com/xunxs/Marine-Pocket-Stage/issues)
+[构建与测试](docs/build.md) · [Lua 掌机](src/panel) · [主题生成器](src/theme) · [Windows 背景模块](src/canvas) · [Mac 壁纸扩展](src/macos/MarineCanvas.mm) · [反馈问题](https://github.com/xunxs/Marine-Pocket-Stage/issues)
 
 GitHub 的 Source code 压缩包供开发使用。完整运行素材、语言包、编译好的模块和示例工程随 Standalone 发布。反馈显示问题时，请提供 REAPER 版本、屏幕分辨率、系统缩放比例和局部截图，避免上传个人配置或未发布的工程。
 

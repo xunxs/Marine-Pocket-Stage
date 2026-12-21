@@ -52,13 +52,10 @@ def light_colors():
     TEAL     = (110, 212, 194)  # #6ED4C2
     RED      = (224, 96, 132)
 
-    # Soft light recessed meter slot (#DFD4E8 — zero heavy dark bricks!)
-    METER_BG = (223, 212, 232) # #DFD4E8
-    METER_INK= (106, 91, 123)   # #6A5B7B soft deep plum-mauve readout
-    M_MINT   = (87, 209, 188)   # #57D1BC
-    M_YEL    = (248, 206, 34)   # #F8CE22
-    M_PINK   = (240, 106, 150)  # #F06A96
-    M_CORAL  = (232, 86, 128)   # #E85680
+    if __package__:
+        from .mixer import meter_colors
+    else:
+        from mixer import meter_colors
 
     c = {
         # ---------------- Tier 1: top level chrome & toolbars (#E4DAE9)
@@ -137,10 +134,7 @@ def light_colors():
         'env_sends_mute': RED, 'env_track_mute': RASPBERRY, 'env_trim_vol': PINK_D,
         'fadearea_color': MIST, 'fadezone_color': PINK_LL,
 
-        # ---------------- VU meters (light recessed #DFD4E8 + slim Mint->Yellow->Pink segments!)
-        'col_vuind1': M_MINT, 'col_vuind2': M_YEL, 'col_vuind3': M_PINK, 'col_vuind4': M_CORAL,
-        'col_vutop': M_PINK, 'col_vumid': M_YEL, 'col_vubot': M_MINT, 'col_vumidi': TEAL,
-        'col_vuclip': M_CORAL, 'col_vudoint': (236, 228, 244), 'col_vuintcol': METER_INK, 'col_vubg': METER_BG,
+        **meter_colors(False),
 
         # ---------------- MIDI editor (matching 3-tier pastel + lavender ruler)
         'midi_rulerbg': (119, 103, 174), 'midi_rulerfg': (253, 248, 252),
