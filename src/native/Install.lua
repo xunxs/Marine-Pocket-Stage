@@ -1,0 +1,171 @@
+-- MARINE 4.1 Preview • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 4.1"
+local platform = "@PLATFORM@"
+local files = {
+--@FILES@
+}
+local stock = [==[
+--@START@
+]==]
+local beginTag = "-- BEGIN MARINE POCKET STAGE"
+local endTag = "-- END MARINE POCKET STAGE"
+local panel = "Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua"
+local startup = "Scripts/__startup.lua"
+local ns = "MarinePocketStage"
+
+local function read(path)
+  local f, err, code = io.open(path, "rb")
+  if not f then
+    if code == 2 and not r.file_exists(path) then return nil end
+    error(err or path, 0)
+  end
+  local data, msg = f:read("*a")
+  f:close()
+  if not data then error(msg or path, 0) end
+  return data
+end
+
+local function write(path, data)
+  r.RecursiveCreateDirectory(path:match("^(.*)/[^/]+$"), 0)
+  local f, err = io.open(path, "wb")
+  if not f then error(err or path, 0) end
+  local ok, msg = f:write(data)
+  local closed, reason = f:close()
+  if not ok or not closed or read(path) ~= data then error(msg or reason or path, 0) end
+end
+
+-- Compare the decompressed bytes as well as their length before writing anything.
+local crcTable = {}
+for i = 0, 255 do
+  local c = i
+  for _ = 1, 8 do c = (c >> 1) ~ ((c & 1) * 0xedb88320) end
+  crcTable[i] = c
+end
+local function crc32(data)
+  local c = 0xffffffff
+  for i = 1, #data do c = (c >> 8) ~ crcTable[(c ~ data:byte(i)) & 255] end
+  return c ~ 0xffffffff
+end
+
+local function merge(old)
+  local bom = old:sub(1,3) == "\239\187\191" and old:sub(1,3) or ""
+  local body = old:sub(#bom + 1)
+  if body:gsub("\r\n", "\n"):match("^%s*(.-)%s*$") == stock:match("^%s*(.-)%s*$") then
+    return old
+  end
+  local hook = beginTag .. "\n" .. stock:gsub("^%-%-[^\n]*\n", "") .. endTag
+  local start = body:find(beginTag, 1, true)
+  local last, finish = body:find(endTag, 1, true)
+  if start or last then
+    if not (start and last and start < last) or body:find(beginTag, start+1, true)
+        or body:find(endTag, last+1, true) then
+      error("启动脚本中的 MARINE 标记不完整。请检查脚本，或重试并选“否”。", 0)
+    end
+    body = body:sub(1, start-1) .. hook .. body:sub(finish+1)
+  else
+    body = hook .. "\n" .. body
+  end
+  local ok, err = load(body, "__startup.lua", "t", {})
+  if not ok then error("无法合并启动脚本。可重试并选“否”。\n" .. tostring(err), 0) end
+  return bom .. body
+end
+
+local function install()
+  local osname = r.GetOS()
+  local mac = osname == "macOS-arm64" or osname:sub(1,3) == "OSX"
+  if not ((platform == "Win64" and osname == "Win64") or (platform == "macOS" and mac)) then
+    error("请下载对应系统的 Native 安装包。当前包适用于 " .. platform, 0)
+  end
+  if r.GetPlayState() ~= 0 or r.GetExtState(ns, "deckRunning") == "1" then
+    error("请先停止播放或录音，并关闭已打开的 MARINE 掌机，再运行 Install.lua。", 0)
+  end
+  local src = assert(debug.getinfo(1,"S").source:match("^@(.*)[/\\]")) .. "/REAPER/"
+  local root = r.GetResourcePath() .. "/"
+  local tasks = {}
+  local function queue(path, data)
+    local old = read(root .. path)
+    if old ~= data then tasks[#tasks+1] = {path=path, old=old, data=data} end
+  end
+  for _, entry in ipairs(files) do
+    local path, size, crc = table.unpack(entry)
+    local data = read(src .. path)
+    if not data or #data ~= size or crc32(data) ~= crc then
+      error("安装包缺失或损坏，请完整解压 Native 包后重试。\n" .. path, 0)
+    end
+    queue(path, data)
+  end
+  local answer = r.MB("将安装日夜主题和掌机，启用夜间版。保留原有语言、设备和工具栏。\n"
+    .. root .. "\n\n是否同时启用掌机自启动？\n是  ·  合并启动脚本，仅使用 MARINE 主题时启动\n"
+    .. "否  ·  安装并打开掌机，不改自启动设置\n取消  ·  不安装\n\n同名旧文件会备份到 MARINE_Backups。", title, 3)
+  if answer ~= 6 and answer ~= 7 then return end
+  if answer == 6 then queue(startup, merge(read(root .. startup) or "")) end
+
+  local backup = root .. "MARINE_Backups/" .. os.date("%Y%m%d_%H%M%S") .. "/"
+  local saved = false
+  for _, t in ipairs(tasks) do
+    if t.old then
+      if r.file_exists(backup .. t.path) then error("备份已存在，请稍后重试。", 0) end
+      write(backup .. t.path, t.old)
+      saved = true
+    end
+  end
+  local count = 0
+  local ok, cmd = pcall(function()
+    for i, t in ipairs(tasks) do
+      count = i
+      write(root .. t.path, t.data)
+    end
+    local id = r.AddRemoveReaScript(true, 0, root .. panel, true)
+    if not id or id <= 0 then error("无法注册掌机动作。", 0) end
+    return id
+  end)
+  if not ok then
+    local failed = {}
+    for i = count, 1, -1 do
+      local t = tasks[i]
+      local restored = pcall(function()
+        local path = root .. t.path
+        if t.old then
+          if read(path) ~= t.old then write(path, t.old) end
+        elseif r.file_exists(path) then assert(os.remove(path)) end
+      end)
+      if not restored then failed[#failed+1] = t.path end
+    end
+    error("安装未完成。\n" .. tostring(cmd) .. (#failed > 0 and
+      "\n请检查备份 " .. backup .. "\n" .. table.concat(failed, "\n") or "\n已回退文件更改。"), 0)
+  end
+
+  local theme = root .. "ColorThemes/MarinePocketStage_Night.ReaperThemeZip"
+  r.OpenColorThemeFile(theme)
+  for k,v in pairs({deckArt="3", canvasArt="1", canvasLevel="2", moonlight="2", skyRuler="1", glassSweep="1"}) do
+    if r.GetExtState(ns, k) == "" then r.SetExtState(ns, k, v, true) end
+  end
+  if r.GetExtState(ns, "deckRunning") ~= "1" then r.Main_OnCommand(cmd, 0) end
+  local start = r.time_precise()
+  local function verify()
+    if r.time_precise() - start < 0.8 then return r.defer(verify) end
+    local notes = {"已安装昼夜主题和掌机文件。"}
+    if not (r.GetLastColorThemeFile() or ""):lower():match("marinepocketstage_night%.reaperthemezip$") then
+      notes[#notes+1] = "请在主题菜单选择 MarinePocketStage_Night。"
+    end
+    if r.GetExtState(ns, "deckRunning") ~= "1" then
+      notes[#notes+1] = "掌机尚未启动。请从动作列表运行 MARINE_VSTAGE_Panel.lua。"
+    else
+      notes[#notes+1] = "掌机已启动。如只看到一条细带，请向上拖动停靠区分隔线。"
+      if not mac then
+        if r.GetExtState(ns, "canvasLoaded") == "1" then
+          notes[#notes+1] = "背景和标尺模块已加载。可在 BG 菜单调整显示。"
+        else
+          notes[#notes+1] = "背景和标尺模块未加载。请按 README.txt 检查 MarineCanvas.dll。"
+        end
+      end
+    end
+    if saved then notes[#notes+1] = "备份在 " .. backup end
+    r.MB(table.concat(notes, "\n"), title, 0)
+  end
+  r.defer(verify)
+end
+
+local ok, err = pcall(install)
+if not ok then r.MB(tostring(err), title, 0) end
+r.defer(function() end)

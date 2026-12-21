@@ -45,6 +45,17 @@ python3 build_macos.py MARINE_4.1_Preview_Standalone_Win64.zip
 
 构建只需 Python 标准库。两款 Mac ZIP 的输出位于 build 目录，保留 Unix 启动权限，排除 Windows DLL 和批处理脚本。GitHub Actions 的 macOS 测试默认只验证打包、解压、启动参数与配置复用。额外的宿主测试需要在分派时确认接受 REAPER 的许可协议。
 
+## 构建 Native 安装包
+
+使用上面的 4.1 Windows 原始发行 ZIP。构建器从已校验的包中读取素材和 Windows 背景模块，加入仓库中的夜间主题和掌机脚本。生成的安装清单只包含主题、掌机、启动图和轨道图标。运行 `Install.lua` 时可以选择将掌机启动逻辑合并到已有脚本。
+
+```sh
+python build_native.py MARINE_4.1_Preview_Standalone_Win64.zip
+python tests/check_native.py build
+```
+
+模拟测试在临时目录执行 ZIP 内的安装器，检查素材完整性、取消、回退、已有启动脚本和重复安装。实际窗口绘制需在 REAPER 内验证。
+
 ## 验证发行文件
 
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。

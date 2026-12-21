@@ -452,14 +452,40 @@ end
 local glass={slot=loadimg(35,A.."/ui/glass.png"),enabled=true}
 if reaper.GetExtState then glass.enabled=reaper.GetExtState("MarinePocketStage","glassSweep")~="0" end
 local canvas = { present=false, attached=false, checked=-1, art=1, level=2 }
+-- REAPER gives Lua UTF-8 filenames. The Windows Lua loader may instead
+-- expect the system code page. Resolve this exact file only on failure.
+function canvas:windowsPath(path)
+  if not (path:find("[\128-\255]") and reaper.ExecProcess and reaper.file_exists(path)) then return end
+  local root=os.getenv("SystemRoot")
+  if not root or #path>3000 then return end
+  -- Pass only decimal byte values as data, including for spaces and quotes.
+  local cmd='"'..root..'\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -Command "'..
+    "$p=[Text.Encoding]::UTF8.GetString([byte[]]("..table.concat({path:byte(1,-1)},",").."));"..
+    "$e=[Text.Encoding]::Default; $b=$e.GetBytes($p);"..
+    "if($e.GetString($b) -cne $p){"..
+    "$p=(New-Object -ComObject Scripting.FileSystemObject).GetFile($p).ShortPath;"..
+    "if(!$p){exit 1}; $b=$e.GetBytes($p)};"..
+    'if($e.GetString($b) -ceq $p){[BitConverter]::ToString($b)}"'
+  local ok,out=pcall(reaper.ExecProcess,cmd,3000)
+  local hex=ok and out and out:match("^0\r?\n([%x%-]+)%s*$")
+  if hex then
+    return (hex:gsub("%-",""):gsub("%x%x",function(v)return string.char(tonumber(v,16)) end))
+  end
+end
 function canvas:init()
   if not (reaper.GetOS and reaper.GetOS()=="Win64" and reaper.atexit and package and package.loadlib) then return end
   local path = A .. "/arrange/MarineCanvas.dll"
   self.names = {"Wings","Stage","Sing","Wink"}
   self.levels = {"Soft","Normal","Bright"}
   self.percent = {17,28,39}
-  self.api = {}
-  for _,name in ipairs({"Wings","Stage","Sing","Wink","Detach","Soft","Normal","Bright","Ruler","RulerQuiet","RulerOff"}) do
+  self.api = {Wings=package.loadlib(path,"Wings")}
+  if not self.api.Wings then
+    path=self:windowsPath(path)
+    if not path then return end
+    self.api.Wings=package.loadlib(path,"Wings")
+    if not self.api.Wings then return end
+  end
+  for _,name in ipairs({"Stage","Sing","Wink","Detach","Soft","Normal","Bright","Ruler","RulerQuiet","RulerOff"}) do
     self.api[name] = package.loadlib(path,name)
     if not self.api[name] then return end
   end
@@ -601,14 +627,20 @@ canvas:init()
 if reaper.atexit then
   reaper.atexit(function()
     if canvas.cleanup then pcall(canvas.cleanup) end
-    if reaper.DeleteExtState then reaper.DeleteExtState("MarinePocketStage","deckRunning",false) end
+    if reaper.DeleteExtState then
+      reaper.DeleteExtState("MarinePocketStage","deckRunning",false)
+      reaper.DeleteExtState("MarinePocketStage","canvasLoaded",false)
+    end
     if canvas.present then
       if canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
       if canvas.api.RestoreCaption then canvas.api.RestoreCaption() end
       canvas.api.RulerOff(); canvas.api.Detach()
     end
   end)
-  if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckRunning","1",false) end
+  if reaper.SetExtState then
+    reaper.SetExtState("MarinePocketStage","deckRunning","1",false)
+    if not onMac then reaper.SetExtState("MarinePocketStage","canvasLoaded",canvas.present and "1" or "0",false) end
+  end
 end
 
 local IMG_BG = loadimg(0, A .. "/ui/bg_660x462.png")

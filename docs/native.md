@@ -1,0 +1,27 @@
+# MARINE 4.1 Preview · 安装到正在使用的 REAPER 7
+
+已经拖入夜间主题，却只看到轨道卡片？直接运行本包的 Install.lua 即可补齐组件，无需先卸载主题。请用 Windows x64 或 macOS 对应的 Native 包。无需另装 Standalone 或 Update。
+
+## 安装
+
+1. 完整解压 ZIP，让 Install.lua 和 REAPER 文件夹保持相邻。不要把 ZIP 拖进 REAPER 或导入为配置预设。
+2. 打开你平时用的 REAPER，停止播放或录音。如已打开 MARINE 掌机，请先关闭掌机。
+3. 选择“动作 → 显示动作列表 → 新建动作 → 加载 ReaScript”（Actions → Show action list → New action → Load ReaScript），选中解压后的 Install.lua。在动作列表中选中它，点击“运行”（Run）。
+4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并立即开启夜场与掌机。选“取消”不安装。
+5. 看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，可从动作列表运行 MARINE_VSTAGE_Panel.lua。安装完成后可从动作列表移除 Install.lua。
+
+## 保留自己的工作区
+
+安装器使用当前 REAPER 的资源目录，保留语言、声卡、插件、快捷键和已有工具栏。不会重排现有采样器、总线和混音台。希望掌机在右下角时，请将 MARINE 标签拖到混音台右侧。原生走带可按需从“视图”菜单隐藏。需要启动图时，在首选项中选择资源目录下的 Data/MARINE_PocketStage_Splash.bmp。
+
+Windows x64 包含编排背景、标尺横幅和混音台分栏模块。检查掌机上沿 BG 菜单，开启星空标尺并选择 10% 底图。安装器保留已有的 BG 设置。工程有标记或变速点时，标尺装饰会简化。若 BG 菜单缺失，请检查资源目录的 Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll 是否完整。含非英文字符的路径加载失败时，掌机会调用系统 Windows PowerShell 转换本机文件路径后重试。若仍无法加载，可在纯英文路径下试用 Standalone。Mac 使用原生编排区和标尺，无 Windows 背景模块。
+
+若想单独体验预设布局、汉化和十轨示例，请另用 Standalone。Update 仅供旧独立版使用，不能单独安装。
+
+## 备份与回退
+
+安装器在写入前检查文件。更改同名文件时，旧文件备份在资源目录 MARINE_Backups 对应时间的子目录。可从“选项 → 显示 REAPER 资源路径”找到它。安装器无法恢复之前手工覆盖的个人文件。
+
+回退时关闭掌机，切回原主题，从动作列表移除掌机动作。正常退出 REAPER 后，仅恢复对应的备份，新增文件按 ZIP 中 REAPER 文件夹的相对路径逐项处理。在 Scripts/__startup.lua 中只移除 BEGIN MARINE POCKET STAGE 到 END MARINE POCKET STAGE 之间的内容（包含两行标记）。保留自己的其他脚本。
+
+非官方同人主题。角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。
