@@ -1,0 +1,76 @@
+"""Shared fixed header, bounded native rack and variable fader run for both skins."""
+import io
+import re
+import zipfile
+
+from PIL import Image, ImageDraw
+
+
+def layout(raw):
+    text = raw.decode("utf8")
+    for prefix, width in (("mcp", 84), ("master.mcp", 120)):
+        anchor = f"set {prefix}.size [{width} 320]"
+        if text.count(anchor) != 1:
+            raise ValueError(f"Unexpected {prefix} layout")
+        # h is the full mixer strip height in WALTER units. Keep 96+ for
+        # the fader and 30 below it for readout. Give tall mixers more travel.
+        rack = f"""
+set marineRack h<300 0 h>552 198 h<328 50 * 0.66 - h 252
+set marineGap marineRack{{0}}>0 + 5 marineRack{{0}} 0
+set marineY + 114 marineGap{{0}}
+set marineRun - - h 144 marineGap{{0}}
+set {prefix}.extmixer.mode [1]
+set {prefix}.extmixer.position marineRack{{0}}>0 [5 112 {width-10} marineRack{{0}}] [0]
+"""
+        for name, margin in (("fxlist", "5 0 3 0"), ("fxparm", "3 0 2 0"), ("sendlist", "3 0 1 0")):
+            rack += (f"set {prefix}.{name}.font [0 18 0 0 0 0 1 7]\n"
+                     f"set {prefix}.{name}.margin [{margin} 0 0 0 2]\n")
+        text = text.replace(anchor, anchor + rack)
+        pattern = rf"(?m)^set ({re.escape(prefix)}\.(?:meter|volume)) \[(\d+) 114 (\d+) 176 0 0 0 1\]"
+        text, count = re.subn(pattern, r"set \1 [\2 marineY{0} \3 marineRun{0}]", text)
+        if count != 2:
+            raise ValueError(f"Unexpected {prefix} fader geometry")
+    return text.encode("utf8")
+
+
+def elements(night):
+    base, line, face, hover, down, idle, on, muted, off = (
+        ("#191F34","#46516D","#29344F","#374666","#393C62","#20273C","#80CECC","#E6C896","#DD8DA7")
+        if night else
+        ("#F0E9F5","#CEC0DF","#FFFAFD","#E6E3FB","#DED8F6","#F7F1FA","#539FBB","#D09B49","#D7658B"))
+    for key in ("mcp_extmixbg", "mcp_extmixbgsel", "mcp_mainextmixbg", "mcp_mainextmixbgsel"):
+        yield key, Image.new("RGB", (8, 8), base)
+    for kind in ("fxlist", "fxparm", "sendlist"):
+        yield f"mcp_{kind}_bg", Image.new("RGB", (8, 8), base)
+        states = ("norm", "mute", "empty") if kind == "sendlist" else ("norm", "byp", "off", "empty")
+        for state in states:
+            im = Image.new("RGBA", (34, 56))
+            d = ImageDraw.Draw(im)
+            for i, fill in enumerate((face, hover, down)):
+                y = 1 + i * 18
+                d.rectangle((1, y, 32, y+17), base)
+                d.rounded_rectangle((1, y, 32, y+16), 3, idle if state=="empty" and i==0 else fill)
+                if kind == "fxlist" and state != "empty":
+                    d.line((3, y+4, 3, y+12), {"norm":on, "byp":muted, "off":off}[state], 2)
+                if i:
+                    d.line((6, y+16, 27, y+16), line)
+            d.line((0,0,6,0), "#FF00FF")
+            d.line((0,0,0,4), "#FF00FF")
+            d.line((27,55,33,55), "#FF00FF")
+            d.line((33,51,33,55), "#FF00FF")
+            yield f"mcp_{kind}_{state}", im
+
+
+def apply(theme, night):
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(theme)) as src, zipfile.ZipFile(out, "w") as dst:
+        config, = (p for p in src.namelist() if p.endswith("/rtconfig.txt"))
+        for entry in src.infolist():
+            data = src.read(entry)
+            dst.writestr(entry, layout(data) if entry.filename == config else data)
+        for key, image in elements(night):
+            path = config.rsplit("/", 1)[0] + "/" + key + ".png"
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            dst.writestr(zipfile.ZipInfo(path, (2026,12,21,0,0,0)), buf.getvalue(), zipfile.ZIP_DEFLATED)
+    return out.getvalue()

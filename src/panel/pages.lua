@@ -64,6 +64,7 @@ function work:key(x,y,w,h,s,style,tip,off)
   local hot=not off and self:hit(x,y,w,h,tip)
   local active=hot and self.down
   local a=colors[off and "dim" or style or "normal"]
+  if night.on and a==colors.gold then a={YELLOW,YELLOW_D,YELLOW_L,YELLOW_D,DEEP} end
   if night.on and a==colors.light then a={night.key,night.edge,night.edge,night.shade,night.frost} end
   if hot and (not style or style=="normal") then a=colors.indigo end
   draw_keycap(x,y,w,h,a[1],a[2],a[3],a[4],active,hot)
@@ -298,6 +299,124 @@ function work:markerPage(x,w,st)
   if self:key(col+26,222,ctrl-52,23,(self.markPage+1).."/"..(last+1),"normal","PAGE AT PLAYHEAD")==1 then
     self.markPage=floor(((current or 1)-1)/2)
   end
+end
+-- A tall docker has room to spell out names that cannot fit in an 84 pt
+-- mixer strip. Only query visible rows. Never duplicate, mute or create sends.
+function work:rack(tr,now)
+  local width,height=fit.rectW,fit.rackH
+  -- The lower portion of the offscreen buffer survives between frames.
+  -- Skip the list reads while idle, but keep mouse and track changes immediate.
+  local over=self.y>=260
+  if not over and not self.rackOver and self.rackNext and now<self.rackNext and
+     self.rackTrack==tr and self.rackProject==self.proj and self.rackDark==night.on and
+     self.rackWidth==width and self.rackHeight==height then return end
+  self.rackWidth,self.rackHeight,self.rackDark=width,height,night.on
+  self.rackOver,self.rackNext=over,now+.15
+  local rows=max(1,min(48,floor((height-36)/23)))
+  local rowH=min(30,floor((height-36)/rows))
+  local dark=night.on
+  local ink=night:ink(DEEP)
+  local dim=dark and night.soft or PLUM
+  local line=dark and night.edge or BORDER_LAV
+  local paper=dark and C(30,36,57) or CREAM_L
+  local stripe=dark and C(35,43,66) or CREAM
+  local bg=dark and night.bg or CREAM_D
+  rect(0,260,width,height,bg)
+  if self.rackProject~=self.proj then
+    self.rackProject=self.proj
+    self.offsets={0,0,0}
+  end
+  local offsets=self.offsets
+  if self.rackTrack~=tr or self.rackRows~=rows then
+    self.rackTrack,self.rackRows=tr,rows
+    offsets[2],offsets[3]=0,0
+    local i=tr and floor(get_tr_num(tr,"IP_TRACKNUMBER",1)) or 1
+    offsets[1]=max(0,i-1)//rows*rows
+  end
+  local function db(v)
+    return v and v>.00001 and string.format("%.1f DB",amp_to_db(v)) or "-INF DB"
+  end
+  local nf=tr and r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  local ns=tr and r.GetTrackNumSends and r.GetTrackNumSends(tr,0) or 0
+  local nr=tr and r.GetTrackNumSends and r.GetTrackNumSends(tr,-1) or 0
+  local nh=tr and r.GetTrackNumSends and r.GetTrackNumSends(tr,1) or 0
+  local cols=width>=880 and 3 or 2
+  local edge=cols==3 and {10,floor(.30*width),floor(.68*width),width-4}
+                         or {10,floor(.53*width),width-4}
+  local function column(k,title,n,empty)
+    local j=k-3+cols
+    local x,w=edge[j],edge[j+1]-edge[j]-6
+    local accent=({dark and PINK or RASPBERRY,dark and MINT or INDIGO,dark and YELLOW or PLUM})[k]
+    rect(x+2,260,w-4,height-8,line)
+    rect(x,262,w,height-12,line)
+    rect(x+1,263,w-2,height-14,paper)
+    rect(x+3,261,w-6,24,stripe)
+    rect(x+8,268,3,10,accent)
+    px(title.."  /  "..n,x+16,270,1,ink)
+    local last=max(0,n-rows)
+    local at=offsets[k]
+    if last>0 then
+      if self:hit(x,260,w,height-8) and self.wheel~=0 then
+        at=at+(self.wheel<0 and 1 or -1)
+      end
+      if self:key(x+w-56,264,24,18,"<","normal","PREVIOUS ROWS")==1 then at=at-rows end
+      if self:key(x+w-29,264,24,18,">","normal","NEXT ROWS")==1 then at=at+rows end
+    end
+    at=clamp(at,0,last)
+    offsets[k]=at
+    if n==0 then
+      self:text(empty,x+4,285+floor((height-40)/2),w-8,dim,true)
+      return
+    end
+    for i=at,min(n,at+rows)-1 do
+      local y=286+(i-at)*rowH
+      local cy=y+floor((rowH-7)/2)
+      local hot=k~=3 and self:hit(x+3,y,w-6,rowH,k==1 and "SELECT TRACK" or "OPEN / HIDE FX")
+      local label,value,color,index,object,active
+      index=string.format("%02d",i+1)
+      if k==1 then
+        object=r.GetTrack(0,i)
+        if not object then break end
+        label=self:trackLabel(object)
+        value=db(get_tr_num(object,"D_VOL",1))
+        color=get_track_color_rgb(object) or accent
+        active=object==tr
+      elseif k==2 then
+        local _,name=r.TrackFX_GetFXName(tr,i,"")
+        local off=r.TrackFX_GetOffline(tr,i)
+        local enabled=r.TrackFX_GetEnabled(tr,i)
+        label=name or ""
+        value=off and "OFFLINE" or enabled and "ON" or "BYPASS"
+        color=off and CORAL or enabled and accent or (dark and YELLOW or PLUM)
+      else
+        local kind=i<ns and 0 or i<ns+nr and -1 or 1
+        local idx=i-(kind==0 and 0 or kind==-1 and ns or ns+nr)
+        local dest=kind~=1 and r.GetTrackSendInfo_Value(tr,kind,idx,kind==0 and "P_DESTTRACK" or "P_SRCTRACK")
+        index=kind==0 and "TO" or kind==-1 and "IN" or "HW"
+        label=dest and self:trackLabel(dest) or ("HARDWARE SEND "..(idx+1))
+        local mute=r.GetTrackSendInfo_Value(tr,kind,idx,"B_MUTE")
+        value=mute==1 and "MUTE" or db(r.GetTrackSendInfo_Value(tr,kind,idx,"D_VOL"))
+        color=mute==1 and CORAL or accent
+      end
+      if hot or active then rect(x+3,y,w-6,rowH-1,dark and night.key or PINK_LL)
+      elseif (i-at)%2==1 then rect(x+3,y,w-6,rowH-1,stripe) end
+      rect(x+7,cy-2,3,11,color)
+      px(index,x+16,cy,1,dim)
+      self:text(label,x+39,cy,w-112,ink)
+      px_r(value,x+w-10,cy,1,k==2 and color or dim)
+      if hot and self.left and self:same() then
+        if k==2 then self:fx(tr,i,"show")
+        elseif self.lock then self:notice("UNPIN TO SWITCH")
+        else
+          r.SetOnlyTrackSelected(object)
+          if r.SetMixerScroll then r.SetMixerScroll(object) end
+        end
+      end
+    end
+  end
+  if cols==3 then column(1,"TRACKS",r.CountTracks(0),"NO TRACKS") end
+  column(2,"FX CHAIN",nf,tr and "NO FX ON TRACK" or "SELECT A TRACK")
+  column(3,"ROUTING",ns+nr+nh,tr and "NO SENDS OR RECEIVES" or "SELECT A TRACK")
 end
 function work:paint(st,tr,master,muted)
   local x,w=229,fit.meter-21

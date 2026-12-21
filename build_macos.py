@@ -4,7 +4,7 @@ from pathlib import Path
 import zipfile
 
 from build_panel import ROOT, SCRIPT, build
-from release_zip import BASE, NIGHT, digest, packages
+from release_zip import BASE, NIGHT, digest, packages, mixer_files
 
 WIN = "MARINE_4.1_Preview_Standalone_Win64"
 EXPECTED = "c2a703e2ded5f9beacbced32e94c583a57e1666491e2db8ab3c7f0e3dc51ef7c"
@@ -27,8 +27,7 @@ def contents(archive):
                 entries[rel] = source.read(name)
     if len([p for p in entries if p.startswith(BASE+"assets/")]) != 39 or NIGHT not in entries:
         raise ValueError("Missing deck art")
-    # The published Windows ZIP predates the shared night-theme update.
-    entries[NIGHT] = (ROOT / "themes" / Path(NIGHT).name).read_bytes()
+    entries.update(mixer_files())
     entries[BASE+SCRIPT] = build().encode()
     entries["Profile/Scripts/__startup.lua"] = (ROOT/"src/launcher/Profile/Scripts/__startup.lua").read_bytes()
     for name in ("Profile.ini", "Start.command", "Studio.command", "Launch.sh", "reaper-extstate.ini"):

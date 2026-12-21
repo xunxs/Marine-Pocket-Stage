@@ -11,7 +11,14 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.1_Preview_"
+VERSION = "MARINE_4.2_Preview_"
+
+
+def mixer_files():
+    # Mac and Native builders use the verified 4.1 art, except the new skins
+    # and both baked night faces. Keep these builds free of Pillow dependencies.
+    keys = (DAY, NIGHT, ART+"ui/midnight.png", ART+"ui/midnight_full.png")
+    return {k: (ROOT/"themes"/PurePosixPath(k).name).read_bytes() for k in keys}
 
 
 def digest(data):

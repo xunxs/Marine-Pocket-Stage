@@ -1,4 +1,4 @@
-# MARINE // POCKET STAGE 4.1 · macOS 预览版
+# MARINE // POCKET STAGE 4.2 · macOS 预览版
 
 适用于 Apple 芯片与 Intel Mac。请先从 https://www.reaper.fm/download.php 安装 REAPER 7 的 macOS Universal 版。包中不含 REAPER 程序、许可证或 Windows 插件。
 
@@ -8,7 +8,7 @@
 
 ## 启动
 
-1. 下载 `MARINE_4.1_Preview_Standalone_macOS.zip`。用系统归档实用工具完整解压，将得到的文件夹放在可写的固定位置，例如个人目录的“音乐”文件夹。
+1. 下载 `MARINE_4.2_Preview_Standalone_macOS.zip`。用系统归档实用工具完整解压，将得到的文件夹放在可写的固定位置，例如个人目录的“音乐”文件夹。
 2. 确保 REAPER.app 已安装到“应用程序”中。双击 `Start.command` 打开十轨示例。若安装在其他位置，可以在弹窗中选择 REAPER。启动器会打开终端，使用期间请保留该窗口，正常退出 REAPER 后再关闭。
 3. 等待首次插件扫描和掌机加载。第一次使用请在 REAPER 偏好设置中选择自己的音频设备。示例请另存，不要直接覆盖。
 4. 退出示例后，双击 `Studio.command` 打开同一套独立配置。直接从“应用程序”打开 REAPER 仍使用原配置。

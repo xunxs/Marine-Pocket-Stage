@@ -1012,6 +1012,10 @@ def zip_theme():
             for panel in ('tcp','mcp'):
                 f=panel+'_pan_knob_stack.png'
                 z.write(os.path.join(UI,sub,f), 'MarinePocketStage/'+sub+'/'+f)
+    import mixer
+    from pathlib import Path
+    path = Path(zp)
+    path.write_bytes(mixer.apply(path.read_bytes(), False))
     return zp
 
 def contact_sheet():

@@ -6,7 +6,7 @@ from zlib import crc32
 
 from build_macos import EXPECTED, WIN
 from build_panel import ROOT, SCRIPT, build
-from release_zip import ART, BASE, DAY, NIGHT, STARTUP, VERSION, archive, digest
+from release_zip import ART, BASE, STARTUP, VERSION, archive, digest, mixer_files
 
 NATIVE = VERSION + "Native_"
 
@@ -32,8 +32,7 @@ def build_packages(windows_zip, out):
         files = {k[len(WIN)+1:]: z.read(k) for k in z.namelist()
                  if k.startswith(WIN + "/") and k[len(WIN)+1:].startswith(
                      (ART, "Profile/Data/track_icons/marine_", "Profile/Data/MARINE_", "Source/"))}
-        files[DAY] = z.read(WIN + "/" + DAY)
-    files[NIGHT] = (ROOT / "themes" / Path(NIGHT).name).read_bytes()
+    files.update(mixer_files())
     files[BASE + SCRIPT] = deck
     for platform in ("Win64", "macOS"):
         payload = {}

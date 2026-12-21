@@ -1,4 +1,4 @@
-# MARINE 4.1 Preview · 安装到正在使用的 REAPER 7
+# MARINE 4.2 Preview · 安装到正在使用的 REAPER 7
 
 已经拖入夜间主题，却只看到轨道卡片？直接运行本包的 Install.lua 即可补齐组件，无需先卸载主题。请用 Windows x64 或 macOS 对应的 Native 包。无需另装 Standalone 或 Update。
 

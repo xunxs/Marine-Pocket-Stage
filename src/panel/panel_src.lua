@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.1 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.2 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -113,16 +113,15 @@ end
 function fit:layout(ww,hh,dock)
   self.parts={}
   self.drag=nil
-  -- Full-width decks use the actual height as the design scale. Only the
-  -- stretchable parts take the additional columns. Small displays keep the
-  -- original controls on a 1:1 pixel grid wherever possible.
-  local narrow=dock and (ww<926 or hh>=320) and ww*260<hh*926
+  -- Width decides whether the controls have to wrap. A tall mixer alone
+  -- must never force a wide deck through the narrow layout.
+  local narrow=dock and ww<926 and ww*260<hh*926
   local w,h=926,260
   if not dock then w,h=W,H
   elseif narrow then
-    w=clamp(floor(ww*(hh>=320 and 260/hh or max(1,260/hh))),672,926)
+    w=clamp(floor(ww*max(1,260/hh)),672,926)
   else
-    local k=min(hh/260,ww/926)
+    local k=min(hh/260,ww/926,1.375)
     if ww*260<hh*926 and k>=1 and k<1.13 then k=1 end
     w=clamp(floor(ww/k+.5),926,8192)
   end
@@ -131,6 +130,11 @@ function fit:layout(ww,hh,dock)
   self.middle=tail>0 and 0 or floor(self.extra*.55+.5)
   self.side=self.extra-self.middle
   local sw,sh=dock and (926+self.extra) or W,dock and 260 or H
+  -- The second section lives on the same source surface as the controls.
+  -- Keep the same aspect ratio above it, including for Retina hit testing.
+  local spare=dock and floor(hh*w/ww+.5)-h or 0
+  self.rackH=spare>=80 and min(spare,1600) or 0
+  sh=sh+self.rackH
   if self.bw~=sw or self.bh~=sh then
     GFX.setimgdim(self.slot,sw,sh)
     self.bw,self.bh=sw,sh
@@ -142,14 +146,16 @@ function fit:layout(ww,hh,dock)
   self.sx=narrow and ww/w or s
   self.ox,self.oy=floor((ww-floor(w*s+.5))/2),floor((hh-floor(h*s+.5))/2)
   if narrow then self.ox=0 end
+  if self.rackH>0 then self.oy=0 end
   self.rectW,self.rectH=w,h
   self.meter=436+self.middle
   self.tabW=nil
   if not narrow or w==926 then
     if dock then
       local paintedH=min(hh,floor(ww*h/w+.5))
-      self.ox,self.oy=0,floor((hh-paintedH)/2)
+      self.ox,self.oy=0,self.rackH>0 and 0 or floor((hh-paintedH)/2)
       self.parts[1]={0,0,w,h,0,self.oy,ww,paintedH}
+      if self.rackH>0 then self.parts[2]={0,h,w,self.rackH,0,paintedH,ww,hh-paintedH} end
     else
       self:part(0,0,w,h,0,0)
     end
@@ -189,6 +195,10 @@ function fit:layout(ww,hh,dock)
   self.meter=right-left
   self:part(220,166,self.meter-6,94,left,166)
   self:part(650,166,6,94,right-6,166)
+  if self.rackH>0 then
+    local bottom=floor(self.s*260+.5)
+    self.parts[#self.parts+1]={0,260,w,self.rackH,0,bottom,ww,hh-bottom}
+  end
 end
 function fit:buttons()
   local cap=GFX.mouse_cap or 0
@@ -391,6 +401,7 @@ end
 
 -- Local variant. The original PNG stays intact. Scale only while rendering.
 local night={on=false,last=-1,art=loadimg(37,A.."/arrange/MidnightStage.png"),
+  gold=C(230,200,150),goldHi=C(245,222,186),goldLo=C(173,139,102),
   face=loadimg(38,A.."/ui/midnight.png"),full=loadimg(39,A.."/ui/midnight_full.png"),
   frost=C(225,231,251),soft=C(176,187,220),berry=C(245,158,192),key=C(46,55,81),
   edge=C(82,96,135),shade=C(24,28,47),bg=C(20,24,38)}
@@ -403,6 +414,12 @@ function night:read(now)
   local state=file:find("marinepocketstage_night.reapertheme",1,true)~=nil
   if state~=self.on then
     self.on=state
+    if state then
+      self.dayGold={YELLOW,YELLOW_L,YELLOW_D}
+      YELLOW,YELLOW_L,YELLOW_D=self.gold,self.goldHi,self.goldLo
+    else
+      YELLOW,YELLOW_L,YELLOW_D=table.unpack(self.dayGold)
+    end
     self.new=true
     self.index=1
   end
@@ -1212,7 +1229,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.1", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.2", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1697,7 +1714,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.1", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.2", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
@@ -1937,6 +1954,7 @@ local function draw_compact(now, dt, key_ch)
   work:input(mx,my,clicked,rclicked,down,shift,wheel)
   work:map(st)
   work:paint(st,tr,master,master_muted)
+  if fit.rackH>0 then work:rack(tr,now) else work.rackNext=nil end
   -- The channel strip always targets the track shown at the beginning of this frame.
   -- ---------------- LIVE SELECTED TRACK CHANNEL STRIP (658,168,258,82)
   -- Row 1: <  [color dot] Track Name  >

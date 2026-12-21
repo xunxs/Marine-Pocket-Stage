@@ -9,6 +9,7 @@ sys.path.insert(0,str(REPO/'src/theme'))
 from light_colors import light_colors
 from stage_art import charm,txt,sprite,wings
 import pxfont,pan_dial
+from src.theme import mixer
 from build_theme import guides,rgb_int
 N='MarinePocketStage_Night'
 S='#141826'
@@ -55,6 +56,9 @@ def colors():
     layer('#91A8E7','col_env8 col_env15')
     layer('#EFF0FF','col_tr1_text col_tr2_text col_mi_label_sel col_mi_label_float_sel')
     layer('#413753','col_tr1_bgsel col_tr2_bgsel')
+    layer('#E6C896','mcp_fx_bypassed mcp_fxparm_bypassed')
+    layer('#F4F1FC','mcp_sends_normal')
+    layer('#7E91C5','mcp_sends_levels mcp_list_scrollbar')
     return c
 def theme():
     a=['[REAPER]','ui_img='+N,'ui_img_path='+N,'','[color theme]']
@@ -336,7 +340,7 @@ def create(day):
         Image.new('RGB',(8,8),S).save(surface_bg,format='PNG')
         for k in ('toolbar_bg','info_bg'):
             out.writestr(zipfile.ZipInfo(N+'/'+k+'.png',(2026,12,21,0,0,0)),surface_bg.getvalue(),zipfile.ZIP_DEFLATED)
-    return stream.getvalue()
+    return mixer.apply(stream.getvalue(), True)
 
 
 def bg(compact=True):
@@ -352,7 +356,7 @@ def bg(compact=True):
     def dotted(x,y,b,r,fill):
         panel(x,y,b,r,fill,'#AA7C54')
         for j in range(y+4,y+r-3,4):
-            for i in range(x+3,x+b-4,4):d.point((i,j),'#E7B951')
+            for i in range(x+3,x+b-4,4):d.point((i,j),'#DDBE90')
     for x in range(w):
         t=x/w
         c=mix(rgb('#214C68'),rgb('#504680'),min(1,t*1.7)) if t<=.588 else mix(rgb('#504680'),rgb('#884469'),(t-.588)/.412)
@@ -374,7 +378,7 @@ def bg(compact=True):
         panel(658,168,258,82,'#242B42','#565675')
         d.line((662,169,910,169),'#946281')
         lcd(222,168,430,82)
-        dotted(560,122,106,40,'#EBC33D')
+        dotted(560,122,106,40,'#E6C896')
         # Leave space for the one live 21 px heart at x=872.
         wings(d,872,44,gap=7,scale=2,line='#9989C1',shade='#D5C9F6',fill='#F3F0FF')
     else:
@@ -385,7 +389,7 @@ def bg(compact=True):
         txt(d,'POCKET STAGE',100,72,1,'#F2CFDD')
         lcd(264,64,382,92)
         panel(264,162,344,20,'#1B2039')
-        dotted(566,192,80,44,'#EBC33D')
+        dotted(566,192,80,44,'#E6C896')
         lcd(264,246,382,48)
         lcd(264,302,382,124)
         panel(0,432,660,30,'#202940')
@@ -402,4 +406,4 @@ def day_shell(archive):
             if entry.filename.endswith('.ReaperTheme'):
                 data=data.replace(b'col_main_bg=15325924',b'col_main_bg='+str(15325924-2147483648).encode())
             out.writestr(entry,data)
-    return s.getvalue()
+    return mixer.apply(s.getvalue(), False)

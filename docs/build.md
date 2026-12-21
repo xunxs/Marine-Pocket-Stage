@@ -18,11 +18,11 @@ python tests/check.py
 python src/theme/build_theme.py
 ```
 
-测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查十种尺寸下的操作区域与状态变化。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。
+测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查紧凑、宽屏和高停靠区的操作、列表翻页及 Retina 坐标映射。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。
 
 主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 4.1 Windows 版
+## 构建 4.2 Windows 版
 
 安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术、语言包和示例素材来源。保留 ZIP 格式。
 
@@ -33,9 +33,9 @@ python build_windows.py MARINE_4.0_Preview_Standalone_Win64.zip
 
 构建器检查输入 ZIP 的 SHA-256，使用当前仓库的脚本、Windows 模块和主题生成器，在 build 目录生成独立版、升级版和对应校验文件。夜版颜色与静态底板见 src/theme/midnight_theme.py。独立版与升级包均按明确的文件清单构建，运行后的个人目录不参与打包。
 
-首页的单文件下载和 Mac 构建共用 `themes/MarinePocketStage_Night.ReaperThemeZip`。修改夜版生成器后，请从新构建的 Windows 包中提取 `Profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip`，核对预览后同步到 `themes/`。
+日夜混音台共用 `src/theme/mixer.py`。修改主题后，将 Windows 独立包里的两个 ColorThemes 主题包和 `Profile/Scripts/MarineVSTAGE/assets/ui` 下的 midnight.png、midnight_full.png 按原文件名同步至 `themes/`，供 Mac 和 Native 构建使用。
 
-## 构建 4.1 macOS 版
+## 构建 4.2 macOS 版
 
 下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
 
@@ -47,7 +47,7 @@ python3 build_macos.py MARINE_4.1_Preview_Standalone_Win64.zip
 
 ## 构建 Native 安装包
 
-使用上面的 4.1 Windows 原始发行 ZIP。构建器从已校验的包中读取素材和 Windows 背景模块，加入仓库中的夜间主题和掌机脚本。生成的安装清单只包含主题、掌机、启动图和轨道图标。运行 `Install.lua` 时可以选择将掌机启动逻辑合并到已有脚本。
+使用上面的 4.1 Windows 原始发行 ZIP。构建器从已校验的包中读取素材和 Windows 背景模块，加入仓库中的日夜主题、夜场底板和掌机脚本。生成的安装清单只包含主题、掌机、启动图和轨道图标。运行 `Install.lua` 时可以选择将掌机启动逻辑合并到已有脚本。
 
 ```sh
 python build_native.py MARINE_4.1_Preview_Standalone_Win64.zip
@@ -61,8 +61,8 @@ python tests/check_native.py build
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 
 ```powershell
-python tests/check_rim.py build/MARINE_4.1_Preview_Standalone_Win64
-Get-FileHash -Algorithm SHA256 .\build\MARINE_4.1_Preview_Standalone_Win64.zip
+python tests/check_rim.py build/MARINE_4.2_Preview_Standalone_Win64
+Get-FileHash -Algorithm SHA256 .\build\MARINE_4.2_Preview_Standalone_Win64.zip
 ```
 
 将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。

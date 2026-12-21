@@ -57,7 +57,12 @@ function r.PromptForAction(m) if m==0 then return H.picked or 0 end;return 0 end
 function r.ReverseNamedCommandLookup(n) if n==999 then return "MYACT" end end
 function r.NamedCommandLookup(key) return key=="_MYACT" and 999 or 0 end
 function r.kbd_getTextFromCmd(id) return "Main "..id end
-function r.TrackFX_GetCount() return 5 end
+function r.TrackFX_GetCount() return H.fxcount or 5 end
+function r.GetTrackNumSends(_,kind) return kind==0 and 6 or 1 end
+function r.GetTrackSendInfo_Value(_,kind,i,key)
+  if key=="P_DESTTRACK" or key=="P_SRCTRACK" then return H.tr[2] end
+  return key=="B_MUTE" and i%2 or .8
+end
 function r.TrackFX_GetFXName(t,i) return true,"FX"..i end
 function r.TrackFX_GetEnabled() return not H.bypassed end
 function r.TrackFX_SetEnabled(t,i,v) H.bypassed=not v end
@@ -96,6 +101,12 @@ end
         assert not h.err,(size,h.err)
     step();step()
     assert fit.ratio==pixel_ratio
+    if size[1]>=size[0]*.4 and size[0]>=926*pixel_ratio:
+        assert fit.rectW>=926 and fit.rackH>0 and len(fit.parts)==2
+        top,bottom=fit.parts[1],fit.parts[2]
+        assert top[6]==0 and top[7]==size[0] and top[8]==bottom[6]
+        assert bottom[6]+bottom[8]==size[1]
+        assert abs(top[7]/top[3]-top[8]/260)<.01
     assert h.version==0
     def point(x,y):
         a,b=fit.point(fit,x,y)
@@ -119,6 +130,21 @@ end
     click(711+fit.extra,12)
     assert "_Night." in h.theme
     h.ps=0
+    if fit.rackH:
+        h.fxcount=70
+        step()
+        end_fx=math.floor(fit.rectW*(.68 if fit.rectW>=880 else .53))-6
+        click(end_fx-18,272)
+        assert work.offsets[2]>0
+        click(end_fx-105,294)
+        assert h.show==work.offsets[2] and not h.writes
+        h.show=None
+        h.fxcount=5
+        if fit.rectW>=880 and work.rackRows>=2:
+            click(55,316)
+            assert h.sel==2
+            click(55,294)
+            assert h.sel==1
     W=fit.meter-18
     def cell(i,n,y,b=1):click(229+int(W*(i-.5)/n),y,b)
     def page(j):
@@ -212,3 +238,6 @@ for platform in ("macOS-arm64","OSX64"):
     exercise((683,260),platform,2)
     exercise((960,260),platform,1)
     exercise((960,260),platform,2)
+    exercise((1280,685),platform,2)
+exercise((1280,791))
+exercise((812,500))
