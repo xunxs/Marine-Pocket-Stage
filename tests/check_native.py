@@ -67,7 +67,8 @@ def test(pack, osname):
             assert hashlib.sha256((source/key).read_bytes()).hexdigest() == digest
         p = folder/"daily"
         original = b"\xef\xbb\xbf-- unrelated hook\r\nreturn\r\n"
-        before = {STARTUP:original, NIGHT:b"old", "reaper.ini":b"custom",
+        before = {STARTUP:original, NIGHT:b"old", "reaper.ini":b"[reaper]\nlangpack=Custom.ReaperLangPack\n",
+                  "LangPack/Custom.ReaperLangPack":b"user translation", "reaper-kb.ini":b"user keys",
                   "reaper-menu.ini":b"toolbar", "Scripts/Other.lua":b"untouched"}
         for key, data in before.items():
             (p/key).parent.mkdir(parents=True, exist_ok=True)

@@ -22,7 +22,7 @@ def contents(archive):
                 raise ValueError(name)
             if rel in {BASE+"assets/arrange/"+f for f in WALLPAPERS}:
                 entries[rel] = source.read(name)
-            elif rel.startswith(("Demo/", "Profile/ColorThemes/", "Profile/LangPack/",
+            elif rel.startswith(("Demo/", "Profile/ColorThemes/",
                                "Profile/Data/", BASE+"assets/")) and not rel.startswith(BASE+"assets/arrange/"):
                 entries[rel] = source.read(name)
     if len([p for p in entries if p.startswith(BASE+"assets/")]) != 43 or NIGHT not in entries:

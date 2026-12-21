@@ -28,7 +28,7 @@ Windows x64 包含编排背景、标尺横幅和混音台分栏模块。检查�
 
 Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。已在两种芯片的 Cocoa 测试窗口验证，尚未在 Mac 版 REAPER 内实测。
 
-若想单独体验预设布局、汉化和十轨示例，请另用 Standalone。Update 仅供旧独立版使用，不能单独安装。
+若想单独体验预设布局和十轨示例，请另用 Standalone。Update 仅供旧独立版使用，不能单独安装。MARINE 不附带第三方语言包，保留已有的 REAPER 语言设置。
 
 ## 备份与回退
 

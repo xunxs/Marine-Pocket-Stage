@@ -25,7 +25,7 @@ python src/theme/build_theme.py
 
 ## 构建 4.6 Windows 版
 
-安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术、语言包和示例素材来源。保留 ZIP 格式。
+安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术和示例素材来源。保留 ZIP 格式。各平台构建只提取需要的资源，打包前会检查语言包、语言偏好和个人键位文件。
 
 ```powershell
 .\src\canvas\Build.ps1
@@ -63,6 +63,8 @@ python tests/check_native.py build
 模拟测试在临时目录执行 ZIP 内的安装器，检查素材完整性、取消、回退、已有启动脚本和重复安装。实际窗口绘制需在 REAPER 内验证。
 
 ## 验证发行文件
+
+两平台的独立版、升级包和 Native 都构建完成后，运行 `python tests/check_distribution.py build`，检查六个安装包不含语言包、默认语言覆盖或个人键位。Native 测试还会验证用户已有的语言包和键位保持原样。
 
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 

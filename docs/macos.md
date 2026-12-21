@@ -1,5 +1,7 @@
 # MARINE // POCKET STAGE 4.6 · macOS 预览版
 
+独立版使用 REAPER 原生界面语言，不附带第三方汉化。主题和掌机无需语言包即可使用。
+
 ## 收起掌机，留住壁纸
 
 Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
@@ -54,4 +56,4 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 ## 致谢
 
-本项目为 DJMAX RESPECT V 非官方同人主题。曲目为 Miiro 的《To. Jealousy (feat. uyu)》。角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。简体中文语言包由王洛木制作，保留原署名与说明，请勿售卖语言包。
+本项目为 DJMAX RESPECT V 非官方同人主题。曲目为 Miiro 的《To. Jealousy (feat. uyu)》。角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。

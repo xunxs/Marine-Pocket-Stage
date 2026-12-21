@@ -49,6 +49,16 @@ def digest(data):
 
 
 def archive(files, name, out):
+    # Reject user settings before opening the destination archive.
+    for key, data in files.items():
+        path = PurePosixPath(key.lower())
+        if ("langpack" in path.parts or path.suffix in (".reaperlangpack", ".reaperkeymap")
+                or path.name == "reaper-kb.ini"):
+            raise ValueError(key)
+        if path.suffix == ".ini" and any(
+                line.partition("=")[0].strip().lower() == "langpack"
+                for line in data.decode("utf-8-sig").splitlines()):
+            raise ValueError(f"Remove the language override in {key}")
     out.mkdir(parents=True, exist_ok=True)
     dest = out / (name + ".zip")
     items = dict(files)

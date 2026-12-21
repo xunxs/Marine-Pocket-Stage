@@ -17,7 +17,7 @@ def contents(archive):
         files = {}
         for name in z.namelist():
             key = name.split("/", 1)[1]
-            if key.startswith(("Demo/", "Profile/Data/", "Profile/LangPack/", ART)) or key in (
+            if key.startswith(("Demo/", "Profile/Data/", ART)) or key in (
                     DAY, "Profile/reaper-extstate.ini"):
                 files[key] = z.read(name)
     for name in ("Profile.ini", "Start.cmd", "Studio.cmd", STARTUP):
