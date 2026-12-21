@@ -267,20 +267,75 @@ def build_mcp(name,W=84,H=320,sel=False,master=False):
     guides(im,L=10 if not master else 62,R_=W-13 if not master else 56,T=121,B=36)
     save(im,name)
 
+def selected_item(night, w=200, h=72):
+    # Alpha leaves a trace of the track tint. Short, symmetric stretch margins
+    # keep the contrasting rim visible even on tightly chopped audio.
+    if night:
+        body, edge, trim = (227,193,150,193), '#51394A', '#FFE1A9'
+        highlight = (255,235,211,116)
+    else:
+        body, edge, trim = (57,29,89,198), '#471E52', '#F09CBD'
+        highlight = (82,55,109,149)
+    im,d = new(w,h)
+    for i, color in enumerate((edge, trim, body), 1):
+        d.rounded_rectangle((i,i,w-1-i,h-1-i), 5-i, fill=color)
+    if not night:
+        # The optional arrange canvas keys this one-pixel reflection.
+        d.line((6,2,w-7,2), '#FFF6E5')
+    d.line((5,3,w-6,3), highlight)
+    d.line((5,h-4,w-6,h-4), (48,35,65,98))
+    return guides(im,9,9,8,8)
+
+
 def build_item(sel=False):
-    # Preserve the waveform and note area. Frosted caps carry the selection highlight.
+    if sel:
+        save(selected_item(False),'item_bg_sel.png')
+        return
     w,h=200,72
     im,d=new(w,h)
-    edge='#e7a333' if sel else (105,72,139,130)
-    box(d,1,1,w-2,h-2,edge,5)
-    box(d,2,2,w-4,h-4,(255,252,250,99 if sel else 61),4)
-    glass.item(im,sel)
+    box(d,1,1,w-2,h-2,(105,72,139,130),5)
+    box(d,2,2,w-4,h-4,(255,252,250,61),4)
+    glass.item(im)
     # REAPER fills the flexible centre with a single colour on long items.
     # Retain the small shoulder highlight at either end, even when zoomed out.
     guides(im,56,9,22,10)
-    save(im,'item_bg_sel.png' if sel else 'item_bg.png')
+    save(im,'item_bg.png')
+
+def volume_knob(night, hidpi):
+    """REAPER draws its moving needle over the three native item gain states."""
+    size, height = (24, 28) if hidpi else (16, 20)
+    scale = 6  # supersample the small rings separately at both resolutions
+    w, h = size * scale, height * scale
+    result = Image.new('RGBA', (3 * size, height))
+    for i in range(3):
+        frame = Image.new('RGBA', (w, h))
+        draw = ImageDraw.Draw(frame)
+        cx, cy = (w - 1) / 2, (h - 1) / 2
+
+        def circle(radius, color):
+            r = round(radius * w / 24)
+            draw.ellipse((cx-r, cy-r, cx+r, cy+r), color)
+
+        border = ('#FFD99D', '#A4BAE8', '#FF9DBB') if night else ('#9B2C5F', '#513863', '#644184')
+        face = ('#F4C89A', '#B6C7ED', '#FFBBCF') if night else ('#FFBFD6', '#E8D9FF', '#D2BEF1')
+        circle(11.55, border[i])
+        circle(10.1, '#272039' if night else '#9275B1')
+        circle(8.6, '#F6F3FF')
+        circle(7.6, face[i])
+        circle(1.7, '#39264C')
+        result.paste(frame.resize((size, height), Image.Resampling.LANCZOS), (i*size, 0))
+    return result
+
+
+def knob_assets(night):
+    for hidpi in (False, True):
+        name = 'item_volknob' + ('_hidpi' if hidpi else '') + '.png'
+        yield name, volume_knob(night, hidpi)
+
 
 def build_item_buttons():
+    for name, image in knob_assets(False):
+        save(image,name)
     for typ, label in [('mute','M'),('fx','FX'),('note',None),('env',None),('lock',None)]:
         for active in (False,True):
             states=[]
@@ -344,7 +399,7 @@ def build_scrollbar():
     save(im,'scrollbar.png')
 
 def build_meters():
-    import mixer, piano
+    import mixer
     for name, image in mixer.meter_images(False).items():
         save(image, name)
 
@@ -962,7 +1017,7 @@ def zip_theme():
             for panel in ('tcp','mcp'):
                 f=panel+'_pan_knob_stack.png'
                 z.write(os.path.join(UI,sub,f), 'MarinePocketStage/'+sub+'/'+f)
-    import mixer
+    import mixer, piano
     from pathlib import Path
     path = Path(zp)
     path.write_bytes(piano.apply(mixer.apply(path.read_bytes(), False), False))

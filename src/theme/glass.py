@@ -149,11 +149,11 @@ def thumb(im,gold=False):
     for x in range(3,w-2):
         im.putpixel((x,h-1),(137,109,160,30))
 
-def item(im,selected):
+def item(im):
     """Diffuse a flat reflection over the track colour. Keep note-row RGBA exact."""
     w,h=im.size
     # These exact, opaque inner edges also key the optional wallpaper reflection.
-    line=(255,246,229,255) if selected else (249,248,254,255)
+    line=(249,248,254,255)
     for x in range(2,w-2):
         side=min(x-2,w-x-3)
         if side>=4: im.putpixel((x,2),line)
@@ -170,8 +170,6 @@ def item(im,selected):
             if depth<8:
                 light(im,x,y,(116,88,163),.068*(8-depth)/7)
             if depth==1:
-                light(im,x,y,(255,222,106) if selected else WHITE,.84 if selected else .28)
+                light(im,x,y,WHITE,.28)
             if side<3:
                 light(im,x,y,WHITE,(.38,.12,.045)[side])
-            if side==0 and selected:
-                im.putpixel((x,y),(255,225,105,255))

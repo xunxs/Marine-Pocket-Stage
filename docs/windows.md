@@ -1,4 +1,4 @@
-MARINE // POCKET STAGE 4.6     MIDNIGHT STAGE     预览版
+MARINE // POCKET STAGE 4.7     MIDNIGHT STAGE     预览版
 
 首次启动为夜场版。在掌机上沿点 DAY 切回奶油日版，点 NIGHT 返回夜场。
 切换不保存工程，不重启 REAPER。录音期间暂时锁定换肤。

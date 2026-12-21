@@ -6,11 +6,11 @@ from PIL import Image,ImageDraw,ImageColor
 ROOT=Path(__file__).resolve().parent
 REPO=ROOT.parents[1]
 sys.path.insert(0,str(REPO/'src/theme'))
-from light_colors import light_colors
+from light_colors import light_colors, selection_colors
 from stage_art import charm,txt,sprite,wings
 import pxfont,pan_dial
 from src.theme import mixer, night_transport, piano
-from build_theme import guides,rgb_int
+from build_theme import guides,rgb_int,selected_item,knob_assets
 N='MarinePocketStage_Night'
 S='#141826'
 F='#1F2438'
@@ -38,12 +38,11 @@ def colors():
     layer('#667499','col_gridlines3')
     layer('#B6B7D4','col_main_text2 col_offlinetext docker_text genlist_hilite io_text midieditorlist_fg2 midieditorlist_selfg2 mcp_sends_normal')
     layer(INK,'col_main_text col_toolbar_text col_trans_fg col_tsigmark ts_lane_text docker_text_sel genlist_fg genlist_selfg genlist_seliafg midieditorlist_fg midieditorlist_selfg midieditorlist_seliafg score_fg marker_lane_text region_lane_text col_mi_label col_mi_label_float col_stretchmarker_text col_vuintcol')
-    layer('#F8CE22','playcursor_color marker take_marker col_peaksedgesel col_peaksedgesel2')
+    layer('#F8CE22','playcursor_color marker take_marker')
     layer('#F08DAE','col_cursor col_toolbar_text_on col_env1 col_mi_fade2')
-    layer('#FFE5AC','col_mi_label_sel col_mi_label_float_sel')
     layer('#B9DCFB','col_tr1_peaks col_tr2_peaks col_mi_fg col_mi_fg2 col_peaksedge col_peaksedge2 mcp_fx_normal mcp_fxparm_normal mcp_sends_levels')
-    layer('#FFF4E0','col_tr1_ps2 col_tr2_ps2')
-    layer('#344468','col_tr1_itembgsel col_tr2_itembgsel col_mi_bg col_mi_bg2 col_peaksbg genlist_selbg genlist_hilite_sel midieditorlist_selbg midieditorlist_seliabg genlist_seliabg score_timesel')
+    c.update(selection_colors(True))
+    layer('#344468','col_mi_bg col_mi_bg2 col_peaksbg genlist_selbg genlist_hilite_sel midieditorlist_selbg midieditorlist_seliabg genlist_seliabg score_timesel')
     layer('#493759','ts_lane_bg midieditorlist_selbg2')
     layer('#303653','col_tl_bg')
     layer('#213A51','marker_lane_bg')
@@ -55,7 +54,7 @@ def colors():
     c.update(piano.piano_colors(True))
     layer('#927AB2','col_env3')
     layer('#91A8E7','col_env8 col_env15')
-    layer('#EFF0FF','col_tr1_text col_tr2_text col_mi_label_sel col_mi_label_float_sel')
+    layer('#EFF0FF','col_tr1_text col_tr2_text')
     layer('#413753','col_tr1_bgsel col_tr2_bgsel')
     layer('#E6C896','mcp_fx_bypassed mcp_fxparm_bypassed')
     layer('#F4F1FC','mcp_sends_normal')
@@ -212,12 +211,13 @@ def tint_card(name,w,h):
         guides(im,10 if not master else 62,w-13 if not master else 56,121,36)
     return im
 def item(name,w,h):
-    sel='_sel' in name
+    if '_sel' in name:
+        return selected_item(True,w,h)
     im=Image.new('RGBA',(w,h))
     d=ImageDraw.Draw(im)
-    rr(d,1,1,w-2,h-2,5,'#F6CB4A' if sel else (29,34,62,112))
-    rr(d,2,2,w-4,h-4,4,(33,32,62,155 if sel else 181))
-    d.line((6,2,w-7,2),fill=(102,88,119,60) if not sel else (237,203,111,105))
+    rr(d,1,1,w-2,h-2,5,(29,34,62,112))
+    rr(d,2,2,w-4,h-4,4,(33,32,62,181))
+    d.line((6,2,w-7,2),fill=(102,88,119,60))
     d.line((7,h-4,w-8,h-4),fill=(13,22,40,196))
     return guides(im,56,9,22,10)
 @lru_cache(None)
@@ -316,10 +316,17 @@ def surface(path,ref):
     im=Image.new('RGBA',ref.size)
     im.putdata([ui_tone(role,x) for x in ref.getdata()])
     return im
+def write_knobs(out, folder, night):
+    for name, image in knob_assets(night):
+        buf=io.BytesIO()
+        image.save(buf,format='PNG')
+        out.writestr(zipfile.ZipInfo(folder+'/'+name,(2026,12,21,0,0,0)),buf.getvalue(),zipfile.ZIP_DEFLATED)
+
 def create(day):
     stream=io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(day)) as z,zipfile.ZipFile(stream,'w',compression=zipfile.ZIP_DEFLATED) as out:
         for path in z.namelist():
+            if path.endswith(('/item_volknob.png','/item_volknob_hidpi.png')):continue
             raw=z.read(path)
             if path.endswith('.ReaperTheme'):data=theme()
             elif path.endswith('rtconfig.txt'):data=rtconfig(raw)
@@ -330,6 +337,7 @@ def create(day):
                 assert im.size==ref.size,(path,im.size,ref.size)
                 b=io.BytesIO();im.save(b,format='PNG');data=b.getvalue()
             out.writestr(zipfile.ZipInfo(path.replace('MarinePocketStage',N),(2026,12,21,0,0,0)),data,zipfile.ZIP_DEFLATED)
+        write_knobs(out, N, True)
         for key,art in night_transport.pieces(scene()):
             buf=io.BytesIO()
             art.save(buf,format='PNG')
@@ -404,8 +412,17 @@ def day_shell(archive):
     s=io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(archive)) as z,zipfile.ZipFile(s,'w') as out:
         for entry in z.infolist():
+            if entry.filename.endswith(('/item_volknob.png','/item_volknob_hidpi.png')):continue
             data=z.read(entry)
             if entry.filename.endswith('.ReaperTheme'):
                 data=data.replace(b'col_main_bg=15325924',b'col_main_bg='+str(15325924-2147483648).encode())
+                # Release builds start from the older day archive.
+                for key, color in selection_colors(False).items():
+                    data=re.sub(rb'(?m)^'+key.encode()+rb'=-?\d+', f'{key}={rgb_int(color)}'.encode(), data)
+            elif entry.filename.endswith('/item_bg_sel.png'):
+                buf=io.BytesIO()
+                selected_item(False).save(buf,format='PNG')
+                data=buf.getvalue()
             out.writestr(entry,data)
+        write_knobs(out, 'MarinePocketStage', False)
     return piano.apply(mixer.apply(s.getvalue(), False), False)

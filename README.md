@@ -1,12 +1,12 @@
 # MARINE // POCKET STAGE
 
-**REAPER 7 · Windows x64 / macOS · 4.6 Preview**　｜　DJMAX RESPECT V 非官方同人主题
+**REAPER 7 · Windows x64 / macOS · 4.7 Preview**　｜　DJMAX RESPECT V 非官方同人主题
 
-把一台像素掌机停靠在调音台旁边。编曲时可以循环四小节、打标记、改速度，混音时可以锁定一轨、对比干湿声、查找插件。**4.6 重做了日夜钢琴窗**，音符选中状态、量化网格和 CC 曲线可以放在同一条时间线上对照。
+把一台像素掌机停靠在调音台旁边。编曲时可以循环四小节、打标记、改速度，混音时可以锁定一轨、对比干湿声、查找插件。**4.7 让选中的采样更醒目**，调过音量的片段也有独立的旋钮配色。Windows 版修复了横向滚动时的标尺横幅闪烁。
 
-[下载安装](#下载) · [快捷键速查](#快捷键速查) · [日夜钢琴窗](#钢琴窗与量化网格) · [常见问题](#常见问题) · [4.6 发行页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.6-preview)
+[下载安装](#下载) · [快捷键速查](#快捷键速查) · [片段选中与音量](#片段选中与音量) · [日夜钢琴窗](#钢琴窗与量化网格) · [常见问题](#常见问题) · [4.7 发行页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.7-preview)
 
-![4.6 夜间掌机，当前选中第 10 轨，下方分别为轨道、效果链与路由](docs/images/guide46/wide.png)
+![4.7 夜间掌机，当前选中第 10 轨，下方分别为轨道、效果链与路由](docs/images/guide46/wide.png)
 
 **先找对窗口**　只想收起右边的掌机，在 REAPER 主窗口按 Windows `Ctrl+Shift+P` 或 Mac `⌘+Shift+P`。再次按键可唤回，编排区壁纸保留。下表按界面分区，点名称直接看操作。
 
@@ -20,7 +20,7 @@
 | 查看波形、循环、收藏、旁通、打点、绑定动作 | [掌机六页](#掌机六页) |
 | 在大工程里查找轨道、乐器和采样 | [宽屏浏览器](#宽屏浏览器) |
 
-掌机配图由 4.6 脚本用示例数据绘制。图中的 48 轨、插件和自定义按钮仅演示用法。独立版附带十轨工程。
+掌机配图由 4.7 脚本用示例数据绘制。图中的 48 轨、插件和自定义按钮仅演示用法。独立版附带十轨工程。
 
 ## 下载
 
@@ -28,15 +28,15 @@
 
 | 系统 | 装进日常 REAPER | 单独试用预设布局 | 升级旧独立版 |
 | --- | --- | --- | --- |
-| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Standalone_Win64.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Update_Win64.zip) |
-| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Standalone_macOS.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Update_macOS.zip) |
+| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Standalone_Win64.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Update_Win64.zip) |
+| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Standalone_macOS.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Update_macOS.zip) |
 
 - **已有自己的工作区、插件和快捷键**，选 Native。只导入过主题也可以直接补装，保留日常设置。
 - **想直接看到预设布局和十轨示例**，选 Standalone。解压到新的可写目录，与日常配置分开。
-- **沿用旧独立版**，选 Update。适用于 4.0 至 4.5 独立版，Windows 还支持 3.1.3。日常版升级请重新运行新版 Native。
+- **沿用旧独立版**，选 Update。适用于 4.0 至 4.6 独立版，Windows 还支持 3.1.3。日常版升级请重新运行新版 Native。
 - **只换外观**，下载[日间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage.ReaperThemeZip)或[夜间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip)。单独的 `.ReaperThemeZip` 含钢琴窗、调音台和原生走带，掌机、快捷键扩展和编排区壁纸需要完整安装。
 
-六个安装包都含 **4 张日间壁纸和 1 张夜景**。[单独下载五张原图](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Wallpapers.zip) · [补回缺少的壁纸](docs/wallpapers.md) · [全部压缩包与 SHA-256 校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.6-preview)
+六个安装包都含 **4 张日间壁纸和 1 张夜景**。[单独下载五张原图](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.7-preview/MARINE_4.7_Preview_Wallpapers.zip) · [补回缺少的壁纸](docs/wallpapers.md) · [全部压缩包与 SHA-256 校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.7-preview)
 
 ### 启动与升级
 
@@ -106,6 +106,18 @@
 - **调节行**　拖动横向爱心推子调音量，圆形旋钮调声像。**I/O** 管理路由，**ENV** 打开包络设置，**Ø** 切换极性。
 - **读数行**　查看轨号、音量和声像。右边竖槽显示电平。若只剩轨名行，向下拖高轨道，或把左栏向右拉宽。[查看完整轨道卡片](docs/images/night-tracks.png)
 
+### 片段选中与音量
+
+单击编排区的一段采样，观察底色、波形和名称一起变化。日间用深梅紫底和奶白波形，夜间用柔和的香槟底和深色波形。选中后仍保留一部分轨道色。缩小轨道时，可以看轮廓和左上角的小圆点，分辨相邻的短切片。
+
+| 日间实机 | 夜间实机 |
+| --- | --- |
+| [![日间片段选中、连续切片和音量旋钮](docs/images/items-47-day.png)](docs/images/items-47-day.png) | [![夜间片段选中、连续切片和音量旋钮](docs/images/items-47-night.png)](docs/images/items-47-night.png) |
+
+看图中第一行。第二段是当前选中的采样，后三段的音量都调过。片段名左边、**M** 前的旋钮控制该片段的音量。默认 0 dB 时指针朝上，调整后旋钮日间变粉，夜间变成香槟色。轨道推子仍然控制整轨音量。
+
+Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，时间刻度、标记和区域随工程移动。升级时请同步更新掌机的背景模块。
+
 ## 调音台与总线
 
 ![夜场调音台，左侧总线显示刻度和 RMS，通道推子与双声道电平并排](docs/images/meters-44.png)
@@ -167,7 +179,7 @@
 <details>
 <summary>查看浮窗布局与操作</summary>
 
-![4.6 日间浮窗，左侧为人物屏，右侧为走带、拍号、电平与波形](docs/images/guide46/floating.png)
+![4.7 日间浮窗，左侧为人物屏，右侧为走带、拍号、电平与波形](docs/images/guide46/floating.png)
 
 取消停靠并把窗口调成接近方形时，右侧集中显示时间、BPM、进度、播放控制、BEAT 和 SIGNAL。可拖进度条定位，双击 BPM 编辑，或点拍号。想使用六个页签、轨道控制卡和掌机专用字母键，请重新停靠或把浮窗拉成横向长条。
 
@@ -270,7 +282,7 @@ SCOPE 在播放或录音期间读取时间线上所选或锁定轨的 **FX 前�
 
 ## 宽屏浏览器
 
-![4.6 日间宽屏掌机，左栏筛选 VOX，中栏浏览已安装插件，右栏查看路由](docs/images/guide46/browse.png)
+![4.7 日间宽屏掌机，左栏筛选 VOX，中栏浏览已安装插件，右栏查看路由](docs/images/guide46/browse.png)
 
 **先拉高，再拉宽。** 向上拖底部停靠区，给掌机留出列表高度。较窄时优先显示效果链和路由。右侧足够宽、列表能放下至少三行后，才出现 **FIND / BROWSE / MEDIA**。把鼠标放在某一列滚动，只翻这一列。
 
@@ -305,7 +317,7 @@ SCOPE 在播放或录音期间读取时间线上所选或锁定轨的 **FX 前�
 | 日间或夜间音符颜色不同 | 先检查 **颜色映射 → 力度** 和外部色图。打开[钢琴窗说明](#钢琴窗与量化网格)逐项对照 |
 | Mac 上显示 **BG FILE?** 或 **BG WAIT** | 前者请核对五张图片，后者请打开可见的编排区。详见[壁纸排查](docs/wallpapers.md) |
 
-**验证范围**　Windows 版已在 REAPER 7.86 中验证。Mac 支持 macOS 11 及以上的 Apple 芯片与 Intel 设备。启动器和壁纸扩展在两种架构的测试环境中验证，4.6 尚未在 Mac 版 REAPER 内实测。Mac 扩展未经过 Apple 公证，系统可能提示确认。
+**验证范围**　Windows 版已在 REAPER 7.86 中验证。Mac 支持 macOS 11 及以上的 Apple 芯片与 Intel 设备。启动器和壁纸扩展在两种架构的测试环境中验证，4.7 尚未在 Mac 版 REAPER 内实测。Mac 扩展未经过 Apple 公证，系统可能提示确认。
 
 [回到下载](#下载) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md) · [以往发行版](https://github.com/xunxs/Marine-Pocket-Stage/releases)
 

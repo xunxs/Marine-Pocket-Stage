@@ -11,20 +11,24 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.6_Preview_"
+VERSION = "MARINE_4.7_Preview_"
 WIN_DECK = "UserPlugins/reaper_marine_deck.dll"
 MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
 WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
 
 
-def windows_action():
+def windows_modules():
+    # Native and portable builds must ship the same renderer, even when
+    # their artwork comes from different historical releases.
     canvas = ROOT / "src/canvas"
     binary = (canvas/"reaper_marine_deck.dll").read_bytes()
     if not binary.startswith(b"MZ") or b"MARINEPOCKETSTAGE" not in binary:
         raise ValueError("Rebuild the Win64 Pocket Stage action")
     return {"Profile/"+WIN_DECK: binary,
+            ART+"arrange/MarineCanvas.dll": (canvas/"MarineCanvas.dll").read_bytes(),
             **{"Source/"+name: (canvas/name).read_bytes()
-               for name in ("deck_action.cpp","deck_action.h","Build.ps1")}}
+               for name in ("deck_action.cpp","deck_action.h","Build.ps1",
+                            "arrange_canvas.cpp","deck_row.h","ruler_sky.h")}}
 
 
 def mac_canvas():

@@ -6,7 +6,7 @@ from zlib import crc32
 
 from build_macos import EXPECTED, WIN
 from build_panel import ROOT, SCRIPT, build
-from release_zip import ART, BASE, STARTUP, VERSION, archive, digest, mixer_files, MAC_CANVAS, WALLPAPERS, mac_canvas, windows_action, WIN_DECK
+from release_zip import ART, BASE, STARTUP, VERSION, archive, digest, mixer_files, MAC_CANVAS, WALLPAPERS, mac_canvas, windows_modules, WIN_DECK
 
 NATIVE = VERSION + "Native_"
 
@@ -33,7 +33,7 @@ def build_packages(windows_zip, out):
                  if k.startswith(WIN + "/") and k[len(WIN)+1:].startswith(
                      (ART, "Profile/Data/track_icons/marine_", "Profile/Data/MARINE_", "Source/"))}
     files.update(mixer_files())
-    files.update(windows_action())
+    files.update(windows_modules())
     files[BASE + SCRIPT] = deck
     for platform in ("Win64", "macOS"):
         payload = {}

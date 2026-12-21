@@ -16,6 +16,7 @@ python build_panel.py
 python -m pip install -r requirements-dev.txt
 python tests/check.py
 python tests/check_piano.py
+python tests/check_items.py
 python src/theme/build_theme.py
 ```
 
@@ -23,7 +24,7 @@ python src/theme/build_theme.py
 
 主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 4.6 Windows 版
+## 构建 4.7 Windows 版
 
 安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术和示例素材来源。保留 ZIP 格式。各平台构建只提取需要的资源，打包前会检查是否混入个人配置。
 
@@ -38,9 +39,11 @@ Build.ps1 同时生成 MarineCanvas.dll 和 reaper_marine_deck.dll。后者用 R
 
 日夜钢琴窗由 `src/theme/piano.py` 生成。同步主题包后，运行 `python tests/check_piano.py` 检查两套主题的 MIDI 色图、音符与底色对比度、网格层次及重复构建结果。
 
+运行 `python tests/check_items.py` 检查两套主题的片段选中底色、波形、内外标签和两种分辨率的片段音量旋钮。在 REAPER 中用同一轨的相邻片段比较默认音量、衰减和增益，再压低轨道高度检查短切片多选。Windows 版另需拖动底部水平滚动条，检查上方横幅是否稳定、刻度是否跟随。加入标记、区域和时间选区后重复一次。
+
 日夜混音台共用 `src/theme/mixer.py`。修改主题后，将 Windows 独立包里的两个 ColorThemes 主题包和 `Profile/Scripts/MarineVSTAGE/assets/ui` 下的 midnight.png、midnight_full.png 按原文件名同步至 `themes/`，供 Mac 和 Native 构建使用。
 
-## 构建 4.6 macOS 版
+## 构建 4.7 macOS 版
 
 下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
 
@@ -69,8 +72,8 @@ python tests/check_native.py build
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 
 ```powershell
-python tests/check_rim.py build/MARINE_4.6_Preview_Standalone_Win64
-Get-FileHash -Algorithm SHA256 .\build\MARINE_4.6_Preview_Standalone_Win64.zip
+python tests/check_rim.py build/MARINE_4.7_Preview_Standalone_Win64
+Get-FileHash -Algorithm SHA256 .\build\MARINE_4.7_Preview_Standalone_Win64.zip
 ```
 
 将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。

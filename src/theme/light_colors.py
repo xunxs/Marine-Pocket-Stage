@@ -7,6 +7,20 @@ Clear visual depth hierarchy (NO more "white on white"):
 """
 
 
+def selection_colors(night):
+    # Inside labels sit over the inverted item. Floating labels stay on the lane.
+    ink = (19, 17, 44) if night else (255, 249, 243)
+    body = (216, 180, 142) if night else (88, 65, 113)
+    return {
+        'col_tr1_ps2': ink, 'col_tr2_ps2': ink,
+        'col_peaksedgesel': ink, 'col_peaksedgesel2': ink,
+        'col_tr1_itembgsel': body, 'col_tr2_itembgsel': body,
+        'col_mi_label_sel': ink,
+        'col_mi_label_float_sel': (255, 224, 163) if night else (144, 25, 68),
+        'selitem_dot': (255, 224, 163) if night else (225, 37, 100),
+    }
+
+
 def light_colors():
     # Ink & soft borders
     INK       = (74, 59, 87)     # #4A3B57 soft deep plum-berry
@@ -92,18 +106,16 @@ def light_colors():
         'selcol_tr1_bg': (232, 225, 244), 'selcol_tr2_bg': (225, 217, 240),
 
         # ---------------- media items (macaron glass blocks w/ crisp dark plum waveforms & labels!)
-        'col_peaksbg': (236, 226, 244), 'col_peaksedge': (138, 122, 178), 'col_peaksedgesel': YELLOW,
-        'col_peaksedge2': (138, 122, 178), 'col_peaksedgesel2': YELLOW,
+        **selection_colors(False),
+        'col_peaksbg': (236, 226, 244), 'col_peaksedge': (138, 122, 178),
+        'col_peaksedge2': (138, 122, 178),
         'col_peaksfade': TEAL, 'col_peaksfade2': PINK,
-        'col_tr1_peaks': (66, 54, 102), 'col_tr1_ps2': (84, 72, 124),
-        'col_tr2_peaks': (66, 54, 102), 'col_tr2_ps2': (84, 72, 124),
-        'col_tr1_itembgsel': (244, 236, 250), 'col_tr2_itembgsel': (244, 236, 250),
+        'col_tr1_peaks': (66, 54, 102), 'col_tr2_peaks': (66, 54, 102),
         'col_mi_bg': (232, 222, 242), 'col_mi_bg2': (242, 234, 248),
         'col_mi_fg': (66, 54, 102), 'col_mi_fg2': INK,
-        'col_mi_label': (62, 48, 78), 'col_mi_label_sel': (48, 36, 64),
-        'col_mi_label_float': (62, 48, 78), 'col_mi_label_float_sel': (48, 36, 64),
+        'col_mi_label': (62, 48, 78), 'col_mi_label_float': (62, 48, 78),
         'col_mi_fades': WHITE, 'col_mi_fade2': MINT,
-        'selitem_dot': WHITE, 'selitem_tag': INK, 'item_grouphl': INDIGO_L,
+        'selitem_tag': INK, 'item_grouphl': INDIGO_L,
         'take_marker': YELLOW, 'take_marker_sel': YELLOW_D,
         'locked_overlay_col': LAV, 'mute_overlay_col': LAV_D, 'inactive_take_overlay_col': SHELL_D,
 

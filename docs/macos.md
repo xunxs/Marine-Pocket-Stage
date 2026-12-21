@@ -1,4 +1,4 @@
-# MARINE // POCKET STAGE 4.6 · macOS 预览版
+# MARINE // POCKET STAGE 4.7 · macOS 预览版
 
 ## 收起掌机，留住壁纸
 
@@ -10,12 +10,12 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 适用于 Apple 芯片与 Intel Mac。请先从 https://www.reaper.fm/download.php 安装 REAPER 7 的 macOS Universal 版。包中不含 REAPER 程序、许可证或 Windows 插件。
 
-## 从 4.5 升级
+## 从旧版升级
 
-4.6 的掌机快捷键和编排壁纸共用一个扩展，升级时请同步更新 UserPlugins。适用于 macOS 11 及以上的 Apple 芯片和 Intel 64 位设备。自带 4 张日间图和 1 张夜间图。扩展为实验功能，已在两种芯片的 Cocoa 测试窗口通过绘制测试，尚未在 Mac 版 REAPER 中实测。扩展为本地临时签名，未经过 Apple 公证。系统可能要求用户确认是否允许加载。
+4.7 的掌机快捷键和编排壁纸共用一个扩展，升级时请同步更新 UserPlugins。适用于 macOS 11 及以上的 Apple 芯片和 Intel 64 位设备。自带 4 张日间图和 1 张夜间图。扩展为实验功能，已在两种芯片的 Cocoa 测试窗口通过绘制测试，尚未在 Mac 版 REAPER 中实测。扩展为本地临时签名，未经过 Apple 公证。系统可能要求用户确认是否允许加载。
 
-- 使用日常 REAPER 时，请运行 4.6 Native 的 Install.lua。保存工作后完整退出并重新打开 REAPER。安装时没选自动启动的用户请从动作列表运行 MARINE_VSTAGE_Panel.lua。
-- 旧独立版请先保存工作并退出，备份后按升级说明将 4.6 Update 的 Profile 合并到旧目录，保留原有设置。从原目录的 Studio.command 运行。首次试用可直接使用 4.6 Standalone。
+- 使用日常 REAPER 时，请运行 4.7 Native 的 Install.lua。保存工作后完整退出并重新打开 REAPER。安装时没选自动启动的用户请从动作列表运行 MARINE_VSTAGE_Panel.lua。
+- 旧独立版请先保存工作并退出，备份后按升级说明将 4.7 Update 的 Profile 合并到旧目录，保留原有设置。从原目录的 Studio.command 运行。首次试用可直接使用 4.7 Standalone。
 - 选择 MARINE 主题。掌机上沿应显示 BG，夜间选择 10% 或 15%。切回日间可选其他图片。彻底退出掌机或切换到其他主题时，壁纸会自动隐藏。插件只读取当前工程布局，不创建轨道或媒体项。
 - 若仍显示 ART 或 GLOW，说明扩展没有加载。检查当前 REAPER 资源目录中的 UserPlugins/reaper_marine_canvas.dylib，再检查系统提示。BG FILE? 表示缺图，请核对 Scripts/MarineVSTAGE/assets/arrange 下的文件。BG WAIT 表示暂未找到可用的编排视图。请反馈 Mac 芯片、系统版本、REAPER 版本和掌机按钮文字。
 - 只需关闭壁纸时请在 BG 菜单选择关闭。要移除模块，退出 REAPER 后移出上述 dylib 文件即可。原生标尺、混音台和其他掌机功能可以独立使用。
@@ -26,7 +26,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 ## 启动
 
-1. 下载 `MARINE_4.6_Preview_Standalone_macOS.zip`。用系统归档实用工具完整解压，将得到的文件夹放在可写的固定位置，例如个人目录的“音乐”文件夹。
+1. 下载 `MARINE_4.7_Preview_Standalone_macOS.zip`。用系统归档实用工具完整解压，将得到的文件夹放在可写的固定位置，例如个人目录的“音乐”文件夹。
 2. 确保 REAPER.app 已安装到“应用程序”中。双击 `Start.command` 打开十轨示例。若安装在其他位置，可以在弹窗中选择 REAPER。启动器会打开终端，使用期间请保留该窗口，正常退出 REAPER 后再关闭。
 3. 等待首次插件扫描和掌机加载。第一次使用请在 REAPER 偏好设置中选择自己的音频设备。示例请另存，不要直接覆盖。
 4. 退出示例后，双击 `Studio.command` 打开同一套独立配置。直接从“应用程序”打开 REAPER 仍使用原配置。

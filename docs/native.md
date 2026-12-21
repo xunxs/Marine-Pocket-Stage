@@ -1,4 +1,4 @@
-# MARINE 4.6 Preview · 安装到正在使用的 REAPER 7
+# MARINE 4.7 Preview · 安装到正在使用的 REAPER 7
 
 ## 收起掌机，留住壁纸
 

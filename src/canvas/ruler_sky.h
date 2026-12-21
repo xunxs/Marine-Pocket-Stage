@@ -10,6 +10,7 @@ void* actor=nullptr;
 bool night=false;
 bool quiet=false, busy=false;
 Surface art, sample;
+FrameBuffer presentation(&frames);
 int divide=-1;
 inline bool upper(unsigned c) {
     c&=0xffffff;
@@ -181,22 +182,27 @@ struct Sky {
         box(0,1,1,h-2,0xa885bc); box(w-1,1,1,h-2,0x9986c9);
     }
 };
-void draw(HWND hwnd,HDC dc,RECT dirty){
+void draw(HWND hwnd,HDC dc,RECT dirty,bool publish){
     RECT client,r;
     if(!dc || !GetClientRect(hwnd,&client) || !IntersectRect(&r,&client,&dirty))return;
     int w=client.right,h=client.bottom,dx=r.right-r.left,dy=r.bottom-r.top;
     if(w<96 || h<15 || h>768 || w>8192)return;
     bool resized=art.w!=w || art.h!=h;
     if(!sample.resize(w,h) || !art.resize(w,h))return;
-    if(!BitBlt(sample.dc,0,0,dx,dy,dc,r.left,r.top,SRCCOPY))return;
+    // Keep the patch at its client coordinates for partial DComp uploads.
+    if(!BitBlt(sample.dc,r.left,r.top,dx,dy,dc,r.left,r.top,SRCCOPY)){
+        if(publish)presentation.finish();
+        return;
+    }
     GdiFlush();
     // Read the actual boundary from the first row of measure colour. Both empty
     // and collapsed lane configurations work without assuming a fixed ruler height.
     int edge=resized?-1:divide;
+    bool previousNight=night;
     if(!r.top && dy>=h-1){
         for(int y=0;y<dy;++y){
             int hits=0;
-            auto row=sample.data+y*w;
+            auto row=sample.data+y*w+r.left;
             for(int x=0;x<dx;++x) {
                 auto v=row[x]&0xffffff;
                 if(v==0x303653 || v==0x61537a){hits++;night=true;}else if(v==0x7767ae || v==0xac75ad){hits++;night=false;}
@@ -205,17 +211,18 @@ void draw(HWND hwnd,HDC dc,RECT dirty){
         }
     }
     if(edge<0) {
+        if(publish)presentation.finish();
         if(resized && dy<h)InvalidateRect(hwnd,nullptr,FALSE);
         divide=-1;
         return;
     }
-    if(resized || divide!=edge){
+    if(resized || divide!=edge || previousNight!=night){
         divide=edge;
         Sky{w,edge}.bake(h);
     }
     bool change=false;
     for(int j=0;j<dy;j++){
-        auto dst=sample.data+j*w;
+        auto dst=sample.data+(r.top+j)*w+r.left;
         auto src=art.data+(r.top+j)*w+r.left;
         for(int i=0;i<dx;i++){
             bool onTop=(j+r.top<divide);
@@ -223,25 +230,34 @@ void draw(HWND hwnd,HDC dc,RECT dirty){
             dst[i]=src[i]; change=true;
         }
     }
-    if(change)BitBlt(dc,r.left,r.top,dx,dy,sample.dc,0,0,SRCCOPY);
+    if(change)BitBlt(dc,r.left,r.top,dx,dy,sample.dc,r.left,r.top,SRCCOPY);
+    if(publish)presentation.present(sample,r);
 }
-void clear(){art.clear(); sample.clear(); divide=-1;}
+void clear(){presentation.clear(); art.clear(); sample.clear(); divide=-1;}
 LRESULT CALLBACK paint(HWND hwnd,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR){
     if(m==WM_NCDESTROY){
         RemoveWindowSubclass(hwnd,paint,id); ruler=nullptr; clear();
         return DefSubclassProc(hwnd,m,wp,lp);
     }
+    if(m==WM_TIMER && wp==FrameBuffer::timer){presentation.tick();return 0;}
+    if(m==WM_SIZE)presentation.finish();
+    if(m==WM_ERASEBKGND && art.dc && divide>=0)return 1;
     if(busy || (m!=WM_PAINT && m!=WM_PRINTCLIENT))return DefSubclassProc(hwnd,m,wp,lp);
     RECT r={};
     if(m==WM_PRINTCLIENT || wp)GetClientRect(hwnd,&r);
     else if(!GetUpdateRect(hwnd,&r,FALSE))return DefSubclassProc(hwnd,m,wp,lp);
     busy=true;
+    HDC dc=wp?(HDC)wp:GetDC(hwnd);
+    bool publish=!wp && m==WM_PAINT;
+    RECT client;
+    // Hold the last complete frame during native painting. A resize or the
+    // first paint has no complete frame yet. Printing stays on its supplied DC.
+    if(publish && divide>=0 && GetClientRect(hwnd,&client) &&
+       client.right==sample.w && client.bottom==sample.h)
+        presentation.before(hwnd,dc,sample,r);
     auto result=DefSubclassProc(hwnd,m,wp,lp);
-    if(ruler==hwnd && IsWindow(hwnd)){
-        HDC dc=wp?(HDC)wp:GetDC(hwnd);
-        if(dc)draw(hwnd,dc,r);
-        if(!wp && dc)ReleaseDC(hwnd,dc);
-    }
+    if(ruler==hwnd && IsWindow(hwnd) && dc)draw(hwnd,dc,r,publish);
+    if(!wp && dc)ReleaseDC(hwnd,dc);
     busy=false;
     return result;
 }

@@ -48,6 +48,7 @@ struct Surface {
 // view's own DirectComposition target. No new HWND or input surface.
 // Ordinary playback, editing, printing and idle time use the native DC.
 class FrameBuffer {
+    FrameBuffer *peer=nullptr;
     ID3D11Device *gpu=nullptr;
     ID3D11DeviceContext *ctx=nullptr;
     IDCompositionDevice *device=nullptr;
@@ -62,10 +63,17 @@ class FrameBuffer {
     bool create(HWND hwnd){
         if(device)return true;
         window=hwnd;
-        const auto flags=D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-        for(auto driver:{D3D_DRIVER_TYPE_HARDWARE,D3D_DRIVER_TYPE_WARP}){
-            if(SUCCEEDED(D3D11CreateDevice(nullptr,driver,nullptr,flags,nullptr,0,
-                         D3D11_SDK_VERSION,&gpu,nullptr,&ctx)))break;
+        // The ruler and arrange view paint on the same UI thread. Keep
+        // independent presentation targets but share one healthy D3D device.
+        if(peer && peer->gpu && peer->ctx && SUCCEEDED(peer->gpu->GetDeviceRemovedReason())){
+            gpu=peer->gpu; gpu->AddRef();
+            ctx=peer->ctx; ctx->AddRef();
+        }else{
+            const auto flags=D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+            for(auto driver:{D3D_DRIVER_TYPE_HARDWARE,D3D_DRIVER_TYPE_WARP}){
+                if(SUCCEEDED(D3D11CreateDevice(nullptr,driver,nullptr,flags,nullptr,0,
+                             D3D11_SDK_VERSION,&gpu,nullptr,&ctx)))break;
+            }
         }
         if(!gpu || !ctx)return false;
         IDXGIDevice *dxgi=nullptr;
@@ -111,6 +119,9 @@ class FrameBuffer {
         retryAt=GetTickCount64()+15000;
     }
 public:
+    explicit FrameBuffer(FrameBuffer *other=nullptr):peer(other){
+        if(peer)peer->peer=this;
+    }
     static constexpr UINT_PTR timer=0x4d535446;
     void clear(){
         if(window)KillTimer(window,timer);

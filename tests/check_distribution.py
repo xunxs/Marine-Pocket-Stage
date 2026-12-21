@@ -41,6 +41,15 @@ def check_files(out):
                         assert b"langpack" not in z.read(name).lower(), name
                 if kind == "Standalone":
                     assert b"MarinePocketStage_Night" in z.read(path.stem + "/Profile.ini")
+                base = path.stem + ("/REAPER/" if kind == "Native" else "/Profile/")
+                for theme in ("MarinePocketStage", "MarinePocketStage_Night"):
+                    filename = theme + ".ReaperThemeZip"
+                    assert z.read(base + "ColorThemes/" + filename) == (ROOT / "themes" / filename).read_bytes()
+                if platform == "Win64":
+                    dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
+                    assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
+                    for name in ("arrange_canvas.cpp", "ruler_sky.h"):
+                        assert z.read(path.stem + "/Source/" + name) == (ROOT / "src/canvas" / name).read_bytes()
             print("PASS", path.name)
 
 
