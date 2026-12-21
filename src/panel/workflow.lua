@@ -105,7 +105,14 @@ function work:lookup(id)
 end
 function work:target()
   if self.lock then return self:lookup(self.lock) end
-  return r.GetSelectedTrack(0,0)
+  local first=r.GetSelectedTrack(0,0)
+  if self.navFocus then
+    if self.navFirst==first and self:validTrack(self.navFocus) and r.IsTrackSelected(self.navFocus) then
+      return self.navFocus
+    end
+    self.navFocus,self.navAnchor=nil,nil
+  end
+  return first
 end
 function work:pin(tr)
   local id=not self.lock and guid(tr) or ""
@@ -368,6 +375,7 @@ function work:sync(now,compact)
      (r.GetPlayState()&4)~=0 or now-self.dryState.start>8 or self:target()~=self.dryState.tr) then self:wet() end
   if changed then
     self:stopPicker();self:clearTempo()
+    self:resetNavigator()
     self.proj=proj;self.markPage=0;self.fxPage=0;self.fxTarget=nil;self.mapHit=nil
     self:cancelTap();self.msg=nil;self.hover=nil;self.pending=nil
     drag_mode=nil;fit.drag=nil;last_click_id=nil
@@ -379,6 +387,7 @@ function work:sync(now,compact)
   if changed or self.index==nil or (self.index~=index and now>=self.nextScan) then
     self.nextScan=now+.22
     self.index=index;self:loadProject();self:scanMap()
+    self.matches=nil
     self.tracks={}
     if self.lock or next(self.pins) then
       local wanted={}

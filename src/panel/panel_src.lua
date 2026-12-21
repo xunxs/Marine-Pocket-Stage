@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.2 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.3 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -900,7 +900,7 @@ local function step_track(delta)
   if not reaper.CountTracks or not reaper.GetTrack then return end
   local n = reaper.CountTracks(0) or 0
   if n <= 0 then return end
-  local cur = reaper.GetSelectedTrack and reaper.GetSelectedTrack(0, 0) or nil
+  local cur = work:target()
   if work.lock then work:notice("UNPIN TO SWITCH");return end
   local idx = delta>0 and -1 or 0
   if cur then
@@ -1155,6 +1155,7 @@ end
 
 -- ============================================================================
 --@@WORKFLOW@@
+--@@NAVIGATOR@@
 --@@PAGES@@
 --@@TEMPO@@
 
@@ -1229,7 +1230,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.2", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.3", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1714,7 +1715,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.2", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.3", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
@@ -1954,7 +1955,7 @@ local function draw_compact(now, dt, key_ch)
   work:input(mx,my,clicked,rclicked,down,shift,wheel)
   work:map(st)
   work:paint(st,tr,master,master_muted)
-  if fit.rackH>0 then work:rack(tr,now) else work.rackNext=nil end
+  if fit.rackH>0 then work:rack(tr,now) else work.rackNext,work.rackWide=nil,nil end
   -- The channel strip always targets the track shown at the beginning of this frame.
   -- ---------------- LIVE SELECTED TRACK CHANNEL STRIP (658,168,258,82)
   -- Row 1: <  [color dot] Track Name  >

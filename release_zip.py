@@ -11,7 +11,7 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.2_Preview_"
+VERSION = "MARINE_4.3_Preview_"
 
 
 def mixer_files():

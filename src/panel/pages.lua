@@ -314,6 +314,10 @@ function work:rack(tr,now)
   self.rackOver,self.rackNext=over,now+.15
   local rows=max(1,min(48,floor((height-36)/23)))
   local rowH=min(30,floor((height-36)/rows))
+  local wide=width>=926 and rows>=3
+  local library=wide and self.catalogOpen
+  local count,matches
+  if wide then count,matches=self:trackRows() else count=r.CountTracks(0) end
   local dark=night.on
   local ink=night:ink(DEEP)
   local dim=dark and night.soft or PLUM
@@ -327,10 +331,16 @@ function work:rack(tr,now)
     self.offsets={0,0,0}
   end
   local offsets=self.offsets
-  if self.rackTrack~=tr or self.rackRows~=rows then
-    self.rackTrack,self.rackRows=tr,rows
-    offsets[2],offsets[3]=0,0
+  if self.rackTrack~=tr or self.rackRows~=rows or self.rackWide~=wide then
+    self.rackTrack,self.rackRows,self.rackWide=tr,rows,wide
+    if not library then offsets[2]=0 end
+    offsets[3]=0
     local i=tr and floor(get_tr_num(tr,"IP_TRACKNUMBER",1)) or 1
+    if matches then
+      local idx=i-1
+      i=1
+      for j,v in ipairs(matches) do if v==idx then i=j;break end end
+    end
     offsets[1]=max(0,i-1)//rows*rows
   end
   local function db(v)
@@ -352,17 +362,76 @@ function work:rack(tr,now)
     rect(x+1,263,w-2,height-14,paper)
     rect(x+3,261,w-6,24,stripe)
     rect(x+8,268,3,10,accent)
-    px(title.."  /  "..n,x+16,270,1,ink)
-    local last=max(0,n-rows)
-    local at=offsets[k]
+    local last=max(0,(n-1)//rows*rows)
+    local at=min(offsets[k],last)
+    local edgeX=x+w-59
+    local function tool(label,bw,hint,style)
+      edgeX=edgeX-bw-3
+      return self:key(edgeX,264,bw,18,label,style or "normal",hint)
+    end
+    if wide and k==1 then
+      if last>0 then
+        if tool((at//rows+1).."/"..(last//rows+1),48,"GO TO PAGE")==1 then
+          local ok,p=r.GetUserInputs("MARINE  /  TRACKS",1,"页码  1-"..(last//rows+1),tostring(at//rows+1))
+          if ok and self:same() then
+            local page=tonumber(p)
+            if page and page>=1 and page<=last//rows+1 and page==floor(page) then at=(page-1)*rows
+            else self:notice("INVALID PAGE") end
+          end
+        end
+      else edgeX=x+w-3 end
+      if tool("GO",30,"GO TO TRACK NUMBER")==1 then self:jumpTrack();return end
+      if matches then
+        title=self.query
+        if tool("X",18,"CLEAR FILTER","rose")==1 then self:setQuery("");return end
+      end
+      if tool("FIND",40,"FIND TRACK / #NUMBER","light")==1 then self:findTrack();return end
+    elseif wide and k==2 then
+      if last==0 then edgeX=x+w-3 end
+      if library then
+        if self.fxQuery~="" then
+          title=self.fxQuery
+          if tool("X",18,"CLEAR FILTER","rose")==1 then self:filterFX("");return end
+        end
+        if tool("FIND",40,"SEARCH INSTALLED FX","light")==1 then self:findFX();return end
+      end
+      local toggle=tool(library and "CHAIN" or "BROWSE",52,"FX LIBRARY / RIGHT REFRESH",library and "rose" or "light")
+      if toggle then self:browseFX(toggle==2);return end
+      if library then
+        if self.instruments and self.fxQuery=="" then title="INSTRUMENTS" end
+        if tool(self.instruments and "ALL" or "INST",39,"FILTER INSTRUMENTS / ALL FX",self.instruments and "rose" or "normal")==1 then
+          self.instruments=not self.instruments
+          self:filterFX(self.fxQuery)
+          return
+        end
+      end
+    elseif wide and k==3 then
+      if last==0 then edgeX=x+w-3 end
+      if tool("MEDIA",48,"OPEN MEDIA EXPLORER","light")==1 then self:media() end
+    end
+    local space=edgeX-x-20
+    local heading=title.." / "..n
+    if size(heading)>space then
+      -- Keep the count visible at the minimum three-column width.
+      if (k==1 and matches) or (k==2 and library and self.fxQuery~="") then
+        heading=n.." "..title
+      else
+        heading=title.." "..n
+        if size(heading)>space then
+          heading=(k==1 and "TR " or k==3 and "IO " or self.instruments and library and "INST " or "FX ")..n
+        end
+      end
+    end
+    self:text(heading,x+16,270,space,ink)
     if last>0 then
       if self:hit(x,260,w,height-8) and self.wheel~=0 then
-        at=at+(self.wheel<0 and 1 or -1)
+        local stride=wide and k==1 and rows or 1
+        at=at+(self.wheel<0 and stride or -stride)
       end
       if self:key(x+w-56,264,24,18,"<","normal","PREVIOUS ROWS")==1 then at=at-rows end
       if self:key(x+w-29,264,24,18,">","normal","NEXT ROWS")==1 then at=at+rows end
     end
-    at=clamp(at,0,last)
+    at=clamp(at,0,wide and k==1 and last or max(0,n-rows))
     offsets[k]=at
     if n==0 then
       self:text(empty,x+4,285+floor((height-40)/2),w-8,dim,true)
@@ -371,16 +440,23 @@ function work:rack(tr,now)
     for i=at,min(n,at+rows)-1 do
       local y=286+(i-at)*rowH
       local cy=y+floor((rowH-7)/2)
-      local hot=k~=3 and self:hit(x+3,y,w-6,rowH,k==1 and "SELECT TRACK" or "OPEN / HIDE FX")
+      local hot=k~=3 and self:hit(x+3,y,w-6,rowH,k==1 and (wide and "SHIFT: SELECT RANGE" or "SELECT TRACK") or
+        library and "USE + ADD TO INSERT" or "OPEN / HIDE FX")
       local label,value,color,index,object,active
       index=string.format("%02d",i+1)
       if k==1 then
-        object=r.GetTrack(0,i)
+        local real=matches and matches[i+1] or i
+        index=string.format("%02d",real+1)
+        object=r.GetTrack(0,real)
         if not object then break end
         label=self:trackLabel(object)
         value=db(get_tr_num(object,"D_VOL",1))
         color=get_track_color_rgb(object) or accent
-        active=object==tr
+        active=object==tr or (wide and r.IsTrackSelected and r.IsTrackSelected(object))
+      elseif k==2 and library then
+        label=self.fxResults[i+1]
+        value=""
+        color=accent
       elseif k==2 then
         local _,name=r.TrackFX_GetFXName(tr,i,"")
         local off=r.TrackFX_GetOffline(tr,i)
@@ -402,20 +478,22 @@ function work:rack(tr,now)
       elseif (i-at)%2==1 then rect(x+3,y,w-6,rowH-1,stripe) end
       rect(x+7,cy-2,3,11,color)
       px(index,x+16,cy,1,dim)
-      self:text(label,x+39,cy,w-112,ink)
-      px_r(value,x+w-10,cy,1,k==2 and color or dim)
-      if hot and self.left and self:same() then
-        if k==2 then self:fx(tr,i,"show")
-        elseif self.lock then self:notice("UNPIN TO SWITCH")
-        else
-          r.SetOnlyTrackSelected(object)
-          if r.SetMixerScroll then r.SetMixerScroll(object) end
+      local pad=max(39,23+px_w(index,1))
+      self:text(label,x+pad,cy,w-pad-73,ink)
+      if k==2 and library then
+        if self:key(x+w-58,cy-6,50,19,"+ ADD",hot and "mint" or "light","ADD TO CURRENT TRACK",not tr or (r.GetPlayState()&4)~=0)==1 then
+          self:insertFromLibrary(tr,label)
         end
+      else px_r(value,x+w-10,cy,1,k==2 and color or dim) end
+      if hot and self.left and self:same() and not (k==2 and library) then
+        if k==2 then self:fx(tr,i,"show")
+        else self:chooseTrack(object,wide and self.shift) end
       end
     end
   end
-  if cols==3 then column(1,"TRACKS",r.CountTracks(0),"NO TRACKS") end
-  column(2,"FX CHAIN",nf,tr and "NO FX ON TRACK" or "SELECT A TRACK")
+  if cols==3 then column(1,"TRACKS",count,matches and "NO MATCHES" or "NO TRACKS") end
+  if library then column(2,"FX LIBRARY",#self.fxResults,"NO MATCHES")
+  else column(2,"FX CHAIN",nf,tr and "NO FX ON TRACK" or "SELECT A TRACK") end
   column(3,"ROUTING",ns+nr+nh,tr and "NO SENDS OR RECEIVES" or "SELECT A TRACK")
 end
 function work:paint(st,tr,master,muted)

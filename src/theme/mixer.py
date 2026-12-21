@@ -21,9 +21,15 @@ set marineY + 114 marineGap{{0}}
 set marineRun - - h 144 marineGap{{0}}
 set {prefix}.extmixer.mode [1]
 set {prefix}.extmixer.position marineRack{{0}}>0 [5 112 {width-10} marineRack{{0}}] [0]
+set marineCapY + 112 marineRack{{0}}
+custom {prefix}.custom.railCap '' 0 '' 'marine_cap{width}'
+set {prefix}.custom.railCap marineRack{{0}}>0 [5 marineCapY{{0}} {width-10} 8] [0]
 """
-        for name, margin in (("fxlist", "5 0 3 0"), ("fxparm", "3 0 2 0"), ("sendlist", "3 0 1 0")):
-            rack += (f"set {prefix}.{name}.font [0 18 0 0 0 0 1 7]\n"
+        # REAPER expands the scroll thumb inward to three times its resting
+        # width on hover. Budget the extra width in the text margin.
+        for name, margin, bar in (("fxlist", "5 0 7 0", 3), ("fxparm", "3 0 6 0", 2),
+                                  ("sendlist", "3 0 3 0", 2)):
+            rack += (f"set {prefix}.{name}.font [0 18 0 0 0 0 0 {bar}]\n"
                      f"set {prefix}.{name}.margin [{margin} 0 0 0 2]\n")
         text = text.replace(anchor, anchor + rack)
         pattern = rf"(?m)^set ({re.escape(prefix)}\.(?:meter|volume)) \[(\d+) 114 (\d+) 176 0 0 0 1\]"
@@ -40,6 +46,16 @@ def elements(night):
         ("#F0E9F5","#CEC0DF","#FFFAFD","#E6E3FB","#DED8F6","#F7F1FA","#539FBB","#D09B49","#D7658B"))
     for key in ("mcp_extmixbg", "mcp_extmixbgsel", "mcp_mainextmixbg", "mcp_mainextmixbgsel"):
         yield key, Image.new("RGB", (8, 8), base)
+    # Close the tops of the two fixed wells just under the moving rack.
+    for width, wells in ((84, ((14,30),(47,20))), (120, ((10,34),(45,62)))):
+        cap = Image.new("RGBA", (width-10, 8))
+        d = ImageDraw.Draw(cap)
+        d.rectangle((0,0,width-11,4), "#1F2438" if night else "#FCF8FB")
+        for left,span in wells:
+            x = left-5
+            d.rounded_rectangle((x,5,x+span-1,20),4,"#39435F" if night else "#E5DBEE")
+            d.rounded_rectangle((x+1,6,x+span-2,19),3,"#151B2B" if night else "#F4EEF9")
+        yield f"marine_cap{width}", cap
     for kind in ("fxlist", "fxparm", "sendlist"):
         yield f"mcp_{kind}_bg", Image.new("RGB", (8, 8), base)
         states = ("norm", "mute", "empty") if kind == "sendlist" else ("norm", "byp", "off", "empty")
@@ -67,6 +83,15 @@ def apply(theme, night):
         config, = (p for p in src.namelist() if p.endswith("/rtconfig.txt"))
         for entry in src.infolist():
             data = src.read(entry)
+            if entry.filename.endswith(".ReaperTheme"):
+                # Native BGR and 8-bit blend opacity. Keep low mode bits zero.
+                for suffix, dark, light in (("", 0xC99C90, 0xBF879E),
+                                            ("_mouseover", 0xE2ABC8, 0xBB749F),
+                                            ("_mode", 0x2CE00, 0x2C800),
+                                            ("_mouseover_mode", 0x28D00, 0x28D00)):
+                    key = ("mcp_list_scrollbar" + suffix).encode()
+                    data = re.sub(rb"(?m)^" + key + rb"=[^\n]*\n?", b"", data)
+                    data = data.rstrip() + b"\n" + key + b"=" + str(dark if night else light).encode() + b"\n"
             dst.writestr(entry, layout(data) if entry.filename == config else data)
         for key, image in elements(night):
             path = config.rsplit("/", 1)[0] + "/" + key + ".png"

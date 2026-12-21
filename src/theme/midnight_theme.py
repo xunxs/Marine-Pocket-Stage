@@ -123,6 +123,7 @@ def rtconfig(b):
         pan='set '+panel+'.pan '
         s=s.replace(pan,'front '+' '.join(panel+'.'+key for key in buttons.split())+'\n'+pan,1)
     s=s.replace('tcp_vol_zeroline AA8D70AD','tcp_vol_zeroline FFE4DBFF')
+    s=s.replace('mcp_vol_zeroline AA8D70AD','mcp_vol_zeroline FFCBBDEB')
     return s.replace('AA8D70AD','AA899BC7').encode()
 def rr(d,x,y,w,h,k,c):
     d.rounded_rectangle((x,y,x+w-1,y+h-1),radius=k,fill=c)
@@ -265,6 +266,12 @@ def label_key(name,w,h):
 def surface(path,ref):
     name=path.split('/')[-1]
     w,h=ref.size
+    if name=='mcp_volbg.png':
+        im=Image.new('RGBA',(w,h))
+        d=ImageDraw.Draw(im)
+        rr(d,w//2-3,2,6,h-4,3,'#48567E')
+        rr(d,w//2-2,3,4,h-6,2,'#7889B6')
+        return guides(im,2,2,10,10)
     if name=='tcp_volbg.png':
         # Align with the heart thumb, and stretch only the straight rail.
         im=Image.new('RGBA',(w,h))

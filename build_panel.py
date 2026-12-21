@@ -1,4 +1,4 @@
-"""Assemble the four Lua inserts into the REAPER action used in the release."""
+"""Assemble the Lua inserts into the REAPER action used in the release."""
 from hashlib import sha256
 from pathlib import Path
 
@@ -13,6 +13,7 @@ def build():
     for tag, file in (
         ("TABLES", "tables_snippet.lua"),
         ("WORKFLOW", "workflow.lua"),
+        ("NAVIGATOR", "navigator.lua"),
         ("PAGES", "pages.lua"),
         ("TEMPO", "tempo.lua"),
     ):

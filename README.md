@@ -1,10 +1,10 @@
 # MARINE // POCKET STAGE
 
-**REAPER 7 · Windows x64 / macOS · 4.2 Preview**　｜　DJMAX RESPECT V 非官方同人主题
+**REAPER 7 · Windows x64 / macOS · 4.3 Preview**　｜　DJMAX RESPECT V 非官方同人主题
 
-把播放、变速、循环、标记和常用插件放进右下角的像素掌机。4.2 调整了混音台插件槽和高停靠区布局，夜场按键换成柔和的香槟色。点掌机上沿的 **DAY / NIGHT** 就能切换两套配色，工程保持打开，录音期间暂时锁定换肤。
+把播放、变速、循环、标记和常用插件放进右下角的像素掌机。4.3 在宽调音台里加入了轨道搜索、跨页多选、插件库和采样入口。缩小掌机时，这些操作自动收起。点掌机上沿的 **DAY / NIGHT** 就能切换两套配色，工程保持打开，录音期间暂时锁定换肤。
 
-![4.2 夜场掌机，选中轨的八个插件和六路发送](docs/images/deck-42.png)
+![4.3 夜场掌机，48 轨工程的轨道列表、插件链和发送](docs/images/deck-43.png)
 
 ## 下载
 
@@ -14,28 +14,38 @@
 
 | 系统 | 装进日常 REAPER | 单独试用预设布局 | 升级旧独立版 |
 | --- | --- | --- | --- |
-| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.2-preview/MARINE_4.2_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.2-preview/MARINE_4.2_Preview_Standalone_Win64.zip) | [Update · 3.1.3 / 4.0 / 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.2-preview/MARINE_4.2_Preview_Update_Win64.zip) |
-| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.2-preview/MARINE_4.2_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.2-preview/MARINE_4.2_Preview_Standalone_macOS.zip) | [Update · 4.0 / 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.2-preview/MARINE_4.2_Preview_Update_macOS.zip) |
+| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Standalone_Win64.zip) | [Update · 3.1.3 / 4.0 / 4.1 / 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Update_Win64.zip) |
+| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Standalone_macOS.zip) | [Update · 4.0 / 4.1 / 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.3-preview/MARINE_4.3_Preview_Update_macOS.zip) |
 
 **Native 安装**　完整解压 ZIP，保留 `Install.lua` 旁边的 `REAPER` 文件夹。停止播放，关闭已打开的掌机。在动作列表点 **新建动作 → 加载 ReaScript**，选择 `Install.lua` 后点 **运行**。选“是”可让掌机随 MARINE 主题启动。具体步骤和回退方法见[安装到日常 REAPER](docs/native.md)。
 
 **只换外观**　[日间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage.ReaperThemeZip) · [夜间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip) · [轨道卡片](docs/images/night-tracks.png)
 
-单个主题文件包含混音台修复。需要新版掌机的用户请下载上表的完整安装包或独立版升级包。已有 Native 版可关闭掌机后再次运行新版 Native 的 `Install.lua`。
+单个主题文件包含更细的插件槽滚动条和更清晰的夜间推子轨道。需要新版掌机的用户请下载上表的完整安装包或独立版升级包。已有 Native 版可关闭掌机后再次运行新版 Native 的 `Install.lua`。
 
 **独立版**　完整解压到新目录。从 Start 打开十轨示例，日常工作用 Studio。Windows 双击 .cmd 文件，Mac 双击 .command 文件。首次打开默认夜场，原有 REAPER 配置独立保留。
 
 **升级包**　先保存工作，退出对应独立版并备份。按[升级说明](docs/upgrade.md)合并文件，保留原配置。打开后若仍是日版，点 **NIGHT**。请勿整目录替换 Profile，或覆盖自己定制的启动脚本。
 
-[Windows 说明](docs/windows.md) · [Mac 说明](docs/macos.md) · [掌机操作](docs/guide.md) · [发行说明与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.2-preview) · [旧版 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.1-preview) · [旧版 4.0](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
+[Windows 说明](docs/windows.md) · [Mac 说明](docs/macos.md) · [掌机操作](docs/guide.md) · [发行说明与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.3-preview) · [旧版 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.2-preview) · [旧版 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.1-preview) · [旧版 4.0](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
 
 ## 把混音台拉高
 
 轨名、总线头像和按钮留在卡片顶部。拉高混音台后，插件和发送列表出现在声像旋钮与推子之间。列表高度有上限，长链可以滚动。空间不足时收起列表，仍能通过 FX 和 I/O 按钮打开。
 
-![4.2 夜场混音台，插件槽、发送和推子分开排列](docs/images/mixer-42.png)
+![4.3 夜场混音台，插件槽、发送和推子分开排列](docs/images/mixer-43.png)
 
-右侧掌机按自身宽度排列。当下方空间足够时，新增的列表会显示轨道、插件和路由。点击轨道切换选中轨，点击插件打开或收起界面，滚轮和箭头可以翻看长列表。[查看日间掌机](docs/images/deck-42-day.png)
+## 在宽调音台里找轨道、乐器和采样
+
+右侧掌机足够宽，且下方能放下至少三行时，列表上沿会显示以下操作。紧凑布局保留原来的走带和六个页签。
+
+- **TRACKS** 点 **FIND** 搜索轨名，输入 `#32` 或用 **GO** 跳到第 32 轨。点页码跳页。按住 Shift 点另一轨即可跨页多选，筛选时只选中结果里的轨道。
+- **FX CHAIN** 点 **BROWSE** 打开已安装插件列表。**INST** 筛选标记为乐器的插件，**FIND** 按名称搜索，**+ ADD** 只加到掌机显示的那一轨。录音期间禁止添加。**CHAIN** 返回效果链。
+- **ROUTING** 点 **MEDIA** 打开 REAPER 媒体资源管理器，搜索、试听或拖入采样。
+
+[查看日间掌机筛选人声轨道的效果](docs/images/deck-43-day.png) · [完整操作说明](docs/guide.md)
+
+截图用 48 轨测试工程演示翻页和筛选，插件名为布局示例。独立版仍附十轨工程。
 
 ## 两套配色，同一套操作
 
@@ -48,7 +58,7 @@
 - 保留左屏动画与 HERO 图库。取消跟拍闪黄的外框，夜场羽翼中间的心保持灰紫色，播放键稳定显示薄荷色。BEAT 拍点仅在悬停时高亮，当前拍位看 BAR 数字。
 - Windows 夜场底图默认 10%。点 **BG** 可选 6%、10%、15% 或关闭。独立版预设深色原生菜单，菜单不随日夜按钮切换。原生深色选项改变后需重启一次 REAPER。自绘插件的配色取决于插件自身。
 - Mac 使用原生编排区和标尺，手动拖动混音台分隔线。夜版点 **GLOW** 开关静态玻璃高光，日版点 **ART** 换图。若首次启动询问是否安装 ReWire，无需使用时可取消。
-- Windows 版已在 REAPER 7.86 中实测。Mac 版的日夜切换、六页交互与 Retina 布局已通过模拟测试，4.2 尚未在 Mac 版 REAPER 中实测。
+- Windows 版已在 REAPER 7.86 中实测。Mac 版的日夜切换、六页交互与 Retina 布局已通过模拟测试，4.3 尚未在 Mac 版 REAPER 中实测。
 
 ## 试着改一段鼓
 

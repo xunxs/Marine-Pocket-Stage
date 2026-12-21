@@ -230,6 +230,85 @@ end
     h.ps=5
     x,y=point(580+fit.middle,53);step(x,y,1);step(x,y-16,1);step()
     assert h.setTempo==155.39
+    assert bool(work.rackWide)==(fit.rectW>=926 and fit.rackH>=105)
+    if size==(1280*pixel_ratio,791*pixel_ratio) or (pixel_ratio==2 and fit.rackH>=105):
+        h.ps=0
+        p.rt.execute('''
+local r=reaper
+for i=1,90 do
+  H.tr[i]={ID="tr"..i,name=i%2==0 and "BASS "..i or "SNARE "..i,
+           IP_TRACKNUMBER=i,D_VOL=1,I_FXEN=1}
+end
+H.sel=1;H.selection={[1]=true};H.version=H.version+1
+function r.CountTracks() return #H.tr end
+function r.SetOnlyTrackSelected(t) H.sel=t.IP_TRACKNUMBER;H.selection={[H.sel]=true} end
+function r.IsTrackSelected(t) return H.selection[t.IP_TRACKNUMBER] or false end
+function r.SetTrackSelected(t,b) H.selection[t.IP_TRACKNUMBER]=b end
+function r.SetMixerScroll(t) H.scroll=t.IP_TRACKNUMBER end
+function r.EnumInstalledFX(i)
+  H.reads=(H.reads or 0)+1
+  if i<40 then return true,(i==25 and "VSTi: Synth" or "JS: EQ "..i) end
+  return false
+end
+function r.TrackFX_AddByName(t,s,rec,mode)
+  assert(not rec and mode==-1)
+  H.added=s;H.onTrack=t.IP_TRACKNUMBER;return 5
+end
+function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
+''')
+        h.fxcount=70
+        step(dt=.3)
+        t=math.floor(fit.rectW*.30)-6
+        fx=math.floor(fit.rectW*.68)-6
+        rows=work.rackRows
+        assert rows>=8 and work.rackWide and not h.reads
+        h.text="bAsS";click(t-166,272)
+        assert len(work.matches)==45 and h.sel==1
+        click(74,294)
+        assert h.sel==2 and h.scroll==2
+        click(t-17,272)
+        assert work.offsets[1]==rows
+        click(74,294,9)
+        assert h.scroll==2*(rows+1) and work.navFocus.IP_TRACKNUMBER==h.scroll
+        assert set(h.selection.keys())==set(range(2,h.scroll+1,2))
+        h.text="1";click(t-86,272)
+        assert work.offsets[1]==0
+        h.text="63";click(t-128,272)
+        assert h.sel==63 and h.scroll==63 and work.query=="" and work.offsets[1]==62//rows*rows
+        h.text="#999";click(t-166,272)
+        assert h.sel==63 and not h.reads
+        click(fx-88,272)
+        assert work.catalogOpen and h.reads==41 and not h.added
+        click(fx-184,272)
+        assert work.instruments and len(work.fxResults)==1
+        click(fx-128,272)
+        assert not work.instruments and len(work.fxResults)==40
+        h.text="synth";click(fx-86,272)
+        assert len(work.fxResults)==1 and not h.added
+        # Shrink with the library open. A click on the narrow chain opens
+        # the existing effect rather than invoking an invisible Add button.
+        p.resize(812*pixel_ratio,500*pixel_ratio)
+        step(dt=.3)
+        assert not work.rackWide and fit.rackH>0
+        click(math.floor(.53*fit.rectW)-40,296)
+        assert h.show==0 and not h.added
+        p.resize(960*pixel_ratio,260*pixel_ratio)
+        step(dt=.3)
+        assert not fit.rackH and not work.rackWide
+        p.resize(*size)
+        step(dt=.3)
+        assert work.rackWide and work.catalogOpen and len(work.fxResults)==1 and h.reads==41
+        click(fx-98,296)
+        h.ps=5;click(fx-34,296)
+        assert not h.added
+        h.ps=0;click(fx-34,296)
+        assert (h.added,h.onTrack,h.show)==("VSTi: Synth",63,5)
+        click(fit.rectW-40,272)
+        assert h.media and h.reads==41
+        click(fx-110,272)
+        assert not work.catalogOpen
+        h.project="B";step()
+        assert not work.query and not work.navFocus
     h.exit()
     print("Passed",platform,pixel_ratio,size)
 for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(960,390),(1389,390),(1920,520)]:

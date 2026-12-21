@@ -8,7 +8,7 @@
 python build_panel.py
 ```
 
-脚本通过 Python 标准库把 `src/panel` 中的像素字表、工作流、分页和速度模块合并到 `panel_src.lua`。输出为 `build/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua`。要试用改动，请在解压后的独立版副本中关闭掌机，将生成的脚本放入 `Profile/Scripts/MarineVSTAGE`，保留旁边的 `assets` 目录。
+脚本通过 Python 标准库把 `src/panel` 中的像素字表、工作流、宽屏导航、分页和速度模块合并到 `panel_src.lua`。输出为 `build/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua`。要试用改动，请在解压后的独立版副本中关闭掌机，将生成的脚本放入 `Profile/Scripts/MarineVSTAGE`，保留旁边的 `assets` 目录。
 
 ## 运行模拟测试及构建主题
 
@@ -18,11 +18,11 @@ python tests/check.py
 python src/theme/build_theme.py
 ```
 
-测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查紧凑、宽屏和高停靠区的操作、列表翻页及 Retina 坐标映射。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。
+测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查紧凑、宽屏和高停靠区的操作、跨页筛选与多选、乐器筛选、录音保护、缩放后的点击位置及 Retina 坐标映射。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。
 
 主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 4.2 Windows 版
+## 构建 4.3 Windows 版
 
 安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术、语言包和示例素材来源。保留 ZIP 格式。
 
@@ -35,7 +35,7 @@ python build_windows.py MARINE_4.0_Preview_Standalone_Win64.zip
 
 日夜混音台共用 `src/theme/mixer.py`。修改主题后，将 Windows 独立包里的两个 ColorThemes 主题包和 `Profile/Scripts/MarineVSTAGE/assets/ui` 下的 midnight.png、midnight_full.png 按原文件名同步至 `themes/`，供 Mac 和 Native 构建使用。
 
-## 构建 4.2 macOS 版
+## 构建 4.3 macOS 版
 
 下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
 
@@ -61,8 +61,8 @@ python tests/check_native.py build
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 
 ```powershell
-python tests/check_rim.py build/MARINE_4.2_Preview_Standalone_Win64
-Get-FileHash -Algorithm SHA256 .\build\MARINE_4.2_Preview_Standalone_Win64.zip
+python tests/check_rim.py build/MARINE_4.3_Preview_Standalone_Win64
+Get-FileHash -Algorithm SHA256 .\build\MARINE_4.3_Preview_Standalone_Win64.zip
 ```
 
 将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。
