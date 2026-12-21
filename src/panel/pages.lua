@@ -173,14 +173,15 @@ function work:vu(x,w,st,tr,master,muted)
   rect(sx,194,1,50,PERI,.3)
   local wid=x+w-sx-10
   local col=sx+7
-  local tag=tr and ("TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "OFF"
+  local tag=tr and ("TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or ""
   px("SCOPE "..tag,col,195,1,ICE)
   if wid>99 then px_r(scope_gain==1 and "1X" or "2.8X",x+w-3,195,1,PINK_LL) end
-  if self:hit(sx,192,x+w-sx,54,"TRACK SCOPE / ZOOM") and self.left then scope_gain=scope_gain==1 and 2.8 or 1 end
+  if self:hit(sx,192,x+w-sx,54,"PRE-FX AUDIO / ZOOM") and self.left then scope_gain=scope_gain==1 and 2.8 or 1 end
   for j=0,wid-1,6 do rect(col+j,224,2,1,ICE,.45) end
   local buf=read_osc(st.pos,st.active,tr,st.srate)
   if not buf then
-    px_c(tr and "IDLE" or "NO TRACK",col+floor(wid/2),231,1,LAV,.85)
+    local hint=tr and (st.active and "NO AUDIO" or "IDLE") or (wid>=74 and "SELECT TRACK" or "SELECT")
+    px_c(hint,col+floor(wid/2),231,1,LAV,.85)
     return
   end
   local columns=min(floor(wid/2),180)

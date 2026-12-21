@@ -11,9 +11,20 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.4_Preview_"
+VERSION = "MARINE_4.5_Preview_"
+WIN_DECK = "UserPlugins/reaper_marine_deck.dll"
 MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
 WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
+
+
+def windows_action():
+    canvas = ROOT / "src/canvas"
+    binary = (canvas/"reaper_marine_deck.dll").read_bytes()
+    if not binary.startswith(b"MZ") or b"MARINEPOCKETSTAGE" not in binary:
+        raise ValueError("Rebuild the Win64 Pocket Stage action")
+    return {"Profile/"+WIN_DECK: binary,
+            **{"Source/"+name: (canvas/name).read_bytes()
+               for name in ("deck_action.cpp","deck_action.h","Build.ps1")}}
 
 
 def mac_canvas():
@@ -76,6 +87,7 @@ def packages(files, osname, out):
     keys.extend(ART + "arrange/" + name for name in WALLPAPERS)
     if osname == "Win64":
         keys.append(ART + "arrange/MarineCanvas.dll")
+        keys.append("Profile/" + WIN_DECK)
         keys.extend(k for k in files if k.startswith("Source/"))
     elif osname == "macOS":
         keys.append("Profile/" + MAC_CANVAS)

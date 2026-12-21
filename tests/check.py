@@ -20,6 +20,7 @@ function r.GetMediaTrackInfo_Value(t,k) return t[k] or 0 end
 function r.SetMediaTrackInfo_Value(t,k,v) H.writes=(H.writes or 0)+1;t[k]=v end
 function r.GetExtState(s,k) return H.global[k] or "" end
 function r.SetExtState(s,k,v) H.global[k]=v end
+function r.DeleteExtState(s,k) H.global[k]=nil end
 function r.EnumProjects() return H.project end
 function r.GetProjectStateChangeCount() return H.version end
 function r.SetProjExtState(p,s,k,v) H.ext[H.project][k]=(v~="" and v or nil);H.version=H.version+1 end
@@ -342,7 +343,35 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert not work.catalogOpen
         h.project="B";step()
         assert not work.query and not work.navFocus
+    # Native close, keyboard focus and the custom close button all release
+    # the gfx window. Hidden mode keeps only the renderer active.
+    if canvas or size==(960,260):
+        state=h["global"]
+        h.theme="MarinePocketStage_Night.ReaperThemeZip"
+        step(dt=.4)
+        for how in ("host","key","toggle","close"):
+            if how=="close":
+                click(900+fit.extra,12)
+            else:
+                h.ch={"host":-1,"key":27,"toggle":0}[how]
+                if how=="toggle":state.deckRequest="toggle"
+                step(dt=.3)
+                h.ch=0
+            assert state.deckRunning=="1" and state.deckHidden=="1" and f.canvas.hidden,how
+            if canvas:
+                assert h.art==5 and h.pct>0
+                h.theme="Other.ReaperThemeZip";step(dt=.35)
+                assert h.art==0
+                h.theme="MarinePocketStage_Night.ReaperThemeZip";step(dt=.35)
+                assert h.art==5 and h.pct>0
+            state.deckRequest="toggle"
+            step(dt=.3);step()
+            assert not f.canvas.hidden and state.deckHidden=="0" and state.deckRequest==""
+            assert fit.ratio==pixel_ratio
+        click(900+fit.extra,12,9)
+        assert f.canvas.hidden
     h.exit()
+    assert not h["global"].deckRunning and not h["global"].deckHidden
     if canvas: assert h.art==0 and h.pct==0
     print("Passed",platform,pixel_ratio,size)
 for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(960,390),(1389,390),(1920,520)]:

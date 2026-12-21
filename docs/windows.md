@@ -1,4 +1,4 @@
-MARINE // POCKET STAGE 4.4     MIDNIGHT STAGE     预览版
+MARINE // POCKET STAGE 4.5     MIDNIGHT STAGE     预览版
 
 首次启动为夜场版。在掌机上沿点 DAY 切回奶油日版，点 NIGHT 返回夜场。
 切换不保存工程，不重启 REAPER。录音期间暂时锁定换肤。
@@ -9,7 +9,13 @@ Windows x64
 请先安装 REAPER 7 x64，完整解压到新的可写文件夹。避免与旧版合并。
 双击 Start.cmd 打开十轨示例。日常工作双击 Studio.cmd，示例请另存后再编辑。
 启动器调用本机 REAPER 创建独立配置。包内没有 REAPER 程序、许可证或个人工程。
-如果误关掌机，从动作列表运行 MARINE_VSTAGE_Panel.lua。
+## 收起掌机，留住壁纸
+
+Windows 按 Ctrl + Shift + P。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
+
+收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 BG 菜单关闭背景。
+
+快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 MARINE: Show/hide Pocket Stage，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 MARINE_VSTAGE_Panel.lua 重新打开掌机。
 
 点 BG 调整编排底图的强度，可选关闭、6%、10%、15%，默认 10%。
 点走带肖像换图，右击回到夜场图。外观与操作会随停靠尺寸和屏幕缩放调整。

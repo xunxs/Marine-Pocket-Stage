@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "../canvas/deck_action.h"
 
 // Prefix of reaper_plugin_info_t in Cockos' SDK, sdk/reaper_plugin.h.
 struct MarineHost {
@@ -208,7 +209,7 @@ static void unregisterAPI() {
 
 extern "C" __attribute__((visibility("default")))
 int ReaperPluginEntry(void *,MarineHost *host) {
-    if (!host) { detach(); unregisterAPI(); return 0; }
+    if (!host) { marine_deck::unload(); detach(); unregisterAPI(); return 0; }
     if (host->version!=0x20e || !host->function || !host->reg) return 0;
 #define IMPORT(name,api) if (!(name=reinterpret_cast<decltype(name)>(host->function(api)))) return 0
     IMPORT(mainWindow,"GetMainHwnd");
@@ -231,5 +232,7 @@ int ReaperPluginEntry(void *,MarineHost *host) {
         unregisterAPI();
         return 0;
     }
+    // The wallpaper is independent of action registration.
+    marine_deck::install(host->reg,host->function);
     return 1;
 }

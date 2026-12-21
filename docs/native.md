@@ -1,14 +1,24 @@
-# MARINE 4.4 Preview · 安装到正在使用的 REAPER 7
+# MARINE 4.5 Preview · 安装到正在使用的 REAPER 7
+
+## 收起掌机，留住壁纸
+
+Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
+
+收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
+
+快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
 
 已经拖入夜间主题，却只看到轨道卡片？直接运行本包的 Install.lua 即可补齐组件，无需先卸载主题。请用 Windows x64 或 macOS 对应的 Native 包。无需另装 Standalone 或 Update。
 
 ## 安装
 
 1. 完整解压 ZIP，让 Install.lua 和 REAPER 文件夹保持相邻。不要把 ZIP 拖进 REAPER 或导入为配置预设。
-2. 打开你平时用的 REAPER，停止播放或录音。如已打开 MARINE 掌机，请先关闭掌机。
+2. 打开你平时用的 REAPER，停止播放或录音。如已打开 MARINE 掌机，请先退出掌机。
 3. 选择“动作 → 显示动作列表 → 新建动作 → 加载 ReaScript”（Actions → Show action list → New action → Load ReaScript），选中解压后的 Install.lua。在动作列表中选中它，点击“运行”（Run）。
 4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并立即开启夜场与掌机。选“取消”不安装。
-5. 看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，可从动作列表运行 MARINE_VSTAGE_Panel.lua。安装完成后可从动作列表移除 Install.lua。
+5. 安装后保存工作并重启一次 REAPER，加载掌机快捷键扩展。看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，可从动作列表运行 MARINE_VSTAGE_Panel.lua。安装完成后可从动作列表移除 Install.lua。
+
+Windows 快捷键由 UserPlugins/reaper_marine_deck.dll 提供。Mac 快捷键和壁纸共用 UserPlugins/reaper_marine_canvas.dylib。安装器不会覆盖 reaper-kb.ini。
 
 ## 保留自己的工作区
 
@@ -24,6 +34,6 @@ Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适�
 
 安装器在写入前检查文件。更改同名文件时，旧文件备份在资源目录 MARINE_Backups 对应时间的子目录。可从“选项 → 显示 REAPER 资源路径”找到它。安装器无法恢复之前手工覆盖的个人文件。
 
-回退时关闭掌机，切回原主题，从动作列表移除掌机动作。正常退出 REAPER 后，仅恢复对应的备份，新增文件按 ZIP 中 REAPER 文件夹的相对路径逐项处理。在 Scripts/__startup.lua 中只移除 BEGIN MARINE POCKET STAGE 到 END MARINE POCKET STAGE 之间的内容（包含两行标记）。保留自己的其他脚本。
+回退时彻底退出掌机，切回原主题，从动作列表移除掌机动作。正常退出 REAPER 后，仅恢复对应的备份，新增文件按 ZIP 中 REAPER 文件夹的相对路径逐项处理。在 Scripts/__startup.lua 中只移除 BEGIN MARINE POCKET STAGE 到 END MARINE POCKET STAGE 之间的内容（包含两行标记）。保留自己的其他脚本。
 
 非官方同人主题。角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。

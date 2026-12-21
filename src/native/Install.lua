@@ -1,5 +1,5 @@
--- MARINE 4.4 Preview • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 4.4"
+-- MARINE 4.5 Preview • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 4.5"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -90,7 +90,7 @@ local function install()
     error("请下载对应系统的 Native 安装包。当前包适用于 " .. platform, 0)
   end
   if r.GetPlayState() ~= 0 or r.GetExtState(ns, "deckRunning") == "1" then
-    error("请先停止播放或录音，并关闭已打开的 MARINE 掌机，再运行 Install.lua。", 0)
+    error("请先停止播放或录音，并退出掌机再运行 Install.lua。4.5 版若已隐藏，请先唤回，再按住 Shift 点击掌机画面右上角的 ×。", 0)
   end
   local src = assert(debug.getinfo(1,"S").source:match("^@(.*)[/\\]")) .. "/REAPER/"
   local root = r.GetResourcePath() .. "/"
@@ -108,7 +108,7 @@ local function install()
     queue(path, data)
   end
   local answer = r.MB("将安装日夜主题和掌机，启用夜间版。保留原有语言、设备和工具栏。\n"
-    .. root .. (mac and "\n包含编排壁纸扩展，安装后请自行保存工作并重启 REAPER 一次。" or "")
+    .. root .. "\n含掌机快捷键扩展。请在安装后保存工作并重启一次 REAPER。"
     .. "\n\n是否同时启用掌机自启动？\n是  ·  合并启动脚本，仅使用 MARINE 主题时启动\n"
     .. "否  ·  安装并打开掌机，不改自启动设置\n取消  ·  不安装\n\n同名旧文件会备份到 MARINE_Backups。", title, 3)
   if answer ~= 6 and answer ~= 7 then return end
@@ -158,7 +158,9 @@ local function install()
   local start = r.time_precise()
   local function verify()
     if r.time_precise() - start < 0.8 then return r.defer(verify) end
-    local notes = {"已安装昼夜主题和掌机文件。"}
+    local key = mac and "⌘ + Shift + P" or "Ctrl + Shift + P"
+    local notes = {"已安装昼夜主题和掌机文件。", "保存工作并重启一次 REAPER 后，按 " .. key ..
+        " 显示或隐藏掌机。原键位优先，可在动作列表搜索 MARINE: Show/hide。隐藏掌机仍保留壁纸。"}
     if not (r.GetLastColorThemeFile() or ""):lower():match("marinepocketstage_night%.reaperthemezip$") then
       notes[#notes+1] = "请在主题菜单选择 MarinePocketStage_Night。"
     end
@@ -175,7 +177,7 @@ local function install()
       end
     end
     if mac then
-      notes[#notes+1] = "五张壁纸已安装。保存工作后重启 REAPER 一次，再从掌机上沿 BG 选择壁纸。若没有启用自启动，请手动运行掌机。"
+      notes[#notes+1] = "五张壁纸已安装。重启后从掌机上沿 BG 选择壁纸。"
     end
     if saved then notes[#notes+1] = "备份在 " .. backup end
     r.MB(table.concat(notes, "\n"), title, 0)

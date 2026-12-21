@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.4 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.5 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -12,7 +12,9 @@
 
 if not reaper then return end
 
--- Session-only flag. A manual launch during startup takes precedence.
+-- A manual re-run via the Actions list can recover a hidden deck even
+-- without the optional native shortcut. The shortcut itself never restarts it.
+if reaper.set_action_options then reaper.set_action_options(3) end
 if reaper.GetExtState and reaper.GetExtState("MarinePocketStage","deckRunning")=="1" then return end
 local GFX = gfx
 local platform = reaper.GetOS and reaper.GetOS() or ""
@@ -393,7 +395,9 @@ end
 -- ============================================================================
 --  3.  Assets
 -- ============================================================================
+local imageFiles={}
 local function loadimg(slot, path)
+  imageFiles[slot]=path
   local ok, r = pcall(GFX.loadimg, slot, path)
   if ok and r and r ~= -1 then return r end
   return -1
@@ -542,7 +546,7 @@ function canvas:update(now,force)
   local theme = reaper.GetLastColorThemeFile() or ""
   local marine = theme:lower():find("marinepocketstage",1,true)~=nil
   if self.api.FitRow and self.api.ReleaseRow then
-    if marine and self.mixerFirst then self.api.FitRow() else self.api.ReleaseRow() end
+    if marine and self.mixerFirst and not self.hidden then self.api.FitRow() else self.api.ReleaseRow() end
   end
   local style="RulerOff"
   if marine and self.ribbon then
@@ -647,6 +651,8 @@ if reaper.atexit then
     if canvas.cleanup then pcall(canvas.cleanup) end
     if reaper.DeleteExtState then
       reaper.DeleteExtState("MarinePocketStage","deckRunning",false)
+      reaper.DeleteExtState("MarinePocketStage","deckHidden",false)
+      reaper.DeleteExtState("MarinePocketStage","deckRequest",false)
       reaper.DeleteExtState("MarinePocketStage","canvasLoaded",false)
     end
     if canvas.present then
@@ -657,6 +663,8 @@ if reaper.atexit then
   end)
   if reaper.SetExtState then
     reaper.SetExtState("MarinePocketStage","deckRunning","1",false)
+    reaper.SetExtState("MarinePocketStage","deckHidden","0",false)
+    reaper.SetExtState("MarinePocketStage","deckRequest","",false)
     if not onMac then reaper.SetExtState("MarinePocketStage","canvasLoaded",canvas.present and "1" or "0",false) end
   end
 end
@@ -887,7 +895,7 @@ local vuL, vuR     = -99, -99   -- smoothed dB!
 local pkL, pkR     = -99, -99   -- peak hold dB!
 local pkL_t, pkR_t = 0, 0
 local clipL, clipR = false, false
-local scope_gain   = 1.0        -- click SCOPE toggles 1.0 / 3.0
+local scope_gain   = 1.0        -- click SCOPE toggles 1.0 / 2.8
 local tap_times    = {}
 local tap_msg      = nil
 local tap_msg_t    = 0
@@ -899,12 +907,32 @@ local osc_buf      = nil
 local OSC_COLS, SAMPLES_PER_COL = 180, 6
 local OSC_N        = OSC_COLS * SAMPLES_PER_COL
 
-local function quit()
-  running = false
+-- Closing the gfx surface releases the docker slot but keeps the arrange
+-- renderer alive. No hidden draw, transport controls, or sample polling.
+local function closeDeck(stop)
+  running = not stop
+  canvas.hidden = true
   if canvas.cleanup then canvas.cleanup() end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
-  if acc then pcall(reaper.DestroyAudioAccessor, acc); acc = nil; acc_tr = nil end
+  acc,acc_tr,acc_dead=nil,nil,false
+  was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
+  fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
+  if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","1",false) end
   GFX.quit()
+end
+
+function canvas:reopen()
+  if onMac then GFX.ext_retina=1 end
+  GFX.init("MARINE // POCKET STAGE", W, H, self.lastDock or 513)
+  GFX.dest=-1
+  for slot,path in pairs(imageFiles) do
+    if not GFX.getimgdim or (GFX.getimgdim(slot) or 0)<=0 then loadimg(slot,path) end
+  end
+  fit.ww,fit.hh,fit.bw,fit.bh=nil,nil,nil,nil
+  self.hidden=false
+  self.checked=-1
+  vuL,vuR,pkL,pkR=-99,-99,-99,-99
+  if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","0",false) end
 end
 
 local function safe_call(fn, ...)
@@ -1099,8 +1127,7 @@ local function jump_bars(delta, st)
   if t and not st.recing then seek_to(t) end
 end
 
--- REAPER 7.86: CreateTrackAudioAccessor on master yields 0 samples;
--- reads selected track (or first track) at the REAL project sample rate.
+-- Timeline audio before track FX on the selected or pinned track.
 local function read_osc(pos, live, tr, srate)
   if not live or not tr then return nil end
   if acc_dead and acc_tr==tr then return nil end
@@ -1252,7 +1279,7 @@ local function draw_full(now, dt, key_ch)
   local hot_bpm  = inside(F_BPM, mx, my)
 
   if clicked then
-    if hot_win and hot_win.id == "close" then quit(); return end
+    if hot_win and hot_win.id == "close" then closeDeck((GFX.mouse_cap & 8)~=0); return end
     if hot_btn then reaper.Main_OnCommand(hot_btn.cmd, 0) end
     if hot_tab then
       if hot_tab.id == "hero" then
@@ -1273,7 +1300,7 @@ local function draw_full(now, dt, key_ch)
   work:tempoInput(st,F_BPM,now,mx,my,clicked,right,down,wheel)
   work:beatInput(st,mx,my,clicked,right,wheel,((GFX.mouse_cap or 0)&8)~=0,true)
   local status, status_c = tname, DEEP
-  if hot_win then status, status_c = (hot_win.id == "close") and "CLOSE PANEL" or "WINDOW", RASPBERRY
+  if hot_win then status, status_c = (hot_win.id == "close") and "HIDE / SHIFT: QUIT" or "WINDOW", RASPBERRY
   elseif hot_btn then status, status_c = hot_btn.tip, DEEP
   elseif hot_tab then status, status_c = (hot_tab.id == "debut") and "VIEW: DEBUT ANIMATION" or "VIEW: HERO ART", PLUM
   elseif hot_seek then status, status_c = "CLICK / DRAG: SEEK", RASPBERRY
@@ -1292,7 +1319,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.4", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.5", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1480,14 +1507,14 @@ local function draw_full(now, dt, key_ch)
       end
     else
       for xx = ox + 4, ox + ow - 6, 8 do rect(xx, cyc, 4, 1, MINT, 0.55) end
-      px_r("NO AUDIO", ox + ow - 2, cyc - 12, 1, PERI, 0.45)
+      px_r(tr and (st.active and "NO PRE-FX AUDIO" or "IDLE") or "SELECT TRACK", ox + ow - 2, cyc - 12, 1, PERI, 0.65)
     end
     rect(ox, oy, 1, oh, PERI, 0.35); rect(ox + ow - 1, oy, 1, oh, PERI, 0.35)
   end
 
   spr("note", 8, 442, 1, PINK_D)
   work:text(status,20,443,340,night:ink(status_c))
-  px_r(tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE OFF",466,443,1,night:ink(PLUM),.95)
+  px_r(tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE",466,443,1,night:ink(PLUM),.95)
   px_c("V STAGE", 511, 443, 1, night.on and PINK or RASPBERRY)
   px_r(fmt_srate(st.srate), 650, 443, 1, PLUM)
 end
@@ -1647,7 +1674,7 @@ local function draw_compact(now, dt, key_ch)
   -- Left-click actions
   local hot_screen = inside({ x = 30, y = 50, w = 164, h = 164 }, mx, my)
   if clicked then
-    if hot_win then quit(); return end
+    if hot_win then closeDeck(shift); return end
     if hot_art then
       if night.on then
         night.alt=(night.alt or 0)+1
@@ -1726,7 +1753,7 @@ local function draw_compact(now, dt, key_ch)
   -- Contextual hover tip (displayed cleanly in the LCD subtitle slot — zero clutter!)
   local tip = nil
   if (canvas.present or onMac) and mx>=762+extra and mx<844+extra and my>=5 and my<=22 then tip=(onMac and not canvas.mac) and "ART MENU / RIGHT: NEXT" or "BG OPTIONS / RIGHT: NEXT"
-  elseif hot_win then tip = "CLOSE PANEL"
+  elseif hot_win then tip = "HIDE / SHIFT: QUIT"
   elseif hot_btn then tip = hot_btn.tip
   elseif hot_art and night.on then tip="STAGE / RIGHT: MIDNIGHT"
   elseif hot_art then tip = string.format("ART %d/%d  %s  < / >",scene_idx,#BACKDROPS,BACKDROPS[scene_idx].label)
@@ -1777,7 +1804,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.4", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.5", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
@@ -2093,14 +2120,30 @@ local t_start = reaper.time_precise()
 local dock_tried = false
 local function loop()
   if not running then return end
-  local ch = GFX.getchar()
-  if ch==-1 then quit();return end
-  if work:editKey(ch) then ch=0
-  elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
-  elseif ch==27 then quit();return end
   local now = reaper.time_precise()
   night:read(now)
   canvas:transport()
+  if reaper.GetExtState and reaper.GetExtState("MarinePocketStage","deckRequest")=="toggle" then
+    reaper.SetExtState("MarinePocketStage","deckRequest","",false)
+    if canvas.hidden then
+      canvas:reopen()
+      last_draw=0
+    else closeDeck(false) end
+  end
+  if canvas.hidden then
+    if canvas.mac then canvas:syncMac(now,false)
+    elseif canvas.present then canvas:update(now,false) end
+    return reaper.defer(loop)
+  end
+  local ch = GFX.getchar()
+  if ch==-1 then closeDeck(false);return reaper.defer(loop) end
+  if work:editKey(ch) then ch=0
+  elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
+  elseif ch==27 then
+    closeDeck((GFX.mouse_cap & 8)~=0)
+    if running then reaper.defer(loop) end
+    return
+  end
   if not dock_tried and now - t_start >= 0.45 then
     dock_tried = true
     if GFX.dock then
@@ -2116,6 +2159,7 @@ local function loop()
     if ww<=0 or hh<=0 then return reaper.defer(loop) end
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
+      canvas.lastDock=dock
       local compact = (dock & 1)~=0 or ww/hh>=1.95
       local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then work:clearTempo();drag_mode=nil end
@@ -2123,14 +2167,14 @@ local function loop()
       work:sync(now,compact)
       GFX.dest=fit.slot
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
-      if running then
+      if running and not canvas.hidden then
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on
         fit:show()
         work:dispatch()
       end
     end)
-    if running then GFX.dest=-1 end
+    if running and not canvas.hidden then GFX.dest=-1 end
     if not ok then
       if not _G.__mv_err then
         _G.__mv_err = true
@@ -2138,7 +2182,7 @@ local function loop()
       end
     end
   end
-  reaper.defer(loop)
+  if running then reaper.defer(loop) end
 end
 
 last_draw = reaper.time_precise()

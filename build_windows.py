@@ -4,7 +4,7 @@ from pathlib import Path
 import zipfile
 
 from build_panel import ROOT, SCRIPT, build
-from release_zip import ART, BASE, DAY, NIGHT, STARTUP, VERSION, WALLPAPERS, archive, digest, packages
+from release_zip import ART, BASE, DAY, NIGHT, STARTUP, VERSION, WALLPAPERS, archive, digest, packages, windows_action
 from src.theme import midnight_theme
 
 EXPECTED = "f1276e612df3bf01e4f383dcd0543dd6c1a81c889719604dda44c3012ee23aeb"
@@ -23,7 +23,8 @@ def contents(archive):
     for name in ("Profile.ini", "Start.cmd", "Studio.cmd", STARTUP):
         files[name] = (ROOT/"src/launcher"/name).read_bytes()
     canvas = ROOT/"src/canvas"
-    for name in ("arrange_canvas.cpp", "deck_row.h", "ruler_sky.h", "Build.ps1"):
+    files.update(windows_action())
+    for name in ("arrange_canvas.cpp", "deck_row.h", "ruler_sky.h"):
         files["Source/"+name] = (canvas/name).read_bytes()
     files[ART+"arrange/MarineCanvas.dll"] = (canvas/"MarineCanvas.dll").read_bytes()
     files[ART+"arrange/MidnightStage.png"] = (ROOT/"src/theme/assets/arrange/MidnightStage.png").read_bytes()

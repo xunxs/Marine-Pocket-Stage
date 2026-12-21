@@ -11,9 +11,24 @@ static const char *root;
 static void *(*script)(void **,int);
 static int (*set)(int,int);
 static int nread;
+struct Entry { struct { unsigned char flags; unsigned short key,id; } accel; const char *desc; };
+static bool (*hook)(int,int);
+static bool registered, running;
+static int calls,requests;
 static double top=50, start=0;
 static int rev=0;
 static int registration(const char *name,void *ptr) {
+    if (!strcmp(name,"command_id")) {
+        assert(!strcmp((char *)ptr,"MARINEPOCKETSTAGE")); return 53000;
+    }
+    if (!strcmp(name,"hookcommand")) hook=(decltype(hook))ptr;
+    if (!strcmp(name,"-hookcommand")) hook=nullptr;
+    if (!strcmp(name,"gaccel_global")) {
+        auto a=(Entry *)ptr;
+        assert(a->accel.flags==13 && a->accel.key=='P' && a->accel.id==53000);
+        registered=true;
+    }
+    if (!strcmp(name,"-gaccel_global")) registered=false;
     if (!strcmp(name,"APIvararg_MarineCanvas_Set")) script=(decltype(script))ptr;
     if (!strcmp(name,"API_MarineCanvas_Set")) set=(decltype(set))ptr;
     if (!strcmp(name,"-API_MarineCanvas_Set")) set=nullptr;
@@ -23,6 +38,13 @@ static void *get(const char *name) {
 #define API(n,func) if (!strcmp(name,n)) return (void *) +func
     API("GetMainHwnd",[](){return (__bridge void *)mainView;});
     API("GetResourcePath",[](){return root;});
+    API("GetExtState",[](const char *,const char *){return running?"1":"";});
+    API("SetExtState",[](const char *,const char *key,const char *v,bool persist){
+        assert(!strcmp(key,"deckRequest") && !strcmp(v,"toggle") && !persist); ++requests;
+    });
+    API("file_exists",[](const char *file){return strstr(file,"/MarineVSTAGE/MARINE_VSTAGE_Panel.lua")!=nullptr;});
+    API("AddRemoveReaScript",[](bool add,int sec,const char *,bool commit){assert(add && !sec && commit);return 53123;});
+    API("Main_OnCommand",[](int cmd,int){assert(cmd==53123);++calls;});
     API("GetSet_ArrangeView2",[](void *,bool write,int,int,double *a,double *b){assert(!write);*a=start;*b=start+10;});
     API("GetHZoomLevel",[](){return 100.;});
     API("EnumProjects",[](int,char *,int){return (void *)10;});
@@ -54,6 +76,11 @@ int main(int argc,char **argv) {
         auto entry=(int(*)(void *,Host *))dlsym(lib,"ReaperPluginEntry");
         Host host{0x20e,(__bridge void *)mainView,registration,get};
         assert(entry && entry(nullptr,&host) && set && script);
+        assert(registered && hook && !hook(40078,0));
+        assert(hook(53000,0) && calls==1);
+        running=true;
+        assert(hook(53000,0) && calls==1 && requests==1);
+        printf("PASS Pocket Stage action, open and toggle\n");
         assert(set(1,17)==-1 && !surface.subviews.count);
         surface.tag=1000;
         for (int i=1;i<=5;i++) {
@@ -90,6 +117,7 @@ int main(int argc,char **argv) {
         root="/nonexistent/marine-test";
         assert(set(5,10)==-2 && !surface.subviews.count);
         assert(entry(nullptr,nullptr)==0 && !set);
+        assert(!registered && !hook);
         puts("PASS cached geometry, overlapping items, scrolling, resize, detach, missing image, unload");
     }
 }
