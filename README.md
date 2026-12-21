@@ -24,6 +24,8 @@
 
 **Intel Mac 首次启动**　若 REAPER 提示安装 ReWire，掌机本身不依赖这个组件。无需使用 ReWire 时，可以取消该安装。
 
+在 [REAPER 7.86 启动测试](https://github.com/xunxs/Marine-Pocket-Stage/actions/runs/50769926967) 中，macOS 15 的 Apple 芯片和 Intel 测试机均加载了十轨示例与掌机六页。macOS 26 Intel 测试机通过启动器和文件校验，停在 ReWire 安装授权窗口，尚未验证进入工程后的表现。
+
 <details>
 <summary>查看 Windows 版编排区、轨道卡片和混音台全景</summary>
 

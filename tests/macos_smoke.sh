@@ -62,31 +62,11 @@ for i in {1..90}; do
         echo 'Declining optional ReWire installation on the Intel test desktop.'
         # Never press Return or grant rights. Recheck the targeted wait before
         # each retry. Some runners activate the authentication dialog late.
-        # Select only an explicitly labelled Cancel control in the OS dialog.
-        # Never modify system settings or interact with password fields.
-        osascript <<'APPLESCRIPT' || echo 'Cancel unavailable on this test desktop.'
-with timeout of 8 seconds
-  tell application "System Events"
-    set activeName to name of first application process whose frontmost is true
-    log ("Active app on test Mac: " & activeName)
-    repeat with procName in {"SecurityAgent", "CoreServicesUIAgent", "authorizationhost", "LocalAuthenticationRemoteService", "Authentication Dialog", "SecurityAgentHelper"}
-      if exists process (contents of procName) then
-        tell process (contents of procName)
-          repeat with dlg in windows
-            repeat with elem in (entire contents of dlg)
-              if role of elem is "AXButton" and name of elem is "Cancel" then
-                perform action "AXPress" of elem
-                return "Cancelled optional setup"
-              end if
-            end repeat
-          end repeat
-        end tell
-      end if
-    end repeat
-    key code 53
-  end tell
-end timeout
-APPLESCRIPT
+        if [[ "$i" == 33 ]]; then
+          osascript -e 'tell application "System Events" to keystroke "." using command down' || echo 'Command-period unavailable.'
+        else
+          osascript -e 'tell application "System Events" to key code 53' || echo 'Escape unavailable.'
+        fi
       else
         awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
       fi
