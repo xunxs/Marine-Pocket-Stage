@@ -6,7 +6,6 @@ MARINE // POCKET STAGE 4.6     MIDNIGHT STAGE     预览版
 掌机左屏保留原来的动画和 HERO 图库，屏幕外圈固定为柔粉色。
 
 Windows x64
-独立版使用 REAPER 原生界面语言，不附带第三方汉化。主题和掌机无需语言包即可使用。
 请先安装 REAPER 7 x64，完整解压到新的可写文件夹。避免与旧版合并。
 双击 Start.cmd 打开十轨示例。日常工作双击 Studio.cmd，示例请另存后再编辑。
 启动器调用本机 REAPER 创建独立配置。包内没有 REAPER 程序、许可证或个人工程。

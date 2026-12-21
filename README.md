@@ -2,125 +2,319 @@
 
 **REAPER 7 · Windows x64 / macOS · 4.6 Preview**　｜　DJMAX RESPECT V 非官方同人主题
 
-把播放、变速、循环、标记和常用插件放进右下角的像素掌机。4.6 重新设计了日夜钢琴窗，让选中音符、量化落点和 CC 曲线更容易辨认。点掌机上沿的 **DAY / NIGHT** 就能切换两套配色，工程保持打开，录音期间暂时锁定换肤。
+把一台像素掌机停靠在调音台旁边。编曲时可以循环四小节、打标记、改速度，混音时可以锁定一轨、对比干湿声、查找插件。**4.6 重做了日夜钢琴窗**，音符选中状态、量化网格和 CC 曲线可以放在同一条时间线上对照。
 
-![4.3 夜场掌机，48 轨工程的轨道列表、插件链和发送](docs/images/deck-43.png)
+[下载安装](#下载) · [快捷键速查](#快捷键速查) · [日夜钢琴窗](#钢琴窗与量化网格) · [常见问题](#常见问题) · [4.6 发行页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.6-preview)
 
-[下载安装包](#下载) · [日间钢琴窗](docs/images/piano-46-day.png) · [夜间钢琴窗](docs/images/piano-46-night.png)
+![4.6 夜间掌机，当前选中第 10 轨，下方分别为轨道、效果链与路由](docs/images/guide46/wide.png)
 
-## 钢琴窗与量化网格
+**先找对窗口**　只想收起右边的掌机，在 REAPER 主窗口按 Windows `Ctrl+Shift+P` 或 Mac `⌘+Shift+P`。再次按键可唤回，编排区壁纸保留。下表按界面分区，点名称直接看操作。
 
-| 日间 · 莓红选中 | 夜间 · 香槟色选中 |
+| 想做什么 | 在哪里找 |
 | --- | --- |
-| ![日间钢琴窗与 CC 曲线](docs/images/piano-46-day.png) | ![夜间钢琴窗与 CC 曲线](docs/images/piano-46-night.png) |
+| 安装、升级、单独换皮肤 | [选择安装包](#下载) · [启动与升级](#启动与升级) |
+| 找到推子、插入效果、发送和原生播放条 | [编排区与轨道卡片](#编排区与轨道卡片) · [调音台与总线](#调音台与总线) · [原生走带](#原生走带) |
+| 看清音符、拍线、三连音和控制器 | [钢琴窗与量化网格](#钢琴窗与量化网格) |
+| 切换日夜、调壁纸、保留背景 | [外观与壁纸](#外观与壁纸) · [停靠与浮窗](#停靠与浮窗) |
+| 改 BPM、拍号、跳段落、锁定轨道 | [掌机走带](#掌机走带) · [速度与拍号](#速度与拍号) · [轨道控制卡](#轨道控制卡) |
+| 查看波形、循环、收藏、旁通、打点、绑定动作 | [掌机六页](#掌机六页) |
+| 在大工程里查找轨道、乐器和采样 | [宽屏浏览器](#宽屏浏览器) |
 
-在 MIDI 编辑器底部选择**颜色映射 → 力度**，即可看到上图的配色。小节、拍和细分线分成三档，力度、调制轮和弯音通道与音符对齐。以 4/4 拍为例，网格选 `1/16` 时每拍 4 格，十六分三连音每拍 6 格，`1/32` 每拍 8 格。若当前网格为 `1`，每小节只有一格。横向放大可以看清密集的细分线。
-
-[钢琴窗设置与自定义色图](docs/guide.md#钢琴窗与量化网格)
-
-## 收起掌机，留住壁纸
-
-Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
-
-收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
-
-快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
+掌机配图由 4.6 脚本用示例数据绘制。图中的 48 轨、插件和自定义按钮仅演示用法。独立版附带十轨工程。
 
 ## 下载
 
-请先安装 [REAPER 7](https://www.reaper.fm/download.php)。Mac 请选择 macOS Universal，Windows 请选择 x64。包内不含 REAPER 程序和许可证。
-
-**已经导入皮肤却没有掌机？** 选 **Native**，可直接补齐主题、脚本和素材，保留自己的插件、语言和工作区。
-
-**编排区壁纸**　两平台的三个安装包均带 4 张日间图和 1 张夜景图。使用 MARINE 主题时，打开掌机，点上沿 **BG** 选择底图和透明度。单独导入主题文件不会加载壁纸。
-
-**从 4.5 升级**　日常 REAPER 请重跑 4.6 Native 的 `Install.lua`，保存工作并重启 REAPER 一次。旧独立版请退出后备份并合并 4.6 Update 的 `Profile`，从原目录启动。Mac 壁纸扩展目前为实验功能，详见 [Mac 说明](docs/macos.md)。
-
-[另存五张原尺寸壁纸](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Wallpapers.zip) · [缺图时如何恢复](docs/wallpapers.md)
+先安装 [REAPER 7](https://www.reaper.fm/download.php)。Windows 选 x64，Mac 选 macOS Universal。安装包不含 REAPER 程序和许可证。
 
 | 系统 | 装进日常 REAPER | 单独试用预设布局 | 升级旧独立版 |
 | --- | --- | --- | --- |
-| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Standalone_Win64.zip) | [Update · 3.1.3 / 4.0 / 4.1 / 4.2 / 4.3 / 4.4 / 4.5](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Update_Win64.zip) |
-| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Standalone_macOS.zip) | [Update · 4.0 / 4.1 / 4.2 / 4.3 / 4.4 / 4.5](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Update_macOS.zip) |
+| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Standalone_Win64.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Update_Win64.zip) |
+| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Standalone_macOS.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Update_macOS.zip) |
 
-**Native 安装**　完整解压 ZIP，保留 `Install.lua` 旁边的 `REAPER` 文件夹。停止播放，退出已打开的掌机（4.5 起按住 Shift 点掌机画面内的 ×）。在动作列表点 **新建动作 → 加载 ReaScript**，选择 `Install.lua` 后点 **运行**。选“是”可让掌机随 MARINE 主题启动。具体步骤和回退方法见[安装到日常 REAPER](docs/native.md)。
+- **已有自己的工作区、插件和快捷键**，选 Native。只导入过主题也可以直接补装，保留日常设置。
+- **想直接看到预设布局和十轨示例**，选 Standalone。解压到新的可写目录，与日常配置分开。
+- **沿用旧独立版**，选 Update。适用于 4.0 至 4.5 独立版，Windows 还支持 3.1.3。日常版升级请重新运行新版 Native。
+- **只换外观**，下载[日间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage.ReaperThemeZip)或[夜间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip)。单独的 `.ReaperThemeZip` 含钢琴窗、调音台和原生走带，掌机、快捷键扩展和编排区壁纸需要完整安装。
 
-**只换外观**　[日间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage.ReaperThemeZip) · [夜间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip) · [轨道卡片](docs/images/night-tracks.png)
+六个安装包都含 **4 张日间壁纸和 1 张夜景**。[单独下载五张原图](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.6-preview/MARINE_4.6_Preview_Wallpapers.zip) · [补回缺少的壁纸](docs/wallpapers.md) · [全部压缩包与 SHA-256 校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.6-preview)
 
-两份主题文件含分段电平、相互错开的插件状态色块与插件名。夜版还包含自适应的原生走带插画。需要新版掌机的用户请下载上表的完整安装包或独立版升级包。已有 Native 版可退出掌机后再次运行新版 Native 的 `Install.lua`。
+### 启动与升级
 
-**独立版**　完整解压到新目录。从 Start 打开十轨示例，日常工作用 Studio。Windows 双击 .cmd 文件，Mac 双击 .command 文件。首次打开默认夜场，原有 REAPER 配置独立保留。
+**Native 安装或更新**
 
-**升级包**　先保存工作，退出对应独立版并备份。按[升级说明](docs/upgrade.md)合并文件，保留原配置。打开后若仍是日版，点 **NIGHT**。请勿整目录替换 Profile，或覆盖自己定制的启动脚本。
+1. 完整解压，保留 `Install.lua` 旁边的 `REAPER` 文件夹。打开日常 REAPER，停止播放或录音。4.5 及以上旧掌机请先按住 Shift 点掌机画面内的 **×** 彻底退出。
+2. 在 **动作 → 显示动作列表 → 新建动作 → 加载 ReaScript** 选择 `Install.lua`，再选中脚本点 **运行**。英文界面为 **Actions → Show action list → New action → Load ReaScript → Run**。
+3. 选“是”让掌机随 MARINE 主题启动，选“否”保留原启动方式。保存工作，完整退出并重开一次 REAPER，加载快捷键扩展。之后切换日夜无需重启。
 
-[Windows 说明](docs/windows.md) · [Mac 说明](docs/macos.md) · [掌机操作](docs/guide.md) · [发行说明与校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.6-preview) · [旧版 4.5](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.5-preview) · [旧版 4.4](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.4-preview) · [旧版 4.3](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.3-preview) · [旧版 4.2](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.2-preview) · [旧版 4.1](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.1-preview) · [旧版 4.0](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.0-preview)
+**Standalone 启动**　Windows 双击 `Start.cmd`，Mac 双击 `Start.command` 打开十轨示例。日常工作用同目录的 `Studio.cmd` 或 `Studio.command`。示例请另存后再编辑。
 
-## 把混音台拉高
+**Update 升级**　保存并退出独立版，先备份旧目录。把新版 `Profile` 合并进旧版同名目录，包含 `Scripts` 和 `UserPlugins`，仅覆盖同名文件。Mac 按住 Option 拖动后选“合并”，若只有“替换”，请取消后逐项复制。改过 `__startup.lua` 的用户请先保留自己的启动逻辑。从原目录启动 Studio。
 
-轨名、总线头像和按钮留在卡片顶部。拉高混音台后，插件和发送列表出现在声像旋钮与推子之间。列表高度有上限，长链可以滚动。空间不足时收起列表，仍能通过 FX 和 I/O 按钮打开。
+[Native 详细步骤与回退](docs/native.md) · [Windows 独立版](docs/windows.md) · [Mac 独立版](docs/macos.md) · [升级与还原](docs/upgrade.md)
 
-左右声道各有一列 24 格灯条，薄荷青逐渐过渡到香槟金。顶部粉色表示削波，电平和峰值保持由 REAPER 控制。总线的 RMS 条保留连续色带。
+## 快捷键速查
 
-![4.4 夜场电平与总线刻度](docs/images/meters-44.png)
+**先看键盘焦点。** 主窗口、横向掌机和 MIDI 编辑器各自处理按键。下表的 REAPER 原生键位来自全新 Windows 版 REAPER 7.86 测试配置。Native 保留已有键位。自定义配置和 Mac 原生按键请在相应分区的动作列表中查看。
 
-[日版电平与插件名](docs/images/meters-44-day.png) · [夜场长插件链](docs/images/mixer-44.png)
+### 唤出与收起
 
-原生走带的右侧会根据可用宽度显示星轨、徽标和马林侧脸。空间不足时先收起装饰，给播放控件留位置。
+| 要操作的窗口 | 快捷键 | 鼠标操作或动作名称 |
+| --- | --- | --- |
+| 右侧 Pocket Stage | Windows `Ctrl+Shift+P` · Mac `⌘+Shift+P` | 主区搜索 `MARINE: Show/hide Pocket Stage`。此动作由 MARINE 扩展注册 |
+| 左侧调音台 Mixer | Windows 主区 `Ctrl+M` | **视图 → 调音台**，也可右击横向掌机的 **TAP TEMPO**。动作 `40078` |
+| 原生走带 Transport | Windows 主区 `Ctrl+Alt+T` | **视图 → 走带**，动作 `40259` |
+| 媒体资源管理器 | Windows 主区 `Ctrl+Alt+X` | 宽屏 **ROUTING → MEDIA**，主区动作 `50124` |
+| 动作列表 | Windows 主区或 MIDI 编辑器 `?` | **动作 → 显示动作列表**，检查窗口右上角的分区 |
 
-![4.4 夜场走带](docs/images/transport-44.png)
+**F9 默认加载窗口预设 #03**（Windows 主区动作 `40456`）。MARINE 没有给 F9 绑定调音台。想改键时，在主区找到上表的动作，检查现有快捷键并选择“添加”。如果键已占用，先确认原动作是否需要保留。
 
-## 在宽调音台里找轨道、乐器和采样
+### 主窗口与掌机
 
-右侧掌机足够宽，且下方能放下至少三行时，列表上沿会显示以下操作。紧凑布局保留原来的走带和六个页签。
+| 按键 | Windows 主区默认行为 | 横向掌机获得焦点时 |
+| --- | --- | --- |
+| `Space` 空格 | 播放 / 停止 | 播放 / 暂停 |
+| `R` | 循环开关 | **执行录音命令**。轨道卡上用鼠标点 **R** 只切换该轨录音准备 |
+| `L` | 锁定开关 | 循环开关 |
+| `S` | 分割媒体对象 | 独奏当前掌机轨道 |
+| `M` | 插入标记 | 静音当前掌机轨道 |
+| `←` / `→` | 向左 / 右移动光标一个像素 | 跳至上一小节 / 下一小节的开头 |
+| `↑` / `↓` | 水平放大 / 缩小 | 上一轨 / 下一轨，锁定时先解锁 |
 
-- **TRACKS** 点 **FIND** 搜索轨名，输入 `#32` 或用 **GO** 跳到第 32 轨。点页码跳页。按住 Shift 点另一轨即可跨页多选，筛选时只选中结果里的轨道。
-- **FX CHAIN** 点 **BROWSE** 打开已安装插件列表。**INST** 筛选标记为乐器的插件，**FIND** 按名称搜索，**+ ADD** 只加到掌机显示的那一轨。录音期间禁止添加。**CHAIN** 返回效果链。
-- **ROUTING** 点 **MEDIA** 打开 REAPER 媒体资源管理器，搜索、试听或拖入采样。
+主窗口还可用 `Home` 或 `W` 回工程起点，`Enter` 或 `Ctrl+Space` 播放 / 暂停，`Ctrl+R` 录音，`Ctrl+Z` 撤销，`Ctrl+S` 保存。输入 BPM 时，`Enter` 确认，`Esc` 先取消编辑或试拍预览。
 
-[查看日间掌机筛选人声轨道的效果](docs/images/deck-43-day.png) · [完整操作说明](docs/guide.md)
+### MIDI 编辑器
 
-截图用 48 轨测试工程演示翻页和筛选，插件名为布局示例。独立版仍附十轨工程。
-
-## 两套配色，同一套操作
-
-![Windows 夜场实机，深靛工具栏、马林编排背景、轨道卡片和底部混音台](docs/images/midnight-workspace.png)
-
-| DAY · 奶油日版 | NIGHT · Midnight Stage |
+| Windows 默认键位 | 用法 |
 | --- | --- |
-| ![日版总线与选中轨道](docs/images/day-portraits.png) | ![夜版总线与选中轨道共用持麦侧脸](docs/images/midnight-portraits.png) |
+| `Alt+G` / `Alt+S` | 分别切换网格显示、网格吸附 |
+| `Q` | 打开量化窗口 |
+| `←` / `→` | 按网格移动编辑光标 |
+| `Ctrl+←` / `Ctrl+→` | 把所选音符向左 / 右移一格 |
+| `S` / `Ctrl+F2` | 分割音符 / 打开事件属性 |
+| 滚轮 / `Ctrl` + 滚轮 | 水平缩放 / 垂直缩放 |
+| `Alt+9` | 显示或隐藏音符上的力度控制柄 |
 
-- 保留左屏动画与 HERO 图库。取消跟拍闪黄的外框，夜场羽翼中间的心保持灰紫色，播放键稳定显示薄荷色。BEAT 拍点仅在悬停时高亮，当前拍位看 BAR 数字。
-- Windows 夜场底图默认 10%。点 **BG** 可选 6%、10%、15% 或关闭。独立版预设深色原生菜单，菜单不随日夜按钮切换。原生深色选项改变后需重启一次 REAPER。自绘插件的配色取决于插件自身。
-- Mac 版保留原生标尺，手动拖动混音台分隔线。扩展未加载时仍可使用 **GLOW** 和 **ART**。首次启动询问是否安装 ReWire 时可按需选择。
-- Windows 版已在 REAPER 7.86 中实测。Mac 壁纸扩展在 Apple 芯片和 Intel 的 Cocoa 测试窗口通过了绘制、遮挡、点击穿透和尺寸变化测试。4.6 尚未在 Mac 版 REAPER 中实测。
+## 编排区与轨道卡片
 
-## 试着改一段鼓
+编排区上方的标尺显示小节与时间。点标尺定位，在右侧编辑音频或 MIDI 片段。左边的轨道控制面板（TCP）跟随每条轨道，轨道高度不同，能放下的控件也不同。
 
-1. 双击 **BPM** 数字，输入 `155.37`，按回车。按住小数点左侧上下拖，每步调整 1 BPM。按住右侧拖，每步调整 0.01 BPM。
-2. 点 **BEAT** 选择拍号，点拍灯跳到对应位置。切到 **LOOP**，选 `4` 循环四小节，点 `NEXT` 向后移动四小节。
-3. 听到需要处理的地方，右击 **+ MARK** 写下标记名。点击 **ALL** 浏览时间线标记，按住 Shift 点击某一行，提前两小节开始试听。
-
-![窄屏下的 LOOP 四小节循环](docs/images/loop.png)
-
-| 掌机页签 | 常用操作 |
+| 日间 | 夜间 |
 | --- | --- |
-| VU | 查看总线峰值和当前轨波形，复位削波提示 |
-| LOOP | 循环 1、2、4、8、16 小节或选中对象，恢复上次范围 |
-| FAV | 收藏五条常用轨道，锁定掌机控制对象 |
-| FX | 打开、旁通或收藏效果器，按住 DRY 试听干声 |
-| MARK | 按名称或编号搜索标记，定位、改名、删除 |
-| USER | 把八个 REAPER 主区动作绑定到快捷键位 |
+| ![奶油日版选中轨道和总线头像](docs/images/day-portraits.png) | ![夜间选中轨道和总线共用舞台头像](docs/images/midnight-portraits.png) |
 
-![FX 页面，当前轨已加载 ReaEQ 和 ReaComp](docs/images/fx.png)
+- **轨名行**　点轨名选轨。左边的圆形键切换录音准备，**M** 静音，**S** 独奏，**FX** 打开效果链。
+- **调节行**　拖动横向爱心推子调音量，圆形旋钮调声像。**I/O** 管理路由，**ENV** 打开包络设置，**Ø** 切换极性。
+- **读数行**　查看轨号、音量和声像。右边竖槽显示电平。若只剩轨名行，向下拖高轨道，或把左栏向右拉宽。[查看完整轨道卡片](docs/images/night-tracks.png)
 
-**编辑提示**　MARK 与工程共用原生标记，删除会同步到时间线。DRY 会临时旁通当前轨的效果链，保存或渲染前请先松开。试用时建议将示例另存为新工程。
+## 调音台与总线
+
+![夜场调音台，左侧总线显示刻度和 RMS，通道推子与双声道电平并排](docs/images/meters-44.png)
+
+每条通道左边带爱心的长杆是**音量推子**，右边是**电平表**。拖动推子改音量，底部读数显示增益。播放时看旁边的两列灯，左右声道即使一样响也有分隔。每列 24 格，由薄荷青过渡到香槟金，顶部粉色提示削波。总线 **MASTER** 另有刻度和连续的 RMS 条。
+
+**要看插件槽和发送**，向上拖调音台顶边，在调音台菜单中开启插入效果和发送列表。插件、参数和发送共用声像旋钮与推子之间的空间。长链可以滚动，旁通和离线状态用不同颜色标出。单行通道低于 300 个布局单位时，列表自动收起，仍可点 **FX** 或 **I/O**。多行排列会减少每行可用高度。
+
+[日间电平与插件槽](docs/images/meters-44-day.png) · [长插件链与发送](docs/images/mixer-44.png) · [在右栏看完整插件名](#宽屏浏览器)
+
+## 原生走带
+
+![夜间原生走带，播放按钮、时间、速度和拍号位于左侧，右侧为装饰区](docs/images/transport-44.png)
+
+在 **视图 → 走带** 单独开关这根横条。左侧控制回到起点、停止、播放、暂停、录音、前往末尾和循环。中间看当前小节、时间、速度与拍号，宽度足够时还可看到时间选区和播放速率。夜间右侧的星轨、徽标与人物插画会随可用宽度收起。只用掌机控制播放时，可以隐藏原生走带腾出编排空间。
+
+## 钢琴窗与量化网格
+
+双击 MIDI 片段进入钢琴窗。先将底部 **颜色映射** 设为 **力度**，再把 **网格** 设成 `1/16`。点下方任意一张图可放大查看实际效果。
+
+| DAY · 蓝紫音符，莓红选中 | NIGHT · 薄荷蓝至淡紫音符，香槟色选中 |
+| --- | --- |
+| [![日间钢琴窗与控制器曲线](docs/images/piano-46-day.png)](docs/images/piano-46-day.png) | [![夜间钢琴窗与控制器曲线](docs/images/piano-46-night.png)](docs/images/piano-46-night.png) |
+
+**从哪里看落点**　顶部标尺对应下方竖线。先找最明显的暖紫色小节线，再看蓝紫色拍线，最后沿较细的线放音符。左侧琴键对应音高，灰色音符表示静音。选中音符与整片时间选区分别着色。上图第 2 小节的和弦已选中，也能与第 3 小节的时间选区分开辨认。
+
+**以 4/4 拍为例**
+
+| 底部网格 | 每拍怎么数 | 适合做什么 |
+| --- | --- | --- |
+| `1` | 每小节 1 格 | 对齐整小节的和弦或段落 |
+| `1/8` + 三连音 | 每拍 3 格 | [查看八分三连音实机图](docs/images/guide46/triplet.png) |
+| `1/16` | 每拍 4 格 | 编写普通十六分踩镲 |
+| `1/16` + 三连音 | 每拍 6 格 | 编写十六分三连音 |
+| `1/32` | 每拍 8 格 | 细调滚奏和短音 |
+
+**看见格线、吸附到格线、量化已有音符是三项独立操作。** 在 Windows 默认 MIDI 键位下，`Alt+G` 切换网格显示，`Alt+S` 切换吸附。要校正已有音符，先选中，再按 `Q` 核对量化范围和强度。换主题会保留原有的网格、吸附设置和 MIDI 数据。
+
+**下方力度和 CC 区**　点左侧通道名选择力度（Velocity）、调制轮（CC 01）或弯音（Pitch）。用旁边的 `+` / `−` 增减显示通道，拖动分隔条调整高度。沿音符起点向下看，同一条竖线会穿过各通道。选中的控制点和曲线段使用强调色，方便对齐起音与调制变化。
+
+如果只看到小节线，先检查网格是否选成了 `1`，再横向放大。若音符颜色与图中不同，检查是否按轨道或媒体对象着色。载入过外部色图的用户，可先保留自己的色图文件，再在 MIDI 编辑器动作列表中查找 `40499` 恢复主题色图。[钢琴窗说明](docs/guide.md#钢琴窗与量化网格)
+
+## 外观与壁纸
+
+- **DAY / NIGHT**　按钮显示将要切换到的配色。两套主题共用布局，点击即可切换，工程保持打开。录音期间暂时锁定换肤。
+- **BG**　调整编排区壁纸。日间可选四张图，强度为 17%、28%、39% 或关闭。夜间可选 6%、10%、15% 或关闭，默认 10%。右击 BG 在日间轮换图片，在夜间轮换强度。
+- **DEBUT / HERO**　左屏点 DEBUT 看动画。点 HERO 或屏幕切到图库，再点可逐张浏览。横向掌机中间的走带插画可以单独点按切换，右击在日间回到上一张，在夜间恢复持麦原图。
+- **Windows**　BG 菜单还能开关星空标尺、静态玻璃高光和“宽屏优先显示混音台”。工程有标记或变速点时标尺装饰会简化。系统菜单与第三方插件可能保留自己的配色。更改 REAPER 实验性深色界面设置后需重启一次。
+- **Mac**　保留原生标尺，可手动调整调音台分隔线。壁纸与掌机快捷键由同一个实验性扩展提供。若只见 **ART / GLOW**，请看 [Mac 说明](docs/macos.md)。
+
+## 停靠与浮窗
+
+**紧凑停靠**　把 **MARINE // POCKET STAGE** 标签拖到调音台右侧。拖左右分隔线分配宽度，向上拉高底部停靠区会出现额外列表。要把空间让给调音台，单独收起掌机即可。Native 保留原工作区，首次停靠的位置可能和独立版不同。
+
+![横向紧凑布局，左屏、中间走带、六个页签和右侧轨道控制卡](docs/images/guide46/vu.png)
+
+**隐藏与退出**　移到横向掌机右上角 **DECK** 处会出现 **×**。点它、关闭停靠标签或在掌机内按 `Esc` 都可隐藏掌机。隐藏期间动画和示波器停止刷新，壁纸保留。用[收放快捷键](#唤出与收起)重新打开。想彻底退出脚本并移除背景，按住 Shift 点掌机画面内的 **×**，或在没有编辑输入时按 `Shift+Esc`。
+
+<details>
+<summary>查看浮窗布局与操作</summary>
+
+![4.6 日间浮窗，左侧为人物屏，右侧为走带、拍号、电平与波形](docs/images/guide46/floating.png)
+
+取消停靠并把窗口调成接近方形时，右侧集中显示时间、BPM、进度、播放控制、BEAT 和 SIGNAL。可拖进度条定位，双击 BPM 编辑，或点拍号。想使用六个页签、轨道控制卡和掌机专用字母键，请重新停靠或把浮窗拉成横向长条。
+
+</details>
+
+## 掌机走带
+
+- **TIME / BAR** 显示时间和小节拍位。五个大按钮依次为回起点、播放、暂停、停止、录音。**CLIK** 开关节拍器，**UNDO** 撤销，**SAVE** 保存工程。
+- 右上角 **LOOP** 只切换循环开关。要划定范围，点下方的 [LOOP 页](#loop-小节循环)。
+- **SEEK / PROGRESS** 上半部可拖动定位。鼠标滚轮每次跳一小节，按住 Shift 滚动跳四小节。
+- 有段落（Region）或标记（Marker）时，下半部显示色段和细竖线。单击跳转，双击或 Shift 点色段设置该段循环，右击列出段落与标记。没有段落和标记时，整条都能拖动定位。
+
+### 速度与拍号
+
+| 控件 | 操作 |
+| --- | --- |
+| **BPM** | 双击数字，输入 `155.37`，按 Enter 确认或 Esc 取消。支持两位小数 |
+| 整数与百分位 | 按住小数点左侧上下拖，每步调整 1 BPM。右侧每步调整 0.01 BPM。滚轮也按指针所在一侧调整 |
+| **V STAGE / TAP TEMPO** | 跟拍连续点按，出现预览后点 BPM 区的 **APPLY** 才写入。右击数字、按 Esc 或等预览消失可取消 |
+| **BEAT** | 点拍号或右击拍点选常用拍号，也可以输入 `7/8`。在标题上滚动调分子，按住 Shift 滚动调分母 |
+| 拍点与生效位置 | 点拍点跳到当前小节的对应拍。Shift 点 BEAT 从当前小节起修改拍号，菜单首行会标明生效小节 |
+
+固定速度工程默认从开头调整。已有多段速度时，默认以当前小节为准。若本小节光标前已有速度事件，BPM 优先编辑该事件。停播看编辑光标，播放看播放位置。一次拖动对应一次撤销。改速前留意媒体对象的时间基准，录音期间调速和改拍号不可用。
+
+### 轨道控制卡
+
+右下角先看**轨名和轨号**，再动推子。点两侧箭头或在轨名上滚动切轨，右击轨名进入 **FAV**。点 **PIN** 锁定掌机目标，点 **LOCK** 解除。没有选择轨道时，先在工程里选一轨。
+
+| 控件 | 拖动或点击 | 滚轮 | Shift + 滚轮 | 双击 |
+| --- | --- | --- | --- | --- |
+| 下方音量条 | 左右调节音量 | 0.5 dB | 2 dB | 回到 0 dB |
+| 声像框 `C` / `L` / `R` | 左右移动声像 | 5% | 20% | 回到中央 |
+
+**R** 切换录音准备，**M** 静音，**S** 独奏，**FX** 打开轨道效果链。锁定后在编排区选别的轨道，掌机仍控制被锁定的轨道。
+
+## 掌机六页
+
+[看电平](#vu-电平与示波器) · [划循环](#loop-小节循环) · [收藏轨道](#fav-收藏与锁定) · [操作效果器](#fx-效果链) · [写标记](#mark-工程标记) · [放常用动作](#user-自定义动作)
+
+### VU 电平与示波器
+
+[查看 VU 页面](docs/images/guide46/vu.png)
+
+左侧 **MASTER** 读工程总线峰值。点两条灯带可清除掌机的峰值和削波提示。**点上方 MASTER 数字行会切换总线静音**，清峰值时请点灯带。
+
+右侧 **SCOPE TR 10** 表示正在看第 10 轨。选中一条有音频素材的轨道，让播放头经过素材，波形会自动显示。点波形在 1× 和 2.8× 间切换，只改变显示倍率。
+
+| 状态 | 含义与处理 |
+| --- | --- |
+| **SELECT TRACK** / **NO TRACK** | 先选一条音频轨，或检查右侧锁定的目标 |
+| **IDLE** | 当前未播放，按播放键再看 |
+| **NO AUDIO** | 当前位置没有可读取的轨道效果器前音频，试试示例里的 Demo Loop |
+
+SCOPE 在播放或录音期间读取时间线上所选或锁定轨的 **FX 前素材**。它不显示声卡实时输入、软音源生成的声音或轨道效果器输出。即使右边没有波形，左边的总线仍可能有电平。
+
+### LOOP 小节循环
+
+![LOOP 页选中四小节，下排可以平移、恢复和清除](docs/images/guide46/loop.png)
+
+点 `1`、`2`、`4`、`8` 或 `16`，从当前位置所在小节的开头建立循环。例如光标在第 9 小节，点 **4** 会循环第 9 至 12 小节，点 **NEXT** 移到第 13 至 16 小节，再点 **BACK** 恢复上一段。
+
+- **SEL** 取全部已选媒体对象最早的起点和最晚的终点，中间的间隙也会保留。
+- **PREV / NEXT** 按当前范围向前或向后平移。**BACK** 恢复前一次范围和循环开关，**CLEAR** 清除并关闭循环。右击本页的循环操作键也可恢复上一次范围。
+- 如果 REAPER 启用了时间选区与循环点联动，选区会一起变化。
+
+### FAV 收藏与锁定
+
+![FAV 页的五个收藏位，当前锁定人声轨](docs/images/guide46/fav.png)
+
+先在 REAPER 选轨，右击五个槽位中的一个，选择收藏或清空。以后点槽位可选中那条轨并让调音台滚动过去。**PIN** 固定掌机目标，**UNPIN** 或轨道卡的 **LOCK** 解锁。
+
+比如锁定主唱后，在编排区编辑鼓组，右下角仍能调整主唱音量。锁定期间点收藏会改变 REAPER 的选轨，掌机目标保持不变。看到 **LOST** 或 **PIN MISSING** 时，检查原轨是否已删除，再重新收藏或解锁。
+
+### FX 效果链
+
+![FX 页显示四个插件，薄荷色启用，暗紫色旁通](docs/images/guide46/fx.png)
+
+- **点插件名** 开关浮窗，**右击** 切换旁通，**Shift + 点击** 收藏或取消收藏。箭头翻页，**CHAIN** 打开当前轨道效果链。
+- **FAV +** 选择已收藏的插件，添加一个新实例。收藏只记录插件名，原实例的参数和预设不会复制过来。
+- **按住 DRY** 临时旁通整条轨道效果链。松手、换轨、离开本页或满 8 秒恢复。**保存或渲染前请先松手**，此操作会暂时改变轨道处理状态。
+
+### MARK 工程标记
+
+![MARK 页显示两条时间线标记，右侧可新增、浏览和翻页](docs/images/guide46/mark.png)
+
+**+ MARK** 在当前位置打点。右击或 Shift 点它可先输入名称，例如“副歌第二句偏响”。这些内容直接保存在 REAPER 工程标记里。
+
+- **ALL** 浏览全部标记，右击 **ALL** 按编号或名称搜索。每页两条，用滚轮或箭头翻页，点页码回到当前播放位置附近。
+- 点一行直接跳转，Shift 点一行从标记所在小节前两小节开始试听。右击可读完整内容、改名或删除。确认删除后，时间线上的标记也会消失。
+
+### USER 自定义动作
+
+![USER 页示例，四个已命名的动作和四个待分配槽位](docs/images/guide46/user.png)
+
+1. 点任意空槽，从 REAPER **主区**选择动作。例如搜索 `40078` 或 `Toggle mixer visible`。
+2. 选好后起个短名，如 `MIXER`。下次点它就能收放调音台。
+3. 右击已绑定的槽位可换绑、改名或清空。八个槽位都可以自己设定。上图是配置示例，绑定屏幕按钮不会替你改电脑键盘的映射。
+
+**USER 按 REAPER 当前选择执行动作**，独立于 PIN。录音期间暂停执行。收藏轨、锁定轨、上次循环范围与工程一起保存。USER 绑定和 FX 收藏保存在当前 REAPER 配置中，独立版与日常版分别管理。
+
+## 宽屏浏览器
+
+![4.6 日间宽屏掌机，左栏筛选 VOX，中栏浏览已安装插件，右栏查看路由](docs/images/guide46/browse.png)
+
+**先拉高，再拉宽。** 向上拖底部停靠区，给掌机留出列表高度。较窄时优先显示效果链和路由。右侧足够宽、列表能放下至少三行后，才出现 **FIND / BROWSE / MEDIA**。把鼠标放在某一列滚动，只翻这一列。
+
+### TRACKS 轨道
+
+点轨名切换目标并定位调音台。点 **FIND** 输入 `VOX` 按名称筛选，**X** 清除。输入 `#32` 或点 **GO** 输入 `32` 直达第 32 轨。点击页码可以跳页。
+
+要跨页选择一组人声，先筛选再点第一条，翻页后 Shift 点最后一条。只选中筛选结果中的连续范围，夹在其中的其他轨道保持在选区外。出现 **UNPIN TO SWITCH** 时，先解除掌机的轨道锁定。
+
+### FX CHAIN 和 FX LIBRARY
+
+**FX CHAIN** 按顺序显示当前轨的插件和状态。点名称开关浮窗，**ON** 为启用，**BYPASS** 为旁通，**OFFLINE** 为离线。想快速旁通或收藏，使用上方 [FX 页](#fx-效果链)。
+
+点 **BROWSE** 浏览 REAPER 已登记的插件。**INST** 只看标为乐器的插件，**ALL** 恢复全部类型，**FIND** 按名称或格式搜索。点 **CHAIN** 返回当前链，右击 **BROWSE / CHAIN** 刷新列表。
+
+浏览列表不会加载插件。点 **+ ADD** 才向右侧轨道卡显示的**一条轨道**添加实例，包括 PIN 锁定的轨道。多选不会批量添加，录音期间无法添加。
+
+### ROUTING 和 MEDIA
+
+**ROUTING** 列只读。**TO** 是发送，**IN** 是接收，**HW** 是硬件输出。右侧为发送电平或静音状态。要修改路由，回到对应轨道点 **I/O**。
+
+点 **MEDIA** 打开 REAPER 自带的媒体资源管理器（Media Explorer）。在里面搜索、试听，再将采样拖到编排区需要的位置。
+
+## 常见问题
+
+| 遇到的情况 | 可以这样处理 |
+| --- | --- |
+| 只剩主题，没有掌机或壁纸 | 补装 [Native](docs/native.md)，重开 REAPER。确认当前是 MARINE 主题，打开掌机，在 **BG** 中选择强度 |
+| 快捷键没有反应 | 点主窗口，搜索 `MARINE: Show/hide Pocket Stage`。若动作存在，检查按键冲突。若找不到，检查 `UserPlugins` 后重启，也可从动作列表运行 `MARINE_VSTAGE_Panel.lua` |
+| 想让掌机消失，保留壁纸 | 点普通 **×** 隐藏。按住 Shift 点画面内的 **×** 会退出脚本，壁纸也会消失 |
+| 有调音台却看不到搜索栏 | 搜索栏在右侧掌机下方。拉高停靠区并增加右侧宽度，确认能显示至少三行 |
+| 日间或夜间音符颜色不同 | 先检查 **颜色映射 → 力度** 和外部色图。打开[钢琴窗说明](#钢琴窗与量化网格)逐项对照 |
+| Mac 上显示 **BG FILE?** 或 **BG WAIT** | 前者请核对五张图片，后者请打开可见的编排区。详见[壁纸排查](docs/wallpapers.md) |
+
+**验证范围**　Windows 版已在 REAPER 7.86 中验证。Mac 支持 macOS 11 及以上的 Apple 芯片与 Intel 设备。启动器和壁纸扩展在两种架构的测试环境中验证，4.6 尚未在 Mac 版 REAPER 内实测。Mac 扩展未经过 Apple 公证，系统可能提示确认。
+
+[回到下载](#下载) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md) · [以往发行版](https://github.com/xunxs/Marine-Pocket-Stage/releases)
 
 ## 源码与反馈
 
 [构建与测试](docs/build.md) · [Lua 掌机](src/panel) · [主题生成器](src/theme) · [Windows 背景模块](src/canvas) · [Mac 壁纸扩展](src/macos/MarineCanvas.mm) · [反馈问题](https://github.com/xunxs/Marine-Pocket-Stage/issues)
 
-GitHub 的 Source code 压缩包供开发使用。完整运行素材、语言包、编译好的模块和示例工程随 Standalone 发布。反馈显示问题时，请提供 REAPER 版本、屏幕分辨率、系统缩放比例和局部截图，避免上传个人配置或未发布的工程。
+GitHub 的 Source code 压缩包供开发使用。完整运行素材、编译好的模块和示例工程随 Standalone 发布。反馈显示问题时，请提供 REAPER 版本、屏幕分辨率、系统缩放比例和局部截图，避免上传个人配置或未发布的工程。
 
 ## 致谢
 
-灵感来自 DJMAX RESPECT V · V STAGE · MARINE，曲目为 Miiro 的《To. Jealousy (feat. uyu)》。相关角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。简体中文语言包由王洛木制作，保留原署名和说明，请勿售卖语言包。本项目为同人作品，与官方无隶属关系。
+灵感来自 DJMAX RESPECT V · V STAGE · MARINE，曲目为 Miiro 的《To. Jealousy (feat. uyu)》。相关角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。本项目为同人作品，与官方无隶属关系。

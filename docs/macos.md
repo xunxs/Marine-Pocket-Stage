@@ -1,7 +1,5 @@
 # MARINE // POCKET STAGE 4.6 · macOS 预览版
 
-独立版使用 REAPER 原生界面语言，不附带第三方汉化。主题和掌机无需语言包即可使用。
-
 ## 收起掌机，留住壁纸
 
 Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。
@@ -43,7 +41,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 - 把 Profile/ColorThemes 中两份主题复制到 REAPER 资源目录的 ColorThemes，在主题菜单中选择 MarinePocketStage_Night。
 - 把 Profile/Scripts/MarineVSTAGE 连同 assets 复制到资源目录的 Scripts 下，保留自己已有的 `__startup.lua`。在动作列表中选择加载 ReaScript，运行资源目录下的 `Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua`。
-- 若需要壁纸和快捷键，再把 Profile/UserPlugins 里的扩展复制到资源目录的 UserPlugins，保存工作并重启。打开 `Demo/MARINE_PocketStage_10Track_Template.rpp` 即可预览。手动加载时，原来的偏好设置、语言和启动脚本保持不变。需要时切回原主题。
+- 若需要壁纸和快捷键，再把 Profile/UserPlugins 里的扩展复制到资源目录的 UserPlugins，保存工作并重启。打开 `Demo/MARINE_PocketStage_10Track_Template.rpp` 即可预览。手动加载时，原来的偏好设置和启动脚本保持不变。需要时切回原主题。
 
 ## Mac 操作
 
