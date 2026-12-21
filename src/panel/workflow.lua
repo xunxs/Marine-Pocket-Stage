@@ -1,0 +1,413 @@
+-- Project writes are explicit gestures. Refresh, page switches and playback are read-only.
+do
+local r,ns=reaper,"MarinePocketStage4"
+local function get(key)
+  if not r.GetProjExtState then return "" end
+  local _,v=r.GetProjExtState(0,ns,key)
+  return v or ""
+end
+local function put(key,value)
+  if value==get(key) then return end
+  r.SetProjExtState(0,ns,key,value)
+  work.index=nil -- refresh immediately after a user gesture
+  if r.MarkProjectDirty then r.MarkProjectDirty(0) end
+end
+local function pref(k,v)
+  if v~=nil then r.SetExtState(ns,k,v,true) end
+  return r.GetExtState and r.GetExtState(ns,k) or ""
+end
+local function guid(tr) return tr and r.GetTrackGUID and r.GetTrackGUID(tr) or "" end
+local function name(tr)
+  if not tr then return "" end
+  local _,s=r.GetSetMediaTrackInfo_String(tr,"P_NAME","",false)
+  return s~="" and s or ("TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",0)))
+end
+function work:notice(s)
+  self.msg=s
+  self.untilTime=r.time_precise()+1.8
+end
+function work:hint(base,tempo,now)
+  local t=self.hover
+  self.hover=nil
+  if self.msg and now<self.untilTime then return self.msg end
+  if self.picker then return "PICK AN ACTION..." end
+  if self.preview and tempo then return "APPLY / RIGHT CANCEL" end
+  return t or base
+end
+function work:cancelTap()
+  self.preview=nil
+  tap_times={};tap_msg=nil;tap_msg_t=0;tap_flash=0
+end
+function work:measure(t)
+  if r.TimeMap2_timeToBeats then
+    local _,i=r.TimeMap2_timeToBeats(0,max(0,t)+1e-8)
+    if i then return max(0,floor(i)) end
+  end
+  return 0
+end
+function work:bar(i)
+  if not r.TimeMap_GetMeasureInfo then return nil end
+  local t=r.TimeMap_GetMeasureInfo(0,max(0,floor(i)))
+  return t
+end
+function work:range()
+  if not r.GetSet_LoopTimeRange2 then return 0,0,0 end
+  local a,b=r.GetSet_LoopTimeRange2(0,false,true,0,0,false)
+  return a,b,r.GetSetRepeatEx(0,-1)
+end
+function work:setRange(a,b,on,label)
+  if not a or not b or a<0 or b<a or b==a and b~=0 then return self:notice("NO RANGE") end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  local x,y,repeatOn=self:range()
+  if abs(x-a)<1e-7 and abs(y-b)<1e-7 and repeatOn==on then return end
+  if r.Undo_BeginBlock2 then r.Undo_BeginBlock2(0) end
+  put("loop.prev",string.format("%.15g %.15g %d",x,y,repeatOn))
+  r.GetSet_LoopTimeRange2(0,true,true,a,b,false)
+  if repeatOn~=on then r.GetSetRepeatEx(0,on) end
+  if r.Undo_EndBlock2 then r.Undo_EndBlock2(0,"MARINE - "..label,-1) end
+  self:notice(label)
+end
+function work:loop(cmd,st)
+  local a,b=self:range()
+  local i=self:measure(st.pos)
+  if type(cmd)=="number" then
+    return self:setRange(self:bar(i),self:bar(i+cmd),1,"LOOP "..cmd.." BARS")
+  elseif cmd=="SEL" then
+    local x,y=math.huge,-math.huge
+    for j=0,r.CountSelectedMediaItems(0)-1 do
+      local item=r.GetSelectedMediaItem(0,j)
+      local start=r.GetMediaItemInfo_Value(item,"D_POSITION")
+      x=min(x,start);y=max(y,start+r.GetMediaItemInfo_Value(item,"D_LENGTH"))
+    end
+    if x>=y then return self:notice("SELECT MEDIA FIRST") end
+    return self:setRange(x,y,1,"ITEM LOOP")
+  elseif cmd=="CLEAR" then return self:setRange(0,0,0,"LOOP CLEARED")
+  elseif cmd=="BACK" then
+    local x,y,prev=get("loop.prev"):match("^(%S+) (%S+) ([01])$")
+    if not prev then return self:notice("NO PREVIOUS LOOP") end
+    return self:setRange(tonumber(x),tonumber(y),tonumber(prev),"RESTORE LOOP")
+  end
+  if b<=a then return self:notice("SET A LOOP FIRST") end
+  local sign=cmd=="PREV" and -1 or 1
+  local f,l=self:measure(a),self:measure(b)
+  if l>f and abs(a-self:bar(f))<1e-6 and abs(b-self:bar(l))<1e-6 then
+    local j=max(0,f+sign*(l-f))
+    return self:setRange(self:bar(j),self:bar(j+l-f),1,"MOVE LOOP")
+  end
+  local x=max(0,a+sign*(b-a))
+  self:setRange(x,x+(b-a),1,"MOVE LOOP")
+end
+
+function work:lookup(id)
+  if not id or id=="" then return nil end
+  local t=self.tracks[id]
+  if t and (not r.ValidatePtr2 or r.ValidatePtr2(0,t,"MediaTrack*")) and guid(t)==id then return t end
+end
+function work:target()
+  if self.lock then return self:lookup(self.lock) end
+  return r.GetSelectedTrack(0,0)
+end
+function work:pin(tr)
+  local id=not self.lock and guid(tr) or ""
+  put("lock",id)
+  self.lock=id~="" and id or nil
+  self:notice(self.lock and "TRACK PINNED" or "FOLLOW SELECTION")
+end
+function work:trackLabel(tr) return name(tr) end
+function work:favorite(i,edit)
+  local tr=self:lookup(self.pins[i])
+  local current=r.GetSelectedTrack(0,0)
+  if edit or not tr then
+    if not current and not self.pins[i] then return self:notice("SELECT A TRACK") end
+    local ans=self:menu({"收藏所选轨道  "..name(current),"清空此槽"})
+    if ans==1 and not current then return self:notice("SELECT A TRACK") end
+    if ans~=1 and ans~=2 then return end
+    local id=ans==1 and guid(current) or ""
+    put("fav."..i,id)
+    self.pins[i]=id~="" and id or nil
+    self:notice(id=="" and "SLOT CLEARED" or "FAVORITE SAVED")
+  else
+    r.SetOnlyTrackSelected(tr)
+    if r.SetMixerScroll then r.SetMixerScroll(tr) end
+    self:notice(self.lock and "SELECTED / PIN HELD" or "TRACK SELECTED")
+  end
+end
+function work:loadProject()
+  local id=get("lock")
+  self.lock=id~="" and id or nil
+  self.pins={}
+  for i=1,5 do
+    local v=get("fav."..i)
+    if v~="" then self.pins[i]=v end
+  end
+end
+
+-- Native markers only. Index addresses the combined marker/region list; displayed
+-- IDs may repeat, so re-check the entry before any delayed menu operation.
+local function stillHere(m)
+  local ok,region,t,_,name,num,col=r.EnumProjectMarkers3(0,m.index)
+  return ok and ok~=0 and not region and m.num==num and t==m.a and m.label==name and m.rawColor==col
+end
+local function markerText(m)
+  return "M"..m.num.."   "..fmt_time(m.a).."   "..(m.label~="" and m.label or "（未命名）")
+end
+local function editName(s)
+  return r.GetUserInputs("MARINE  /  MARK",1,"标记名称,extrawidth=230,separator="..string.char(31),s)
+end
+function work:markerChanged(what)
+  if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - "..what,-1,-1) end
+  if r.UpdateTimeline then r.UpdateTimeline() end
+  self:scanMap()
+end
+function work:addMarker(pos,ask)
+  local label=""
+  if ask then
+    local ok,s=editName("")
+    if not ok or not self:same() then return end
+    label=s
+  end
+  self:scanMap()
+  for i,m in ipairs(self.marks) do
+    if abs(m.a-pos)<1e-6 then
+      self.markPage=floor((i-1)/2)
+      return self:notice("HERE / M"..m.num)
+    end
+  end
+  local id=r.AddProjectMarker2(0,false,pos,0,label,-1,0)
+  if not id or id<0 then return self:notice("MARK FAILED") end
+  self:markerChanged("Add marker")
+  for i,m in ipairs(self.marks) do if abs(m.a-pos)<1e-6 then self.markPage=floor((i-1)/2);break end end
+  self:notice("MARK "..fmt_time(pos))
+end
+function work:mark(m,action)
+  if action=="menu" then
+    local k=self:menu({"编辑名称","提前两小节试听","查看完整标记","删除工程标记"})
+    action=({"edit","preroll","read","delete"})[k]
+  end
+  if not action or not self:same() then return end
+  if action=="edit" then
+    local ok,s=editName(m.label)
+    if not ok or s==m.label then return end
+    if not self:same() or not stillHere(m) then return self:notice("MARKER CHANGED") end
+    if r.SetProjectMarkerByIndex2(0,m.index,false,m.a,0,m.num,s,m.rawColor,s=="" and 1 or 0) then
+      self:markerChanged("Rename marker")
+    else self:notice("RENAME FAILED") end
+  elseif action=="delete" then
+    if r.MB("将同时删除 REAPER 时间线上的标记。确认删除？\n\n"..markerText(m),"MARINE  /  MARK",4)~=6 then return end
+    if not self:same() or not stillHere(m) then return self:notice("MARKER CHANGED") end
+    if r.DeleteProjectMarkerByIndex(0,m.index) then self:markerChanged("Delete marker") end
+  elseif action=="read" then
+    r.MB(markerText(m),"MARINE  /  MARK",0)
+  elseif (action=="seek" or action=="preroll") and (r.GetPlayState()&4)==0 then
+    if not stillHere(m) then self:scanMap();return self:notice("MARKER CHANGED") end
+    seek_to(action=="seek" and m.a or self:bar(self:measure(m.a)-2))
+    if action=="preroll" and (r.GetPlayState()&1)==0 then r.OnPlayButton() end
+  end
+end
+function work:allMarkers(search)
+  local needle=""
+  if search then
+    local ok,s=r.GetUserInputs("MARINE  /  MARK",1,"查找名称或编号","")
+    if not ok or not self:same() then return end
+    needle=s:lower()
+  end
+  local labels,ids={},{}
+  for i,m in ipairs(self.marks) do
+    if needle=="" or m.label:lower():find(needle,1,true) or tostring(m.num)==needle then
+      labels[#labels+1]=markerText(m)
+      ids[#ids+1]=i
+    end
+  end
+  if #ids==0 then return self:notice("NO MARKERS FOUND") end
+  local i=ids[self:menu(labels)]
+  if i then
+    self.markPage=floor((i-1)/2)
+    self:mark(self.marks[i],"seek")
+  end
+end
+
+function work:scanMap()
+  self.regions={};self.marks={};self.mapEnd=0
+  if not r.EnumProjectMarkers3 then return end
+  local i=0
+  while true do
+    local ok,isRegion,start,stop,label,num,color=r.EnumProjectMarkers3(0,i)
+    if not ok or ok==0 then break end
+    local list=isRegion and self.regions or self.marks
+    local rgb
+    if color and color~=0 and r.ColorFromNative then rgb=mix(C(r.ColorFromNative(color)),WHITE,.36) end
+    local endpos=isRegion and stop or start
+    list[#list+1]={a=start,b=endpos,text=label~="" and label or (isRegion and "REGION " or "M")..num,
+      index=i,label=label,rawColor=color,color=rgb or ({PINK,PERI,MINT,YELLOW_L,ICE})[#list%5+1],num=num}
+    self.mapEnd=max(self.mapEnd,endpos)
+    i=i+1
+  end
+  self.mapCache=nil
+end
+function work:hasMap() return #self.regions+#self.marks>0 end
+
+-- Main-section actions are chosen explicitly on this machine. No action IDs are read from RPP files.
+function work:command(i)
+  local key=self.slots[i].key
+  if key=="" then return nil end
+  local id=tonumber(key) or r.NamedCommandLookup(key)
+  if not id or id<1 then return nil end
+  local label=r.kbd_getTextFromCmd(id,0)
+  if label and label~="" then return id,label end
+end
+function work:saveSlot(i,key,title)
+  self.slots[i]={key=key,label=title}
+  pref("user."..i,key);pref("label."..i,title)
+end
+function work:stopPicker()
+  if self.picker then r.PromptForAction(-1,0,0);self.picker=nil end
+end
+function work:poll()
+  if not self.picker then return end
+  local id=r.PromptForAction(0,0,0)
+  if id==0 then return end
+  local i=self.picker
+  self:stopPicker()
+  if id<1 then return end
+  local label=r.kbd_getTextFromCmd(id,0)
+  if not label or label=="" then return self:notice("MAIN ACTIONS ONLY") end
+  local named=r.ReverseNamedCommandLookup(id)
+  local key=(named and named~="") and "_"..named or tostring(id)
+  local suggested=(label:match("^[^|]+") or label):gsub(","," "):gsub("%s+$","")
+  local ok,short=r.GetUserInputs("MARINE  /  USER "..i,1,"按键名称,extrawidth=130",suggested)
+  if ok then self:saveSlot(i,key,short~="" and short or label) end
+end
+function work:user(i,edit)
+  if self.picker then return end
+  local id,label=self:command(i)
+  local slot=self.slots[i]
+  if edit and slot.key~="" then
+    local op=self:menu({"重新绑定  "..(label or "动作不可用"),"修改按键名称","清空按键"})
+    if op==2 then
+      local ok,s=r.GetUserInputs("MARINE  /  USER "..i,1,"按键名称",slot.label)
+      if ok and s~="" then self:saveSlot(i,slot.key,s) end
+    elseif op==3 then self:saveSlot(i,"","")
+    elseif op~=1 then return
+    else id=nil end
+  elseif not id and slot.key~="" then return self:notice("ACTION MISSING") end
+  if not id then
+    self.picker=i;r.PromptForAction(1,0,0)
+  elseif (r.GetPlayState()&4)==0 then
+    self.pending=id
+  else self:notice("RECORDING") end
+end
+function work:dispatch()
+  local cmd=self.pending;self.pending=nil
+  if cmd and self:same() then r.Main_OnCommand(cmd,0) end
+end
+
+-- Temporary dry audition only changes the track chain's on/off switch.
+-- It never enables individual bypassed or offline plugins.
+function work:dry(tr)
+  if not tr or (r.GetPlayState()&4)~=0 or get_tr_num(tr,"I_FXEN",0)~=1 then return end
+  self.dryState={proj=self.proj,tr=tr,id=guid(tr),start=r.time_precise()}
+  set_tr_num(tr,"I_FXEN",0)
+end
+function work:wet()
+  local d=self.dryState
+  self.dryState=nil
+  if d and (not r.ValidatePtr2 or r.ValidatePtr2(d.proj,d.tr,"MediaTrack*")) and guid(d.tr)==d.id then
+    set_tr_num(d.tr,"I_FXEN",1)
+  end
+end
+function work:fxStar(label)
+  if not label or label=="" then return end
+  for i,v in ipairs(self.fxStars) do
+    if v==label then table.remove(self.fxStars,i);pref("fx",table.concat(self.fxStars,"\t"));self:notice("FX UNSTARRED");return end
+  end
+  self.fxStars[#self.fxStars+1]=label
+  pref("fx",table.concat(self.fxStars,"\t"))
+  self:notice("FX FAVORITE")
+end
+function work:fxMenu(tr)
+  local labels={"打开轨道 FX 链"}
+  for _,v in ipairs(self.fxStars) do labels[#labels+1]="添加  "..v end
+  for _,v in ipairs(self.fxStars) do labels[#labels+1]="取消收藏  "..v end
+  local idx=self:menu(labels)
+  if idx<1 then return end
+  if idx==1 then return r.TrackFX_Show(tr,0,1) end
+  if idx>#self.fxStars+1 then return self:fxStar(self.fxStars[idx-1-#self.fxStars]) end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  local i=r.TrackFX_AddByName(tr,self.fxStars[idx-1],false,-1)
+  if i>=0 then
+    r.TrackFX_Show(tr,i,3)
+    if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Add FX",-1,-1) end
+  else self:notice("FX NOT FOUND") end
+end
+function work:fx(tr,i,op)
+  if not tr or i>=r.TrackFX_GetCount(tr) then return end
+  local _,label=r.TrackFX_GetFXName(tr,i,"")
+  if op=="star" then return self:fxStar(label) end
+  if r.TrackFX_GetOffline(tr,i) then return self:notice("FX OFFLINE") end
+  if op=="bypass" then
+    if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+    r.TrackFX_SetEnabled(tr,i,not r.TrackFX_GetEnabled(tr,i))
+    if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Toggle FX",-1,-1) end
+  else
+    r.TrackFX_Show(tr,i,r.TrackFX_GetFloatingWindow(tr,i) and 2 or 3)
+  end
+end
+function work:same()
+  return not r.EnumProjects or self.proj==r.EnumProjects(-1,"")
+end
+function work:sync(now,compact)
+  local proj=r.EnumProjects and r.EnumProjects(-1,"") or 0
+  local changed=self.proj~=proj
+  if not self.loaded then
+    self.loaded=true
+    self.fxStars={}
+    for fx in pref("fx"):gmatch("[^\t]+") do self.fxStars[#self.fxStars+1]=fx end
+    for i=1,8 do self.slots[i]={key=pref("user."..i),label=pref("label."..i)} end
+  end
+  if self.dryState and (changed or (GFX.mouse_cap&1)==0 or self.page~="FX" or not compact or
+     (r.GetPlayState()&4)~=0 or now-self.dryState.start>8 or self:target()~=self.dryState.tr) then self:wet() end
+  if changed then
+    self:stopPicker();self:clearTempo()
+    self.proj=proj;self.markPage=0;self.fxPage=0;self.fxTarget=nil;self.mapHit=nil
+    self:cancelTap();self.msg=nil;self.hover=nil;self.pending=nil
+    drag_mode=nil;fit.drag=nil;last_click_id=nil
+    clipL,clipR,pkL,pkR,vuL,vuR=false,false,-99,-99,-99,-99
+  end
+  self:poll()
+  local index=r.GetProjectStateChangeCount and r.GetProjectStateChangeCount(0) or 0
+  -- Coalesce bursts from continuous native edits (fader, automation, item drag).
+  if changed or self.index==nil or (self.index~=index and now>=self.nextScan) then
+    self.nextScan=now+.22
+    self.index=index;self:loadProject();self:scanMap()
+    self.tracks={}
+    if self.lock or next(self.pins) then
+      local wanted={}
+      local n=0
+      for _,id in pairs(self.pins) do
+        if not wanted[id] then wanted[id]=true;n=n+1 end
+      end
+      if self.lock and not wanted[self.lock] then wanted[self.lock]=true;n=n+1 end
+      for j=0,r.CountTracks(0)-1 do
+        local t=r.GetTrack(0,j)
+        local id=guid(t)
+        if wanted[id] then
+          self.tracks[id]=t;n=n-1
+          if n==0 then break end
+        end
+      end
+    end
+  end
+  local target=self:target()
+  if self.lastTarget~=target or changed then
+    if drag_mode=="vol" or drag_mode=="pan" then drag_mode=nil;fit.drag=nil end
+    last_click_id=nil;self.lastTarget=target;self.fxPage=0
+  end
+  if acc and (changed or target~=acc_tr or (compact and self.page~="VU")) then
+    pcall(r.DestroyAudioAccessor,acc);acc=nil;acc_tr=nil;acc_dead=false
+  end
+end
+canvas.cleanup=function()
+  work:wet();work:stopPicker();work:clearTempo()
+  if acc then pcall(r.DestroyAudioAccessor,acc);acc=nil;acc_tr=nil end
+end
+end

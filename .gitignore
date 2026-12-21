@@ -1,0 +1,13 @@
+/build/
+__pycache__/
+*.pyc
+.venv/
+*.dll
+*.log
+*.zip
+ReaperPath.txt
+Running.txt
+reaper.ini
+*.reapeaks
+*.rpp-bak
+.env

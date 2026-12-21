@@ -1,0 +1,177 @@
+"""Exercise actual gfx hit maps, persistent state and safe fallbacks without live commands."""
+import sys,math
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from build_panel import build, DST, SCRIPT
+import gfx_preview as gfx
+build()
+gfx.MOCK_LUA+=r'''
+local r=reaper
+H.global={} H.project="A" H.version=0 H.ext={A={},B={}} H.sel=1 H.exists=true H.a=0 H.b=0 H.repeatOn=0
+H.tr={{ID="a",name="KICK",I_FXEN=1,D_VOL=1},{ID="b",name="VOCALS",I_FXEN=1,D_VOL=1}}
+function r.GetSelectedTrack() return H.tr[H.sel] end
+function r.GetTrack(p,i) return H.tr[i+1] end
+function r.GetTrackGUID(t) return t.ID end
+function r.ValidatePtr2(p,t) return t.ID~="a" or H.exists end
+function r.GetSetMediaTrackInfo_String(t) return true,t.name end
+function r.SetOnlyTrackSelected(t) H.sel=t==H.tr[1] and 1 or 2 end
+function r.CountTracks() return 2 end
+function r.GetMediaTrackInfo_Value(t,k) return t[k] or 0 end
+function r.SetMediaTrackInfo_Value(t,k,v) H.writes=(H.writes or 0)+1;t[k]=v end
+function r.GetExtState(s,k) return H.global[k] or "" end
+function r.SetExtState(s,k,v) H.global[k]=v end
+function r.EnumProjects() return H.project end
+function r.GetProjectStateChangeCount() return H.version end
+function r.SetProjExtState(p,s,k,v) H.ext[H.project][k]=(v~="" and v or nil);H.version=H.version+1 end
+function r.GetProjExtState(p,s,k) return 1,H.ext[H.project][k] or "" end
+function r.EnumProjExtState(p,s,i) for k,v in pairs(H.ext[H.project]) do if i==0 then return true,k,v end;i=i-1 end;return false end
+function r.GetSet_LoopTimeRange2(p,set,loop,a,b) assert(loop); if set then H.a=a;H.b=b end;return H.a,H.b end
+function r.GetSetRepeatEx(p,v) if v>=0 then H.repeatOn=v end;return H.repeatOn end
+function r.TimeMap2_timeToBeats(p,t) local i=t<4 and math.floor(t/2) or 2+math.floor((t-4)/3);return 0,i,4,0,4 end
+function r.TimeMap_GetMeasureInfo(p,i) return i<2 and i*2 or 4+3*(i-2) end
+function r.GetCursorPosition() return H.pos end
+function r.SetEditCurPos(t) H.jump=t;H.pos=t;H.version=H.version+1 end
+function r.SetCurrentBPM(p,v) H.setTempo=v end
+function r.SetTempoTimeSigMarker(_,i,t,m,b,v,n,d,linear) H.num=n;H.den=d;H.meterAt=t;return true end
+function r.TimeMap2_beatsToTime(p,beat,bar) return r.TimeMap_GetMeasureInfo(p,bar)+beat*.5 end
+function r.Undo_OnStateChangeEx2() H.undos=(H.undos or 0)+1 end
+function r.CountSelectedMediaItems() return 2 end
+function r.GetSelectedMediaItem(p,i) return i end
+function r.GetMediaItemInfo_Value(i,k) if k=="D_POSITION" then return i==0 and 5 or 1 end;return 1.5 end
+function r.EnumProjectMarkers3(p,i)
+ if i==0 then return 1,true,0,12,"INTRO",1,0 end
+ if i==1 then return 1,true,12,20,"DROP",2,0 end
+ local m=H.markers[H.project][i-1]
+ if m then return 1,false,m.t,0,m.name,i,0 end
+ return 0
+end
+function r.GetUserInputs() return true,H.text or "BIND" end
+H.markers={A={},B={}}
+function r.MB() return 6 end
+function r.AddProjectMarker2(p,is,t,b,name)
+ local list=H.markers[H.project];list[#list+1]={t=t,name=name};H.version=H.version+1;return #list
+end
+function r.SetProjectMarkerByIndex2(p,i,is,t,b,num,s,col,flag) H.markers[H.project][i-1].name=s;return true end
+function r.DeleteProjectMarkerByIndex(p,i) table.remove(H.markers[H.project],i-1);return true end
+function r.PromptForAction(m) if m==0 then return H.picked or 0 end;return 0 end
+function r.ReverseNamedCommandLookup(n) if n==999 then return "MYACT" end end
+function r.NamedCommandLookup(key) return key=="_MYACT" and 999 or 0 end
+function r.kbd_getTextFromCmd(id) return "Main "..id end
+function r.TrackFX_GetCount() return 5 end
+function r.TrackFX_GetFXName(t,i) return true,"FX"..i end
+function r.TrackFX_GetEnabled() return not H.bypassed end
+function r.TrackFX_SetEnabled(t,i,v) H.bypassed=not v end
+function r.TrackFX_GetOffline(t,i) return i==1 end
+function r.TrackFX_GetFloatingWindow() return nil end
+function r.TrackFX_Show(t,i,mode) H.show=i end
+function gfx.showmenu(items) H.menu=items;return H.response or 0 end
+function r.atexit(f) H.exit=f end
+'''
+def exercise(size):
+    p=gfx.PanelPreview(str(DST/SCRIPT),scale=1,dock_size=size,auto_dock=False)
+    h=p.H; h.projlen=20
+    f=p.rt.eval('''function()
+      local data={}
+      for i=1,100 do local k,v=debug.getupvalue(_defer,i); if not k then break end;data[k]=v end
+      return data
+    end''')()
+    work=f.work; fit=f.fit
+    def step(x=-200,y=-200,b=0,dt=.04):
+        p.set_state(mx=x,my=y,cap=b);p.step(dt)
+        assert not h.err,(size,h.err)
+    step();step()
+    assert h.version==0
+    def point(x,y):
+        a,b=fit.point(fit,x,y)
+        assert 0<a<size[0] and 0<b<size[1],(size,x,y,a,b)
+        return a,b
+    def click(x,y,cap=1):
+        a,b=point(x,y);step(a,b,cap);step()
+    W=fit.meter-18
+    def cell(i,n,y,b=1):click(229+int(W*(i-.5)/n),y,b)
+    def page(j):
+        cell(j,6,181)
+        assert work.page==['VU','LOOP','FAV','FX','MARK','USER'][j-1]
+    for j in range(1,7):page(j)
+    assert h.version==0 and not h.writes and not len(h.clicks)
+    page(2);cell(3,6,205);assert (h.a,h.b,h.repeatOn)==(0,10,1)
+    cell(2,4,231);assert (h.a,h.b)==(10,22)
+    cell(1,4,231);assert (h.a,h.b)==(0,10)
+    cell(6,6,205);assert (h.a,h.b)==(1,6.5)
+    cell(4,4,231);assert h.repeatOn==0
+    cell(3,4,231);assert (h.a,h.b,h.repeatOn)==(1,6.5,1)
+    step(dt=.3)
+    for _ in range(2):click(678+fit.middle+int((232+fit.side)*.8),157)
+    assert (h.jump,h.a,h.b)==(12,12,20),(size,h.jump,h.a,h.b)
+    page(3);h.response=1;cell(1,5,205,2)
+    pin=872+fit.extra
+    click(pin,183);h.sel=2;step()
+    mute=708+fit.middle+min(38,math.floor(fit.side*.14))
+    click(mute,209);assert h.tr[1].B_MUTE==1 and not h.tr[2].B_MUTE
+    h.exists=False;step();before=h.writes;click(mute,209);assert h.writes==before
+    h.exists=True;click(pin,183);cell(1,5,205);assert h.sel==1
+    h.sel=0;step();before=h.writes
+    for x in (680,708,738,770,800):click(x+fit.middle,209)
+    assert h.writes==before and not h.show
+    h.sel=1;page(4);n=4 if W-3>=370 else 3
+    cell(2,n,205);assert h.show is None
+    cell(1,n,205);assert h.show==0
+    cell(1,n,205,2);assert h.bypassed
+    cell(1,n,205,9);assert h["global"].fx=="FX0"
+    a,b=point(229+int(W*4.5/5),231)
+    step(a,b,1);assert h.tr[1].I_FXEN==0
+    step();assert h.tr[1].I_FXEN==1 and h.bypassed
+    page(5);h.pos=5.5
+    x=229+W-3
+    width=91 if W-3<320 else 112
+    h.response=1
+    click(x-width+21,205);assert len(work.marks)==1
+    h.text="LEAD  +2 DB";click(300,205,2);assert work.marks[1].label==h.text
+    h.pos=16;click(300,205);assert h.jump==5.5
+    h.pos=9;click(x-width+21,205);assert len(work.marks)==2
+    h.response=2;click(x-16,205);assert h.jump==9
+    h.text="lead";h.response=1;click(x-16,205,2);assert h.jump==5.5
+    h.response=4;click(300,233,2);assert len(work.marks)==1
+    h.text='MIX';page(6);cell(1,4,205)
+    h.picked=999;step()
+    assert not len(h.clicks) and h["global"]["user.1"]=="_MYACT"
+    cell(1,4,205);assert len(h.clicks)==1 and h.clicks[1]==999
+    h.project='B';step()
+    assert len(work.marks)==0 and work.pins[1] is None and not work.lock and h["global"].fx=="FX0"
+    h.project='A';step()
+    assert len(work.marks)==1 and work.pins[1]=='a' and work.marks[1].label=="LEAD  +2 DB"
+    for i in range(2):
+        click(600+fit.middle,140);step(dt=.42)
+    assert not h.setTempo and work.preview==120,(h.setTempo,work.preview)
+    click(600+fit.middle,55);assert h.setTempo==120
+    page(1)
+    h.bpm=155.37
+    def key(k):
+        h.ch=k;step();h.ch=0
+    def edit():
+        for _ in range(2):click(580+fit.middle,53)
+        assert work.edit
+    edit()
+    for k in "128.06":key(ord(k))
+    key(13);assert h.setTempo==128.06
+    edit();key(27);assert not h.quit and h.setTempo==128.06
+    for xx,dy,new in ((579,-12,158.37),(614,12,155.34),(614,-8,155.39)):
+        x,y=point(xx+fit.middle,55)
+        u=h.undos
+        step(x,y,1);step(x+35,y+int(dy/2),1);step(x-45,y+dy,1);step()
+        assert h.setTempo==new and h.undos==u+1,(size,h.setTempo,new,h.undos,u)
+    h.response=7
+    click(722+fit.middle,41)
+    assert (h.num,h.den)==(6,8)
+    h.response=16;h.text="11/16";click(722+fit.middle,41)
+    assert (h.num,h.den)==(11,16)
+    h.pos=0
+    click(688+fit.middle+2*(26+math.floor(fit.side/3)),60)
+    assert h.jump==1
+    h.ps=5
+    x,y=point(580+fit.middle,53);step(x,y,1);step(x,y-16,1);step()
+    assert h.setTempo==155.39
+    h.exit()
+    print("Passed",size)
+for size in [(960,260),(683,260),(640,260),(800,260),(812,260),(926,260),(1280,260),(1920,520)]:
+    exercise(size)
