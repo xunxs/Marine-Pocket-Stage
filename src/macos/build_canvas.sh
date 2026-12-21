@@ -8,7 +8,7 @@ clang++ -std=c++17 -O2 -fobjc-arc -dynamiclib -arch arm64 -arch x86_64 -mmacosx-
   src/macos/MarineCanvas.mm -o "$out"
 codesign --force -s - --timestamp=none "$out"
 codesign --verify --strict --all-architectures "$out"
-lipo -verify_arch arm64 x86_64 "$out"
+lipo "$out" -verify_arch arm64 x86_64
 shasum -a 256 "$out"
 if [[ $# -gt 0 ]]; then
   clang++ -std=c++17 -fobjc-arc -framework Cocoa -framework QuartzCore tests/canvas_mac.mm -o build/test-canvas
