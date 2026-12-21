@@ -41,7 +41,7 @@ def contents(archive):
     guide = (ROOT/"docs/guide.md").read_text("utf-8")
     guide = guide[:guide.index("## 从 3.1.3 升级或回退")]
     guide = guide.replace("四个像素", "四个逻辑点").replace("屏幕像素", "逻辑点")
-    guide = guide.replace("系统宋体小字号", "苹方小字号")
+    guide = guide.replace("系统字体小字号", "苹方小字号")
     entries["Guide.txt"] = ("请先阅读 README.txt。Mac 版辅助点按对应右键。\n\n" +
         "\n".join(line for line in guide.splitlines() if not line.startswith("独立版请先"))+"\n").encode()
     entries["SHA256SUMS.txt"] = "".join(digest(d)+"  "+k+"\n" for k,d in sorted(entries.items())).encode()

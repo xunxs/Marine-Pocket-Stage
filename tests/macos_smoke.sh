@@ -42,12 +42,27 @@ with Path('Profile/Scripts/__startup.lua').open('a') as f:
 PY
 ./Start.command "$sandbox/REAPER.app" > "$sandbox/host.log" 2>&1 &
 host=$!
-for i in {1..75}; do
+for i in {1..150}; do
   if [[ -f Profile/probe.log ]] && grep -q '^PASS' Profile/probe.log; then
     cat Profile/probe.log
     exit 0
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
+  if [[ "$i" == 45 || "$i" == 120 ]]; then
+    echo "Waiting for REAPER UI ($i seconds)"
+    ps -p "$host" -o stat=,etime=,%cpu=,rss=
+    ls -1 Profile
+    cat Profile/boot.log Profile/probe.log 2>/dev/null || true
+    swift - "$host" <<'SWIFT' || true
+import CoreGraphics
+import Foundation
+let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+for w in windows where (w[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) {
+    let title = w[kCGWindowName as String] as? String ?? ""
+    print("REAPER window", title, w[kCGWindowBounds as String] ?? "")
+}
+SWIFT
+  fi
   sleep 1
 done
 ls -1 Profile
