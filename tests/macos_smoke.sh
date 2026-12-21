@@ -42,13 +42,13 @@ with Path('Profile/Scripts/__startup.lua').open('a') as f:
 PY
 ./Start.command "$sandbox/REAPER.app" > "$sandbox/host.log" 2>&1 &
 host=$!
-for i in {1..65}; do
+for i in {1..90}; do
   if [[ -f Profile/probe.log ]] && grep -q '^PASS' Profile/probe.log; then
     cat Profile/probe.log
     exit 0
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 20 ]]; then
+  if [[ "$i" == 15 || "$i" == 33 || "$i" == 55 || "$i" == 78 ]]; then
     echo "Waiting for REAPER UI ($i seconds)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     ls -1 Profile
@@ -59,8 +59,16 @@ for i in {1..65}; do
       if [[ ! -f Profile/boot.log && "$(uname -m)" == x86_64 ]] &&
          grep -q 'doRewireDeviceInstall' "$sandbox/startup.txt" &&
          grep -q 'AuthorizationCopyRights' "$sandbox/startup.txt"; then
-        echo 'Intel host requests the optional ReWire install. Sending Cancel (Escape).'
-        osascript -e 'tell application "System Events" to key code 53' || echo 'Cancel unavailable on this runner.'
+        echo 'Declining optional ReWire installation on the Intel test desktop.'
+        # Never press Return or grant rights. Recheck the targeted wait before
+        # each retry. Some runners activate the authentication dialog late.
+        if [[ "$i" == 33 ]]; then
+          osascript -e 'tell application "System Events" to keystroke "." using command down' || echo 'Command-period unavailable.'
+        else
+          osascript -e 'tell application "System Events" to key code 53' || echo 'Escape unavailable.'
+        fi
+      else
+        awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
       fi
     fi
   fi
