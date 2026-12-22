@@ -172,7 +172,7 @@ function reaper.OpenMediaExplorer() return true end
 function reaper.CountSelectedMediaItems() return 0 end
 function reaper.EnumProjectMarkers3() return 0 end
 function reaper.GetLastColorThemeFile() return H.theme or "" end
-function reaper.file_exists() return false end
+function reaper.file_exists() return true end
 function reaper.GetMousePosition() return 0,0 end
 function reaper.UpdateArrange() end
 function reaper.atexit(f) H.exit=f end
