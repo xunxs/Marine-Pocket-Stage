@@ -1769,6 +1769,9 @@ local function draw_compact(now, dt, key_ch)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
   px("V4.9", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  -- FIND ALL keycap (collapsible unified search in the rack area below).
+  local entryClick=false
+  if work.globalEntryButton then entryClick=work:globalEntryButton(mx,my,clicked,down) or false end
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
@@ -2007,6 +2010,7 @@ local function draw_compact(now, dt, key_ch)
   end
 
   work:input(mx,my,clicked,rclicked,down,shift,wheel)
+  if entryClick and work.globalEntryClick then work:globalEntryClick() end
   work:map(st)
   work:paint(st,tr,master,master_muted)
   if fit.rackH>0 then
@@ -2124,6 +2128,9 @@ local function loop()
   if work.search and ch~=0 then
     -- Inline search owns every key, including Esc, until it is closed.
     work:searchKey(ch,chcp);ch=0
+  elseif ch~=0 and work.globalSearchKey and work:globalSearchKey(ch,chcp) then
+    -- Expanded FIND ALL owns the keyboard; Esc returns to the previous page.
+    ch=0
   elseif ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
@@ -2146,6 +2153,7 @@ local function loop()
   -- slices on every visible loop iteration, whichever page is open and even
   -- when the draw below is throttled. Hiding the deck pauses this work.
   work:sampleIndexTick(now)
+  if work.globalSearchTick then work:globalSearchTick(now) end
   if now - last_draw >= 0.022 then
     local dt = now - last_draw
     if dt > 0.12 then dt = 0.12 end
@@ -2163,7 +2171,10 @@ local function loop()
       end
       fit:arrange(ww,hh,compact,ratio)
       work:sync(now,compact)
-      work:sampleTick(now,compact and fit.rackH>=105 and fit.rectW>=926 and work.fileOpen and not work.finderOpen)
+      local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
+      local audible=compact and fit.rackH>0 and
+        ((gs and gs.open) or (fit.rackH>=105 and fit.rectW>=926 and work.fileOpen and not work.finderOpen))
+      work:sampleTick(now,audible)
       GFX.dest=fit.slot
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
       if running and not canvas.hidden then

@@ -106,6 +106,30 @@ function work:libraryFilter(which,reset)
   if ok then self[which]=key;self:filterFX(self.fxQuery) end
 end
 
+-- Read the host's installed FX index only when needed. The sorted catalog is
+-- shared by the compact Library, the expanded FX Library and FIND ALL; none
+-- of those filters reload it on ordinary keystrokes.
+function work:loadFXCatalog(refresh)
+  if self.catalog and not refresh then return self.catalog end
+  if not r.EnumInstalledFX then return nil end
+  local catalog,lookup={},{}
+  while true do
+    local ok,name,ident=r.EnumInstalledFX(#catalog)
+    if not ok then break end
+    local item=fxInfo(name)
+    item.ident=ident
+    catalog[#catalog+1]=item
+    lookup[name]=item
+  end
+  table.sort(catalog,function(a,b)
+    if a.format~=b.format then return a.format<b.format end
+    if a.maker~=b.maker then return a.maker<b.maker end
+    return a.sort<b.sort
+  end)
+  self.catalog,self.fxLookup=catalog,lookup
+  return catalog
+end
+
 function work:browseFX(refresh)
   if not r.EnumInstalledFX then return self:notice("FX LIBRARY UNAVAILABLE") end
   self.bookmarks[self.catalogOpen and "library" or "chain"]=self.offsets[2]
@@ -114,21 +138,7 @@ function work:browseFX(refresh)
   else
     -- Read the host's index only on first use or explicit refresh.
     if not self.catalog or refresh then
-      local catalog,lookup={},{}
-      while true do
-        local ok,name,ident=r.EnumInstalledFX(#catalog)
-        if not ok then break end
-        local item=fxInfo(name)
-        item.ident=ident
-        catalog[#catalog+1]=item
-        lookup[name]=item
-      end
-      table.sort(catalog,function(a,b)
-        if a.format~=b.format then return a.format<b.format end
-        if a.maker~=b.maker then return a.maker<b.maker end
-        return a.sort<b.sort
-      end)
-      self.catalog,self.fxLookup=catalog,lookup
+      self:loadFXCatalog(refresh)
       self:filterFX(self.fxQuery or "")
     end
     self.catalogOpen=true

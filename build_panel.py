@@ -31,6 +31,7 @@ def assemble():
         ("RACK", "rack.lua"),
         ("FX_GROUPS", "fx_groups.lua"),
         ("TRACK_ACTIVITY", "track_activity.lua"),
+        ("GLOBAL_SEARCH", "global_search.lua"),
         ("TEMPO", "tempo.lua"),
     ):
         slot = "--@@" + tag + "@@"
