@@ -447,8 +447,14 @@ local function compareBar(self,x,w,height,line,stripe)
     local hit
     hit,metaEnd=metaBar(self,327,u)
     if hit then return true end
+    -- PROJECT MEDIA sits after the tag filters so existing controls keep their
+    -- places in narrow docks and in the keyboard-free click flow.
+    local projX=metaEnd+4
+    if button(self,projX,327,46,26,"PROJ","PROJECT MEDIA: COLLECT / CHECK OFFLINE / RELINK","light")==1 then
+      self:projectMediaMenu();return true
+    end
     local selected=self:selectedAudioName()
-    local labelX=metaEnd+6
+    local labelX=projX+50
     if start-labelX-8>90 then
       label(self,selected and ("A   /   "..selected) or "Select one audio item to compare",
         labelX,327,start-labelX-6,26,15,soft())

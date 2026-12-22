@@ -23,6 +23,7 @@ def assemble():
         ("TRANSFER", "transfer.lua"),
         ("SAMPLES", "samples.lua"),
         ("COMPARE", "compare.lua"),
+        ("PROJECT_MEDIA", "project_media.lua"),
         ("SCOPE", "scope.lua"),
         ("WHEEL", "wheel.lua"),
         ("PAGES", "pages.lua"),
