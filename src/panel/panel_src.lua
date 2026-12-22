@@ -2105,6 +2105,8 @@ local function loop()
     elseif canvas.present then canvas:update(now,false) end
     return reaper.defer(loop)
   end
+  -- Optional signal history records while playing even when the finder is closed.
+  work:trackHistoryTick(now)
   local ch, chcp = GFX.getchar()
   if work.audition then
     if ch~=0 or (GFX.mouse_cap & 3)~=1 or not work:same() or (reaper.GetPlayState() & 4)~=0
