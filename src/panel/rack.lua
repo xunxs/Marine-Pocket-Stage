@@ -39,6 +39,13 @@ local function browserHeader(self,c)
     end
     cursor=cursor+30
   end
+  if c.id=="ROUTING" then
+    if focus.expandButton(self,cursor,263,false,"EXPAND ROUTING") then
+      ui.hit(self,"ROUTING_WIDE","open")
+      return
+    end
+    cursor=cursor+27
+  end
   local target,samples
   if fx and library then target,q="fx",self.fxQuery or ""
   elseif not fx and files then target,q,samples="samples",self.fileQuery or "",true
@@ -306,6 +313,7 @@ end
 -- The wide browser lives entirely below the deck. Narrow docks retain the
 -- original chain and routing views without any hidden filter actions.
 function work:rack(tr,now)
+  if self.routingTick then self:routingTick(tr) end
   local width,height=fit.rectW,fit.rackH
   local over=self.y>=260
   if not self.down or drag_mode~="rack" then self.scrollGrab=nil end
@@ -327,6 +335,8 @@ function work:rack(tr,now)
   local library=wide and not expanded and self.catalogOpen
   local fxWide=library and self:pageState("FX_BROWSER").open
   local finder=wide and self.finderOpen
+  local routeWide=wide and not expanded and not files and not finder and not fxWide and
+    self:pageState("ROUTING_WIDE").open
   local dark=night.on
   local ink=night:ink(DEEP)
   local dim=dark and night.soft or PLUM
@@ -356,6 +366,7 @@ function work:rack(tr,now)
   if expanded then edge[3]=clamp(floor(width*.265),258,390) end
   if fxWide then edge[2],edge[3]=clamp(floor(width*.265),250,370),width-4 end
   if finder then edge[1],edge[2]=clamp(floor(width*.265),250,370),width-4 end
+  if routeWide then edge[2],edge[3]=clamp(floor(width*.265),250,370),width-4 end
   local accents={dark and PINK or RASPBERRY,dark and MINT or INDIGO,dark and YELLOW or PLUM}
   local function column(k,id)
     local j=k-3+cols
@@ -371,6 +382,8 @@ function work:rack(tr,now)
     column(1,"TRACK_FINDER")
   elseif fxWide then
     column(2,"FX_BROWSER")
+  elseif routeWide then
+    column(2,"ROUTING_WIDE")
   else
     if cols==3 and not expanded then
       column(1,wide and (self.tool or ui.tools[1].id) or "TRACKS")

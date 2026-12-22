@@ -405,6 +405,7 @@ function work:sync(now,compact)
     end
   end
   local target=self:target()
+  if self.routingDrag and self.routingTick then self:routingTick(target) end
   if self.lastTarget~=target or changed then
     if drag_mode=="vol" or drag_mode=="pan" then drag_mode=nil;fit.drag=nil end
     last_click_id=nil;self.lastTarget=target
@@ -415,6 +416,7 @@ end
 canvas.cleanup=function(exiting)
   work.scope:close()
   work:endTrackListen()
+  if work.routingCancel then work:routingCancel() end
   work:clearDrop()
   work:cancelMix()
   if exiting or not running then work:peakTick(true) end
