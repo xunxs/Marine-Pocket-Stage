@@ -116,8 +116,19 @@ end
 -- A page owns its filter and decides what an explicit Shift-click does.
 function focus.searchField(self,target,value,placeholder,x,w,tip,off)
   local editing=self:searchEditing(target)
-  local k=button(self,x,265,w,25,"",tip.." / RIGHT: CLEAR",editing and "mint" or "light",off)
-  local ink=editing and DEEP or value and value~="" and primary() or soft()
+  local hot=not off and not self.cargo and self:hit(x,265,w,25,tip.." / RIGHT: CLEAR")
+  local k=hot and (self.left and 1 or self.right and 2 or nil)
+  local line=night.on and night.edge or BORDER_LAV
+  local paper=night.on and night.key or CREAM_L
+  local rim=editing and accent() or hot and mix(line,accent(),.48) or line
+  -- A flat recessed field keeps the caret clear at every width.
+  rect(x+2,265,w-4,25,rim)
+  rect(x,267,w,21,rim)
+  rect(x+2,266,w-4,23,paper)
+  rect(x+1,267,w-2,21,paper)
+  rect(x+2,266,w-4,1,line,.33)
+  if editing then rect(x+1,288,w-2,1,rim,.75) end
+  local ink=editing and primary() or value and value~="" and primary() or soft()
   local delta=target=="samples" and self.sampleSize-2 or target=="routing_wide" and 0
     or ((self.rackFontSize or 21)-21)//3
   label(self,self:searchDisplay(target,value,placeholder),x+10,265,w-20,25,17+2*delta,ink)

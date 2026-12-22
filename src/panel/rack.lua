@@ -68,8 +68,16 @@ local function browserHeader(self,c)
   local tip=samples and "SEARCH SUBFOLDERS / SHIFT: DIALOG" or
     (fx and library) and "SEARCH FX / SHIFT: DIALOG" or "SEARCH CURRENT LIST / SHIFT: DIALOG"
   local shown=editing and self:searchDisplay(target,q,"FIND") or (q~="" and q or "FIND")
-  local style=editing and "mint" or q~="" and "indigo" or "light"
-  if self:key(edge-bw,264,bw,18,shown,style,tip,needsFolder)==1 then
+  local pressed
+  if editing and not needsFolder then
+    rect(edge-bw,264,bw,18,focus.accent())
+    rect(edge-bw+1,265,bw-2,16,night.on and night.key or CREAM_L)
+    self:text(shown,edge-bw+4,269,bw-8,focus.primary())
+    pressed=self:hit(edge-bw,264,bw,18,tip) and self.left
+  else
+    pressed=self:key(edge-bw,264,bw,18,shown,q~="" and "indigo" or "light",tip,needsFolder)==1
+  end
+  if pressed then
     if self.shift then
       if target=="fx" then self:findFX()
       elseif samples then self:fileAction("find")

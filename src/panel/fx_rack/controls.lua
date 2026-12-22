@@ -20,13 +20,17 @@ local function idMap(s)
   return ids,num
 end
 function R.encode(s,portable)
-  local _,numbers=idMap(s)
+  local ids,numbers=idMap(s)
   local rows={"M1"}
   local function bind(index,b)
     if not numbers[b.id] then return end
-    rows[#rows+1]=pack("B",index,portable and numbers[b.id] or b.id,b.key,b.name,b.lo,b.hi,b.fx,b.curve or "linear")
+    rows[#rows+1]=pack("B",index,portable and numbers[b.id] or b.id,b.key,b.name,b.lo,b.hi,b.fx,b.curve or "linear",b.role or "")
   end
-  for _,id in ipairs((idMap(s))) do
+  for _,id in ipairs(ids) do
+    local ref=portable and numbers[id] or id
+    local note=s.notes[id]
+    if note then rows[#rows+1]=pack("N",ref,note.layout,note.design) end
+    if s.roles[id] then rows[#rows+1]=pack("R",ref,s.roles[id]) end
     for _,b in ipairs(s.pins[id] or {}) do bind(0,b) end
   end
   for j,m in ipairs(s.macros) do
@@ -37,17 +41,24 @@ function R.encode(s,portable)
 end
 function R.decode(s,data,portable)
   local ids=idMap(s)
-  s.pins,s.macros={},{}
+  s.pins,s.macros,s.roles,s.notes={},{},{},{}
   for j=1,8 do s.macros[j]={name="Macro "..j,val=0,targets={}} end
   for row in data:gmatch("[^;]+") do
     local a=entries(row)
     local j=tonumber(a[2])
     local m=s.macros[j]
-    if a[1]=="M" and m and tonumber(a[4]) then
+    if a[1]=="N" or a[1]=="R" then
+      local id=portable and ids[j] or a[2]
+      local n=s.nodes[id]
+      if n and R.inside(n,s.nodes[s.root]) then
+        if a[1]=="N" and n.kind=="rack" then s.notes[id]={layout=a[3] or "",design=a[4] or ""}
+        elseif a[1]=="R" and n.kind=="chain" then s.roles[id]=a[3] end
+      end
+    elseif a[1]=="M" and m and tonumber(a[4]) then
       m.name,m.val,m.link=a[3],clamp(tonumber(a[4]),0,1),a[5]=="1"
     elseif a[1]=="B" and (j==0 or m) and a[8] and tonumber(a[6]) and tonumber(a[7]) then
       local id=portable and ids[tonumber(a[3])] or a[3]
-      local b={id=id,key=a[4],name=a[5],lo=tonumber(a[6]),hi=tonumber(a[7]),fx=a[8],curve=a[9] or "linear"}
+      local b={id=id,key=a[4],name=a[5],lo=tonumber(a[6]),hi=tonumber(a[7]),fx=a[8],curve=a[9] or "linear",role=a[10] or ""}
       if m then m.targets[#m.targets+1]=b
       else s.pins[id]=s.pins[id] or {};table.insert(s.pins[id],b) end
     end
@@ -117,8 +128,9 @@ function R.mapParam(s,b,i,lo,hi)
     end
     lo,hi=tonumber(a)/100,tonumber(h)/100
   end
-  for j,t in ipairs(m.targets) do if same(t,b) then table.remove(m.targets,j);break end end
-  table.insert(m.targets,{id=b.id,key=b.key,name=b.name,fx=b.fx,lo=lo,hi=hi,curve=b.curve})
+  local index,prev=#m.targets+1,b
+  for j,t in ipairs(m.targets) do if same(t,b) then index,prev=j,t;break end end
+  m.targets[index]={id=b.id,key=b.key,name=b.name,fx=b.fx,lo=lo,hi=hi,curve=prev.curve,role=prev.role}
   R.persist(s);R.note(s,"Mapped to "..m.name)
 end
 function R.editParam(s,b)
@@ -231,11 +243,13 @@ function R.bypass(s,n)
   end
 end
 function R.close(s)
+  R.unlisten(s)
   R.endDrag(s);work.activeRack=nil;work.rackNext=nil;work.rackText=nil
   work:searchStop()
 end
 function R.back(s)
-  if s.pick then s.pick=nil;work:searchStop()
+  if s.monitor then R.unlisten(s)
+  elseif s.pick then s.pick=nil;work:searchStop()
   elseif s.learn then s.learn=nil
   elseif s.drag then R.endDrag(s)
   elseif s.mode=="macro" then s.mode=s.lastMode or "mix"

@@ -17,6 +17,12 @@ function R.draw(s,now)
   local parallel=#rack.kids>1
   local map,macro=s.mode=="map",s.mode=="macro"
   local left,rc,mx,my=self.left,self.right,self.x,self.y
+  -- Preview must end before toggling a different control.
+  if s.monitor and (left or rc) then
+    -- Restore before any other action can read or persist preview levels.
+    R.unlisten(s)
+    s.justReleased=true
+  else s.justReleased=nil end
   local wheel=self.wheel~=0 and (self.wheel<0 and 1 or -1) or 0
   local action,drop
   local function hit(...) return self:hit(...) end
@@ -161,9 +167,11 @@ function R.draw(s,now)
     local items={"重命名 / Rename","打开原生界面 / Open native","删除 / Delete"}
     if branch then
       items[4]="插入预设子组 / Insert rack preset"
+      items[5]="链用途 / Chain role"
     elseif group then
       items[4]="解散单链组 / Ungroup single chain"
       items[5]="打开子组 / Enter rack"
+      items[6]="结构说明与音色备注 / Rack notes"
     elseif not branch then
       items[4]="复制 / Duplicate"
       items[5]="编组至选中位置 / Group range to selection"
@@ -191,6 +199,7 @@ function R.draw(s,now)
     elseif k==4 then
       local id
       if R.change(s,"Duplicate",function() id=R.move(s,n.id,n.parent.id,n.pos+1,true) end) then R.focus(s,id) end
+    elseif k==6 and group or k==5 and branch then R.annotate(s,n)
     elseif k==5 and group then R.enter(s,n.id)
     elseif k==5 then
       local ids,id={},nil
@@ -331,7 +340,7 @@ function R.draw(s,now)
     if key("...",b+254,y,38,25)==1 then later(function() menu(root) end) end
   end
   local function beginDrag(n)
-    s.drag={id=n.id,label=n.name,fromX=mx,fromY=my,copy=s.copy}
+    s.drag={id=n.id,label=n.name,fromX=mx,fromY=my,copy=s.copy,version=r.GetProjectStateChangeCount(0)}
   end
   local function inspector()
     front(Z,Cw)
@@ -420,8 +429,12 @@ function R.draw(s,now)
     front(L,w)
     if w>=299 then caption(parallel and "PARALLEL" or "SERIAL",L+9,body,78,rose) end
     if key("+ SET",X-216,body+5,56,24,"normal")==1 then
-      local k=self:menu({"Dry + Wet","Sub + Punch + Air","Dry + Punch + Space + Air","Cancel"})
-      if k and k>0 and k<4 then later(function() R.structure(s,k) end) end
+      local k=self:menu({"低频保护 / Low protect 120 Hz  ·  JS 3-Band Splitter",
+        "并联失真 / Parallel drive 75:25  ·  JS Saturation","Dry + Wet 50:50",
+        "Mid + Side  ·  JS Stereo Field","空链 / Sub + Punch + Air","空链 / Dry + Punch + Space + Air","Cancel"})
+      if k and k>0 and k<7 then later(function()
+        if k<=4 then R.recipe(s,k) else R.structure(s,k-3) end
+      end) end
     end
     if key("+ CHAIN",X-156,body+5,81,24,"normal")==1 then later(function() addLane(false) end) end
     if key("+ DRY",X-71,body+5,55,24)==1 then later(function() addLane(true) end) end
@@ -486,6 +499,25 @@ function R.draw(s,now)
     end) end
     if key("...",Z-45,body+5,31,24)==1 then later(function() menu(lane) end) end
     local x,cw=X+8,cW-21
+    local bank=s.ab and s.ab[lane.id] or {}
+    for i,slot in ipairs({"A","B"}) do
+      local bx=x+(i-1)*40
+      local b=key(bank[slot] and slot or slot.."+",bx,y,36,23,bank[slot] and "normal" or nil)
+      if b then later(function() R.compare(s,lane.id,slot,b==2) end) end
+      hit(bx,y,36,23,bank[slot] and "RECALL "..slot.." / RIGHT: REPLACE" or "CAPTURE "..slot)
+    end
+    local audition=s.monitor
+    local solo=key("SOLO",x+82,y,55,23,audition and not audition.hold and "gold" or nil,not parallel)
+    local ear=key("LISTEN",x+141,y,72,23,audition and audition.hold and "mint" or nil,not parallel)
+    hit(x+141,y,72,23,"HOLD TO HEAR THIS CHAIN")
+    if ear==1 or solo==1 and not s.justReleased then
+      later(function() R.monitor(s,lane.id,ear==1,GFX.getchar(65537)&3) end)
+    end
+    local role=s.roles[lane.id]
+    if key("ROLE",x+220,y,51,23,role and "normal" or nil)==1 then later(function() R.annotate(s,lane) end) end
+    txt(role or (cw>612 and "Add a chain role" or ""),x+278,y,cw-353,23,14,role and gold or dim,0,true)
+    if key("NOTES",x+cw-69,y,69,23,s.notes[root.id] and "normal" or nil)==1 then later(function() R.annotate(s,root) end) end
+    y=y+30
     local n=R.size(lane)
     local nr=max(1,(B-y-40)//35)
     local rh=min(43,(B-y-40)//nr)
@@ -598,6 +630,12 @@ function R.draw(s,now)
       xoff=pan.col+floor((pan.x-mx)*page/full+.5)
       s.scroll[id]=pan.row+floor((pan.y-my)/h+.5)
     end
+    if pan and pan.id and over and now>=(pan.nextScroll or 0) then
+      if mx<x0 then xoff=xoff-1 elseif mx>x1 then xoff=xoff+1 end
+      if my<top+16 then s.scroll[id]=(s.scroll[id] or 0)-1
+      elseif my>top+height-16 then s.scroll[id]=(s.scroll[id] or 0)+1 end
+      pan.nextScroll=now+.25
+    end
     local cap=max(0,longest-page)
     if cap>0 then
       if hit(X+13,B-12,cW-26,11) and left then s.drag={line=true} end
@@ -634,7 +672,8 @@ function R.draw(s,now)
         level=off and "MUTE" or (wet<1 and fmt("%.0f%%  ",100*wet) or "")..fmt("%.1f dB",r.TrackFX_GetParam(s.tr,l.trim.idx,0))
       end
       local outW=mixer and 62 or 0
-      txt(fmt("%02d   %s",i,l.name),x0+16,y0,full-148-outW,23,15,c,0,true)
+      local role=s.roles[l.id]
+      txt(fmt("%02d   %s",i,l.name)..(role and "  /  "..role or ""),x0+16,y0,full-148-outW,23,15,c,0,true)
       txt(level,x1-125-outW,y0,112,23,14,off and rose or dim,1)
       if mixer and key("JSFX",x1-61,y0,57,21,"gold")==1 then
         block=true;R.editor(s,l.trim)
@@ -653,8 +692,9 @@ function R.draw(s,now)
         rect(x+3,ny,nodeW-6,2,on and line or muted)
         led(x,cy,line);led(x+nodeW,cy,line)
         arrow(x-9,cy,trace)
-        if group and nodeW>110 then icon(x+7,ny+7,lilac) end
-        local dx=group and nodeW>110 and 31 or 9
+        grip(x+8,cy-5,line)
+        if group and nodeW>132 then icon(x+21,ny+7,lilac) end
+        local dx=group and nodeW>132 and 43 or 19
         txt(f.name,x+dx,ny+2,nodeW-dx-27,nodeH>=45 and 30 or nodeH-3,15,on and ink or dim,0,true)
         if nodeH>=45 then
           local b=(s.pins[f.id] or {})[1]
@@ -670,9 +710,21 @@ function R.draw(s,now)
         end
         if hot then
           block=true
-          if left and mx>x+nodeW-27 then later(function()
+          if left and mx<x+20 then beginDrag(f)
+          elseif left and mx>x+nodeW-27 then later(function()
             if group then R.enter(s,f.id) else R.focus(s,f.id);R.editor(s,f) end
           end) else choose(f,true) end
+        end
+      end
+      if s.drag and s.drag.id and hit(x0,y0+22,full,h-22) then
+        local slot=clamp(floor((mx-x0)*visible/full+.5),0,visible)
+        local at=visible==0 and x0+full//2 or x0+floor(full*slot/visible)
+        local moved=s.nodes[s.drag.id]
+        if moved and not R.inside(l,moved) then
+          drop={pid=l.id,pos=offset+slot+1}
+          local y=cy-nodeH//2-2
+          rect(at-1,y,3,nodeH+4,aqua)
+          rect(at-5,y,11,3,aqua);rect(at-5,y+nodeH+1,11,3,aqua)
         end
       end
     end
@@ -752,6 +804,11 @@ function R.draw(s,now)
     end
     local list=activeMacro.targets
     local nr=max(1,(B-y-37)//62)
+    if s.drag and s.drag.target and now>=(s.drag.nextScroll or 0) and mx>=X and mx<Z then
+      if my<y then s.scroll.targets=(s.scroll.targets or 0)-1
+      elseif my>y+nr*62 then s.scroll.targets=(s.scroll.targets or 0)+1 end
+      s.drag.nextScroll=now+.22
+    end
     lo,hi=window("targets",#list,nr,X+2,y,cW-4,B-y-37)
     if #list==0 then txt("Select a pin on the right to map",X,y,cW,B-y-40,16,dim,.5) end
     for i=lo,hi do
@@ -759,8 +816,20 @@ function R.draw(s,now)
       local cy=y+(i-lo)*62
       local _,value=R.getValue(s,b)
       rect(X+6,cy,cW-18,59,rail)
-      txt(n and n.path or "Unavailable",X+14,cy+2,cW-90,23,14,dim)
-      txt(b.name.."   /   "..value,X+14,cy+25,cW-226,29,15,ink,0,true)
+      grip(X+13,cy+24,dim)
+      local role=b.role and b.role~="" and b.role
+      txt(n and n.path or "Unavailable",X+28,cy+2,cW-182,23,14,dim)
+      txt((role and role.."  /  " or "")..b.name.."   /   "..value,X+28,cy+25,cW-240,29,15,ink,0,true)
+      if key("ROLE",X+cW-149,cy+3,54,21,role and "normal" or nil)==1 then
+        later(function() R.targetEdit(s,s.macro,b) end)
+      end
+      if left and hit(X+6,cy,21,59) then s.drag={target=b,index=i,macroIndex=s.macro} end
+      if s.drag and s.drag.target and hit(X+6,cy,cW-18,62) then
+        local below=my>=cy+31
+        local slot=i+(below and 1 or 0)
+        drop={to=slot-(slot>s.drag.index and 1 or 0)}
+        rect(X+7,cy+(below and 60 or -1),cW-19,2,aqua)
+      end
       txt(fmt("%g > %g %%",b.lo*100,b.hi*100),X+cW-208,cy+25,94,28,14,gold,.5)
       if key("RANGE",X+cW-112,cy+29,59,22,nil,activeMacro.link)==1 then later(function() R.mapParam(s,b,s.macro) end) end
       if key("X",X+cW-47,cy+29,28,22,nil,activeMacro.link)==1 then later(function() table.remove(list,i);R.persist(s) end) end
@@ -768,7 +837,7 @@ function R.draw(s,now)
         b.curve=({linear="slow",slow="fast",fast="smooth",smooth="linear"})[b.curve or "linear"]
         R.persist(s)
       end
-      if left and n and hit(X+7,cy,cW-225,55) then
+      if left and n and hit(X+28,cy,cW-246,55) then
         s.macroTarget=i
         R.focus(s,n.id)
         R.editor(s,n)
@@ -816,13 +885,25 @@ function R.draw(s,now)
   end
   if d and not self.down then
     R.endDrag(s)
-    if d.id and drop and (abs(mx-d.fromX)+abs(my-d.fromY)>4) then
+    if d.target and drop and drop.to and d.index~=drop.to then
+      R.targetEdit(s,d.macroIndex,d.target,drop.to)
+    elseif d.id and drop and (abs(mx-d.fromX)+abs(my-d.fromY)>4) then
       local id
       local copy=d.copy or s.copy
       if R.change(s,copy and "Copy" or "Move",function()
+        assert(d.version==r.GetProjectStateChangeCount(0),"Project changed / drag again")
+        local dest=R.at(s,drop.pid)
+        local from=R.at(s,d.id)
+        assert(dest.kind=="chain" and from.parent.kind=="chain" and from.kind~="trim" and
+          R.inside(dest,s.nodes[s.root]) and R.inside(from,s.nodes[s.root]) and
+          drop.pos<=R.size(dest)+1,"Chain changed")
         id=R.move(s,d.id,drop.pid,drop.pos,copy)
       end) then R.focus(s,id) end
     end
+  end
+  if s.monitor then
+    s.message=(s.monitor.hold and "LISTEN   /   Release to restore" or "SOLO   /   Esc to restore")
+    s.untilTime=now+.08
   end
   if s.untilTime and now<s.untilTime and not s.pick and not self.search then
     local x=W>=1130 and 492 or 371

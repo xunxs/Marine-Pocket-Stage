@@ -42,10 +42,10 @@ function R.save(s,name)
   local stem=base()..name
   if r.file_exists(stem..".RfxChain") and r.MB("Replace "..name.."?","MARINE",4)~=6 then return end
   r.RecursiveCreateDirectory(base(),0)
-  -- Only pins and macro metadata need a sidecar. Reset an existing sidecar
+  -- Only panel annotations, pins and macros need a sidecar. Reset an existing sidecar
   -- when replacing a mapped preset with a plain one.
   local sidecar=stem..".mps"
-  local mapped=next(s.pins)~=nil
+  local mapped=next(s.pins)~=nil or next(s.notes)~=nil or next(s.roles)~=nil
   for i,m in ipairs(s.macros) do
     if #m.targets>0 or m.link or m.name~="Macro "..i then mapped=true;break end
   end
@@ -79,6 +79,8 @@ function R.restore(s,name,pid)
     if pid then
       local sub={root=new.id,order=s.order,nodes=s.nodes}
       R.decode(sub,meta,true)
+      for id,note in pairs(sub.notes) do s.notes[id]=note end
+      for id,role in pairs(sub.roles) do s.roles[id]=role end
       for id,pins in pairs(sub.pins) do s.pins[id]=pins end
       for _,m in ipairs(sub.macros) do
         assert(not m.link,"Unlink and save before nesting")

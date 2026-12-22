@@ -2130,6 +2130,9 @@ local function loop()
   -- Optional signal history records while playing even when the finder is closed.
   work:trackHistoryTick(now)
   local ch, chcp = GFX.getchar()
+  if work.activeRack and work.activeRack.monitor then
+    if work.fxRack.monitorTick(work.activeRack,ch,GFX.mouse_cap,GFX.getchar(65537),now) then ch=0 end
+  end
   if work.audition then
     if ch~=0 or (GFX.mouse_cap & 3)~=1 or not work:same() or (reaper.GetPlayState() & 4)~=0
        or (GFX.getchar(65537)&work.audition.focus)~=work.audition.focus or now-work.audition.start>=15 then

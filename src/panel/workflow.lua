@@ -722,6 +722,7 @@ function work:sync(now,compact)
   if changed or (compact and self.page~="VU") then self.scope:close() end
 end
 canvas.cleanup=function(exiting)
+  if work.activeRack then work.fxRack.unlisten(work.activeRack) end
   if work.loopTemp then
     if work:same() and (r.GetPlayState()&4)==0 then work:restoreSectionLoop(true) end
     work.loopTemp=nil
