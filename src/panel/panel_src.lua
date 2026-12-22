@@ -1233,6 +1233,7 @@ end
 --@@TRANSFER@@
 --@@SAMPLES@@
 --@@COMPARE@@
+--@@PROJECT_MEDIA@@
 --@@PAGES@@
 --@@TEMPO@@
 
