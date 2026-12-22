@@ -548,6 +548,7 @@ function work:sync(now,compact)
     self:cancelTap();self.msg=nil;self.hover=nil;self.pending=nil
     drag_mode=nil;fit.drag=nil;last_click_id=nil
     clipL,clipR,pkL,pkR,vuL,vuR=false,false,-99,-99,-99,-99
+    if self.sampleIndexProjectChanged then self:sampleIndexProjectChanged() end
   end
   self:poll()
   local index=r.GetProjectStateChangeCount and r.GetProjectStateChangeCount(0) or 0
@@ -601,6 +602,8 @@ canvas.cleanup=function(exiting)
   if exiting or not running then work:peakTick(true) end
   work:stopSample()
   work:saveListenSettings()
+  -- Hide pauses the sample index; a real close cancels its slice work.
+  if (exiting or not running) and work.sampleIndexClose then work:sampleIndexClose() end
   work:wet();work:stopPicker();work:clearTempo()
 end
 end

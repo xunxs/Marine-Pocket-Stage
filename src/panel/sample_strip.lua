@@ -60,7 +60,8 @@ local function sampleBar(self,x,w,range,ink,dim,small)
   local parentIndex=first and first.parentIndex
   local parent=parentIndex and self.fileRows[parentIndex]
   local folder=parent and parent.name or dir and dir:match("([^/\\]+)[/\\]$") or dir or "NO FOLDER"
-  if self.searchBusy then range="SCAN "..#self.fileRows end
+  local badge=self.sampleIndexBadge and self:sampleIndexBadge(#self.fileRows)
+  if badge then range=badge elseif self.searchBusy then range="SCAN "..#self.fileRows end
   local start=x+bw+61
   local space=x+w-start-16-px_w(range,1)
   if small and dir then

@@ -1226,6 +1226,7 @@ end
 --@@NAVIGATOR@@
 --@@SEARCH@@
 --@@SAMPLE_METADATA@@
+--@@SAMPLE_INDEX@@
 --@@SAMPLE_FILTER@@
 --@@LIBRARY@@
 --@@TRANSFER@@
@@ -2138,6 +2139,10 @@ local function loop()
       if ok and st and ((st & 1) == 0) then pcall(GFX.dock, 1 + (2 << 8)) end
     end
   end
+  -- The sample index keeps loading, scanning, verifying and saving in small
+  -- slices on every visible loop iteration, whichever page is open and even
+  -- when the draw below is throttled. Hiding the deck pauses this work.
+  work:sampleIndexTick(now)
   if now - last_draw >= 0.022 then
     local dt = now - last_draw
     if dt > 0.12 then dt = 0.12 end
