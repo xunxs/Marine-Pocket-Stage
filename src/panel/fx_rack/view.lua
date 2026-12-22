@@ -640,8 +640,29 @@ function R.draw(s,now)
   end
   local function macros()
     local w=X-L-8
-    local y=body+40
     local activeMacro=s.macros[s.macro]
+    local contextTarget=s.macroTarget and activeMacro.targets[s.macroTarget]
+    local contextNode=contextTarget and s.nodes[contextTarget.id] or sel
+    local contextPath=contextNode and contextNode.path or (lane and lane.path or "No target selected")
+    local function contextBar(x,y,w)
+      panel(x+4,y,w-8,30,deep,edge)
+      rect(x+8,y+4,3,21,rose)
+      txt("ROUTE CONTEXT",x+18,y+1,112,27,13,rose,0,true)
+      txt(contextPath,x+137,y+1,w-232,27,14,ink,0,true)
+      if key("MAP",x+w-87,y+4,57,22,"normal")==1 then
+        later(function()
+          if contextNode then R.focus(s,contextNode.id) end
+          s.mode="map";s.reveal=true
+        end)
+      end
+      if key("CHAIN",x+w-27,y+4,23,22,"normal")==1 then
+        later(function()
+          if contextNode then R.focus(s,contextNode.id) end
+          s.mode="mix"
+        end)
+      end
+    end
+    local y=body+76
     front(L,w);caption("MACRO BANK",L+10,body,100,rose)
     if key("NAME",X-76,body+5,58,24,nil,activeMacro.link)==1 then later(function()
       local name=self:ask("MACRO","Name",activeMacro.name)
@@ -663,12 +684,19 @@ function R.draw(s,now)
       rect(L+6,cy,3,h-3,c)
       txt(fmt("%02d   %s",i,m.name),L+16,cy,w-79,h-23,16,a and rose or ink,0,true)
       txt(fmt("%.0f%%",m.val*100),X-75,cy,50,h-23,14,c,1,true)
-      if hit(L+6,cy,w-18,h-3) and left then later(function() s.macro=i;s.scroll.targets=0 end) end
+      if hit(L+6,cy,w-18,h-3) and left then
+        later(function()
+          s.macro=i;s.macroTarget=1;s.scroll.targets=0
+          local b=s.macros[i].targets[1]
+          if b and s.nodes[b.id] then R.focus(s,b.id) end
+        end)
+      end
       if #m.targets>0 then control(L+20,cy+h-15,w-47,c,nil,i)
       else rect(L+20,cy+h-16,w-47,3,soft) end
     end
     front(X,cW)
     caption("TARGETS",X+10,body,78,aqua)
+    contextBar(X,body+36,cW)
     txt(activeMacro.name,X+111,body,cW-212,35,17,ink,0,true)
     if key(activeMacro.link and "UNLINK" or "LINK",X+cW-88,body+5,76,24,activeMacro.link and "mint" or "normal",#activeMacro.targets==0)==1 then
       later(function() R.link(s,s.macro) end)
@@ -691,11 +719,18 @@ function R.draw(s,now)
         b.curve=({linear="slow",slow="fast",fast="smooth",smooth="linear"})[b.curve or "linear"]
         R.persist(s)
       end
-      if left and n and hit(X+7,cy,cW-225,55) then R.editor(s,n) end
+      if left and n and hit(X+7,cy,cW-225,55) then
+        s.macroTarget=i
+        R.focus(s,n.id)
+        R.editor(s,n)
+      end
     end
     txt(activeMacro.link and "REAPER link   /   Automate on the outer container" or "LINK   /   native linear mapping for VST targets",X+12,B-34,cW-24,30,14,dim)
     front(Z,Cw);caption("PINNED",Z+10,body,78,gold)
-    if key("MIX",right-66,body+5,56,24,"normal")==1 then later(function() s.mode="mix" end) end
+    if key("MIX",right-66,body+5,56,24,"normal")==1 then later(function()
+      if contextNode then R.focus(s,contextNode.id) end
+      s.mode="mix"
+    end) end
     local pins={}
     for _,n in ipairs(s.order) do
       if R.inside(n,root) then for _,b in ipairs(s.pins[n.id] or {}) do pins[#pins+1]=b end end
