@@ -168,7 +168,7 @@ function work:mixTime(s)
   if not m or not s or (r.GetPlayState()&1)==0 then return end
   local active
   if m.token then active=m.candidate else active=m.original end
-  if not active or active.path~=s.path then return end
+  if not self:sameSample(active,s) then return end
   if r.GetTakeNumStretchMarkers and r.GetTakeNumStretchMarkers(m.take)>0 then return end
   local t=r.GetPlayPosition()-r.GetMediaItemInfo_Value(m.item,"D_POSITION")
   if t<0 or t>=r.GetMediaItemInfo_Value(m.item,"D_LENGTH") then return end
@@ -217,7 +217,7 @@ function work:startMix()
   original.duration=original.duration or 0
   local m=self.compare
   self.compare={item=item,take=take,source=source,path=path,name=name,original=original,
-    candidate=self.sample and self.sample.path~=path and self.sample or nil,
+    candidate=self.sample and not self:sameSample(self.sample,{path=path}) and self.sample or nil,
     match=newMatch()}
   self:matchRefresh(self.compare)
   self:notice("PLAY PROJECT / PICK B")
@@ -254,9 +254,14 @@ end
 function work:auditionMix(row)
   if not self:checkMix() then return end
   local m=self.compare
+  -- Choosing the original source again returns to A; it is not a new B
+  -- candidate and must not replace the last candidate identity.
+  if row and row.path and self:sameSample(row,{path=m.path}) then
+    self:originalMix();self:notice("ORIGINAL SAMPLE");return
+  end
   local s=self:selectSample(row)
   if not s then self:originalMix();return end
-  if s.path==m.path then self:originalMix();self:notice("ORIGINAL SAMPLE");return end
+  if self:sameSample(s,{path=m.path}) then self:originalMix();self:notice("ORIGINAL SAMPLE");return end
   if s.duration<=r.GetMediaItemTakeInfo_Value(m.take,"D_STARTOFFS") then
     self:originalMix();self:notice("SHORTER THAN OFFSET");return
   end
