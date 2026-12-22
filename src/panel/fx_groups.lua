@@ -182,24 +182,51 @@ local function prepare(item,tags)
   end
   item.display=display
   item.kind=classify(item,tags)
-  item.search=(item.label.." "..item.kind):lower()
+  local fields={item.label,item.kind}
+  if item.format~="OTHER" then fields[#fields+1]=item.format end
+  if item.maker~="OTHER" then fields[#fields+1]=item.maker end
+  item.search=table.concat(fields," "):lower()
 end
+
+-- Shared by the compact Library and the expanded FX Library: case-insensitive,
+-- order-independent words separated by any whitespace (including full-width).
+function work:fxWords(query)
+  local words={}
+  local s=tostring(query or ""):gsub("\227\128\128"," "):gsub("\194\160"," ")
+  for word in s:lower():gmatch("%S+") do words[#words+1]=word end
+  return words
+end
+
+function work:fxTags()
+  if self.fxTagCatalog~=self.catalog then
+    self.fxTagCatalog,self.fxTagSet=self.catalog,readTags()
+  end
+  return self.fxTagSet
+end
+
+function work:fxMatch(item,words,tags)
+  prepare(item,tags)
+  for _,word in ipairs(words) do
+    if not item.search:find(word,1,true) then return false end
+  end
+  return true
+end
+
 function fxGroups.results(self,s)
   local col=load(self)
   local stars=table.concat(self.fxStars,"\t")
   if s.results and s.catalog==self.catalog and s.stars==stars and s.recent==col.recent then return end
-  if s.catalog~=self.catalog then s.tags=readTags() end
+  local tags=self:fxTags()
+  if s.catalog~=self.catalog then s.tags=tags end
   s.catalog,s.stars,s.recent=self.catalog,stars,col.recent
   s.starred,s.formats,s.makers,s.counts=setOf(self.fxStars),{},{},{}
   s.results,s.names={},col.names
-  local words={}
-  for word in s.query:lower():gmatch("%S+") do words[#words+1]=word end
+  local words=self:fxWords(s.query)
   local group=col.members[s.group]
   s.emptyGroup=group and not next(group)
   local function match(item)
     if not item or (group and not group[item.label]) or (s.mode=="FAV" and not s.starred[item.label]) then return end
-    prepare(item,s.tags)
-    for _,word in ipairs(words) do if not item.search:find(word,1,true) then return end end
+    if not self:fxMatch(item,words,tags) then return end
     local format=not s.format or item.format==s.format
     local maker=not s.maker or item.maker==s.maker
     if format and maker then s.counts[item.kind]=(s.counts[item.kind] or 0)+1 end

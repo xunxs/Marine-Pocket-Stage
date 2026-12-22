@@ -76,10 +76,11 @@ function work:filterFX(s)
   self.fxQuery=s
   local matches,formats,makers,stars={},{},{},{}
   for _,v in ipairs(self.fxStars) do stars[v]=true end
-  local needle=s:lower()
+  local words=self:fxWords(s)
+  local tags=self.catalog and self:fxTags()
   for _,item in ipairs(self.catalog or {}) do
     if (not self.instruments or item.inst) and (not self.starOnly or stars[item.label]) and
-       item.label:lower():find(needle,1,true) then
+       (not tags or self:fxMatch(item,words,tags)) then
       local format=not self.format or self.format==item.format
       local maker=not self.maker or self.maker==item.maker
       if maker then formats[item.format]=(formats[item.format] or 0)+1 end

@@ -20,6 +20,7 @@ H.fx={
   {"VST3: Star Light (Maker)",[[C:\VST3\Star Light.vst3]]},
   {"VST3i: Drum Room (Maker)","Drum_Room.vst3"},
   {"AU: Maker: Star Delay","delay"},
+  {"VST3: 人声延迟 (深海)","vocal_delay.vst3"},
 }
 for i=1,32 do H.fx[#H.fx+1]={"VST: Number "..i.." (Test)","test"..i} end
 function reaper.GetResourcePath() return H.root end
@@ -159,6 +160,47 @@ with TemporaryDirectory() as tmp:
     assert s.mode == "RECENT" and len(s.results) == 1 and s.results[1].label == first
     click(28, 273)
     assert not s.open and work.catalogOpen and work.fxQuery == ""
+    # Compact Library uses the same multi-word rules as the expanded browser.
+    star_au, star_vst3 = "AU: Maker: Star Delay", "VST3: Star Light (Maker)"
+    zh_fx = "VST3: 人声延迟 (深海)"
+    reads = h.reads
+    h.text = "maker star"
+    click(left + 256, 272)
+    assert work.fxQuery == "maker star" and len(work.fxResults) == 2
+    assert {work.fxResults[1], work.fxResults[2]} == {star_au, star_vst3}
+    click(left + 48, 295, 3)
+    assert work.format == "VST3" and len(work.fxResults) == 1 and work.fxResults[1] == star_vst3
+    click(left + 48, 295, right=True)
+    assert not work.format and len(work.fxResults) == 2
+    h.text = "  Star   MAKER "
+    click(left + 256, 272)
+    assert len(work.fxResults) == 2
+    h.text = "人声"
+    click(left + 256, 272)
+    assert len(work.fxResults) == 1 and work.fxResults[1] == zh_fx
+    h.text = "延迟 深海"
+    click(left + 256, 272)
+    assert len(work.fxResults) == 1 and work.fxResults[1] == zh_fx
+    h.text = "延迟 不存在"
+    click(left + 256, 272)
+    assert len(work.fxResults) == 0
+    click(left + 278, 272)
+    assert work.fxQuery == "" and len(work.fxResults) == len(h.fx)
+    h.text = "   "
+    click(left + 256, 272)
+    assert work.fxQuery == "" and len(work.fxResults) == len(h.fx)
+    h.text = "maker star"
+    click(left + 256, 272)
+    click(left + 230, 295)
+    assert work.starOnly and len(work.fxResults) == 1 and work.fxResults[1] == first
+    click(left + 230, 295)
+    assert not work.starOnly and len(work.fxResults) == 2
+    reads = h.reads
+    click(left + 118, 272, right=True)
+    assert h.reads == reads + len(h.fx) + 1
+    assert work.fxQuery == "maker star" and len(work.fxResults) == 2
+    click(left + 278, 272)
+    assert work.fxQuery == "" and len(work.fxResults) == len(h.fx) and h.reads == reads + len(h.fx) + 1
     h.project, work.fxCollections = "B", None
     step()
     step()
@@ -190,4 +232,42 @@ with TemporaryDirectory() as tmp:
     p.resize(1280, 791)
     step()
     assert work.rackWide and s.open and s.emptyGroup
+    # Expanded browser shares word order, Chinese, clear, favorites and refresh.
+    click(38, 367)
+    assert not s.group
+    h.text = "star maker"
+    click(x + 55, 277)
+    assert s.query == "star maker" and len(s.results) == 2
+    assert {s.results[1].label, s.results[2].label} == {star_au, star_vst3}
+    h.text = "  STAR   maker "
+    click(x + 55, 277)
+    assert len(s.results) == 2
+    h.text = "人声"
+    click(x + 55, 277)
+    assert len(s.results) == 1 and s.results[1].label == zh_fx
+    h.text = "延迟 深海"
+    click(x + 55, 277)
+    assert len(s.results) == 1 and s.results[1].label == zh_fx
+    h.text = "maker star 深海"
+    click(x + 55, 277)
+    assert len(s.results) == 0
+    click(width - 270, 277)
+    assert s.query == "" and not s.format and not s.maker and len(s.results) == len(h.fx)
+    h.text = "   "
+    click(x + 55, 277)
+    assert len(s.results) == len(h.fx)
+    click(width - 270, 277)
+    h.text = "maker star"
+    click(x + 55, 277)
+    assert len(s.results) == 2
+    click(x // 2, 306)
+    assert s.mode == "FAV" and len(s.results) == 1 and s.results[1].label == first
+    click(45, 306)
+    assert s.mode == "ALL" and len(s.results) == 2
+    reads = h.reads
+    click(width - 195, 277)
+    assert h.reads == reads + len(h.fx) + 1
+    assert s.query == "maker star" and len(s.results) == 2
+    click(width - 270, 277)
+    assert s.query == "" and len(s.results) == len(h.fx) and h.reads == reads + len(h.fx) + 1
     print("OK: FX browser, metadata, filters, groups, persistence, recording guard, drag and track target")
