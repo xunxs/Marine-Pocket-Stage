@@ -709,6 +709,9 @@ function work:sync(now,compact)
       self:restoreSectionLoop(true)
     end
   end
+  -- A comparison loop deferred by recording is restored as soon as recording
+  -- stops; an active comparison owns its own temporary loop.
+  if not changed and self.compareLoop then self:compareLoopTick() end
   local target=self:target()
   if self.routingDrag and self.routingTick then self:routingTick(target) end
   if self.lastTarget~=target or changed then
@@ -728,6 +731,7 @@ canvas.cleanup=function(exiting)
   if work.routingCancel then work:routingCancel() end
   work:clearDrop()
   work:cancelMix()
+  if work.compareLoop and work:same() and (r.GetPlayState()&4)==0 then work:compareLoopTick() end
   if exiting or not running then work:peakTick(true) end
   work:stopSample()
   work:saveListenSettings()

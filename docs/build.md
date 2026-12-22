@@ -59,6 +59,7 @@ python tests/check_fx_browser.py
 python tests/check_track_finder.py
 python tests/check_compare.py
 python tests/check_compare_match.py
+python tests/check_compare_apply.py
 python tests/check.py
 python tests/check_sample_metadata.py
 python tests/check_sample_filters.py
@@ -85,7 +86,7 @@ Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Stud
 
 在 x64 开发人员命令行中运行 `cl /std:c++17 /EHsc /O2 /Fobuild/preview_guard.obj /Fe:build/preview_guard.exe tests/preview_guard.cpp` 并执行生成的测试程序。离线测试覆盖瞬态峰值、持续强信号、立体声比例、静音和定位淡入，以及 L03 的变速映射（4 秒 @1.25× = 3.2 秒）、保调/变调配置、循环回绕、限幅与 `MarineDeck_AuditionEx` / 原速回退，不访问音频设备。跟工程速度试听使用 REAPER 自带的 `ReaperGetPitchShiftAPI`（`IReaperPitchShift`，`tempo=倍率`、`shift=0` 保调或 `12·log2(倍率)` 变调）；宿主或旧扩展没有该接口时只播放原速。`python tests/check_sample_sync.py` 用模拟的原生预览行为覆盖速度模型、拍点对齐、半速/倍速、手填 BPM 与回退显示。
 
-用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。该测试同时核对 MATCH 的 FX 前源电平测量窗口（同源相差 12 dB、静音、短瞬态和窗口截断）以及只作用于临时试听的候选补偿（限幅、不写入、恢复与异常退出后清除）。`check_compare_match.py` 用模拟宿主覆盖比较栏的 MATCH 开关、补偿读数、FX 前后区分、非线性效果和目标变化后的清理，以及旧版扩展缺少测量接口时的回退。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
+用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。该测试同时核对 MATCH 的 FX 前源电平测量窗口（同源相差 12 dB、静音、短瞬态和窗口截断）以及只作用于临时试听的候选补偿（限幅、不写入、恢复与异常退出后清除），并核对 M03 的对齐映射 `MarineDeck_CompareAlign`（保留原偏移的透传、瞬态偏移的源时间映射、SYNC 倍率下的有效长度与限幅、无音高变速接口时的拒绝及 Trial 专属、不序列化）。`check_compare_match.py` 用模拟宿主覆盖比较栏的 MATCH 开关、补偿读数、FX 前后区分、非线性效果和目标变化后的清理，以及旧版扩展缺少测量接口时的回退。`check_compare_apply.py` 覆盖 M03 的 KEEP/TRANS/SYNC 选择与状态显示、前导静音瞬态对齐与钳位、候选短于偏移、120→150 的 ×1.25 / 3.2 秒有效长度与保调、淡入淡出与锁定、MATCH 不写增益、APPLY 与撤销恢复 A、临时循环在取消/页签/换工程/退出及录音后的恢复，以及自动化写入和拉伸标记的拒绝。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
 
 投影示波器与掌机动作一起编译。音频回调的接口定义参见 [REAPER SDK](https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h)，许可见 `preview_source_api.h`。OUT 只在投影请求时注册输出回调。回调写入固定容量的立体声缓冲，主线程处理触发、绘制和窗口跟随。PRE 使用独立的轨道音频读取器。运行以下测试核对波形、布局、鼠标穿透和掌机控制。
 

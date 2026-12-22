@@ -78,6 +78,36 @@ public:
     void PeaksBuild_Finish() override {}
 };
 
+// Offline stand-in for REAPER's pitch-shift API: remembers requested tempo /
+// shift and returns the most recent input frames so the M03 Synced Trial's
+// block plumbing and length can be verified without a host or audio device.
+class FakeShift final : public marine_preview::IReaperPitchShift {
+    std::vector<marine_preview::ReaSample> buf;
+    int filled=0, read=0;
+public:
+    double tempo=1., shift=0.;
+    void set_srate(double) override {}
+    void set_nch(int) override {}
+    void set_shift(double s) override { shift=s; }
+    void set_formant_shift(double) override {}
+    void set_tempo(double t) override { tempo=t; }
+    void Reset() override { filled=0; read=0; }
+    marine_preview::ReaSample *GetBuffer(int size) override {
+        if (static_cast<int>(buf.size())<size) buf.resize(static_cast<size_t>(size));
+        return buf.data();
+    }
+    void BufferDone(int n) override { filled=n; read=0; }
+    void FlushSamples() override {}
+    bool IsReset() override { return false; }
+    int GetSamples(int requested, marine_preview::ReaSample *out) override {
+        const int n=std::min(requested,filled-read);
+        for (int i=0;i<n;++i) out[i]=buf[static_cast<size_t>(read+i)];
+        read+=n;
+        return n;
+    }
+    void SetQualityParameter(int) override {}
+};
+
 static int nearCenti(int actual,double db,int tolerance=2) {
     return std::abs(actual-static_cast<int>(std::llround(db*100.)))<=tolerance;
 }
@@ -89,6 +119,8 @@ int main() {
             return new File(p);
         if (!std::strcmp(p,"Loud"))
             return new Signal(p,0.5,2.0,2.0);
+        if (!std::strcmp(p,"Gate"))
+            return new Signal(p,0.5,2.0,1.0);
         if (!std::strcmp(p,"Quiet"))
             return new Signal(p,0.5*std::pow(10.,-12./20.),2.0,2.0);
         if (!std::strcmp(p,"Silent"))
@@ -205,4 +237,69 @@ int main() {
     assert(last>0 && mix::trimSet(last,-2400)==-2400);
     delete source; // item removed while a preview is active
     assert(!mix::live.load() && alive==0);
+
+    // M03: affine candidate mapping on the live Trial only. TRANSIENT shifts
+    // candidate time by delta; SYNC composes take rate with a tempo rate.
+    // Non-unity rate needs the host pitch-shift API and is refused otherwise.
+    source=new File("A");
+    int aligned=mix::compare("Gate",0,1);
+    assert(aligned>0 && alive==1);
+    assert(mix::alignSet(aligned,0,125000,1)==mix::ALIGN_ERROR); // no pitch API yet
+    assert(mix::alignSet(aligned+1,0,100000,1)==mix::ALIGN_ERROR);
+    assert(mix::alignSet(0,0,100000,1)==mix::ALIGN_ERROR);
+    assert(mix::alignSet(aligned,500000,100000,1)==0); // candidate time = t + 0.5 s
+    double blockBuf[8]={0,0,0,0,0,0,0,0};
+    PCM_source_transfer_t mb{};
+    mb.time_s=0.; mb.samplerate=48000; mb.nch=2; mb.length=4;
+    mb.samples=blockBuf; mb.samples_out=0;
+    source->GetSamples(&mb);
+    assert(mb.samples_out==4 && std::abs(blockBuf[0]-.5)<1e-9); // inside the 1 s gate
+    assert(mix::alignSet(aligned,1500000,100000,1)==0); // +1.5 s -> past the gate
+    mb.samples_out=0; blockBuf[0]=9;
+    source->GetSamples(&mb);
+    assert(mb.samples_out==4 && blockBuf[0]==0.);
+    // Mapping is Trial-only; the original serialization still comes from A.
+    source->SaveState(nullptr);
+    assert(saved=='A');
+    // Switching back to identity restores the raw candidate (t=0 -> .5).
+    assert(mix::alignSet(aligned,0,100000,1)==0);
+    mb.samples_out=0; blockBuf[0]=0;
+    source->GetSamples(&mb);
+    assert(mb.samples_out==4 && std::abs(blockBuf[0]-.5)<1e-9);
+
+    // SYNC: 1.25x tempo rate shortens reported length and maps output time.
+    int synced=mix::compare("Loud",aligned,1);
+    assert(synced>0 && synced!=aligned && alive==1);
+    assert(mix::alignSet(synced,0,125000,1)==mix::ALIGN_ERROR); // still no API
+    static FakeShift *lastShift=nullptr;
+    marine_preview::createPitchShift=[](int version)->marine_preview::IReaperPitchShift *{
+        assert(version==REAPER_PITCHSHIFT_API_VER);
+        lastShift=new FakeShift();
+        return lastShift;
+    };
+    assert(mix::alignSet(synced,0,125000,1)==0);
+    assert(lastShift && std::fabs(lastShift->tempo-1.25)<1e-9 && std::fabs(lastShift->shift)<1e-9);
+    // Loud is 2.0 s; at 1.25x the effective audition length is 1.6 s.
+    assert(std::fabs(source->GetLength()-1.6)<1e-9);
+    mb.samples_out=0; blockBuf[0]=0;
+    mb.length=4;
+    source->GetSamples(&mb);
+    assert(mb.samples_out==4 && std::abs(blockBuf[0]-.5)<1e-9);
+    // Beyond the effective 1.6 s end, the rate branch returns silence.
+    mb.time_s=1.7; mb.samples_out=0; blockBuf[0]=7;
+    source->GetSamples(&mb);
+    assert(mb.samples_out==0 && blockBuf[0]==0.);
+    // Pitch-off uses varispeed shift 12*log2(rate).
+    assert(mix::alignSet(synced,0,125000,0)==0);
+    assert(lastShift && std::fabs(lastShift->shift-12.*std::log2(1.25))<1e-9);
+    // Trim still applies after the mapping, before track FX.
+    assert(mix::trimSet(synced,-1200)==-1200);
+    mb.time_s=0; mb.samples_out=0; blockBuf[0]=0;
+    source->GetSamples(&mb);
+    assert(std::abs(blockBuf[0]-.5*std::pow(10.,-1200./2000.))<1e-9);
+    assert(mix::compare("",synced,0)==0);
+    delete source;
+    source=nullptr;
+    marine_preview::createPitchShift=nullptr;
+    assert(alive==0);
 }

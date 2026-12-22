@@ -275,6 +275,9 @@ local function monitor(self,width,height,ink,line,paper,stripe)
       label(self,"OFFLINE",x+w-71,y+2,64,30,14,CORAL,1,true)
     else
       local duration=view and view.effectiveDuration or s.duration or 0
+      if m and m.token and s==m.candidate and m.plan and m.plan.ok and m.plan.mode=="sync" then
+        duration=m.plan.effective or duration
+      end
       label(self,string.format("%.2f s",duration),x+w-71,y+2,64,30,15,soft(),1,true)
     end
   end
@@ -486,6 +489,23 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
   self.rackText={}
   if monitor(self,x,height,ink,line,paper,stripe) then return true end
   rect(x+2,262,w-4,61,stripe)
+  local m=self.compare
+  if m then
+    -- M03 replacement strategy: the cap names the mode and clicking cycles
+    -- KEEP -> TRANSIENT -> SYNC (right-click reverses). The line beside it
+    -- reports the offset/rate/length, unavailability reason and loop state.
+    local modeLabel,modeTip,status,statusKind=self:compareModeInfo(m)
+    local modeStyle=statusKind=="bad" and "rose" or (m.mode~="keep" and "mint" or "light")
+    local k=button(self,x+10,273,64,24,modeLabel,modeTip,modeStyle)
+    if k then
+      self:cycleCompareMode(k==2 and -1 or 1)
+      return true
+    end
+    if status and status~="" then
+      local sc=statusKind=="bad" and accent() or (statusKind=="ok" and primary() or soft())
+      label(self,status,x+82,273,w-92,24,13,sc,0,true)
+    end
+  end
   rect(x+4,323,w-8,1,line)
   if height>=188 and compareBar(self,x,w,height,line,stripe) then return true end
   local dir=self.directory

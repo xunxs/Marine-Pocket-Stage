@@ -18,6 +18,9 @@ static constexpr int LEVEL_SILENT=-32767;
 static constexpr int TRIM_ERROR=-32768;
 static constexpr int TRIM_MIN=-4800; // -48 dB, candidate audition cut
 static constexpr int TRIM_MAX=1200;  // +12 dB, candidate audition boost cap
+static constexpr int ALIGN_ERROR=-32768;
+static constexpr int ALIGN_RATE_MIN=12500;  // M03 affine map rate, x100000
+static constexpr int ALIGN_RATE_MAX=800000;
 static void *(*current)(int,char *,int);
 static void *(*selected)(void *,int);
 static int (*count)(void *);
@@ -28,6 +31,25 @@ static PCM_source *(*sourceOf)(void *);
 static bool (*setSource)(void *,PCM_source *);
 static void (*refresh)(void *);
 static int (*registration)(const char *,void *);
+
+// M03 candidate audition mapping: the host still reads the take at its own
+// offset/rate, while this wrapper maps that source time to the candidate:
+//   candidate time = (take source time + delta) * rate
+// delta covers transient alignment (rate 1) or the offset/rate difference of
+// SYNC. A rate change reuses REAPER's pitch-shift API exactly like L03/L04;
+// without it a non-unity rate is refused. Configurations are created on the
+// main thread and published atomically; older ones stay alive with the Trial
+// so an audio callback finishing the previous block never reads freed state.
+struct Align {
+    double delta=0.;
+    double rate=1.;
+    bool preserve=true;
+    IReaperPitchShift *shifter=nullptr;
+    double readTime=0., expectOut=0., formatRate=0.;
+    int formatChannels=0;
+    bool primed=false;
+    ~Align() { delete shifter; }
+};
 
 class Trial;
 static std::atomic<Trial *> live{nullptr};
@@ -44,11 +66,15 @@ public:
     // source before take/track FX. It lives and dies with this Trial, so a
     // cancel, save, record, render, project change or crash restore drops it.
     std::atomic<int> trim{0};
+    std::atomic<Align *> align{nullptr};
+    std::vector<Align *> aligns;
     Trial(void *p,void *i,void *t,PCM_source *a,PCM_source *b):
         project(p),item(i),take(t),original(a),trial(b) {}
     ~Trial() override {
         Trial *expected=this;
         live.compare_exchange_strong(expected,nullptr);
+        for (Align *a : aligns) delete a;
+        aligns.clear();
         if (original) destroy(original);
         destroy(trial);
     }
@@ -60,15 +86,120 @@ public:
     bool SetFileName(const char *) override { return false; }
     int GetNumChannels() override { return trial->GetNumChannels(); }
     double GetSampleRate() override { return trial->GetSampleRate(); }
-    double GetLength() override { return trial->GetLength(); }
+    double GetLength() override {
+        double length=trial->GetLength();
+        const Align *a=align.load(std::memory_order_acquire);
+        if (a && a->rate>0.) length/=a->rate;
+        return length;
+    }
     double GetLengthBeats() override { return trial->GetLengthBeats(); }
     int GetBitsPerSample() override { return trial->GetBitsPerSample(); }
     double GetPreferredPosition() override { return original->GetPreferredPosition(); }
     int PropertiesWindow(HWND parent) override { return original->PropertiesWindow(parent); }
+    // Identity alignment keeps the original pass-through path untouched.
+    void mappedSamples(Align *a,PCM_source_transfer_t *block) {
+        if (!block || !block->samples || block->length<=0 || block->nch<=0) { trial->GetSamples(block); return; }
+        const int length=block->length, nch=block->nch;
+        const double sr=block->samplerate>0. ? block->samplerate : (trial->GetSampleRate()>0. ? trial->GetSampleRate() : 48000.);
+        std::fill(block->samples,block->samples+static_cast<size_t>(length)*nch,0.);
+        double t=block->time_s+a->delta;
+        int skip=0;
+        if (t<0.) {
+            const double frames=std::ceil(-t*sr);
+            skip=frames>=length ? length : static_cast<int>(frames);
+            t+=skip/sr;
+        }
+        if (skip<length) {
+            PCM_source_transfer_t in=*block;
+            in.time_s=t;
+            in.length=length-skip;
+            in.samples=block->samples+static_cast<size_t>(skip)*nch;
+            in.samples_out=0;
+            trial->GetSamples(&in);
+            const int got=std::clamp(in.samples_out,0,length-skip);
+            if (got<length-skip) {
+                std::fill(block->samples+static_cast<size_t>(skip+got)*nch,
+                          block->samples+static_cast<size_t>(length)*nch,0.);
+            }
+        }
+        block->samples_out=length;
+    }
+    // Rate / pitch preserving audition. Mirrors PreviewSource's shifter loop
+    // without its level guard or looping: the take and track FX still own
+    // gain, fades and routing.
+    void shiftedSamples(Align *a,PCM_source_transfer_t *block) {
+        if (!block) return;
+        const int want=block->length, nch=block->nch;
+        if (!block->samples || want<=0 || nch<=0 || !a->shifter) { block->samples_out=0; return; }
+        std::fill(block->samples,block->samples+static_cast<size_t>(want)*nch,0.);
+        block->samples_out=0;
+        const double sr=block->samplerate;
+        const double duration=trial->GetLength();
+        const double rate=a->rate;
+        const double length=duration/rate;
+        if (!(sr>0.) || !(duration>0.) || !(length>0.)) return;
+        const double outTime=block->time_s+a->delta;
+        if (outTime<0. || outTime>=length-1e-9) return;
+        if (sr!=a->formatRate || nch!=a->formatChannels) {
+            a->shifter->set_srate(sr);
+            a->shifter->set_nch(nch);
+            a->formatRate=sr;
+            a->formatChannels=nch;
+        }
+        bool seek=!a->primed;
+        if (!seek && std::fabs(outTime-a->expectOut)>1.5/sr) seek=true;
+        if (seek) {
+            a->shifter->Reset();
+            a->readTime=outTime*rate;
+            a->primed=true;
+        }
+        int produced=0, iterations=0;
+        while (produced<want && iterations++<64) {
+            const int need=want-produced;
+            int request=static_cast<int>(std::ceil(need*(rate>1. ? rate : 1.)))+16;
+            if (request>16384) request=16384;
+            if (request<16) request=16;
+            ReaSample *buf=a->shifter->GetBuffer(request);
+            if (!buf) break;
+            int filled=0;
+            bool eof=false;
+            for (int pass=0; pass<32 && filled<request; ++pass) {
+                double t=a->readTime;
+                if (t<0.) t=0.;
+                if (t>=duration-0.5/sr) { eof=true; break; }
+                const int chunk=request-filled;
+                PCM_source_transfer_t in=*block;
+                in.time_s=t;
+                in.length=chunk;
+                in.samples=buf+static_cast<size_t>(filled)*nch;
+                in.samples_out=0;
+                trial->GetSamples(&in);
+                const int got=std::min(std::max(in.samples_out,0),chunk);
+                if (got<=0) { eof=true; break; }
+                filled+=got;
+                a->readTime+=got/sr;
+                if (got<chunk) { eof=true; break; }
+            }
+            a->shifter->BufferDone(filled);
+            if (eof) a->shifter->FlushSamples();
+            int got=a->shifter->GetSamples(need,block->samples+static_cast<size_t>(produced)*nch);
+            if (got<0) got=0;
+            if (got>need) got=need;
+            produced+=got;
+            if (eof && got==0) break;
+            if (filled==0 && got==0) break;
+        }
+        block->samples_out=produced;
+        if (produced>0) a->expectOut=outTime+produced/sr;
+    }
     void GetSamples(PCM_source_transfer_t *block) override {
-        trial->GetSamples(block);
+        if (!block) return;
+        Align *a=align.load(std::memory_order_acquire);
+        if (!a || (a->rate==1. && a->delta==0.)) trial->GetSamples(block);
+        else if (a->rate==1.) mappedSamples(a,block);
+        else shiftedSamples(a,block);
         const int centi=trim.load(std::memory_order_relaxed);
-        if (!centi || !block || !block->samples || block->samples_out<=0 || block->nch<=0) return;
+        if (!centi || !block->samples || block->samples_out<=0 || block->nch<=0) return;
         const double gain=std::pow(10.,centi/2000.);
         const long long samples=static_cast<long long>(block->samples_out)*block->nch;
         for (long long i=0;i<samples;++i) block->samples[i]*=gain;
@@ -206,6 +337,36 @@ static int trimSet(int token,int centiDb) {
     s->trim.store(centiDb,std::memory_order_relaxed);
     return centiDb;
 }
+// M03: align the live candidate Trial only. delta_us shifts the candidate
+// source time and rate_x100000 scales it; preserve keeps pitch when the rate
+// changes. A non-unity rate is refused when the host has no pitch API.
+static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
+    auto *s=live.load();
+    if (!s || !token || token!=sequence) return ALIGN_ERROR;
+    if (!same(s)) { restore(s); return ALIGN_ERROR; }
+    seen=Clock::now();
+    if (deltaUs<-2000000000 || deltaUs>2000000000) return ALIGN_ERROR;
+    rateQ=std::clamp(rateQ,ALIGN_RATE_MIN,ALIGN_RATE_MAX);
+    const double rate=rateQ/100000.;
+    const bool unity=std::fabs(rate-1.)<1e-12;
+    Align *a=new(std::nothrow) Align();
+    if (!a) return ALIGN_ERROR;
+    a->delta=deltaUs/1e6;
+    a->rate=unity ? 1. : rate;
+    a->preserve=preserve!=0;
+    if (!unity) {
+        a->shifter=createPitchShift ? createPitchShift(REAPER_PITCHSHIFT_API_VER) : nullptr;
+        if (!a->shifter) { delete a; return ALIGN_ERROR; }
+        a->shifter->SetQualityParameter(-1);
+        a->shifter->set_tempo(a->rate);
+        a->shifter->set_shift(a->preserve ? 0. : 12.*std::log2(a->rate));
+        a->shifter->set_formant_shift(0.);
+    }
+    try { s->aligns.push_back(a); }
+    catch (...) { delete a; return ALIGN_ERROR; }
+    s->align.store(a,std::memory_order_release);
+    return 0;
+}
 static void *invoke(void **v,int n) {
     auto integer=[&](int i){return static_cast<int>(reinterpret_cast<intptr_t>(v[i]));};
     int result=n==3 ? compare(static_cast<const char *>(v[0]),integer(1),integer(2)) : -1;
@@ -221,9 +382,15 @@ static void *invokeTrim(void **v,int n) {
     int result=n==2 ? trimSet(integer(0),integer(1)) : TRIM_ERROR;
     return reinterpret_cast<void *>(static_cast<intptr_t>(result));
 }
+static void *invokeAlign(void **v,int n) {
+    auto integer=[&](int i){return static_cast<int>(reinterpret_cast<intptr_t>(v[i]));};
+    int result=n==4 ? alignSet(integer(0),integer(1),integer(2),integer(3)) : ALIGN_ERROR;
+    return reinterpret_cast<void *>(static_cast<intptr_t>(result));
+}
 static char desc[]="int\0const char*,int,int\0file,token,operation\0Compare audio on a single selected item. 1 listen (initial token 0), 2 heartbeat, 0 restore. Returns token or -1 on error.";
 static char levelDesc[]="int\0const char*,int,int\0file,start_ms,window_ms\0Pre-FX source RMS in centi-dBFS for a fixed window from start_ms. -32768 error, -32767 silence.";
 static char trimDesc[]="int\0int,int\0token,centi_db\0Set temporary candidate-only audition trim (-4800..1200 centi-dB) on the current comparison, before track FX. Never saved. -32768 on error.";
+static char alignDesc[]="int\0int,int,int,int\0token,delta_us,rate_x100000,preserve\0Map the live comparison Trial: candidate time = (take source time + delta) * rate. Rate != 1 requires the host pitch-shift API; preserve keeps pitch. Never saved. 0 or -32768.";
 static void shutdown() {
     if (!registration) return;
     if (auto *s=live.load()) restore(s);
@@ -237,6 +404,9 @@ static void shutdown() {
     registration("-APIdef_MarineDeck_CompareTrim",trimDesc);
     registration("-APIvararg_MarineDeck_CompareTrim",(void *)invokeTrim);
     registration("-API_MarineDeck_CompareTrim",(void *)trimSet);
+    registration("-APIdef_MarineDeck_CompareAlign",alignDesc);
+    registration("-APIvararg_MarineDeck_CompareAlign",(void *)invokeAlign);
+    registration("-API_MarineDeck_CompareAlign",(void *)alignSet);
     registration=nullptr;
 }
 static void setup(int (*add)(const char *,void *),void *(*get)(const char *)) {
@@ -261,6 +431,9 @@ static void setup(int (*add)(const char *,void *),void *(*get)(const char *)) {
         !add("APIdef_MarineDeck_CompareLevel",levelDesc) ||
         !add("API_MarineDeck_CompareTrim",(void *)trimSet) ||
         !add("APIvararg_MarineDeck_CompareTrim",(void *)invokeTrim) ||
-        !add("APIdef_MarineDeck_CompareTrim",trimDesc)) shutdown();
+        !add("APIdef_MarineDeck_CompareTrim",trimDesc) ||
+        !add("API_MarineDeck_CompareAlign",(void *)alignSet) ||
+        !add("APIvararg_MarineDeck_CompareAlign",(void *)invokeAlign) ||
+        !add("APIdef_MarineDeck_CompareAlign",alignDesc)) shutdown();
 }
 }
