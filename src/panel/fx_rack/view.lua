@@ -648,14 +648,15 @@ function R.draw(s,now)
       panel(x+4,y,w-8,30,deep,edge)
       rect(x+8,y+4,3,21,rose)
       txt("ROUTE CONTEXT",x+18,y+1,112,27,13,rose,0,true)
-      txt(contextPath,x+137,y+1,w-232,27,14,ink,0,true)
-      if key("MAP",x+w-87,y+4,57,22,"normal")==1 then
+      txt(contextPath.."  •  "..#activeMacro.targets.." target"..(#activeMacro.targets==1 and "" or "s"),x+137,y+1,w-252,27,14,ink,0,true)
+      local bx=x+w-111
+      if key("MAP",bx,y+4,52,22,"normal")==1 then
         later(function()
           if contextNode then R.focus(s,contextNode.id) end
           s.mode="map";s.reveal=true
         end)
       end
-      if key("CHAIN",x+w-27,y+4,23,22,"normal")==1 then
+      if key("MIX",bx+55,y+4,50,22,"normal")==1 then
         later(function()
           if contextNode then R.focus(s,contextNode.id) end
           s.mode="mix"
