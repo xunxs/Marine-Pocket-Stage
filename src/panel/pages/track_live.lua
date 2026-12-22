@@ -48,8 +48,14 @@ local function hit(self,s,action,v,right)
   elseif action=="mode" then s.mode=v
   elseif action=="reset" then clear(s)
   elseif action=="clips" then
+    -- Only this project's merged overload records and finder clip flags.
+    activity.clearClips()
     for _,e in ipairs(s.tracks) do e.clip,e.clipL,e.clipR=nil,nil,nil end
     if s.mode~="CLIP" then return end
+  elseif action=="seek" then
+    -- Checked before activity.exists: a record whose track was removed may
+    -- still seek to its project position, while selection stays untouched.
+    return self:seekRecordedTime(v)
   elseif action=="search" or action=="go" then
     local go=action=="go"
     local answer=right and "" or self:ask(go and "GO TO TRACK" or "FIND TRACK",
@@ -94,8 +100,8 @@ local function hit(self,s,action,v,right)
     return
   elseif action=="role" then
     if not v and not right then
-      local ok,key=self:pick("所有类型 / All roles",{"SOURCE","BUS"},nil,s.role,
-        {"普通轨 / Source","文件夹或接收轨 / Bus"})
+      local ok,key=self:pick("所有类型 / All roles",{"SOURCE","BUS","RETURN"},nil,s.role,
+        {"普通轨 / Source","文件夹或总分轨 / Bus","接收返回轨 / Return"})
       if not ok then return end
       v=key
     end
@@ -131,7 +137,7 @@ local function hit(self,s,action,v,right)
       if self.shift then
         for i,e in ipairs(s.rows) do order[i]=activity.exists(self,e) and e.index or -1 end
       end
-      return self:chooseTrack(v.tr,self.shift,order)
+      return self:selectRecordedTrack(v.id,self.shift,order)
     elseif action=="listen" then return activity.listen(self,s,v)
     elseif action=="fx" then return r.TrackFX_Show(v.tr,0,1)
     elseif action=="route" then
@@ -200,8 +206,9 @@ local function sidebar(self,s,c)
     top=top+4*rowH
   end
   if h+260-top>=29 then
-    label(self,string.format("%d live    /    %d tracks    /    %d clip",s.live,s.count,s.clips),
-      x+6,top,w-12,24,16,soft(),.5,true)
+    local status=s.mode=="HIST" and "OBSERVED PEAK / 10 HZ POLL"
+      or string.format("%d live    /    %d tracks    /    %d clip",s.live,s.count,s.clips)
+    label(self,status,x+6,top,w-12,24,s.mode=="HIST" and 14 or 16,soft(),.5,true)
   end
 end
 
@@ -239,12 +246,12 @@ local function header(c,self)
     u=u+bw+5
     if key then return act(self,action,arg,key==2) end
   end
-  if chip("ROLE",s.role,86,"SOURCE / BUS / RIGHT RESET","role") or
+  if chip("ROLE",s.role,86,"SOURCE / BUS / RETURN / RIGHT RESET","role") or
      chip("STATE",s.trackMode,102,"FILTER TRACKS / RIGHT RESET","filter",false) or
      chip("FOLDER",s.folderName,min(w-510,330),"FILTER FOLDER / RIGHT RESET","filter",true) then return true end
   k=button(self,u,295,89,25,s.gate.." DB","LIVE THRESHOLD / RIGHT RESET")
   if k then return act(self,"gate",nil,k==2) end
-  if button(self,u+94,295,85,25,"CLR PK","RESET FINDER CLIPS ONLY","light",s.clips==0)==1 then
+  if button(self,u+94,295,85,25,"CLR PK","CLEAR CLIPS AND THIS PROJECT'S OVERLOAD RECORDS","light",s.clips==0)==1 then
     return act(self,"clips")
   end
 end
@@ -255,9 +262,9 @@ local function phones(x,y,color)
   rect(x-8,y-3,2,8,color);rect(x+6,y-3,2,8,color)
   rect(x-6,y,4,7,color);rect(x+2,y,4,7,color)
 end
-local function meter(e,x,y,n,h,level)
+local function meter(e,x,y,n,h,lvL,lvR)
   local step=6
-  local l,r=level or e.l,level or e.r
+  local l,r=lvL or e.l,lvR or e.r
   rect(x-3,y-h-3,n*step+10,2*h+6,LCDBG)
   draw_true_vu(x,n,step-1,step,y-h-1,amp_to_db(l),-99,e.clipL,"",h)
   draw_true_vu(x,n,step-1,step,y+1,amp_to_db(r),-99,e.clipR,"",h)
@@ -270,7 +277,8 @@ local function draw(self,s,c)
   self.rackFontSize=sz
   activity.update(self,s,c)
   if sidebar(self,s,c) then return end
-  c.top,c.available=326,c.height-76
+  local isHist=s.mode=="HIST"
+  c.top,c.available=326,c.height-76-(isHist and 24 or 0)
   c.rows=clamp(c.available//(sz+15),1,60)
   c.rowH=min(45,c.available//c.rows)
   c.expanded,c.offsets,c.state,c.header,c.pager=true,s.offsets,s,header,focus.rackPager
@@ -285,10 +293,15 @@ local function draw(self,s,c)
   local x,w=c.x,c.w
   local range=n==0 and "0 / 0" or (c.at+1).."-"..(c.finish+1).." / "..n
   if w>=950 then
-    local mode=s.hold and "HOLD" or s.protect and "LOCK" or s.mode=="HIST" and "HIST" or "L / R"
+    local mode=s.hold and "HOLD" or s.protect and "LOCK" or s.mode=="HIST" and "HIST 10HZ" or "L / R"
     label(self,mode,x+w-221,295,103,25,0,soft())
   end
   label(self,range,x+w-113,295,104,25,15,soft(),1,true)
+  if isHist then
+    -- Peaks are observations from a 10 Hz poll, never a per-sample true peak.
+    label(self,"OBSERVED PEAK / 10 HZ POLL / NOT TRUE PEAK",
+      x+10,c.top+c.rows*c.rowH+2,w-20,18,13,soft(),0,true)
+  end
   if n==0 then
     local msg
     if s.mode=="CLIP" then msg="No clips detected"
@@ -305,9 +318,12 @@ local function draw(self,s,c)
   end
   local right=x+w-22
   local rh=c.rowH
-  local meterN=clamp((w-370)//24,12,46)
-  local meterX=right-230-meterN*6
-  local roleW=w>=810 and 88 or 0
+  local ageShift=isHist and 46 or 0
+  local meterN=clamp((w-370-ageShift)//24,12,46)
+  local meterX=right-230-ageShift-meterN*6
+  local roleW=w>=540 and 72 or 0
+  local timeX,timeW=right-218,68
+  local selectX=isHist and (right-268) or (right-150)
   local recording=(r.GetPlayState()&4)~=0
   local hoveringSolo=false
   for i=c.at,c.finish do
@@ -317,7 +333,8 @@ local function draw(self,s,c)
     local valid=not e.missing and self:validTrack(e.tr)
     local selected=valid and (e.tr==c.tr or r.IsTrackSelected(e.tr))
     local picked=s.pick==i+1
-    local hot=valid and not self.scrollGrab and self:hit(x+4,y,right-x-4,rh,"SELECT TRACK / SHIFT RANGE")
+    local rowHot=not self.scrollGrab and self:hit(x+4,y,right-x-4,rh,"SELECT TRACK / SHIFT RANGE")
+    local hot=valid and rowHot
     local listening=self.audition and self.audition.track==e
     if selected or hot or listening or picked then
       rect(x+3,y,right-x,rh-1,selected and (night.on and C(83,53,86) or PINK_LL) or picked and (night.on and night.key or PINK_LL) or night.on and night.key or C(231,225,253))
@@ -325,32 +342,47 @@ local function draw(self,s,c)
     elseif i%2==0 then rect(x+3,y,right-x,rh-1,c.stripe) end
     if not valid then
       label(self,"Track removed",x+20,y,w-50,rh,16,soft())
+      if isHist then
+        local bh=min(rh-6,26)
+        local by=cy-bh//2
+        if e.hPos and button(self,timeX,by,timeW,bh,fmt_time(e.hPos),
+            "SEEK TO RECORDED TIME / TRACK REMOVED","light")==1 then
+          return act(self,"seek",e)
+        end
+      end
+      if rowHot and self.left and self.x<selectX then return act(self,"select",e) end
     else
       local live=c.now-e.last<=.35
       rect(x+10,y+6,4,rh-12,e.color or accent())
       label(self,string.format("%02d",e.index+1),x+20,y,44,rh,16,soft(),0,true)
       local start=x+64+min(e.depth,4)*7
-      local name=(e.folder and "> " or "")..e.name
+      local overload=(e.hOverload or 0)>0
+      local name=(isHist and overload and "OVL " or "")..(e.folder and "> " or "")..e.name
       local fading=s.mode=="LIVE" and not live and not selected
-      label(self,name,start,y,meterX-roleW-12-start,rh,sz,fading and soft() or primary(),0,selected)
+      label(self,name,start,y,meterX-roleW-12-start,rh,sz,
+        (isHist and overload) and accent() or (fading and soft() or primary()),0,selected)
       if roleW>0 then
-        local role=e.mute and "MUTE" or e.armed and "ARM" or e.folder and "FOLDER" or e.bus and "BUS" or "SOURCE"
+        local role=e.role or "SOURCE"
         label(self,role,meterX-roleW-9,y,roleW,rh,0,e.mute and accent() or soft())
       end
-      local isHist=s.mode=="HIST"
-      meter(e,meterX,cy,meterN,min(8,(rh-10)//2),isHist and e.hLevel or nil)
-      local value,color
+      meter(e,meterX,cy,meterN,min(8,(rh-10)//2),isHist and e.hL or nil,isHist and e.hR or nil)
+      local bh=min(rh-6,26)
+      local by=cy-bh//2
       if isHist then
-        value=e.hAge and string.format("%.1fs",e.hAge) or "-"
-        color=e.hPeak and e.hPeak>=1 and accent() or soft()
+        local color=overload and accent() or soft()
+        label(self,e.hAge and string.format("%.1fs",e.hAge) or "-",right-260,y,40,rh,14,color,1,true)
+        if button(self,timeX,by,timeW,bh,e.hPos and fmt_time(e.hPos) or "--:--",
+            "SEEK TO OBSERVED PEAK TIME / NOT TRUE PEAK / "..(e.role or "SOURCE"),
+            overload and "rose" or "light")==1 then
+          return act(self,"seek",e)
+        end
       else
+        local value,color
         local peak=(s.mode=="HOT" or s.mode=="RECENT") and e.snap or s.mode=="CLIP" and e.clip or e.peak
         value=peak and peak>0.00001 and string.format("%.1f",amp_to_db(peak)) or "-inf"
         color=e.clip and accent() or soft()
+        label(self,value,right-215,y,56,rh,16,color,1,true)
       end
-      label(self,value,right-215,y,56,rh,16,color,1,true)
-      local bh=min(rh-6,26)
-      local by=cy-bh//2
       local listen=button(self,right-147,by,41,bh,"","HOLD TO SOLO / RELEASE TO RESTORE",
         listening and "mint" or "light",recording or e.mute)
       phones(right-127,cy,listening and DEEP or recording and soft() or primary())
@@ -363,7 +395,7 @@ local function draw(self,s,c)
       if button(self,right-46,by,46,bh,"I/O","JUMP TO SEND / RECEIVE / FOLDER","light")==1 then
         return act(self,"route",e)
       end
-      if hot and self.left and self.x<right-150 then return act(self,"select",e) end
+      if hot and self.left and self.x<selectX then return act(self,"select",e) end
     end
   end
   if self.audition and not hoveringSolo then self:endTrackListen() end
