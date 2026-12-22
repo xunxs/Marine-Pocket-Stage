@@ -1,5 +1,7 @@
 # MARINE 4.9 Preview 升级说明
 
+**看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
+
 4.9 新增原位试听、工程候选托盘和原文件定位。请同时合并 Profile/Scripts 和 Profile/UserPlugins，完整退出并重新启动 REAPER。拉高掌机所在的停靠区，点 SAMPLES → OPEN 选择采样文件夹。点四角图标展开采样库即可看到 LOCATE、IN MIX 和 BASKET。IN MIX 跟随工程电平，请先调低监听音量。
 
 ## 收起掌机，留住壁纸

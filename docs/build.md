@@ -2,6 +2,10 @@
 
 在仓库根目录执行以下命令。示例环境为 Windows x64、Python 3.13 和 MinGW-w64。构建只写入工作目录，不会自动安装到 REAPER。测试不需要打开 REAPER。
 
+## 离线图解
+
+在仓库根目录运行 `python build_guide.py` 预览 `build/Guide.html`。六个安装和升级包在打包时都会从 `docs/guide.md` 重新生成单文件图解，无需联网或额外安装依赖。手册支持一至三级标题、段落、普通列表、简单表格、粗体、行内代码和页内链接。截图用单行 `![说明](images/文件名.png)`，图片放在 `docs/images/` 下。改完后运行 `python tests/check_distribution.py <发行目录>`，核对安装包内的图解。
+
 ## 生成掌机
 
 ```powershell
@@ -131,7 +135,7 @@ bash src/macos/build_canvas.sh
 python3 build_macos.py MARINE_4.1_Preview_Standalone_Win64.zip
 ```
 
-请用装有 Xcode Command Line Tools 的 Mac 编译双架构扩展，或从匹配提交的 macOS 工作流下载 canvas-macos-15 产物。将 reaper_marine_canvas.dylib 放入 build 目录后，打包只需 Python 标准库。两款 Mac ZIP 的输出位于 build 目录，保留 Unix 启动权限，排除 Windows DLL 和批处理脚本。GitHub Actions 的 macOS 测试默认验证 Cocoa 壁纸绘制、点击穿透、签名、打包、解压、启动参数与配置复用。额外的宿主测试需要在分派时确认接受 REAPER 的许可协议。
+请用装有 Xcode Command Line Tools 的 Mac 编译双架构扩展，或从匹配提交的 macOS 工作流下载成功任务的通用扩展产物，例如 canvas-macos-15-intel。将 reaper_marine_canvas.dylib 放入 build 目录后，打包只需 Python 标准库。两款 Mac ZIP 的输出位于 build 目录，保留 Unix 启动权限，排除 Windows DLL 和批处理脚本。GitHub Actions 的 macOS 测试默认验证 Cocoa 壁纸绘制、点击穿透、签名、打包、解压、启动参数与配置复用。额外的宿主测试需要在分派时确认接受 REAPER 的许可协议。
 
 ## 构建 Native 安装包
 

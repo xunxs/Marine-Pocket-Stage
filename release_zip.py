@@ -5,6 +5,7 @@ import stat
 import zipfile
 
 from build_panel import ROOT, SCRIPT
+from build_guide import guide_html, plain_text
 
 BASE = "Profile/Scripts/MarineVSTAGE/"
 DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
@@ -82,6 +83,12 @@ def archive(files, name, out):
                 line.partition("=")[0].strip().lower() == "langpack"
                 for line in data.decode("utf-8-sig").splitlines()):
             raise ValueError(f"Remove the language override in {key}")
+    if name.endswith(("_Win64", "_macOS")):
+        files = dict(files)
+        files["Guide.html"] = guide_html()
+        for key in ("使用说明.txt", "Guide.txt"):
+            if key in files:
+                files[key] = plain_text(files[key])
     out.mkdir(parents=True, exist_ok=True)
     dest = out / (name + ".zip")
     items = dict(files)

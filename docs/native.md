@@ -1,5 +1,17 @@
 # MARINE 4.9 Preview · 安装到正在使用的 REAPER 7
 
+**看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
+
+## 安装
+
+1. 完整解压 ZIP，让 Install.lua 和 REAPER 文件夹保持相邻。不要把 ZIP 拖进 REAPER 或导入为配置预设。
+2. 打开你平时用的 REAPER，停止播放或录音。旧掌机正在运行时，先按住 Shift 点掌机画面内的 × 彻底退出。
+3. 选择“动作 → 显示动作列表 → 新建动作 → 加载 ReaScript”（Actions → Show action list → New action → Load ReaScript），选中解压后的 Install.lua。在动作列表中选中它，点击“运行”（Run）。
+4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并立即开启夜场与掌机。选“取消”不安装。
+5. 安装后保存工作并重启一次 REAPER，加载掌机快捷键扩展。看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，可从动作列表运行 MARINE_VSTAGE_Panel.lua。安装完成后可从动作列表移除 Install.lua。
+
+Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。Mac 快捷键、采样试听、拖放预览和壁纸共用 UserPlugins/reaper_marine_canvas.dylib。安装器不会覆盖 reaper-kb.ini。旧版扩展可能仍在运行，安装后请保存工作并完整重启一次 REAPER。
+
 ## 收起掌机，留住壁纸
 
 Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。试听或拖放采样时，Esc 先停止试听或取消拖放。
@@ -10,23 +22,13 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 已经拖入夜间主题，却只看到轨道卡片？直接运行本包的 Install.lua 即可补齐组件，无需先卸载主题。请用 Windows x64 或 macOS 对应的 Native 包。无需另装 Standalone 或 Update。
 
-## 安装
-
-1. 完整解压 ZIP，让 Install.lua 和 REAPER 文件夹保持相邻。不要把 ZIP 拖进 REAPER 或导入为配置预设。
-2. 打开你平时用的 REAPER，停止播放或录音。如已打开 MARINE 掌机，请先退出掌机。
-3. 选择“动作 → 显示动作列表 → 新建动作 → 加载 ReaScript”（Actions → Show action list → New action → Load ReaScript），选中解压后的 Install.lua。在动作列表中选中它，点击“运行”（Run）。
-4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并立即开启夜场与掌机。选“取消”不安装。
-5. 安装后保存工作并重启一次 REAPER，加载掌机快捷键扩展。看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，可从动作列表运行 MARINE_VSTAGE_Panel.lua。安装完成后可从动作列表移除 Install.lua。
-
-Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。Mac 快捷键、采样试听、拖放预览和壁纸共用 UserPlugins/reaper_marine_canvas.dylib。安装器不会覆盖 reaper-kb.ini。旧版扩展可能仍在运行，安装后请保存工作并完整重启一次 REAPER。
-
 ## 保留自己的工作区
 
 安装器使用当前 REAPER 的资源目录，保留声卡、插件、快捷键和已有工具栏。不会重排现有采样器、总线和混音台。希望掌机在右下角时，请将 MARINE 标签拖到混音台右侧。原生走带可按需从“视图”菜单隐藏。需要启动图时，在首选项中选择资源目录下的 Data/MARINE_PocketStage_Splash.bmp。
 
 Windows x64 包含编排背景、标尺横幅和混音台分栏模块。检查掌机上沿 BG 菜单，开启星空标尺并选择 10% 底图。安装器保留已有的 BG 设置。工程有标记或变速点时，标尺装饰会简化。若 BG 菜单缺失，请检查资源目录的 Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll 是否完整。含非英文字符的路径加载失败时，掌机会调用系统 Windows PowerShell 转换本机文件路径后重试。若仍无法加载，可在纯英文路径下试用 Standalone。
 
-Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。已在两种芯片的 Cocoa 测试窗口验证，尚未在 Mac 版 REAPER 内实测。
+Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。4.9 同时打包 Intel 和 Apple 芯片扩展，已在 Intel 环境检查打包和壁纸绘制。本轮未在 Apple 芯片设备或 Mac 版 REAPER 内实测。
 
 若想单独体验预设布局和十轨示例，请另用 Standalone。Update 仅供旧独立版使用，不能单独安装。
 

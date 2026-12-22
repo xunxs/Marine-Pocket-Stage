@@ -1,9 +1,11 @@
 # 接手 MARINE // Pocket Stage
 
-复制下面一段给接手的模型。默认从 S01 开始，换任务只改首行编号。
+4.9 预览版对应标签 `v4.9-preview`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
+
+先看 [TODO](TODO.md) 的验收记录。复制下面一段给接手的模型，把首行的任务编号换成待处理的一项。
 
 ```text
-只实现 TODO.md 的 S01，完成后停在该任务。
+只处理 TODO.md 的 <任务编号>，完成后停在该任务。
 仓库 https://github.com/xunxs/Marine-Pocket-Stage.git
 主分支 main，4.9 开发版源码基线 6709b1f86ab2e60d050b92c38d6724fb7ce62076。基线用于核对历史，开发从包含 TODO 的最新 main 开始。
 

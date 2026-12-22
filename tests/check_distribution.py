@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from release_zip import BASE, DECK_API, MAC_CANVAS, SCRIPT, VERSION, WIN_DECK, archive, mac_canvas, windows_modules
 from build_panel import DST
+from build_guide import guide_html
 
 
 def universal(slices):
@@ -64,10 +65,17 @@ def check_guards():
 
 
 def check_files(out):
+    guide = guide_html()
+    assert b'src="data:image/png;base64,' in guide and b'<!--guide-->' not in guide
     for platform in ("Win64", "macOS"):
         for kind in ("Standalone", "Native", "Update"):
             path = out / f"{VERSION}{kind}_{platform}.zip"
             with ZipFile(path) as z:
+                assert z.read(path.stem + "/Guide.html") == guide
+                for filename in ("Guide.txt", "使用说明.txt"):
+                    member = path.stem + "/" + filename
+                    if member in z.namelist():
+                        assert b"](images/" not in z.read(member)
                 for name in z.namelist():
                     p = PurePosixPath(name.lower())
                     assert "langpack" not in p.parts and p.name != "reaper-kb.ini", name
