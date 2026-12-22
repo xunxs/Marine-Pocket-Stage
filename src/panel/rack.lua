@@ -169,6 +169,15 @@ function view.begin(c,n,controls)
         labelX=labelX+30
       end
     end
+    if not wide and c.k==2 then
+      -- Narrow docks keep the first column header; FIND ALL lives there.
+      local bx=edgeX-58-3
+      if tool("FIND ALL",58,"FIND ALL: TRACKS / FX / SAMPLES  (/)","gold")==1 then
+        ui.hit(self,"GLOBAL_SEARCH","open")
+        return
+      end
+      self.globalEntryBox={x=bx,y=264,w=58,h=18}
+    end
     local space=edgeX-labelX-4
     local editingTracks=c.id=="TRACKS" and self:searchEditing("tracks")
     local heading=editingTracks and self:searchDisplay("tracks",query,title.." / "..n)
@@ -317,9 +326,14 @@ function work:rack(tr,now)
   local width,height=fit.rectW,fit.rackH
   local over=self.y>=260
   if not self.down or drag_mode~="rack" then self.scrollGrab=nil end
-  if not over and not self.scrollGrab and not self.cargo and not self.rackOver and self.rackNext and now<self.rackNext and
+  local gs=self.pageStates and self.pageStates.GLOBAL_SEARCH
+  local gsr=nil
+  if gs and gs.open then gsr=((r.GetPlayState()&4)~=0) and true or false end
+  if not over and not self.scrollGrab and not self.cargo and not self.rackOver and self.rackGsRec==gsr and
+     self.rackNext and now<self.rackNext and
      self.rackTrack==tr and self.rackProject==self.proj and self.rackDark==night.on and
      self.rackWidth==width and self.rackHeight==height then return end
+  self.rackGsRec=gsr
   self.rackWidth,self.rackHeight,self.rackDark=width,height,night.on
   self.rackText,self.rackFontSize=nil,nil
   ui.keys={}
@@ -381,7 +395,17 @@ function work:rack(tr,now)
     },view)
     ui.draw(self,id,c)
   end
-  if finder then
+  if gs and gs.open then
+    -- FIND ALL temporarily owns the whole rack. Closing it restores the
+    -- columns with their own filters and offsets untouched.
+    local c=setmetatable({
+      work=self,k=2,now=now,title="FIND ALL",tr=tr,wide=wide,expanded=false,library=false,files=false,
+      x=10,w=width-20,height=height,top=314,available=height-64,rows=rows,rowH=rowH,
+      ink=ink,dim=dim,line=line,paper=paper,stripe=stripe,accent=accents[2],accents=accents,
+      changed=changed,id="GLOBAL_SEARCH",
+    },view)
+    ui.draw(self,"GLOBAL_SEARCH",c)
+  elseif finder then
     column(1,"TRACK_FINDER")
   elseif fxWide then
     column(2,"FX_BROWSER")
