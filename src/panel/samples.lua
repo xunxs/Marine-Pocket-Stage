@@ -74,12 +74,14 @@ function work:favoriteSamples()
     local old=self.starReturn
     self.starSamples,self.starReturn=false,nil
     self.fileType,self.fileKind,self.fileCategory=old.type,old.kind,old.category
+    self:metaRestore(old.meta)
     self:fileFilter(old.query)
     self.restoreOffset=old.offset
   else
     self.starReturn={type=self.fileType,kind=self.fileKind,category=self.fileCategory,
-      query=self.fileQuery,offset=self.offsets[3]}
+      query=self.fileQuery,offset=self.offsets[3],meta=self:metaSnapshot()}
     self.fileType,self.fileKind,self.fileCategory=nil,nil,nil
+    self:resetMetaFilter()
     self.starSamples=true
     self:fileFilter("")
   end

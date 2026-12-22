@@ -58,6 +58,7 @@ local function matches(work,row)
   if work.fileType and row.type~=work.fileType then return false end
   if work.fileCategory and row.category~=work.fileCategory then return false end
   if work.fileKind and row.kind~=work.fileKind then return false end
+  if not work:rowMatchesMeta(row) then return false end
   for _,token in ipairs(work.fileWords) do
     if not row.search:find(token,1,true) then return false end
   end
@@ -170,7 +171,7 @@ function work:fileFilter(s,keepPlaying)
   self.fileQuery=s:match("^%s*(.-)%s*$")
   self.fileWords={}
   for word in words(self.fileQuery):gmatch("%S+") do self.fileWords[#self.fileWords+1]=word end
-  local deep=self.fileQuery~="" or self.fileType or self.fileCategory or self.fileKind or self.starSamples
+  local deep=self.fileQuery~="" or self.fileType or self.fileCategory or self.fileKind or self.starSamples or self:metaFilterActive()
   if deep and not self.fileDeep then self.browseAt=self.offsets[3] end
   self.fileDeep=not not deep
   self.offsets[3],self.rackNext=deep and 0 or self.browseAt or 0,nil
@@ -222,7 +223,9 @@ function work:openLibrary()
     ok,path=r.GetUserInputs("MARINE  /  SAMPLES",1,"采样库目录路径,extrawidth=260,separator="..string.char(31),start)
   end
   if not ok or not path or path=="" or not self:same() then return end
+  local oldRoot=self.libraryRoot
   self.libraryRoot,self.rootIndex=folder(path),nil
+  if oldRoot~=self.libraryRoot then self.metaCache={} end
   r.SetExtState(ns,"sampleRoot",self.libraryRoot,true)
   self:fileFolder(self.libraryRoot)
 end
@@ -230,13 +233,16 @@ function work:fileFolder(dir,refresh,reveal)
   dir=folder(dir)
   if not dir then return self:openLibrary() end
   self:stopSample(true)
+  local oldRoot=self.libraryRoot
   if not self.libraryRoot or dir:sub(1,#self.libraryRoot)~=self.libraryRoot then
     self.libraryRoot,self.rootIndex=dir,nil
   end
+  if oldRoot~=self.libraryRoot then self.metaCache={} end
   if refresh then self.rootIndex=nil end
   if not refresh then
     self.fileType,self.fileCategory,self.fileKind,self.fileQuery=nil,nil,nil,""
     self.returnSearch,self.starSamples,self.starReturn=nil,false,nil
+    self:resetMetaFilter()
   end
   self.branchQueue,self.rootClosed,self.rootScroll,self.folderAnchor={},false,0,nil
   self.directory,self.files,self.fileRows,self.hasAudio=dir,{},{},false
@@ -360,7 +366,7 @@ function work:revealSample(row)
     branchQueue=self.branchQueue,rootClosed=self.rootClosed,rootScroll=self.rootScroll,
     starSamples=self.starSamples,starReturn=self.starReturn,libraryRoot=self.libraryRoot,rootIndex=self.rootIndex,
     fileCategory=self.fileCategory,fileType=self.fileType,fileKind=self.fileKind,fileWords=self.fileWords,
-    fileQuery=self.fileQuery,offset=self.offsets[3],browseAt=self.browseAt,
+    fileQuery=self.fileQuery,offset=self.offsets[3],browseAt=self.browseAt,meta=self:metaSnapshot(),
     searchBusy=self.searchBusy,filterCursor=self.filterCursor,fileDeep=self.fileDeep}
   self:fileFolder(dir,false,row.path)
   self.returnSearch=old
@@ -374,6 +380,7 @@ function work:fileAction(cmd,right)
       local old=self.returnSearch
       self:stopSample(true)
       self.scan,self.returnSearch,self.fileReveal=nil,nil,nil
+      local prevRoot=self.libraryRoot
       self.directory,self.tree,self.files,self.fileRows=old.directory,old.tree,old.files,old.fileRows
       self.branchQueue,self.rootClosed,self.rootScroll=old.branchQueue,old.rootClosed,old.rootScroll
       self.starSamples,self.starReturn,self.libraryRoot,self.rootIndex=old.starSamples,old.starReturn,old.libraryRoot,old.rootIndex
@@ -381,6 +388,8 @@ function work:fileAction(cmd,right)
       self.fileCategory,self.fileType,self.fileKind=old.fileCategory,old.fileType,old.fileKind
       self.fileQuery,self.offsets[3],self.browseAt=old.fileQuery,old.offset,old.browseAt
       self.fileWords,self.fileDeep,self.searchBusy,self.filterCursor=old.fileWords,old.fileDeep,old.searchBusy,old.filterCursor
+      self:metaRestore(old.meta)
+      if self.libraryRoot~=prevRoot then self.metaCache={} end
       if old.starSamples then self:fileFilter(old.fileQuery);self.offsets[3]=old.offset end
     elseif self.directory~=self.libraryRoot then
       local dir=parent(self.directory)
@@ -402,6 +411,7 @@ function work:fileAction(cmd,right)
     if ok and self:same() then self:fileFilter(s) end
   elseif cmd=="clear" then
     self.fileType,self.fileCategory,self.fileKind=nil,nil,nil
+    self:resetMetaFilter()
     self:fileFilter("")
   elseif cmd=="category" then
     local menu={"全部声音 / ALL"}

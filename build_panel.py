@@ -15,6 +15,8 @@ def assemble():
         ("WORKFLOW", "workflow.lua"),
         ("NAVIGATOR", "navigator.lua"),
         ("SEARCH", "search_field.lua"),
+        ("SAMPLE_METADATA", "sample_metadata.lua"),
+        ("SAMPLE_FILTER", "sample_filter.lua"),
         ("LIBRARY", "library.lua"),
         ("TRANSFER", "transfer.lua"),
         ("SAMPLES", "samples.lua"),
@@ -33,7 +35,12 @@ def assemble():
         slot = "--@@" + tag + "@@"
         if src.count(slot) != 1:
             raise ValueError(f"Expected one insertion point for {tag}")
-        src = src.replace(slot, (SRC / file).read_text(encoding="utf-8").rstrip())
+        body = (SRC / file).read_text(encoding="utf-8").rstrip()
+        if tag == "SAMPLE_METADATA":
+            # Keep the standalone parser module off the main chunk's local
+            # limit and out of _G; browser modules use work.sampleMetadata.
+            body = "work.sampleMetadata = (function()\n" + body + "\nend)()"
+        src = src.replace(slot, body)
     # Give each page its own Lua local scope. Only ship the assembled action.
     anchor = "--@@PAGE_MODULES@@"
     if src.count(anchor) != 1:
