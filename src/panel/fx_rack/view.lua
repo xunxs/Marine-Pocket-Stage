@@ -212,7 +212,7 @@ function R.draw(s,now)
     end
   end
   local function pick(params)
-    local p={params=params,query="",list={},next=0,id=sel and sel.id,insertPos=sel and sel.parent==lane and sel.pos+1 or R.size(lane)+1}
+    local p={params=params,query="",list={},next=0,id=sel and sel.id,insertPos=sel and sel.parent==lane and sel.pos+1 or R.size(lane)+1,favOnly=false,favKey=""}
     if params then p.count=r.TrackFX_GetNumParams(s.tr,sel.idx)
     else p.list=self:loadFXCatalog(false) or {} end
     s.pick=p;s.scroll.pick=0;s.learn=nil
@@ -230,12 +230,17 @@ function R.draw(s,now)
     panel(10,Y+1,W-20,B-Y,card,edge)
     caption(p.params and "PARAMETERS" or "ADD FX",21,Y+6,100,aqua)
     txt(p.params and sel.name or lane.path..(sel and "  /  INSERT AFTER  "..sel.name or "  /  INSERT AT END"),138,Y+6,W*.32-145,34,15,ink,0,true)
-    search(floor(W*.33),Y+10,floor(W*.67)-122,p,"Filter by name...")
+    search(floor(W*.33),Y+10,floor(W*.67)-180,p,"Filter by name...")
+    local stars={}
+    for _,name in ipairs(self.fxStars or {}) do stars[name]=true end
+    if not p.params and key(p.favOnly and "ALL" or "FAV",W-176,Y+10,46,25,p.favOnly and "normal" or "gold") then
+      p.favOnly=not p.favOnly;p.favKey="";p.filtered=nil
+    end
     if key("BACK",W-110,Y+10,86,25)==1 then later(function() R.back(s) end) end
     if p.q~=p.query or p.loaded~=#p.list then
       p.q,p.loaded,p.filtered=p.query,#p.list,{}
       for _,it in ipairs(p.list) do
-        if it.label:lower():find(p.q:lower(),1,true) then p.filtered[#p.filtered+1]=it end
+        if it.label:lower():find(p.q:lower(),1,true) and (not p.favOnly or stars[it.label]) then p.filtered[#p.filtered+1]=it end
       end
     end
     local n=#p.filtered
@@ -246,8 +251,11 @@ function R.draw(s,now)
       local hot=hit(16,y,W-44,30)
       rect(16,y,W-44,29,hot and active or a%2==0 and rail or deep)
       txt(tostring(it.k and it.k+1 or a),27,y,65,29,14,lilac)
-      txt(it.label,100,y,W-230,29,17,ink)
+      txt((stars[it.label] and '★ ' or '')..it.label,100,y,W-230,29,17,ink)
       chip(p.params and "PIN" or "+ ADD",W-112,y+5,70,aqua,hot)
+      if hot and rc and not p.params then
+        self:fxStar(it.label);p.loaded=nil;p.favKey='';return
+      end
       if hot and left then later(function()
         if p.params then
           local b=R.binding(s,sel,it.k)
