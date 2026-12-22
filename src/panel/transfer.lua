@@ -39,11 +39,14 @@ function work:refreshPeaks(item,take)
 end
 -- Dropping is explicit. No temporary changes to selection, edit cursor, clipboard
 -- or transport. Never create an item until the source and destination are valid.
-local function placeAudio(tr,row,pos,lane)
+local function placeAudio(self,tr,row,pos,lane)
   local source=r.PCM_Source_CreateFromFile(row.path)
   if not source then return "CANNOT OPEN AUDIO" end
   local length,qn=r.GetMediaSourceLength(source)
   if qn or not length or length<=0 then r.PCM_Source_Destroy(source);return "UNSUPPORTED AUDIO" end
+  -- The inserted take and the drag ghost share the audition model: tempo at
+  -- the landing point, rate (including HALF/2X), pitch preservation and loop.
+  local m=self:sampleSyncModel({path=row.path,name=row.name,duration=length},row,{pos=pos,placement=true})
   local item=r.AddMediaItemToTrack(tr)
   local take=item and r.AddTakeToMediaItem(item)
   if not take or not r.SetMediaItemTake_Source(take,source) then
@@ -52,8 +55,16 @@ local function placeAudio(tr,row,pos,lane)
     return "CANNOT ADD AUDIO"
   end
   r.SetMediaItemInfo_Value(item,"D_POSITION",pos)
-  r.SetMediaItemInfo_Value(item,"D_LENGTH",length)
+  r.SetMediaItemInfo_Value(item,"D_LENGTH",m.effectiveDuration or length)
+  r.SetMediaItemInfo_Value(item,"B_LOOPSRC",m.loop and 1 or 0)
   if lane then r.SetMediaItemInfo_Value(item,"I_FIXEDLANE",lane) end
+  if r.SetMediaItemTakeInfo_Value then
+    -- REAPER take properties: D_PLAYRATE is the playback rate, B_PPITCH keeps
+    -- pitch while the rate changes, D_PITCH stays at 0 semitones.
+    r.SetMediaItemTakeInfo_Value(take,"D_PLAYRATE",m.rate)
+    r.SetMediaItemTakeInfo_Value(take,"B_PPITCH",m.preserve and 1 or 0)
+    r.SetMediaItemTakeInfo_Value(take,"D_PITCH",0)
+  end
   r.GetSetMediaItemTakeInfo_String(take,"P_NAME",row.name,true)
   work:refreshPeaks(item,take)
   r.UpdateItemInProject(item)
@@ -377,7 +388,7 @@ local function commit(self,d,tr,pos,lane)
     return self:insertFromLibrary(tr,d.data,true,at)
   elseif d.kind=="SAMPLE" then
     self:stopSample()
-    err,undo=placeAudio(tr,d.data,pos,lane)
+    err,undo=placeAudio(self,tr,d.data,pos,lane)
     if undo then self:rememberSample(d.data.path) end
   elseif d.kind=="COPY FX" or d.kind=="MOVE FX" then
     if tr==d.src and d.kind~="MOVE FX" then return self:notice("SAME TRACK") end
@@ -465,7 +476,7 @@ function work:clearDrop()
     if r.TrackCtl_SetToolTip then r.TrackCtl_SetToolTip("",0,0,false) end
   end
 end
-local function showClip(self,d,tr,pos,lane)
+local function showClip(self,d,tr,pos,lane,m)
   if self.renderDrop==nil then self.renderDrop=dropRenderer() end
   if not self.renderDrop or not r.GetHZoomLevel then return end
   local y=get_tr_num(tr,"I_TCPY",0)
@@ -482,7 +493,9 @@ local function showClip(self,d,tr,pos,lane)
   local x=(pos-start)*zoom
   local function edge(v) return floor(max(-1e9,min(1e9,v))+.5) end
   local left,top=edge(x),edge(y)
-  local right,bottom=max(left+3,edge(x+d.audio.duration*zoom)),edge(y+height)
+  -- The ghost width is the effective length (source length / shared rate).
+  local length=(m and m.effectiveDuration) or d.audio.duration
+  local right,bottom=max(left+3,edge(x+length*zoom)),edge(y+height)
   local dark=night.on and 1 or 0
   local key=table.concat({left,top,right,bottom,dark},":")
   if self.clipShown==key then return end
@@ -577,11 +590,15 @@ function work:dropFrame()
       if d.audio then d.peaks=encode(d.audio.wave) end
     end
     if tr and d.audio then
+      local m=self:sampleSyncModel(d.audio,d.data,{pos=pos,placement=true})
+      d.syncModel=m
       local bars=r.format_timestr_pos and r.format_timestr_pos(pos,"",2)
-      line=line.."   "..(bars and (bars.."  /  ") or "")..string.format("%.3f",pos).." S"
+      line=line.."  /  "..(bars and (bars.."  /  ") or "")..string.format("%.3f",pos).." S"
       if lane then line=line.."  /  LANE "..(lane+1) end
-      showClip(self,d,tr,pos,lane)
+      line=line.."  /  "..self:sampleDropLabel(m)
+      showClip(self,d,tr,pos,lane,m)
     else
+      d.syncModel=nil
       self:hideClip()
       if blocked then line="RECORDING"
       elseif not d.audio then line="CANNOT OPEN AUDIO"
