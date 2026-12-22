@@ -70,8 +70,8 @@ with TemporaryDirectory() as tmp:
     h.root = tmp
     work, fit = h.work, h.fit
 
-    def step(x=-100, y=-100, cap=0):
-        p.set_state(mx=x, my=y, cap=cap)
+    def step(x=-100, y=-100, cap=0, ch=0):
+        p.set_state(mx=x, my=y, cap=cap, ch=ch)
         p.step(.06)
         assert not h.err, h.err
 
@@ -80,6 +80,14 @@ with TemporaryDirectory() as tmp:
         point = fit.point(fit, x, y)
         step(*point, 2 if right else 1)
         step(*point)
+
+    def typein(x, y, text, enter=True):
+        click(x, y)
+        point = fit.point(fit, x, y)
+        for key in text:
+            step(*point, ch=ord(key))
+        if enter:
+            step(*point, ch=13)
 
     step()
     step()
@@ -126,8 +134,7 @@ with TemporaryDirectory() as tmp:
     assert s.group == 1 and len(s.names) == 1  # cancel deletion
     click(38, 367)
     assert not s.group
-    h.text = "maker star"
-    click(x + 55, 277)
+    typein(x + 55, 277, "maker star")
     assert len(s.results) == 2
     click(x + 46, 307, 3)
     assert s.format == "VST3" and len(s.results) == 1
@@ -164,33 +171,26 @@ with TemporaryDirectory() as tmp:
     star_au, star_vst3 = "AU: Maker: Star Delay", "VST3: Star Light (Maker)"
     zh_fx = "VST3: 人声延迟 (深海)"
     reads = h.reads
-    h.text = "maker star"
-    click(left + 256, 272)
+    typein(left + 256, 272, "maker star")
     assert work.fxQuery == "maker star" and len(work.fxResults) == 2
     assert {work.fxResults[1], work.fxResults[2]} == {star_au, star_vst3}
     click(left + 48, 295, 3)
     assert work.format == "VST3" and len(work.fxResults) == 1 and work.fxResults[1] == star_vst3
     click(left + 48, 295, right=True)
     assert not work.format and len(work.fxResults) == 2
-    h.text = "  Star   MAKER "
-    click(left + 256, 272)
+    typein(left + 256, 272, "  Star   MAKER ")
     assert len(work.fxResults) == 2
-    h.text = "人声"
-    click(left + 256, 272)
+    typein(left + 256, 272, "人声")
     assert len(work.fxResults) == 1 and work.fxResults[1] == zh_fx
-    h.text = "延迟 深海"
-    click(left + 256, 272)
+    typein(left + 256, 272, "延迟 深海")
     assert len(work.fxResults) == 1 and work.fxResults[1] == zh_fx
-    h.text = "延迟 不存在"
-    click(left + 256, 272)
+    typein(left + 256, 272, "延迟 不存在")
     assert len(work.fxResults) == 0
     click(left + 278, 272)
     assert work.fxQuery == "" and len(work.fxResults) == len(h.fx)
-    h.text = "   "
-    click(left + 256, 272)
+    typein(left + 256, 272, "   ")
     assert work.fxQuery == "" and len(work.fxResults) == len(h.fx)
-    h.text = "maker star"
-    click(left + 256, 272)
+    typein(left + 256, 272, "maker star")
     click(left + 230, 295)
     assert work.starOnly and len(work.fxResults) == 1 and work.fxResults[1] == first
     click(left + 230, 295)
@@ -235,30 +235,23 @@ with TemporaryDirectory() as tmp:
     # Expanded browser shares word order, Chinese, clear, favorites and refresh.
     click(38, 367)
     assert not s.group
-    h.text = "star maker"
-    click(x + 55, 277)
+    typein(x + 55, 277, "star maker")
     assert s.query == "star maker" and len(s.results) == 2
     assert {s.results[1].label, s.results[2].label} == {star_au, star_vst3}
-    h.text = "  STAR   maker "
-    click(x + 55, 277)
+    typein(x + 55, 277, "  STAR   maker ")
     assert len(s.results) == 2
-    h.text = "人声"
-    click(x + 55, 277)
+    typein(x + 55, 277, "人声")
     assert len(s.results) == 1 and s.results[1].label == zh_fx
-    h.text = "延迟 深海"
-    click(x + 55, 277)
+    typein(x + 55, 277, "延迟 深海")
     assert len(s.results) == 1 and s.results[1].label == zh_fx
-    h.text = "maker star 深海"
-    click(x + 55, 277)
+    typein(x + 55, 277, "maker star 深海")
     assert len(s.results) == 0
     click(width - 270, 277)
     assert s.query == "" and not s.format and not s.maker and len(s.results) == len(h.fx)
-    h.text = "   "
-    click(x + 55, 277)
+    typein(x + 55, 277, "   ")
     assert len(s.results) == len(h.fx)
     click(width - 270, 277)
-    h.text = "maker star"
-    click(x + 55, 277)
+    typein(x + 55, 277, "maker star")
     assert len(s.results) == 2
     click(x // 2, 306)
     assert s.mode == "FAV" and len(s.results) == 1 and s.results[1].label == first

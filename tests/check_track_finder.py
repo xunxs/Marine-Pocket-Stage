@@ -84,6 +84,12 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
         step(x, y, cap)
         step(x, y)
 
+    def typein(x, y, text, enter=True):
+        click(x, y)
+        for key in text:
+            step(x, y, ch=ord(key))
+        step(x, y, ch=13 if enter else 0)
+
     step()
     step()
     assert h.reads == 0 and fit.ratio == ratio
@@ -153,8 +159,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert names() == ["T3"] and s.rows[1].bus
     click(width-54, y, choice=2)
     assert "IN" in h.menu and h.sel.id == "T4" and s.mode == "ALL"
-    h.text = "vox"
-    click(x, 278)
+    typein(x, 278, "vox")
     assert names() == ["T3","T4"]
     click(width-108, y)
     assert h.fx == "T3"
@@ -167,8 +172,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert h.fx == "T3"
     step(dt=1.3)
     assert names() == ["T4"]
-    h.text="#90"
-    click(x, 278)
+    typein(x, 278, "#90")
     assert h.sel.IP_TRACKNUMBER == 90 and s.offsets[1] > 0
     click(width-185, 277)  # RESET
     assert s.offsets[1] == 0 and not h.writes

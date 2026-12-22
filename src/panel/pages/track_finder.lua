@@ -39,7 +39,7 @@ end
 
 function work:setQuery(query)
   local state=self:pageState("TRACKS")
-  state.query,state.matches=query,nil
+  state.query,state.matches,state.pick=query,nil,nil
   self.offsets[1]=0
   self.rackNext=nil
 end
@@ -154,7 +154,31 @@ end
 local function controls(self,tool,query)
   if tool("GO",30,"GO TO TRACK NUMBER")==1 then self:jumpTrack();return true end
   if query~="" and tool("X",18,"CLEAR SEARCH","rose")==1 then self:setQuery("");return true end
-  if tool("FIND",40,"FIND TRACK / #NUMBER","light")==1 then self:findTrack();return true end
+  if tool("FIND",40,"FIND TRACK / #NUMBER / SHIFT: DIALOG","light")==1 then
+    if self.shift then self:findTrack()
+    else
+      self:searchStart("tracks",self:pageState("TRACKS").query or "",{
+        apply=function(v) self:setQuery(tostring(v):match("^%s*(.-)%s*$")) end,
+        commit=function(v,ed)
+          if not v:match("^#%d+$") then return end
+          local i=tonumber(v:sub(2))
+          if i and i>=1 and i<=r.CountTracks(0) then self:jumpTrack(v)
+          else self:setQuery(ed.seed or "");self:notice("TRACK NOT FOUND") end
+        end,
+        move=function(dir)
+          local state=self:pageState("TRACKS")
+          local n,matches=self:trackRows()
+          if n==0 then return end
+          local k=clamp((state.pick or 0)+dir,1,n)
+          state.pick=k
+          local rows=max(1,self.rackRows or 1)
+          self.offsets[1]=clamp(floor((k-1)/rows)*rows,0,max(0,n-rows))
+          self.rackNext=nil
+        end,
+      })
+    end
+    return true
+  end
 end
 
 local function draw(self,state,c)
@@ -189,13 +213,14 @@ local function draw(self,state,c)
     local label=self:trackLabel(t)
     local color=get_track_color_rgb(t) or c.accent
     local active=t==c.tr or (c.wide and r.IsTrackSelected and r.IsTrackSelected(t))
+    local picked=c.wide and state.pick==i+1
     local tip=c.wide and "DRAG NUMBER: SEND / SHIFT: RANGE" or "SELECT TRACK"
     local indent,group
     if c.wide then
       indent=min(4,r.GetTrackDepth and r.GetTrackDepth(t) or 0)*8
       if get_tr_num(t,"I_FOLDERDEPTH",0)>0 then label="> "..label;group=real end
     end
-    local hot,cy=c:row(i,tip,active,group,t)
+    local hot,cy=c:row(i,tip,active or picked,group,t)
     local start=c:label(cy,string.format("%02d",real+1),label,color,db(get_tr_num(t,"D_VOL",1)),indent)
     if hot and self.left and self:same() then ui.hit(self,"TRACKS",t,label,c.wide,start) end
   end

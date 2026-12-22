@@ -32,7 +32,8 @@ local function draw(self,_,c)
     local item=self.fxLookup[object]
     local group=item.format.."\t"..item.maker
     local color=self.fxStarred[object] and (night.on and YELLOW or RASPBERRY) or item.inst and c.accents[1] or c.accent
-    local hot,cy=c:row(i,"DRAG TO TRACK / RIGHT: FAVORITE",nil,group)
+    local active=self.rackWide and self.fxPick==i+1
+    local hot,cy=c:row(i,"DRAG TO TRACK / RIGHT: FAVORITE",active,group)
     c:label(cy,item.format,item.name,color)
     if self:key(c.right-58,cy-6,50,19,"+ ADD",hot and "mint" or "light","ADD TO CURRENT TRACK",not c.tr or (r.GetPlayState()&4)~=0)==1 then
       ui.hit(self,"LIBRARY",c,object,item.name,"add")

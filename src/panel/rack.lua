@@ -1,5 +1,6 @@
 -- Tabs never move when the active list is short, empty or being filtered.
 -- The right side is reserved for the same search and paging controls on both pages.
+local function trimmed(s) return (tostring(s):match("^%s*(.-)%s*$")) end
 local function browserHeader(self,c)
   local k,x,w,library,files=c.k,c.x,c.w,c.library,c.files
   local fx=k==2
@@ -38,25 +39,57 @@ local function browserHeader(self,c)
     end
     cursor=cursor+30
   end
-  local q=fx and library and self.fxQuery or not fx and files and self.fileQuery or c.query
+  local target,samples
+  if fx and library then target,q="fx",self.fxQuery or ""
+  elseif not fx and files then target,q,samples="samples",self.fileQuery or "",true
+  else target,q="col_"..tostring(c.id),c.query or "" end
+  local editing=self:searchEditing(target)
   local edge=x+w-60
-  if q~="" or (not fx and files and (self.fileType or self.fileCategory or self.fileKind)) then
+  if q~="" or editing or (not fx and files and (self.fileType or self.fileCategory or self.fileKind)) then
     if self:key(edge-19,264,19,18,"X","rose","CLEAR SEARCH")==1 then
-      if fx and library then self:filterFX("")
-      elseif not fx and files then self:fileAction("clear")
+      if target=="fx" then self:filterFX("")
+      elseif target=="samples" then self:fileAction("clear")
       else c:filter("query","") end
       return
     end
     edge=edge-22
   end
   local bw=min(146,edge-cursor)
-  local samples=not fx and files
   local needsFolder=samples and (not self.directory or self.scan)
-  if self:key(edge-bw,264,bw,18,q~="" and q or "FIND",q~="" and "indigo" or "light",
-      samples and "SEARCH SUBFOLDERS" or "SEARCH CURRENT LIST",needsFolder)==1 then
-    if fx and library then self:findFX()
-    elseif not fx and files then self:fileAction("find")
-    else c:filter("query",self:ask(c.searchTitle,c.searchTip,q)) end
+  -- Left click edits inline. Shift+click opens the native text dialog, which
+  -- also acts as the fallback when an IME cannot type into gfx.getchar.
+  local tip=samples and "SEARCH SUBFOLDERS / SHIFT: DIALOG" or
+    (fx and library) and "SEARCH FX / SHIFT: DIALOG" or "SEARCH CURRENT LIST / SHIFT: DIALOG"
+  local shown=editing and self:searchDisplay(target,q,"FIND") or (q~="" and q or "FIND")
+  local style=editing and "mint" or q~="" and "indigo" or "light"
+  if self:key(edge-bw,264,bw,18,shown,style,tip,needsFolder)==1 then
+    if self.shift then
+      if target=="fx" then self:findFX()
+      elseif samples then self:fileAction("find")
+      else c:filter("query",self:ask(c.searchTitle,c.searchTip,q)) end
+    elseif target=="fx" then
+      self:searchStart("fx",self.fxQuery or "",{
+        apply=function(v) self:filterFX(trimmed(v)) end,
+        move=function(dir)
+          local n=#(self.fxResults or {})
+          if n==0 then return end
+          local rows=max(1,self.rackRows or 1)
+          local k=clamp((self.fxPick or 0)+dir,1,n)
+          self.fxPick=k
+          self.offsets[2]=clamp(floor((k-1)/rows)*rows,0,max(0,n-rows))
+          self.rackNext=nil
+        end,
+      })
+    elseif samples then
+      self:searchStart("samples",self.fileQuery or "",{
+        apply=function(v) self:fileFilter(v) end,
+        move=function(dir) self:stepSampleDir(dir) end,
+      })
+    else
+      self:searchStart(target,q,{
+        apply=function(v) c:filter("query",trimmed(v)) end,
+      })
+    end
   end
 end
 
@@ -130,12 +163,14 @@ function view.begin(c,n,controls)
       end
     end
     local space=edgeX-labelX-4
-    local heading=query~="" and query or title.." / "..n
-    if wide and size(heading)>space and size(title)<=space and query=="" then heading=title end
-    if size(heading)>space and query=="" then
+    local editingTracks=c.id=="TRACKS" and self:searchEditing("tracks")
+    local heading=editingTracks and self:searchDisplay("tracks",query,title.." / "..n)
+      or (query~="" and query or title.." / "..n)
+    if not editingTracks and wide and size(heading)>space and size(title)<=space and query=="" then heading=title end
+    if not editingTracks and size(heading)>space and query=="" then
       heading=(c.id=="TRACKS" and "TR " or k==3 and "IO " or k==2 and "FX " or "")..n
     end
-    if c.id=="TRACKS" and query=="" and size(heading)>space then heading="TR" end
+    if not editingTracks and c.id=="TRACKS" and query=="" and size(heading)>space then heading="TR" end
     self:text(heading,labelX,270,space,ink)
   end
   if last==0 and wide and k~=1 and not expanded then

@@ -1224,6 +1224,7 @@ end
 --@@WHEEL@@
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
+--@@SEARCH@@
 --@@LIBRARY@@
 --@@TRANSFER@@
 --@@SAMPLES@@
@@ -2104,16 +2105,19 @@ local function loop()
     elseif canvas.present then canvas:update(now,false) end
     return reaper.defer(loop)
   end
-  local ch = GFX.getchar()
+  local ch, chcp = GFX.getchar()
   if work.audition then
     if ch~=0 or (GFX.mouse_cap & 3)~=1 or not work:same() or (reaper.GetPlayState() & 4)~=0
        or (GFX.getchar(65537)&work.audition.focus)~=work.audition.focus or now-work.audition.start>=15 then
       work:endTrackListen()
-      if ch==27 then ch=0 end
+      if ch==27 and not work.search then ch=0 end
     end
   end
   if ch==-1 then closeDeck(false);return reaper.defer(loop) end
-  if ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
+  if work.search and ch~=0 then
+    -- Inline search owns every key, including Esc, until it is closed.
+    work:searchKey(ch,chcp);ch=0
+  elseif ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
   elseif ch==27 and work.compare then work:cancelMix();ch=0

@@ -51,6 +51,28 @@ local function hit(self,s,action,value,right)
     local q=right and "" or self:ask("FIND FX","名称、类型、格式或厂商 / Search",s.query)
     if not q then return end
     s.query=q
+  elseif action=="edit" then
+    self:searchStart("fx_browser",s.query or "",{
+      apply=function(v)
+        s.query,s.results,s.selected=(tostring(v):match("^%s*(.-)%s*$")),nil,nil
+        s.offsets[2],self.rackNext=0,nil
+      end,
+      move=function(dir)
+        local list=s.results or {}
+        local n=#list
+        if n==0 then return end
+        local at=0
+        if s.selected then
+          for i,v in ipairs(list) do if v.label==s.selected then at=i;break end end
+        end
+        local k=clamp(at+dir,1,n)
+        s.selected=list[k].label
+        local rows=max(1,self.rackRows or 1)
+        s.offsets[2]=clamp(floor((k-1)/rows)*rows,0,max(0,n-rows))
+        self.rackNext=nil
+      end,
+    })
+    return
   elseif action=="clear" then
     s.query,s.format,s.maker,s.kind,s.group,s.mode="",nil,nil,nil,nil,"ALL"
   elseif action=="size" then
@@ -169,9 +191,13 @@ local function header(c,self)
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
   local search=w-300
-  local k=button(self,x+6,265,search,25,"","SEARCH / RIGHT CLEAR","light")
-  label(self,s.query~="" and s.query or "Find plug-ins...",x+15,265,search-19,25,17,s.query~="" and primary() or soft())
-  if k then return action(self,"search",nil,k==2) end
+  local editing=self:searchEditing("fx_browser")
+  local k=button(self,x+6,265,search,25,"","SEARCH / SHIFT: DIALOG / RIGHT: CLEAR",editing and "mint" or "light")
+  label(self,self:searchDisplay("fx_browser",s.query,"Find plug-ins..."),x+15,265,search-19,25,17,s.query~="" and primary() or soft())
+  if k then
+    if k==2 or self.shift then return action(self,"search",nil,k==2) end
+    return action(self,"edit")
+  end
   local u=x+search+11
   if button(self,u,265,62,25,"RESET","CLEAR ALL FILTERS")==1 then return action(self,"clear") end
   if button(self,u+66,265,77,25,"REFRESH","RELOAD REAPER FX INDEX","normal")==1 then return action(self,"refresh") end

@@ -250,6 +250,29 @@ function work:restoreLibrary()
   if not self.directory and dir and dir~="" then self:fileFolder(dir) end
 end
 -- Arrow keys only belong to Samples while the pointer is over its rows.
+-- Search editing uses the same stepping while the pointer sits on the field.
+function work:stepSampleDir(dir)
+  local rows,at=self.fileRows,self.offsets[3]
+  if not rows or #rows==0 then return end
+  local rowsN=max(1,self.sampleRows or 1)
+  local target
+  for i=at+1,min(#rows,at+rowsN) do
+    if self.sample and self.sample.path==rows[i].path then target=i+dir;break end
+  end
+  if not target then target=at+1 end
+  if rows[target] and rows[target].dir then
+    while rows[target] and rows[target].dir do target=target+dir end
+  end
+  if self.sample and rows[target] and rows[target].path==self.sample.path then
+    target=target+dir
+    while rows[target] and rows[target].dir do target=target+dir end
+  end
+  if rows[target] then
+    self.offsets[3]=clamp(at,max(0,target-rowsN),target-1)
+    self:listen(rows[target],0)
+    self.rackNext=nil
+  end
+end
 function work:stepSample(key,x,y)
   if not self.fileOpen or not self.rackWide or not self.sampleLeft or self.cargo or
      x<self.sampleLeft or x>=self.sampleRight or y<self.sampleTop or
