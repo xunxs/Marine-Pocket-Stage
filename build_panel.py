@@ -48,6 +48,12 @@ def assemble():
                   "SAMPLE_INDEX": "sampleIndex"}[tag]
             body = "work." + name + " = (function()\n" + body + "\nend)()"
         src = src.replace(slot, body)
+    rack = SRC / "fx_rack"
+    parts = []
+    for file in ("engine.lua", "controls.lua", "links.lua", "presets.lua", "view.lua"):
+        code = (rack / file).read_text(encoding="utf-8").rstrip()
+        parts.append(f"-- fx_rack/{file}\n;(function()\n{code}\nend)()")
+    src = src.replace("--@@FX_RACK@@", "\n".join(parts))
     # Give each page its own Lua local scope. Only ship the assembled action.
     anchor = "--@@PAGE_MODULES@@"
     if src.count(anchor) != 1:

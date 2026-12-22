@@ -167,5 +167,6 @@ local focus={sizes={15,18,21,24}}
 --@@FX_GROUPS@@
 --@@TRACK_ACTIVITY@@
 --@@GLOBAL_SEARCH@@
+--@@FX_RACK@@
 --@@PAGE_MODULES@@
 end)()

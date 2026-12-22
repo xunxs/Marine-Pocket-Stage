@@ -1576,7 +1576,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- ---------------- keyboard shortcuts (when panel is focused)
   local mx, my = fit:mouse(drag_mode and fit.drag)
-  if work:pageKey(key_ch,mx,my) then key_ch=0 end
+  if not work.activeRack and work:pageKey(key_ch,mx,my) then key_ch=0 end
   if key_ch and key_ch > 0 then
     if key_ch == 32 then reaper.Main_OnCommand(st.playing and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
     elseif key_ch == 114 or key_ch == 82 then reaper.Main_OnCommand(CMD_REC, 0)       -- R
@@ -1600,6 +1600,14 @@ local function draw_compact(now, dt, key_ch)
   local wheel = GFX.mouse_wheel or 0
   if wheel ~= 0 then GFX.mouse_wheel = 0 end
   was_down, was_rdown = down, rdown
+  local rack=work.activeRack
+  if rack then
+    rack.input={mx,my,clicked,rclicked,down,shift,wheel}
+    rack.copy=(cap & 4)~=0
+    if rack.drag or my>=((rack.mode=="map" or fit.rackH<335 or rack.pick) and 28 or 260) then
+      mx,my,clicked,rclicked,down,wheel=-100,-100,false,false,false,0
+    end
+  end
 
   local function dbl(id)
     if last_click_id == id and (now - last_click_t) < 0.34 then
@@ -2016,7 +2024,9 @@ local function draw_compact(now, dt, key_ch)
   if entryClick and work.globalEntryClick then work:globalEntryClick() end
   work:map(st)
   work:paint(st,tr,master,master_muted)
-  if fit.rackH>0 then
+  if work.activeRack then
+    work.rackNext=nil
+  elseif fit.rackH>0 then
     work:rack(tr,now)
     work:dropFrame()
   else
@@ -2140,6 +2150,7 @@ local function loop()
   elseif ch~=0 and work.globalSearchKey and work:globalSearchKey(ch,chcp) then
     -- Expanded FIND ALL owns the keyboard; Esc returns to the previous page.
     ch=0
+  elseif ch==27 and work.activeRack then work.fxRack.back(work.activeRack);ch=0
   elseif ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
@@ -2185,7 +2196,11 @@ local function loop()
         ((gs and gs.open) or (fit.rackH>=105 and fit.rectW>=926 and work.fileOpen and not work.finderOpen))
       work:sampleTick(now,audible)
       GFX.dest=fit.slot
+      if work.activeRack and (not compact or fit.rackH<105 or fit.rectW<926 or not work.fxRack.valid(work.activeRack)) then
+        work.fxRack.close(work.activeRack)
+      end
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
+      if work.activeRack then work.fxRack.draw(work.activeRack,now) end
       if running and not canvas.hidden then
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on

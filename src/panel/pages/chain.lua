@@ -35,7 +35,16 @@ local function draw(self,state,c)
     local rangeW=max(79,px_w(c.range or "",1))
     local saveW=38
     local saveX=c.x+c.w-9-rangeW-saveW-2
-    local labelW=max(0,c.room-(c.cx-c.x)-4-saveW-4)
+    local labelW=max(0,c.room-(c.cx-c.x)-4-saveW-60)
+    if state.rackTrack~=tr then state.rackTrack,state.selected,state.start=tr,{},nil end
+    local ids=state.selected or {}
+    if tr and self.fxRack and self:key(saveX-58,286,55,19,#ids>0 and "GRP "..#ids or "RACK","normal",
+      "SHIFT + CLICK FX: SELECT RANGE / RACK: GROUP OR CREATE / RIGHT: LOAD PRESET") then
+      if self.right then self.fxRack.presets(self.fxRack.new(tr))
+      else self.fxRack.fromTrack(tr,ids) end
+      state.selected,state.start={},nil
+      return
+    end
     if tr then self:text(self:trackLabel(tr),c.cx+5,293,labelW,c.dim) end
     local k=tr and self:key(saveX,286,saveW,19,"SAVE","light","SAVE CHAIN AS PRESET / RIGHT: SAVED CHAINS")
     if k==1 then fxGroups.saveChain(self,tr);return end
@@ -99,6 +108,11 @@ local function draw(self,state,c)
     local color=value=="OFFLINE" and CORAL or value=="ON" and c.accent or (night.on and YELLOW or PLUM)
     local rowY=c.top+(i-c.at)*c.rowH
     local hot,cy=c:row(i,idle and "CLICK NAME: OPEN / DRAG: COPY" or nil)
+    local rack=self.fxRack and self.fxRack.isRack(tr,real)
+    if rack then name="[RACK] "..name:gsub("^MPS Rack %- ","") end
+    for _,id in ipairs(state.selected or {}) do
+      if id==guid then rect(c.x+5,rowY,c.right-c.x-9,c.rowH,accent,.26) end
+    end
     local zone="name"
     if idle and tr then
       if self:hit(hx,rowY,HANDLE_W,c.rowH,"DRAG HANDLE: REORDER / OTHER TRACK: COPY") then
@@ -124,7 +138,18 @@ local function draw(self,state,c)
     frame(sx,cy-4,STATUS_W,14,chip,0.6,1)
     px_c(value,sx+floor(STATUS_W/2),cy,1,chip)
     if hot and self.left and self:same() and idle then
-      ui.hit(self,"CHAIN",tr,real,name,true,zone,guid)
+      if self.fxRack and zone=="name" and self.shift then
+        local anchor=real
+        for j=0,count-1 do if state.start==self:fxGUID(tr,j) then anchor=j;break end end
+        state.start=state.start or guid
+        state.selected={}
+        for j=min(anchor,real),max(anchor,real) do table.insert(state.selected,self:fxGUID(tr,j)) end
+        self.rackNext=nil
+      else
+        state.start,state.selected=nil,{}
+        if rack and zone=="name" then self.fxRack.fromTrack(tr,{guid});return end
+        ui.hit(self,"CHAIN",tr,real,name,true,zone,guid)
+      end
     end
   end
   if dragGap then
