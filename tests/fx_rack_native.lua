@@ -73,6 +73,14 @@ local function check()
   assert(r.Undo_CanUndo2(0)=="MARINE Rack / Set branch level")
   r.Undo_DoUndo2(0)
   assert(R.wet(s,lanes()[2])==0,"Level change has no independent undo step")
+  local quiet=lanes()[2]
+  assert(R.monitor(s,quiet.id,true) and R.wet(s,quiet)==.25)
+  R.unlisten(s)
+  assert(R.wet(s,quiet)==0)
+  local mode=r.GetTrackAutomationMode(tr)
+  r.SetTrackAutomationMode(tr,3)
+  assert(not R.monitor(s,quiet.id,true) and R.wet(s,quiet)==0)
+  r.SetTrackAutomationMode(tr,mode)
   R.close(s)
 
   -- All four working recipes are native Containers, never MIX+ installs.

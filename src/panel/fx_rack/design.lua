@@ -67,6 +67,11 @@ local function safe(s,n,k)
      and R.get(s.tr,n.idx,base.."plink.active")~="1"
      and not R.get(s.tr,n.parent.idx,"container_map.get."..n.idx.."."..k)
 end
+local function allowEdit(s)
+  local mode=r.GetGlobalAutomationOverride()
+  if mode<0 then mode=r.GetTrackAutomationMode(s.tr) end
+  assert(mode<2,"Switch automation to Trim/Read or Read first")
+end
 local function snapshot(s,id)
   local lane=R.at(s,id)
   local snap={layout={},values={},skipped=0}
@@ -110,6 +115,7 @@ function R.compare(s,id,slot,replace)
   if not R.change(s,"Recall "..slot,function()
     current=snapshot(s,id)
     if not old then return end
+    allowEdit(s)
     assert(old.layout==current.layout,"Chain changed / right click to capture again")
     for i,p in ipairs(current.values) do
       local v=old.values[i].v
@@ -133,7 +139,8 @@ end
 local function locate(tr,p,id)
   local total=p and tonumber(R.get(tr,p,"container_count")) or (not p and r.TrackFX_GetCount(tr)) or 0
   for i=0,total-1 do
-    local idx=p and tonumber(R.get(tr,p,"container_item."..i)) or i
+    local idx=i
+    if p then idx=tonumber(R.get(tr,p,"container_item."..i));if not idx then return end end
     if r.TrackFX_GetFXGUID(tr,idx)==id then return idx end
     local found=locate(tr,idx,id)
     if found then return found end
@@ -172,7 +179,7 @@ function R.monitor(s,id,hold,focus)
     plan[#plan+1]={id=n.id,k=k,was=v,set=x,wet=wet}
   end
   local ok,err=pcall(function()
-    R.read(s);R.verify(s)
+    R.read(s);R.verify(s);allowEdit(s)
     local lane=R.at(s,id)
     local lanes=lane.parent.kids
     assert(#lanes>1,"Only one chain")
@@ -184,7 +191,10 @@ function R.monitor(s,id,hold,focus)
       end
     end
     local level,k=R.wet(s,lane)
-    if level==0 then stage(lane,k,1,true) end
+    local muted=lane.trim and (r.TrackFX_GetParam(s.tr,lane.trim.idx,2)>.5
+        or r.TrackFX_GetParam(s.tr,lane.trim.idx,4)>.5)
+    -- A silent return may have a very hot insert chain. Start it at -12 dB.
+    if level==0 or muted and level>.25 then stage(lane,k,.25,true) end
     if lane.trim then stage(lane.trim,2,0);stage(lane.trim,4,0) end
     s.monitor=plan
     for _,v in ipairs(plan) do setValue(s,R.at(s,v.id),v.k,v.set) end
@@ -203,7 +213,7 @@ function R.monitorTick(s,ch,cap,focus,now)
 end
 function R.annotate(s,n)
   if n.kind=="chain" then
-    local role=work:ask("CHAIN ROLE","Purpose / Sub, Punch, Air, Space",s.roles[n.id])
+    local role=work:ask("CHAIN ROLE","Purpose / Sub · Punch · Air · Space",s.roles[n.id])
     if not role then return end
     return R.change(s,"Chain purpose",function()
       R.at(s,n.id)

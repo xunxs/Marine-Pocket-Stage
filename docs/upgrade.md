@@ -10,7 +10,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
 
-Windows 更新包适用于本项目的 3.1.3、4.0、4.1、4.2、4.3、4.4、4.5、4.6 和 4.7 Preview 独立版。Mac 更新包适用于 4.0、4.1、4.2、4.3、4.4、4.5、4.6 和 4.7 Preview 独立版。日常 REAPER 已经装过 Native 版的用户，请退出掌机后运行新版 Native 包中的 Install.lua。首次试用、单独安装主题、改过启动脚本，或希望直接体验预设深色菜单的 Windows 用户，请将新独立版解压到新目录。
+Windows 更新包适用于本项目的 3.1.3、4.0、4.1、4.2、4.3、4.4、4.5、4.6、4.7 和 4.8 Preview 独立版。Mac 更新包适用于 4.0、4.1、4.2、4.3、4.4、4.5、4.6、4.7 和 4.8 Preview 独立版。日常 REAPER 已经装过 Native 版的用户，请退出掌机后运行新版 Native 包中的 Install.lua。首次试用、单独安装主题、改过启动脚本，或希望直接体验预设深色菜单的 Windows 用户，请将新独立版解压到新目录。
 
 1. 保存自己的工作，正常退出对应独立版。在原位置外备份整个旧目录。若改过 Profile/Scripts/__startup.lua，请先保留自己的启动逻辑。
 2. 解压对应平台的 Update 包。把包内的 Profile 合并到旧独立版同名目录，仅覆盖同名文件。两平台都要合并 Profile/UserPlugins 才能使用快捷键。Windows 还可以同步 Source 中的配套源码。在 Mac 上请按住 Option 拖动 Profile 并选“合并”。如果只有“替换”，请取消并逐项复制包内文件，保留其他文件。

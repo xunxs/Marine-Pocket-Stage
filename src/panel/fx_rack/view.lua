@@ -17,7 +17,6 @@ function R.draw(s,now)
   local parallel=#rack.kids>1
   local map,macro=s.mode=="map",s.mode=="macro"
   local left,rc,mx,my=self.left,self.right,self.x,self.y
-  -- Preview must end before toggling a different control.
   if s.monitor and (left or rc) then
     -- Restore before any other action can read or persist preview levels.
     R.unlisten(s)
@@ -312,8 +311,11 @@ function R.draw(s,now)
     local hits,pos={},nil
     local function matches()
       hits={};pos=nil
+      local query=s.query:lower()
       for _,n in ipairs(s.order) do
-        if n~=root and R.inside(n,root) and n.kind~="trim" and n.name:lower():find(s.query:lower(),1,true) then
+        local role=s.roles[n.id]
+        if n~=root and R.inside(n,root) and n.kind~="trim" and
+            (n.name:lower():find(query,1,true) or role and role:lower():find(query,1,true)) then
           hits[#hits+1]=n
           if n.id==s.match then pos=#hits end
         end

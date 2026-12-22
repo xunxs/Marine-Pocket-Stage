@@ -2182,7 +2182,10 @@ local function loop()
     if dt > 0.12 then dt = 0.12 end
     last_draw = now
     local ww, hh = GFX.w or W, GFX.h or H
-    if ww<=0 or hh<=0 then work.scope:close();work:endTrackListen();work:clearDrop();work:cancelMix();return reaper.defer(loop) end
+    if ww<=0 or hh<=0 then
+      if work.activeRack then work.fxRack.unlisten(work.activeRack) end
+      work.scope:close();work:endTrackListen();work:clearDrop();work:cancelMix();return reaper.defer(loop)
+    end
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
       canvas.lastDock=dock
@@ -2214,6 +2217,7 @@ local function loop()
     end)
     if running and not canvas.hidden then GFX.dest=-1 end
     if not ok then
+      if work.activeRack then work.fxRack.unlisten(work.activeRack) end
       work.scope:close()
       work:endTrackListen()
       work:cancelMix()
