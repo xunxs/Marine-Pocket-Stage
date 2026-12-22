@@ -231,6 +231,20 @@ local function draw(self,s,c)
   self.rackFontSize=sz
   fxGroups.results(self,s)
   if sidebar(self,s,c) then return end
+  -- Carrying a plug-in from the expanded library: the sidebar lists destination
+  -- tracks (append on drop) while this area shows the target chain so a drop
+  -- between rows inserts at an explicit real position.
+  if self.cargo and self.cargo.kind=="ADD FX" and self.cargo.moved then
+    local tr=self.dropRow or self:target()
+    if tr then
+      local top=309
+      local available=c.height-(top-260)-10
+      local rows=max(1,min(48,floor(available/21)))
+      local rowH=min(32,floor(available/rows))
+      self:chainPane(c.x,c.w,top,available,rows,rowH,c.height,tr,true,"CHAIN")
+    end
+    return
+  end
   c.top,c.available=326,c.height-76
   c.rows=clamp(c.available//(sz+13),1,60)
   c.rowH=min(43,c.available//c.rows)

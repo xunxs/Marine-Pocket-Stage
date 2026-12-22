@@ -142,17 +142,31 @@ function work:findFX()
   if s then self:filterFX(s) end
 end
 
-function work:insertFromLibrary(tr,name,drop)
+-- Insert a library plug-in. `at` is an optional 0-based chain position; when
+-- omitted the instance is appended. Recording never writes the chain.
+function work:insertFromLibrary(tr,name,drop,at)
   if not self:same() or not self:validTrack(tr) or (not drop and self:target()~=tr) then return self:notice("SELECT TRACK") end
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
   if not name or name=="" then return end
+  local count=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  if at~=nil and (type(at)~="number" or at~=floor(at) or at<0 or at>count) then return self:notice("FX CHANGED") end
   local idx=r.TrackFX_AddByName(tr,name,false,-1)
   if idx<0 then return self:notice("FX NOT FOUND") end
   self:rememberFX(name)
+  local shown=idx
+  local note="FX ADDED"
+  if at~=nil and at<idx then
+    -- Append first, then move the new instance by GUID so older hosts do not
+    -- depend on positive fxposition behavior. One undo covers both writes.
+    local id=self:fxGUID(tr,idx)
+    r.TrackFX_CopyToTrack(tr,idx,tr,at,true)
+    shown=at
+    if id and self:fxFind(tr,id)~=at then note="FX ADDED / POSITION UNVERIFIED" end
+  end
   if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Add "..name,-1,-1) end
-  self:notice("FX ADDED")
+  self:notice(at~=nil and (note.."  #"..string.format("%02d",shown+1)) or note)
   self.rackNext=nil
-  r.TrackFX_Show(tr,idx,3)
+  r.TrackFX_Show(tr,shown,3)
 end
 
 function work:media(path)

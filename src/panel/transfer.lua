@@ -80,32 +80,58 @@ local function sendError(src,dst)
   end
 end
 local function commit(self,d,tr,pos,lane)
-  if not self:same() or not self:validTrack(tr) or not self:validTrack(d.src or tr) then return end
+  if not self:same() or not self:validTrack(tr) or not self:validTrack(d.src or tr) then
+    return self:notice("DROP CANCELLED")
+  end
   if (r.GetPlayState()&4)~=0 or d.recording then return self:notice("RECORDING") end
-  local err,undo
-  if d.kind=="ADD FX" then return self:insertFromLibrary(tr,d.data,true)
+  local err,undo,done
+  if d.kind=="ADD FX" then
+    local at
+    if d.fxAt then
+      local gap
+      gap,err=self:fxResolveGap(tr,d.fxAt)
+      if not gap then return self:notice(err or "FX CHANGED") end
+      at=gap
+    end
+    return self:insertFromLibrary(tr,d.data,true,at)
   elseif d.kind=="SAMPLE" then
     self:stopSample()
     err,undo=placeAudio(tr,d.data,pos,lane)
     if undo then self:rememberSample(d.data.path) end
-  elseif d.kind=="COPY FX" then
-    if d.src==tr then return self:notice("SAME TRACK") end
-    if not d.guid or r.TrackFX_GetFXGUID(d.src,d.data)~=d.guid then return self:notice("FX CHANGED") end
-    local count=r.TrackFX_GetCount(tr)
-    r.TrackFX_CopyToTrack(d.src,d.data,tr,count,false)
-    if r.TrackFX_GetCount(tr)>count then undo="Copy FX" else err="COPY FAILED" end
+  elseif d.kind=="COPY FX" or d.kind=="MOVE FX" then
+    if tr==d.src and d.kind~="MOVE FX" then return self:notice("SAME TRACK") end
+    -- Re-locate the dragged instance by GUID after any chain edits during the drag.
+    local srcIdx=self:fxResolve(d.src,d.guid,d.data)
+    if not srcIdx then return self:notice("FX CHANGED") end
+    if tr==d.src then
+      if not d.fxAt then return self:notice("DROP CANCELLED") end
+      local gap
+      gap,err=self:fxResolveGap(d.src,d.fxAt)
+      if not gap then return self:notice(err or "FX CHANGED") end
+      if gap==srcIdx or gap==srcIdx+1 then return self:notice("NO CHANGE") end
+      local final=gap>srcIdx and gap-1 or gap
+      local ok,msg=self:fxMove(d.src,srcIdx,final)
+      if ok then undo="Move FX" else err=msg end
+      done="MOVE FX"
+    else
+      local ok,msg=self:fxCopy(d.src,srcIdx,tr)
+      if ok then undo="Copy FX" else err=msg end
+      done="COPY FX"
+    end
   elseif d.kind=="SEND" then
     err=sendError(d.src,tr)
     if not err then
       if r.CreateTrackSend(d.src,tr)>=0 then undo="Create send" else err="SEND FAILED" end
     end
+  else
+    return
   end
   if undo then
     r.Undo_OnStateChangeEx2(0,"MARINE - "..undo,-1,-1)
     r.UpdateArrange()
     self.rackNext,self.index=nil,nil
   end
-  self:notice(err or (d.kind.." OK"))
+  self:notice(err or ((done or d.kind).." OK"))
 end
 -- A frame has four signed arrange-client edges and one theme flag. The
 -- optional waveform is sent just once per drag. The canvas never handles
@@ -182,10 +208,14 @@ local function showClip(self,d,tr,pos,lane)
   self.renderDrop(left,top,right,bottom,dark,self.clipShown and "" or d.peaks)
   self.clipShown=key
 end
-function work:beginDrop(kind,src,data,label)
+function work:beginDrop(kind,src,data,label,guid)
+  local id=guid
+  if id==nil and (kind=="COPY FX" or kind=="MOVE FX") and src and type(data)=="number" and r.TrackFX_GetFXGUID then
+    local ok,value=pcall(r.TrackFX_GetFXGUID,src,data)
+    if ok and type(value)=="string" and value~="" then id=value end
+  end
   self.cargo={kind=kind,src=src,data=data,label=label,x=self.x,y=self.y,shift=self.shift,
-      guid=kind=="COPY FX" and r.TrackFX_GetFXGUID and r.TrackFX_GetFXGUID(src,data),
-      recording=(r.GetPlayState()&4)~=0}
+      guid=id,recording=(r.GetPlayState()&4)~=0}
   drag_mode="transfer"
 end
 local function external()
@@ -204,8 +234,9 @@ local function external()
 end
 function work:dropFrame()
   local d=self.cargo
-  if not d then return end
-  if self.right or not self:same() or not self.rackWide then
+  if not d then self.dropLine=nil;return end
+  -- A chain reorder inside the deck grid does not need the rack to be visible.
+  if self.right or not self:same() or (not self.rackWide and d.kind~="MOVE FX") then
     self:clearDrop();drag_mode=nil;return
   end
   if abs(self.x-d.x)+abs(self.y-d.y)>=6 then d.moved=true end
@@ -214,23 +245,36 @@ function work:dropFrame()
     if not self.down and d.kind=="SAMPLE" then self:listen(d.data,0) end
     if not self.down and self:validTrack(d.src) then
       if d.kind=="SEND" then self:chooseTrack(d.src,d.shift)
-      elseif d.kind=="COPY FX" and self:target()==d.src and
-             (not d.guid or r.TrackFX_GetFXGUID(d.src,d.data)==d.guid) then self:fx(d.src,d.data,"show") end
+      elseif d.kind=="COPY FX" and self:target()==d.src then
+        local idx=self:fxResolve(d.src,d.guid,d.data)
+        if idx then self:fx(d.src,idx,"show",d.guid) else self:notice("FX CHANGED") end
+      end
     end
     return
   end
   local tr,pos,lane=self.dropRow
   local outside=GFX.mouse_x<0 or GFX.mouse_x>=GFX.w or GFX.mouse_y<0 or GFX.mouse_y>=GFX.h
   if outside then tr,pos,lane=external() end
-  if not self:validTrack(tr) or get_tr_num(tr,"IP_TRACKNUMBER",0)<=0 or d.src==tr then tr=nil end
+  if not self:validTrack(tr) or get_tr_num(tr,"IP_TRACKNUMBER",0)<=0 or
+     (d.src==tr and (d.kind~="MOVE FX" or not d.fxAt)) then tr=nil end
   local blocked=d.recording or (r.GetPlayState()&4)~=0
   if blocked then tr=nil end
   pos=pos or r.GetCursorPosition()
   if not self.down then
-    if tr then self:cancelMix();commit(self,d,tr,pos,lane) else self:notice(blocked and "RECORDING" or "DROP CANCELLED") end
+    if tr then self:cancelMix();commit(self,d,tr,pos,lane)
+    else self:notice(blocked and "RECORDING" or "DROP CANCELLED") end
     return
   end
-  local line=d.kind.."   "..(tr and (">  "..floor(get_tr_num(tr,"IP_TRACKNUMBER",0)).."  "..self:trackLabel(tr)) or " / DRAG TO TRACK")
+  local line=d.kind.."   "..(tr and (">  "..floor(get_tr_num(tr,"IP_TRACKNUMBER",0)).."  "..self:trackLabel(tr)) or
+    (d.kind=="MOVE FX" and " / DRAG TO A GAP OR ANOTHER TRACK" or " / DRAG TO TRACK"))
+  if tr and d.fxAt and (d.kind=="ADD FX" or d.kind=="MOVE FX") then
+    if d.kind=="ADD FX" or tr==d.src then
+      line=line.."   "..self:fxGapText(tr,d.fxAt.index)
+    else
+      line=line.."   COPY"
+    end
+  end
+  self.dropLine=line
   if d.kind=="SAMPLE" then
     if d.audio==nil and not blocked then
       d.audio=self:readSample(d.data) or false

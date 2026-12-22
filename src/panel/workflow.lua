@@ -508,17 +508,118 @@ function work:fxMenu(tr)
   if idx>#self.fxStars+1 then return self:fxStar(self.fxStars[idx-1-#self.fxStars]) end
   self:insertFromLibrary(tr,self.fxStars[idx-1])
 end
-function work:fx(tr,i,op)
-  if not tr or i>=r.TrackFX_GetCount(tr) then return end
-  local _,label=r.TrackFX_GetFXName(tr,i,"")
-  if op=="star" then return self:fxStar(label) end
-  if r.TrackFX_GetOffline(tr,i) then return self:notice("FX OFFLINE") end
+-- Native plug-in instances are addressed by FX GUID. Track names and plug-in
+-- names may repeat, and indices move whenever the chain changes, so every
+-- drag, bypass, reorder and copy re-checks the GUID before writing.
+local function fxUndo(label)
+  if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - "..label,-1,-1) end
+end
+function work:fxGUID(tr,i)
+  if not tr or not r.TrackFX_GetCount or not r.TrackFX_GetFXGUID then return nil end
+  local count=r.TrackFX_GetCount(tr)
+  if type(i)~="number" or i<0 or i>=count then return nil end
+  local ok,id=pcall(r.TrackFX_GetFXGUID,tr,i)
+  if ok and type(id)=="string" and id~="" then return id end
+  return nil
+end
+-- Returns the single index holding this GUID; nil when missing or ambiguous.
+function work:fxFind(tr,id)
+  if not tr or type(id)~="string" or id=="" or not r.TrackFX_GetFXGUID then return nil end
+  local count=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  local found
+  for i=0,count-1 do
+    local ok,g=pcall(r.TrackFX_GetFXGUID,tr,i)
+    if ok and g==id then
+      if found then return nil end
+      found=i
+    end
+  end
+  return found
+end
+-- Resolve a remembered instance. Hosts without GUIDs fall back to the index.
+function work:fxResolve(tr,id,fallback)
+  if type(id)=="string" and id~="" and r.TrackFX_GetFXGUID then return self:fxFind(tr,id) end
+  local count=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  if type(fallback)=="number" and fallback>=0 and fallback<count then return fallback end
+end
+-- Remember an insertion gap by the GUID that follows it. An empty anchor means
+-- end of chain; "?" is only used when the host exposes no GUID for that slot.
+function work:fxSetAt(tr,gap)
+  local c=self.cargo
+  if not c or not tr or not r.TrackFX_GetCount then return end
+  local count=r.TrackFX_GetCount(tr)
+  if type(gap)~="number" or gap<0 or gap>count then return end
+  local anchor=""
+  if gap<count then anchor=self:fxGUID(tr,gap) or "?" end
+  c.fxAt={trackGuid=r.GetTrackGUID and r.GetTrackGUID(tr) or "",index=gap,anchor=anchor,count=count}
+  self.dropRow=tr
+end
+function work:fxResolveGap(tr,fxAt)
+  if not tr or type(fxAt)~="table" or not r.TrackFX_GetCount then return nil,"FX CHANGED" end
+  if fxAt.trackGuid~=(r.GetTrackGUID and r.GetTrackGUID(tr) or "") then return nil,"FX CHANGED" end
+  local count=r.TrackFX_GetCount(tr)
+  local anchor=fxAt.anchor
+  if anchor=="" then return count end
+  if type(anchor)=="string" and anchor~="?" and r.TrackFX_GetFXGUID then
+    local idx=self:fxFind(tr,anchor)
+    if idx then return idx end
+    return nil,"FX CHANGED"
+  end
+  if fxAt.count==count and type(fxAt.index)=="number" and fxAt.index>=0 and fxAt.index<=count then
+    return fxAt.index
+  end
+  return nil,"FX CHANGED"
+end
+function work:fxGapText(tr,gap)
+  local count=tr and r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  if type(gap)~="number" or gap>=count then return "APPEND AT END" end
+  return string.format("INSERT BEFORE #%02d",gap+1)
+end
+-- Move the instance at srcIdx so that it ends up at dest. dest is the final
+-- index in the resulting chain, matching TrackFX_CopyToTrack's move behavior.
+function work:fxMove(tr,srcIdx,dest)
+  local count=r.TrackFX_GetCount(tr)
+  if type(srcIdx)~="number" or srcIdx<0 or srcIdx>=count or
+     type(dest)~="number" or dest<0 or dest>=count then return false,"FX CHANGED" end
+  if srcIdx==dest then return false,"NO CHANGE" end
+  local id=self:fxGUID(tr,srcIdx)
+  r.TrackFX_CopyToTrack(tr,srcIdx,tr,dest,true)
+  if id and not self:fxFind(tr,id) then return false,"MOVE FAILED" end
+  return true
+end
+-- Copy keeps the source instance untouched, including its parameters.
+function work:fxCopy(srcTr,srcIdx,dstTr)
+  local count=r.TrackFX_GetCount(srcTr)
+  if type(srcIdx)~="number" or srcIdx<0 or srcIdx>=count then return false,"FX CHANGED" end
+  local before=r.TrackFX_GetCount(dstTr)
+  r.TrackFX_CopyToTrack(srcTr,srcIdx,dstTr,before,false)
+  if r.TrackFX_GetCount(dstTr)<=before then return false,"COPY FAILED" end
+  return true
+end
+function work:fx(tr,i,op,guid)
+  if not tr or not r.TrackFX_GetCount then return end
+  local count=r.TrackFX_GetCount(tr)
+  if op=="star" then
+    if type(i)~="number" or i<0 or i>=count then return end
+    local _,label=r.TrackFX_GetFXName(tr,i,"")
+    return self:fxStar(label)
+  end
+  local idx=i
+  if type(guid)=="string" and guid~="" and r.TrackFX_GetFXGUID then
+    idx=self:fxFind(tr,guid)
+    if not idx then return self:notice("FX CHANGED") end
+  end
+  if type(idx)~="number" or idx<0 or idx>=count then return self:notice("FX CHANGED") end
+  if r.TrackFX_GetOffline and r.TrackFX_GetOffline(tr,idx) then return self:notice("FX OFFLINE") end
   if op=="bypass" then
     if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
-    r.TrackFX_SetEnabled(tr,i,not r.TrackFX_GetEnabled(tr,i))
-    if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Toggle FX",-1,-1) end
+    local on=not r.TrackFX_GetEnabled(tr,idx)
+    r.TrackFX_SetEnabled(tr,idx,on)
+    fxUndo("Toggle FX")
+    self:notice(on and "FX ON" or "FX BYPASS")
   else
-    r.TrackFX_Show(tr,i,r.TrackFX_GetFloatingWindow(tr,i) and 2 or 3)
+    local floating=r.TrackFX_GetFloatingWindow and r.TrackFX_GetFloatingWindow(tr,idx)
+    r.TrackFX_Show(tr,idx,floating and 2 or 3)
   end
 end
 function work:same()
