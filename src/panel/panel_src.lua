@@ -2012,6 +2012,8 @@ local function draw_compact(now, dt, key_ch)
   else
     if work.rackWide then work.wideOffsets=work.offsets;work.offsets={0,0,0} end
     work.rackNext,work.rackWide=nil,nil
+    -- The FX page can still reorder its own chain when no rack is visible.
+    if work.cargo then work:dropFrame() end
   end
   -- The channel strip always targets the track shown at the beginning of this frame.
   -- ---------------- LIVE SELECTED TRACK CHANNEL STRIP (658,168,258,82)

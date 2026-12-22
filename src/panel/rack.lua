@@ -309,7 +309,6 @@ function work:rack(tr,now)
   local width,height=fit.rectW,fit.rackH
   local over=self.y>=260
   if not self.down or drag_mode~="rack" then self.scrollGrab=nil end
-  self.dropRow=nil
   if not over and not self.scrollGrab and not self.cargo and not self.rackOver and self.rackNext and now<self.rackNext and
      self.rackTrack==tr and self.rackProject==self.proj and self.rackDark==night.on and
      self.rackWidth==width and self.rackHeight==height then return end
@@ -324,8 +323,12 @@ function work:rack(tr,now)
   local rowH=min(32,floor(available/rows))
   local files=wide and self.fileOpen
   local expanded=files and self.sampleWide
-  local library=wide and not expanded and self.catalogOpen
-  local fxWide=library and self:pageState("FX_BROWSER").open
+  -- While a library plug-in is carried, the library column gives way to the
+  -- target chain so the insertion gap can be chosen on real chain rows.
+  local addDrag=wide and self.cargo and self.cargo.kind=="ADD FX" and self.cargo.moved
+  local catalog=wide and not expanded and self.catalogOpen
+  local fxWide=catalog and self:pageState("FX_BROWSER").open
+  local library=catalog and not addDrag
   local finder=wide and self.finderOpen
   local dark=night.on
   local ink=night:ink(DEEP)
@@ -371,6 +374,14 @@ function work:rack(tr,now)
     column(1,"TRACK_FINDER")
   elseif fxWide then
     column(2,"FX_BROWSER")
+  elseif addDrag then
+    -- Expanded FX library keeps its destination list in the sidebar and draws
+    -- the chain inside that page; compact library swaps its column for CHAIN.
+    if cols==3 and not expanded then
+      column(1,wide and (self.tool or ui.tools[1].id) or "TRACKS")
+    end
+    column(2,"CHAIN")
+    column(3,files and "SAMPLES" or "ROUTING")
   else
     if cols==3 and not expanded then
       column(1,wide and (self.tool or ui.tools[1].id) or "TRACKS")
@@ -384,4 +395,21 @@ function work:rack(tr,now)
     self.left,self.right,self.wheel=false,false,0
     self:rack(tr,now)
   end
+end
+
+-- Draw the current track's chain inside another rack page (expanded FX library
+-- keeps its destination sidebar while a plug-in is dragged onto chain gaps).
+function work:chainPane(x,w,top,available,rows,rowH,height,tr,wide,id)
+  local dark=night.on
+  local accents={dark and PINK or RASPBERRY,dark and MINT or INDIGO,dark and YELLOW or PLUM}
+  local c=setmetatable({
+    work=self,k=2,now=self.rackNext or 0,title=ui.byId.CHAIN.title,tr=tr,wide=wide,expanded=false,
+    library=false,files=false,x=x,w=w,height=height,top=top,available=available,rows=rows,rowH=rowH,
+    ink=night:ink(DEEP),dim=dark and night.soft or PLUM,line=dark and night.edge or BORDER_LAV,
+    paper=dark and C(30,36,57) or CREAM_L,stripe=dark and C(35,43,66) or CREAM,
+    accent=accents[1],accents=accents,changed=false,id=id or "CHAIN",
+    header=function() return false end,
+  },view)
+  ui.draw(self,"CHAIN",c)
+  return c
 end
