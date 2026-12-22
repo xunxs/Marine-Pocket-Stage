@@ -218,7 +218,10 @@ function R.lane(s,rid,name,muted)
     if l.trim and r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5 then solo=true end
   end
   if solo then assert(r.TrackFX_SetParam(s.tr,trim.idx,4,1)) end
-  if j>1 then set(s.tr,R.at(s,lane.id).idx,"parallel",1) end
+  if j>1 then
+    set(s.tr,R.at(s,lane.id).idx,"parallel",1)
+    assert(r.TrackFX_SetParam(s.tr,trim.idx,0,-6),"Safe parallel gain")
+  end
   return lane.id
 end
 function R.group(s,pid,items,name)

@@ -212,7 +212,7 @@ function R.draw(s,now)
     end
   end
   local function pick(params)
-    local p={params=params,query="",list={},next=0,id=sel and sel.id}
+    local p={params=params,query="",list={},next=0,id=sel and sel.id,insertPos=sel and sel.parent==lane and sel.pos+1 or R.size(lane)+1}
     if params then p.count=r.TrackFX_GetNumParams(s.tr,sel.idx)
     else p.list=self:loadFXCatalog(false) or {} end
     s.pick=p;s.scroll.pick=0;s.learn=nil
@@ -229,7 +229,7 @@ function R.draw(s,now)
     end
     panel(10,Y+1,W-20,B-Y,card,edge)
     caption(p.params and "PARAMETERS" or "ADD FX",21,Y+6,100,aqua)
-    txt(p.params and sel.name or lane.path,138,Y+6,W*.32-145,34,16,ink,0,true)
+    txt(p.params and sel.name or lane.path..(sel and "  /  INSERT AFTER  "..sel.name or "  /  INSERT AT END"),138,Y+6,W*.32-145,34,15,ink,0,true)
     search(floor(W*.33),Y+10,floor(W*.67)-122,p,"Filter by name...")
     if key("BACK",W-110,Y+10,86,25)==1 then later(function() R.back(s) end) end
     if p.q~=p.query or p.loaded~=#p.list then
@@ -256,14 +256,15 @@ function R.draw(s,now)
         else
           local id
           if not R.change(s,"Add FX",function()
-            id=R.insert(s,lane.id,R.size(R.at(s,lane.id))+1,it.label).id
+            id=R.insert(s,lane.id,clamp(p.insertPos,1,R.size(R.at(s,lane.id))+1),it.label).id
+            p.insertPos=R.at(s,id).pos+1
           end) then return end
           R.focus(s,id)
         end
         s.pick=nil;self:searchStop()
       end) end
     end
-    txt(fmt("%d  matches     /     click to %s",n,p.params and "pin" or "add to the end of this chain"),25,B-32,W-50,29,14,dim)
+    txt(fmt("%d  matches     /     click to %s",n,p.params and "pin" or "insert after the selected FX"),25,B-32,W-50,29,14,dim)
   end
   local function header()
     local y=Y+7
@@ -400,7 +401,7 @@ function R.draw(s,now)
     front(L,w)
     caption("PARALLEL",L+9,body,80,rose)
     if key("+ CHAIN",X-151,body+5,76,24,"normal")==1 then later(function() addLane(false) end) end
-    if key("+ DRY",X-71,body+5,55,24)==1 then later(function() addLane(true) end) end
+    if key("+ DRY",X-71,body+5,55,24)==1 then later(function() addLane(false) end) end
     local y=body+41
     local room=B-y-29
     local rows=max(1,room//69)
