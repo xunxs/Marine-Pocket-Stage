@@ -58,6 +58,7 @@ python tests/check_registry.py
 python tests/check_fx_browser.py
 python tests/check_track_finder.py
 python tests/check_compare.py
+python tests/check_compare_match.py
 python tests/check.py
 python tests/check_piano.py
 python tests/check_items.py
@@ -81,7 +82,7 @@ Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Stud
 
 在 x64 开发人员命令行中运行 `cl /std:c++17 /EHsc /O2 /Fobuild/preview_guard.obj /Fe:build/preview_guard.exe tests/preview_guard.cpp` 并执行生成的测试程序。离线测试覆盖瞬态峰值、持续强信号、立体声比例、静音和定位淡入，不访问音频设备。
 
-用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
+用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。该测试同时核对 MATCH 的 FX 前源电平测量窗口（同源相差 12 dB、静音、短瞬态和窗口截断）以及只作用于临时试听的候选补偿（限幅、不写入、恢复与异常退出后清除）。`check_compare_match.py` 用模拟宿主覆盖比较栏的 MATCH 开关、补偿读数、FX 前后区分、非线性效果和目标变化后的清理，以及旧版扩展缺少测量接口时的回退。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
 
 投影示波器与掌机动作一起编译。音频回调的接口定义参见 [REAPER SDK](https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h)，许可见 `preview_source_api.h`。OUT 只在投影请求时注册输出回调。回调写入固定容量的立体声缓冲，主线程处理触发、绘制和窗口跟随。PRE 使用独立的轨道音频读取器。运行以下测试核对波形、布局、鼠标穿透和掌机控制。
 

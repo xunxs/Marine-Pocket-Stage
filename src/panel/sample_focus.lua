@@ -168,6 +168,45 @@ local function destinations(self,x,y,w,h,tip)
   if count==0 then label(self,"NO TRACKS",x,y,w,h,16,soft(),.5) end
 end
 
+-- MATCH reports the pre-FX source RMS used for the candidate trim and the
+-- separate post-FX output meter. Only the pre-FX pair feeds the gain.
+local function matchDb(v)
+  if v==nil then return "--" end
+  if v==-math.huge or v<-200 then return "-INF" end
+  return string.format("%.1f",v)
+end
+local function matchSigned(v)
+  if v==nil then return "--" end
+  if v==0 then return "0.0" end
+  return string.format("%+.1f",v)
+end
+local function matchLines(mm,full)
+  local lines={}
+  if not mm then return lines end
+  if not mm.available then
+    return {{"MATCH N/A / UPDATE DECK",soft()},
+            {"RMS "..string.format("%g",(mm.windowMs or 0)/1000).."S PRE-FX / B ONLY",soft()},
+            {"NO WRITE",soft()}}
+  end
+  local window=string.format("%g",(mm.windowMs or 0)/1000)
+  local state=mm.state or "IDLE"
+  if not full then
+    return {{"RMS "..window.."S PRE-FX / "..state.." / NO WRITE",soft()}}
+  end
+  lines[#lines+1]={"RMS "..window.."S PRE-FX / GATE "..mm.gateDb,soft()}
+  lines[#lines+1]={"SRC A "..matchDb(mm.originalDb).." B "..matchDb(mm.candidateDb).." DB",primary()}
+  lines[#lines+1]={"OUT "..matchDb(mm.outputDb).." POST-FX",soft()}
+  local gain=matchSigned(mm.gainDb)
+  local stateLine
+  if state=="OFF" then stateLine="MATCH OFF / NO WRITE"
+  elseif state=="NO CANDIDATE" then stateLine="PICK B / NO WRITE"
+  elseif state=="UNAVAILABLE" then stateLine="MATCH N/A / UPDATE DECK"
+  elseif gain=="--" then stateLine=state.." / NO WRITE"
+  else stateLine=state.." "..gain.." DB / NO WRITE" end
+  lines[#lines+1]={stateLine,(mm.limited or state=="MEASURE FAILED" or state=="TRIM FAILED") and accent() or primary()}
+  return lines
+end
+
 local function monitor(self,width,height,ink,line,paper,stripe)
   local x,y,w,h=10,260,width-16,height-8
   rect(x,y,w,h,line);rect(x+1,y+1,w-2,h-2,paper)
@@ -192,7 +231,14 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     label(self,string.format("%.2f s",s.duration or 0),x+w-71,y+2,64,30,15,soft(),1,true)
   end
   local bottom=y+h-5
-  local tags=h>=290 and not self.scan and self.directory
+  local mm=m and m.match
+  local report,reportH
+  if mm then
+    if h>=250 then report,reportH=matchLines(mm,true),62
+    elseif h>=215 then report,reportH=matchLines(mm,false),18 end
+  end
+  if reportH then bottom=bottom-reportH end
+  local tags=h>=290 and not self.scan and self.directory and not mm
   if tags then
     local cols=w<280 and 3 or 4
     local bands=#self.soundCategories//cols
@@ -211,6 +257,12 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     end
   end
   gain(self,x+8,bottom-24,w-16)
+  if report then
+    local ry=bottom+(reportH==18 and 2 or 4)
+    for i,row in ipairs(report) do
+      label(self,row[1],x+12,ry+(i-1)*14,w-24,14,11,row[2],0,true)
+    end
+  end
   local top=y+36
   if bottom-top>=87 then
     if s then
@@ -277,6 +329,19 @@ local function metaBar(self,y,u)
   if k then self:metaButtonAction("unknown",k==2);return true,mx-4 end
   return false,mx-4
 end
+local function matchReadout(m)
+  local mm=m and m.match
+  if not mm then return nil end
+  if not mm.available then return "N/A",soft() end
+  if not mm.on then return "OFF",soft() end
+  if not m.candidate then return "PICK B",soft() end
+  if mm.gainDb==nil then return "--",soft() end
+  local gain=mm.gainDb
+  local text=gain==0 and "0.0 DB" or string.format("%+.1f DB",gain)
+  -- Emphasize only when that trim is actually riding the sounding B Trial.
+  local riding=m.token and mm.appliedDb==gain
+  return text,riding and accent() or primary()
+end
 local function compareBar(self,x,w,height,line,stripe)
   local m=self.compare
   local u=x+6
@@ -285,35 +350,43 @@ local function compareBar(self,x,w,height,line,stripe)
     u=u+bw+4
     return k==1
   end
-  if key(83,"LOCATE","FIND SELECTED ITEM SOURCE") then self:locateItem();return true end
-  if key(86,"IN MIX","COMPARE ON SELECTED ITEM",m and "mint" or "normal") then
-    if m then self:cancelMix() else self:startMix() end
-    return true
-  end
   local start=x+w-206
-  local metaEnd=u
   if not m then
+    if key(83,"LOCATE","FIND SELECTED ITEM SOURCE") then self:locateItem();return true end
+    if key(86,"IN MIX","COMPARE ON SELECTED ITEM","normal") then
+      self:startMix();return true
+    end
+    local metaEnd=u
     local hit
     hit,metaEnd=metaBar(self,327,u)
     if hit then return true end
-  end
-  if m then
-    if key(34,"A","ORIGINAL ITEM",not m.token and "rose" or nil) then self:originalMix();return true end
-    if key(34,"B","LAST CANDIDATE",m.token and "mint" or nil,not m.candidate) then
-      self:auditionMix(m.candidate);return true
-    end
-    if key(72,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token) then self:applyMix();return true end
-    if key(82,"CANCEL","RESTORE ORIGINAL / ESC") then self:cancelMix();return true end
-    if start-u>130 then
-      label(self,(r.GetPlayState()&1)==0 and "Play project" or m.token and "B  /  Through track FX" or "A  /  Choose a sample",
-        u+5,327,start-u-10,26,15,soft())
-    end
-  else
     local selected=self:selectedAudioName()
     local labelX=metaEnd+6
     if start-labelX-8>90 then
       label(self,selected and ("A   /   "..selected) or "Select one audio item to compare",
         labelX,327,start-labelX-6,26,15,soft())
+    end
+  else
+    local mm=m.match
+    local on=mm and mm.on and mm.available
+    local tip=not (mm and mm.available) and "LOUDNESS MATCH / NEW DECK REQUIRED" or
+      (on and "MATCH CANDIDATE LEVEL / CLICK: OFF" or "MATCH CANDIDATE LEVEL / CLICK: ON")
+    if key(68,"MATCH",tip,on and "mint" or "light") then
+      self:toggleMatch();return true
+    end
+    if key(84,"IN MIX","END COMPARISON ON SELECTED ITEM","mint") then self:cancelMix();return true end
+    if key(38,"A","ORIGINAL ITEM",not m.token and "rose" or nil) then self:originalMix();return true end
+    if key(34,"B","LAST CANDIDATE",m.token and "mint" or nil,not m.candidate) then
+      self:auditionMix(m.candidate);return true
+    end
+    if key(70,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token) then self:applyMix();return true end
+    if key(78,"CANCEL","RESTORE ORIGINAL / ESC") then self:cancelMix();return true end
+    local text,color=matchReadout(m)
+    if text then
+      local room=start-u-2
+      if room>=26 then
+        label(self,text,u+2,331,room,18,room>=30 and 11 or 10,color,0,true)
+      end
     end
   end
   rect(x+4,356,w-8,1,line)
