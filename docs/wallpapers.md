@@ -1,6 +1,6 @@
-# MARINE // POCKET STAGE 4.8 · 壁纸包
+# MARINE // POCKET STAGE 4.9 · 壁纸包
 
-这里是 5 张原始尺寸的图片。可直接用作桌面壁纸。需要让图片出现在 REAPER 的轨道后面时，请先安装对应系统的 MARINE 4.8。Native、Standalone 和 Update 都已包含这 5 张图，正常安装后不用再复制。
+这里是 5 张原始尺寸的图片。可直接用作桌面壁纸。需要让图片出现在 REAPER 的轨道后面时，请先安装对应系统的 MARINE 4.9。Native、Standalone 和 Update 都已包含这 5 张图，正常安装后不用再复制。
 
 | 文件 | 画面 |
 | --- | --- |
@@ -18,6 +18,6 @@
 
 Mac 版显示 ART 或 GLOW 时，请检查当前资源目录的 UserPlugins/reaper_marine_canvas.dylib 是否存在并重启。仅复制图片不能安装扩展。星空标尺和自动调整混音台分隔线仍为 Windows 功能。
 
-下载与说明见 https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.8-preview
+下载与说明见 https://github.com/xunxs/Marine-Pocket-Stage/releases
 
 本项目为非官方同人主题。角色与画面归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。

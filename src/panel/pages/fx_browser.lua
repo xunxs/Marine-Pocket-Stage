@@ -1,0 +1,264 @@
+-- Expanded FX Library. Keep a separate filter and scroll position so restoring
+-- the three columns also restores the exact compact list the user left.
+local button,label=focus.button,focus.label
+local primary,soft,accent=focus.primary,focus.soft,focus.accent
+local ns="MarinePocketStage4"
+local defaultSize=3
+local function init()
+  local size=clamp(floor(tonumber(r.GetExtState(ns,"fxTextSize")) or defaultSize),1,4)
+  return {size=size,offsets={[2]=0},query="",mode="ALL"}
+end
+
+local function selectTarget(self)
+  if self.lock then return self:notice("UNPIN TO SWITCH") end
+  local tracks,titles={},{}
+  for i=1,r.CountTracks(0) do
+    local tr=r.GetTrack(0,i-1)
+    tracks[i],titles[i]=tr,string.format("%02d   %s",i,self:trackLabel(tr))
+  end
+  if #tracks==0 then return self:notice("NO TRACKS") end
+  local ok,tr=self:pick("保持当前轨道 / Keep current",tracks,nil,self:target(),titles)
+  if ok and tr then self:chooseTrack(tr,false) end
+end
+local function hit(self,s,action,value,right)
+  local at=0
+  if action=="open" then
+    self:stopSample()
+    local seed=table.concat({self.fxQuery or "",self.format or "",self.maker or "",
+      self.instruments and "1" or "0",self.starOnly and "1" or "0"},"\t")
+    if s.seed~=seed then
+      s.query,s.format,s.maker=self.fxQuery or "",self.format,self.maker
+      s.kind,s.mode,s.group=self.instruments and "INST" or nil,self.starOnly and "FAV" or "ALL",nil
+      s.seed=seed
+    else at=s.offsets[2] end
+    s.open=true
+  elseif action=="close" then
+    s.open,self.rackNext,self.dropAt=false,nil,nil
+    return
+  elseif action=="target" then return selectTarget(self)
+  elseif action=="add" then
+    return self:insertFromLibrary(value.track,value.item.label)
+  elseif action=="drag" then
+    s.selected=value.label
+    return self:beginDrop("ADD FX",nil,value.label,value.name)
+  elseif action=="star" then
+    self:fxStar(value.label)
+    at=s.offsets[2]
+  elseif action=="group" then
+    fxGroups.menu(self,s,value and value.label)
+    if value then at=s.offsets[2] end
+  elseif action=="search" then
+    local q=right and "" or self:ask("FIND FX","名称、类型、格式或厂商 / Search",s.query)
+    if not q then return end
+    s.query=q
+  elseif action=="clear" then
+    s.query,s.format,s.maker,s.kind,s.group,s.mode="",nil,nil,nil,nil,"ALL"
+  elseif action=="size" then
+    s.size=right and defaultSize or clamp(s.size+value,1,#focus.sizes)
+    r.SetExtState(ns,"fxTextSize",tostring(s.size),true)
+    self.rackNext=nil
+    return
+  elseif action=="refresh" then
+    self:browseFX(true)
+    at=s.offsets[2]
+  elseif action=="mode" then
+    s.mode,s.group=value,nil
+  elseif action=="selectGroup" then
+    s.mode,s.group="ALL",s.group~=value and value or nil
+  elseif action=="kind" then
+    s.kind=value~=s.kind and value or nil
+  elseif action=="format" or action=="maker" then
+    local counts=action=="format" and s.formats or s.makers
+    local ok,key=true
+    if not right then
+      ok,key=self:pick(action=="format" and "全部格式 / All formats" or "全部厂商 / All makers",
+        self:sortedCounts(counts),counts,s[action])
+    end
+    if not ok then return end
+    s[action]=key
+  elseif action=="types" then
+    local names={"全部类型 / All types"}
+    for _,rule in ipairs(fxGroups.rules) do names[#names+1]=rule[1] end
+    local i=right and 1 or self:menu(names)
+    if i==0 then return end
+    s.kind=i>1 and names[i] or nil
+  end
+  s.results,s.selected,s.offsets[2],self.rackNext=nil,nil,at,nil
+end
+local function action(self,...)
+  self.rackNext=nil
+  ui.hit(self,"FX_BROWSER",...)
+  return true
+end
+
+local function sidebar(self,s,c)
+  local x,y,w,h=10,260,c.x-16,c.height-8
+  rect(x,y,w,h,c.line)
+  rect(x+1,y+1,w-2,h-2,c.paper)
+  rect(x+2,y+2,w-4,30,c.stripe)
+  if focus.expandButton(self,x+7,y+4,true) then return action(self,"close") end
+  for j,dy in ipairs({6,12,3}) do
+    local u=x+38+j*7
+    rect(u,y+8,2,17,soft())
+    rect(u-2,y+8+dy,6,4,accent())
+  end
+  px("FX LIBRARY",x+70,y+10,2,primary())
+  if self.cargo and self.cargo.kind=="ADD FX" and
+      (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
+    focus.destinations(self,x+5,y+34,w-10,h-38,"ADD FX TO TRACK")
+    return
+  end
+  self.dropAt=nil
+  for i,v in ipairs({"ALL","FAV","RECENT"}) do
+    local a,b=cell(x+6,w-9,i,3)
+    if button(self,a,296,b,25,v,i==3 and "LAST 24 ADDED FROM THE DECK" or "SHOW "..v,
+       not s.group and s.mode==v and "rose" or "light")==1 then return action(self,"mode",v) end
+  end
+  local tall=h>=224
+  local space=h-101
+  local rows=clamp((space-(tall and 124 or 0))//30,0,2)
+  local visible=min(#s.names,rows*2)
+  local bw=tall and w-12 or w-104
+  local title=visible==0 and s.names[s.group]
+  local k=button(self,x+6,326,bw,25,title and "" or "MY GROUPS  +","CHOOSE / NEW / RENAME / DELETE",title and "gold" or "normal")
+  if title then label(self,title,x+11,326,bw-10,25,16,DEEP,.5,true) end
+  if k then return action(self,"group") end
+  if not tall then
+    k=button(self,x+w-94,326,88,25,s.kind or "TYPE","CATEGORY / RIGHT RESET",s.kind and "rose" or "light")
+    if k then return action(self,"types",nil,k==2) end
+  end
+  -- Keep the first groups in creation order. Reserve the last shortcut for
+  -- the active group when the user chooses a later one from the menu.
+  local top=356
+  for i=1,visible do
+    local idx=(i==visible and (s.group or 0)>visible) and s.group or i
+    local a,b=cell(x+6,w-9,(i-1)%2+1,2)
+    local by=top+((i-1)//2)*30
+    local active=s.group==idx
+    local key=button(self,a,by,b,25,"",s.names[idx],active and "gold" or "light")
+    label(self,s.names[idx],a+5,by,b-10,25,16,active and DEEP or primary(),.5,true)
+    if key then return action(self,"selectGroup",idx) end
+  end
+  if not tall then return end
+  local used=((visible+1)//2)*30
+  top,space=top+used,space-used
+  local gap=space>=175 and 5 or 3
+  local rowH=min(44,space//6)
+  if space>=204 then
+    label(self,"CATEGORY",x+9,top-1,w-18,21,0,soft(),0)
+    local lineW=max(0,w//2-70)
+    rect(x+8,top+9,lineW,1,c.line)
+    rect(x+w-8-lineW,top+9,lineW,1,c.line)
+    rowH=min(44,(space-22)//6)
+    top=top+22
+  end
+  for i,rule in ipairs(fxGroups.rules) do
+    local a,b=cell(x+6,w-9,(i-1)%2+1,2)
+    local v=rule[1]
+    local by=top+((i-1)//2)*rowH
+    local n=s.counts[v] or 0
+    local style=s.kind==v and "rose" or n==0 and "light" or "normal"
+    local key=button(self,a,by,b,rowH-gap,v,v.."  /  "..n.." FX",style)
+    if key then return action(self,"kind",v) end
+  end
+end
+
+local pager=focus.rackPager
+local function header(c,self)
+  local s=c.state
+  local x,w=c.x,c.w
+  rect(x+2,262,w-4,62,c.stripe)
+  local search=w-300
+  local k=button(self,x+6,265,search,25,"","SEARCH / RIGHT CLEAR","light")
+  label(self,s.query~="" and s.query or "Find plug-ins...",x+15,265,search-19,25,17,s.query~="" and primary() or soft())
+  if k then return action(self,"search",nil,k==2) end
+  local u=x+search+11
+  if button(self,u,265,62,25,"RESET","CLEAR ALL FILTERS")==1 then return action(self,"clear") end
+  if button(self,u+66,265,77,25,"REFRESH","RELOAD REAPER FX INDEX","normal")==1 then return action(self,"refresh") end
+  for i=-1,1,2 do
+    local key=button(self,u+(i<0 and 148 or 185),265,33,25,i<0 and "A-" or "A+","FONT SIZE / RIGHT RESET","light")
+    if key then return action(self,"size",i,key==2) end
+  end
+  if #s.results<=c.rows then pager(c,self,0,0) end
+  u=x+6
+  for _,field in ipairs({"format","maker"}) do
+    local bw=field=="format" and 88 or min(194,floor(w*.208))
+    local val=s[field]
+    local key=button(self,u,295,bw,25,val and "" or field:upper(),"FILTER / RIGHT RESET",val and "rose" or "light")
+    if val then label(self,val,u+6,295,bw-12,25,15,DEEP,.5,true) end
+    if key then return action(self,field,nil,key==2) end
+    u=u+bw+5
+  end
+  local targetW=x+w-u-max(136,w//6)
+  local tr=c.tr
+  local title=tr and (string.format("%02d   ",get_tr_num(tr,"IP_TRACKNUMBER",0))..self:trackLabel(tr)) or "Choose a track..."
+  local key=button(self,u,295,targetW,25,"","CHOOSE TARGET TRACK","light")
+  rect(u+6,300,4,15,tr and get_track_color_rgb(tr) or accent())
+  label(self,self.lock and "PIN" or "TO",u+17,295,35,25,0,soft())
+  label(self,title,u+53,295,targetW-60,25,16,primary(),0,true)
+  if key then return action(self,"target") end
+end
+
+local function draw(self,s,c)
+  self.rackText={}
+  local sz=focus.sizes[s.size]
+  self.rackFontSize=sz
+  fxGroups.results(self,s)
+  if sidebar(self,s,c) then return end
+  c.top,c.available=326,c.height-76
+  c.rows=clamp(c.available//(sz+13),1,60)
+  c.rowH=min(43,c.available//c.rows)
+  c.state,c.header,c.pager,c.expanded,c.offsets=s,header,pager,true,s.offsets
+  local n=#s.results
+  if not c:begin(n) then return end
+  local x,w=c.x,c.w
+  local span=n>0 and ((c.at+1).."-"..(c.finish+1).." / "..n) or "0 / 0"
+  label(self,span,x+w-max(129,w//6-7),295,max(118,w//6-17),25,15,soft(),1,true)
+  if n==0 then
+    local empty=s.mode=="RECENT" and #s.recent==0 and "Add a plug-in from Pocket Stage to see it here"
+      or s.mode=="FAV" and #self.fxStars==0 and "Click a star to save a favorite"
+      or s.emptyGroup and "Choose ALL, then use ... beside a plug-in to add it"
+      or "No matching plug-ins   /   Reset filters"
+    label(self,empty,x+8,c.top,w-16,c.available,17,soft(),.5)
+    return
+  end
+  local rh=c.rowH
+  local blocked=not c.tr or (r.GetPlayState()&4)~=0
+  for i=c.at,c.finish do
+    local item=s.results[i+1]
+    local active=s.selected==item.label
+    local y=c.top+(i-c.at)*rh
+    local cy=y+rh//2
+    local edge=c.right-7
+    local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,item.label)
+    if active or hot then
+      rect(x+3,y,edge-x,rh-1,active and (night.on and C(83,53,86) or PINK_LL) or night.on and night.key or C(231,225,253))
+      rect(x+3,y,3,rh-1,accent())
+    elseif (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
+    local star=s.starred[item.label] or false
+    local starHot=hot and self:hit(x+5,y,27,rh,"STAR / UNSTAR")
+    local color=starHot and accent() or star and (night.on and YELLOW or C(185,109,28)) or soft()
+    for _,run in ipairs(starRuns[star]) do rect(x+7+run[1],cy-5+run[2],run[3],1,color) end
+    local chip=item.inst and accent() or soft()
+    label(self,item.format,x+34,y,54,rh,14,chip,0,true)
+    local kindW=w>=810 and 104 or 0
+    local makerW=min(236,w//5)
+    local makerX=edge-112-kindW-makerW
+    label(self,item.display,x+91,y,makerX-x-104,rh,sz,primary(),0,active)
+    label(self,item.maker=="OTHER" and "" or item.maker,makerX,y,makerW-8,rh,max(14,sz-3),soft())
+    if kindW>0 then label(self,item.kind,edge-112-kindW,y,kindW-10,rh,0,chip,.5) end
+    local bh=min(rh-5,26)
+    if button(self,edge-100,cy-bh//2,30,bh,"...","ADD TO / REMOVE FROM GROUP","light")==1 then
+      return action(self,"group",item)
+    end
+    if button(self,edge-65,cy-bh//2,65,bh,"+ ADD","ADD TO TARGET TRACK",hot and "mint" or "normal",blocked)==1 then
+      return action(self,"add",{track=c.tr,item=item})
+    end
+    if hot and self.x<edge-100 then
+      if self.right or starHot and self.left then return action(self,"star",item) end
+      if self.left then action(self,"drag",item) end
+    end
+  end
+end
+
+ui.register{id="FX_BROWSER",title="FX LIBRARY",slot="embedded",state=init,draw=draw,hit=hit}

@@ -1,6 +1,6 @@
-# MARINE 4.8 Preview 升级说明
+# MARINE 4.9 Preview 升级说明
 
-4.8 新增大号采样库、波形试听和拖放预览。请同时合并 Profile/Scripts 和 Profile/UserPlugins，完整退出并重新启动 REAPER。拉高掌机所在的停靠区，点 SAMPLES → OPEN 选择采样文件夹。点 SAMPLES 旁的四角图标可展开或收起大号采样库。
+4.9 新增原位试听、工程候选托盘和原文件定位。请同时合并 Profile/Scripts 和 Profile/UserPlugins，完整退出并重新启动 REAPER。拉高掌机所在的停靠区，点 SAMPLES → OPEN 选择采样文件夹。点四角图标展开采样库即可看到 LOCATE、IN MIX 和 BASKET。IN MIX 跟随工程电平，请先调低监听音量。
 
 ## 收起掌机，留住壁纸
 
@@ -22,6 +22,6 @@ Windows 更新包适用于本项目的 3.1.3、4.0、4.1、4.2、4.3、4.4、4.5
 
 Windows 和 Mac 版都可在掌机的 BG 菜单开启编排区壁纸。若曾替换过 `Profile/Scripts/MarineVSTAGE/assets/arrange` 中的同名图片，合并前请单独备份。Mac 版需一并合并 Profile/UserPlugins 下的实验性壁纸扩展，适用于 macOS 11 及以上。重启对应配置后，运行掌机并查看 BG。若仍显示 GLOW 或 ART，说明扩展未加载，请核对当前资源路径和系统提示。
 
-升级后，掌机标题栏应显示 V4.8。将混音台拉高并给右侧留出足够宽度，中栏顶部常驻 FX CHAIN 和 FX LIBRARY，右栏顶部常驻 ROUTING 和 SAMPLES，MEDIA 在 SAMPLES 页内。缩回紧凑布局后，这些按钮会自动收起。
+升级后，掌机标题栏应显示 V4.9。将混音台拉高并给右侧留出足够宽度，中栏顶部常驻 FX CHAIN 和 FX LIBRARY，右栏顶部常驻 ROUTING 和 SAMPLES，MEDIA 在 SAMPLES 页内。缩回紧凑布局后，这些按钮会自动收起。
 
 掌机内试听需要同步更新 UserPlugins 中的扩展。Windows 使用 reaper_marine_deck.dll，Mac 使用 reaper_marine_canvas.dylib。看到 RESTART FOR PREVIEW 时，保存手头工作后正常退出并重新打开 REAPER。试听前先调低设备音量。

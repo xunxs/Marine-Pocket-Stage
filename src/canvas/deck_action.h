@@ -2,6 +2,11 @@
 #include <cstring>
 #include <string>
 #include "deck_preview.h"
+#include "deck_compare.h"
+#include "deck_scope.h"
+#ifdef _WIN32
+#include "deck_wheel.h"
+#endif
 
 // Public REAPER SDK gaccel_register_t and Win32/SWELL ACCEL layout.
 // Let the host handle user overrides, scope and text input. No keyboard polling.
@@ -57,10 +62,20 @@ static bool install(int (*registration)(const char *,void *),void *(*get)(const 
     }
     reg=registration;
     marine_preview::install(registration,get);
+    marine_compare::setup(registration,get);
+    marine_scope::setup(registration,get);
+#ifdef _WIN32
+    marine_wheel::setup(registration,get);
+#endif
     return true;
 }
 static void unload() {
     if (!reg) return;
+#ifdef _WIN32
+    marine_wheel::shutdown();
+#endif
+    marine_scope::shutdown();
+    marine_compare::shutdown();
     marine_preview::unload();
     reg("-gaccel_global",&action);
     reg("-hookcommand",(void *)command);

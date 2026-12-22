@@ -29,7 +29,8 @@ local function shorten(s,width)
   return best
 end
 function work:drawRackText()
-  if not self.rackText or not self.fileOpen or not self.sampleWide then return end
+  if not self.rackText then return end
+  local fontSize=self.rackFontSize or focus.sizes[self.sampleSize]
   local p=fit.parts[#fit.parts]
   local sx,sy=p[7]/p[3],p[8]/p[4]
   local last
@@ -47,8 +48,8 @@ function work:drawRackText()
     else
       local pxSize=floor(sz*sy+.5)
       local face=onMac and "PingFang SC" or unicode(s) and "Microsoft YaHei UI" or "Segoe UI"
-      local slot=sz==focus.sizes[self.sampleSize] and (bold and 7 or 6)
-        or sz==detailSize(self) and (bold and 11 or 10) or (bold and 9 or 8)
+      local slot=sz==fontSize and (bold and 7 or 6)
+        or sz==fontSize-2 and (bold and 11 or 10) or (bold and 9 or 8)
       local key=face..pxSize.."/"..slot
       if key~=last then
         GFX.setfont(slot,face,pxSize,bold and string.byte("b") or 0)
@@ -64,9 +65,9 @@ function work:drawRackText()
   end
 end
 
-function focus.toggle(self,x,y,full)
+function focus.expandButton(self,x,y,full,hint)
   local w,h=full and 32 or 26,full and 25 or 20
-  local hot=self:hit(x,y,w,h,full and "RESTORE THREE COLUMNS" or "EXPAND SAMPLE BROWSER")
+  local hot=not self.cargo and self:hit(x,y,w,h,full and "RESTORE THREE COLUMNS" or hint)
   local fg=hot and DEEP or night.on and night.frost or INDIGO
   local bg=hot and PINK_L or night.on and night.key or CREAM_L
   local edge=hot and PINK_D or night.on and night.edge or BORDER_LAV
@@ -78,7 +79,11 @@ function focus.toggle(self,x,y,full)
     rect(u,v+((dy<0)==full and 3 or 0),4,1,fg)
     rect(u+((dx<0)==full and 3 or 0),v,1,4,fg)
   end end
-  if not hot or not self.left then return end
+  return hot and self.left
+end
+function focus.toggle(self,x,y,full)
+  if not focus.expandButton(self,x,y,full,"EXPAND SAMPLE BROWSER") then return end
+  if full then self:cancelMix() end
   self.sampleWide=not full
   self.rackNext=nil
   self.keepSample=true
@@ -89,6 +94,7 @@ local function button(self,x,y,w,h,name,hint,style,off)
   local hot=not off and not self.cargo and self:hit(x,y,w,h,hint)
   local a=colors[style or "light"]
   local key,edge,hi,shadow,ink=table.unpack(a)
+  if night.on and a==colors.gold then key,edge,hi,shadow=YELLOW,YELLOW_D,YELLOW_L,YELLOW_D end
   if night.on and a==colors.light then
     key,edge,hi,shadow,ink=night.key,night.edge,night.edge,night.shade,night.frost
   end
@@ -105,7 +111,19 @@ local function button(self,x,y,w,h,name,hint,style,off)
   label(self,name,x,y+(pressed and 1 or -1),w,h,0,ink)
   if hot then return self.left and 1 or self.right and 2 or nil end
 end
+function focus.rackPager(c,self,at,last)
+  local x=c.x+c.w
+  if button(self,x-69,265,29,25,"<","PREVIOUS PAGE",nil,at==0)==1 then return -1 end
+  if button(self,x-36,265,29,25,">","NEXT PAGE",nil,at==last)==1 then return 1 end
+  return 0
+end
 local function gain(self,x,y,w)
+  local m=self.compare
+  if m then
+    label(self,"A",x,y,22,24,0,m.token and soft() or accent())
+    label(self,m.name,x+24,y,w-24,24,15,m.token and soft() or primary(),0,not m.token)
+    return
+  end
   local auto=self.listenAuto
   local sx,sw=x+40,w-158
   local hot=not self.cargo and self:hit(sx-4,y,sw+59,24,"PREVIEW LEVEL / RIGHT RESET")
@@ -127,7 +145,7 @@ end
 
 -- Only show destination tracks when actually carrying audio. A wheel over
 -- these rows never scrolls the sample list or alters the selected track.
-local function destinations(self,x,y,w,h)
+local function destinations(self,x,y,w,h,tip)
   local count=r.CountTracks(0)
   local rows=max(1,h//26)
   local rh=min(34,h//rows)
@@ -141,7 +159,7 @@ local function destinations(self,x,y,w,h)
   for j=1,min(rows,count-at) do
     local t=r.GetTrack(0,at+j-1)
     local top=y+(j-1)*rh
-    local hot=self:hit(x,top,w,rh,"INSERT AT EDIT CURSOR")
+    local hot=self:hit(x,top,w,rh,tip or "INSERT AT EDIT CURSOR")
     if hot then self.dropRow=t end
     rect(x,top,w,rh-2,hot and MINT or night.on and night.key or CREAM)
     rect(x+4,top+4,4,rh-10,get_track_color_rgb(t) or accent())
@@ -164,7 +182,7 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   if focus.toggle(self,x+7,y+4,true) then return true end
   for i,v in ipairs({5,11,17,9,13,5}) do rect(x+42+i*4,y+17-v//2,2,v,c) end
   px("SAMPLES",x+76,y+10,2,primary())
-  local s=self.sample
+  local s=self.compare and self.compare.token and self.compare.candidate or self.sample
   if s then
     label(self,string.format("%.2f s",s.duration),x+w-71,y+2,64,30,15,soft(),1,true)
   end
@@ -192,7 +210,10 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   if bottom-top>=87 then
     if s then
       if sampleStar(self,s,x+5,top,26,soft()) and self.starSamples then return true end
-      label(self,s.name,x+30,top,w-38,26,detailSize(self),primary(),0,true)
+      local isB=self.compare and self.compare.candidate and s.path==self.compare.candidate.path
+      if isB then label(self,"B",x+28,top,20,26,0,self.compare.token and c or soft()) end
+      local inset=isB and 51 or 30
+      label(self,s.name,x+inset,top,w-inset-8,26,detailSize(self),primary(),0,true)
     else label(self,"AUDITION",x+10,top,w-20,26,15,soft(),0,true) end
     top=top+28
   end
@@ -206,10 +227,11 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     label(self,msg,start+4,top,sw-8,wh,16,soft(),.5)
     return
   end
-  local hot=self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
+  local hot=not self.compare and self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
   if hot and self.left then self:listen(s,(self.x-start)/sw)
   elseif hot and self.right then self:stopSample() end
-  local progress=clamp((self.samplePos or 0)/(s.duration*1000),0,1)
+  local t=self:mixTime(s)
+  local progress=clamp((t or (self.samplePos or 0)*.001)/s.duration,0,1)
   local bars=min(#s.wave,sw//2)
   local full=night.on and MINT or INDIGO
   local a=wh>=95 and 20 or 3
@@ -221,18 +243,57 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     local col=i*sw//bars
     rect(start+col,mid-bh//2,max(1,(i+1)*sw//bars-col-1),bh,i/bars<progress and c or full)
   end
-  if self.playingFile then rect(start+floor(progress*(sw-1)),top,2,wh,ink) end
+  if self.playingFile or t then rect(start+floor(progress*(sw-1)),top,2,wh,ink) end
   if hot then rect(floor(self.x),top,1,wh,c) end
   if wh>=95 then
     label(self,string.format("%.2f s",hot and (self.x-start)/sw*s.duration or progress*s.duration),start+6,top,sw-12,20,14,soft())
-    label(self,self.playingFile and "PLAYING" or "PREVIEW",start+6,top,sw-12,20,14,c,1,true)
+    label(self,self.compare and "TRACK LEVEL" or self.playingFile and "PLAYING" or "PREVIEW",start+6,top,sw-12,20,14,c,1,true)
   end
+end
+focus.label,focus.accent,focus.primary,focus.soft=label,accent,primary,soft
+focus.button,focus.destinations=button,destinations
+function focus.shelfHeight(height) return clamp(height-140,48,66) end
+local function compareBar(self,x,w,height,line,stripe)
+  local m=self.compare
+  local u=x+6
+  local function key(bw,name,tip,style,off)
+    local k=button(self,u,327,bw,26,name,tip,style,off)
+    u=u+bw+4
+    return k==1
+  end
+  if key(83,"LOCATE","FIND SELECTED ITEM SOURCE") then self:locateItem();return true end
+  if key(86,"IN MIX","COMPARE ON SELECTED ITEM",m and "mint" or "normal") then
+    if m then self:cancelMix() else self:startMix() end
+    return true
+  end
+  local start=x+w-206
+  if m then
+    if key(34,"A","ORIGINAL ITEM",not m.token and "rose" or nil) then self:originalMix();return true end
+    if key(34,"B","LAST CANDIDATE",m.token and "mint" or nil,not m.candidate) then
+      self:auditionMix(m.candidate);return true
+    end
+    if key(72,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token) then self:applyMix();return true end
+    if key(82,"CANCEL","RESTORE ORIGINAL / ESC") then self:cancelMix();return true end
+    if start-u>130 then
+      label(self,(r.GetPlayState()&1)==0 and "Play project" or m.token and "B  /  Through track FX" or "A  /  Choose a sample",
+        u+5,327,start-u-10,26,15,soft())
+    end
+  else
+    local selected=self:selectedAudioName()
+    label(self,selected and ("A   /   "..selected) or "Select one audio item to compare",u+6,327,start-u-12,26,15,soft())
+  end
+  rect(x+4,356,w-8,1,line)
+  u=start
+  -- Number keys also work over the large waveform to the left of the shelf.
+  return ui.draw(self,"BASKET",{x=x,w=w,height=height,line=line,stripe=stripe,key=key,
+                                keyX=10,keyW=fit.rectW-14})
 end
 function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
   self.rackText={}
   if monitor(self,x,height,ink,line,paper,stripe) then return true end
   rect(x+2,262,w-4,61,stripe)
   rect(x+4,323,w-8,1,line)
+  if height>=188 and compareBar(self,x,w,height,line,stripe) then return true end
   local dir=self.directory
   local locked=not dir or self.scan~=nil
   local u=x+6
@@ -339,7 +400,7 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     local y=top+(i-at-1)*rh
     local cy=y+rh//2
     local active=self.sample and row.path==self.sample.path
-    local playing=self.playingFile==row.path
+    local playing=self.playingFile==row.path or self.compare and self.compare.token and self.compare.candidate.path==row.path
     local indent=self.fileDeep and 0 or min(8,row.depth or 0)*14
     local hot=not self.scrollGrab and not self.cargo and self:hit(x+3,y,right-x-6,rh,
       row.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: LISTEN / DRAG: INSERT")

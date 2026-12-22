@@ -1,0 +1,204 @@
+function work:matchTracks(query)
+  local state=self:pageState("TRACKS")
+  local list={}
+  local needle=query:lower()
+  local mode=state.trackMode
+  local stars={}
+  if mode=="FAV" then for _,id in pairs(self.pins) do stars[id]=true end end
+  local depth,root=0,nil
+  for i=0,r.CountTracks(0)-1 do
+    local t=r.GetTrack(0,i)
+    if t then
+      local delta=get_tr_num(t,"I_FOLDERDEPTH",0)
+      if state.folder and not root and r.GetTrackGUID(t)==state.folder then root=depth end
+      if (not state.folder or root) and
+         (not mode or mode=="FAV" and stars[r.GetTrackGUID(t)] or
+          mode=="SELECTED" and r.IsTrackSelected(t) or
+          mode=="FOLDERS" and delta>0 or
+          mode=="WITH FX" and r.TrackFX_GetCount(t)>0 or
+          mode=="ARMED" and get_tr_num(t,"I_RECARM",0)>0 or
+          mode=="MUTED" and get_tr_num(t,"B_MUTE",0)>0) and
+         (needle=="" or self:trackLabel(t):lower():find(needle,1,true)) then list[#list+1]=i end
+      depth=depth+delta
+      if root and depth<=root then break end
+    end
+  end
+  return list
+end
+
+function work:trackRows()
+  local state=self:pageState("TRACKS")
+  local n=r.CountTracks(0)
+  if state.query=="" and not state.trackMode and not state.folder then return n end
+  if not state.matches or state.queryCount~=n or state.version~=self.index then
+    state.matches=self:matchTracks(state.query)
+    state.queryCount,state.version=n,self.index
+  end
+  return #state.matches,state.matches
+end
+
+function work:setQuery(query)
+  local state=self:pageState("TRACKS")
+  state.query,state.matches=query,nil
+  self.offsets[1]=0
+  self.rackNext=nil
+end
+
+function work:chooseTrack(t,extend,order)
+  if self.lock then return self:notice("UNPIN TO SWITCH") end
+  if not self:same() or not self:validTrack(t) then return end
+  local prev=self.navAnchor
+  if not self:validTrack(prev) or not r.IsTrackSelected or not r.IsTrackSelected(prev) then
+    prev=r.GetSelectedTrack(0,0)
+  end
+  local range=extend and self:validTrack(prev) and r.SetTrackSelected and r.IsTrackSelected
+  if range then
+    local a=floor(get_tr_num(prev,"IP_TRACKNUMBER",0))-1
+    local b=floor(get_tr_num(t,"IP_TRACKNUMBER",0))-1
+    local lo,hi=min(a,b),max(a,b)
+    if lo<0 then return end
+    local matched=order
+    if not order then local _,list=self:trackRows();matched=list end
+    if matched then
+      local first,last
+      for j,i in ipairs(matched) do
+        if i==a then first=j end
+        if i==b then last=j end
+      end
+      if first and last then lo,hi=min(first,last),max(first,last)
+      else range=false end
+    end
+    if range then
+      -- Ranges are in the filtered order, even across pages. Do not select
+      -- intervening tracks that are invisible to the user in the results.
+      if r.PreventUIRefresh then r.PreventUIRefresh(1) end
+      local ok=pcall(function()
+        r.SetOnlyTrackSelected(prev)
+        for k=lo,hi do
+          local i=matched and matched[k] or k
+          if i>=0 and i~=a then
+            local u=r.GetTrack(0,i)
+            if u then r.SetTrackSelected(u,true) end
+          end
+        end
+      end)
+      if r.PreventUIRefresh then r.PreventUIRefresh(-1) end
+      if not ok then return self:notice("SELECTION CHANGED") end
+      self.navAnchor,self.navFocus,self.navFirst=prev,t,r.GetSelectedTrack(0,0)
+      if r.UpdateArrange then r.UpdateArrange() end
+    end
+  end
+  if not range then
+    r.SetOnlyTrackSelected(t)
+    self.navAnchor,self.navFocus,self.navFirst=t,nil,nil
+  end
+  if r.SetMixerScroll then r.SetMixerScroll(t) end
+  self.rackNext=nil
+end
+
+function work:jumpTrack(s)
+  local state=self:pageState("TRACKS")
+  if self.lock then return self:notice("UNPIN TO SWITCH") end
+  local n=r.CountTracks(0)
+  if n<1 then return self:notice("NO TRACKS") end
+  local answer=s or self:ask("GO TO TRACK","输入轨号  1-"..n,"")
+  if not answer then return end
+  local i=tonumber(answer:match("^#?(%d+)$"))
+  if not i or i<1 or i>n then return self:notice("TRACK NOT FOUND") end
+  state.trackMode,state.folder,state.folderName=nil,nil,nil
+  self:setQuery("")
+  self.rackTrack=nil
+  self:chooseTrack(r.GetTrack(0,i-1),false)
+end
+
+function work:findTrack()
+  local state=self:pageState("TRACKS")
+  local s=self:ask("FIND TRACK","输入轨名或 #轨号",state.query)
+  if not s then return end
+  if s:match("^#%d+$") then return self:jumpTrack(s) end
+  self:setQuery(s)
+end
+function work:trackFilter(folder,reset,finderState)
+  local state=finderState or self:pageState("TRACKS")
+  local ok,key,title=true
+  if folder then
+    if not reset then
+      local keys,names={},{}
+      for i=0,r.CountTracks(0)-1 do
+        local t=r.GetTrack(0,i)
+        if t and get_tr_num(t,"I_FOLDERDEPTH",0)>0 then
+          keys[#keys+1]=r.GetTrackGUID(t)
+          names[#names+1]=string.rep("   ",r.GetTrackDepth and r.GetTrackDepth(t) or 0)..(i+1).."  "..self:trackLabel(t)
+        end
+      end
+      if #keys==0 and not state.folder then return self:notice("NO TRACK FOLDERS") end
+      ok,key,title=self:pick("全部文件夹 / ALL FOLDERS",keys,nil,state.folder,names)
+    end
+    if ok then state.folder,state.folderName=key,title and title:match("^%s*(.*)") end
+  else
+    if not reset then
+      ok,key=self:pick("全部轨道 / ALL TRACKS",{"FOLDERS","FAV","SELECTED","WITH FX","ARMED","MUTED"},nil,state.trackMode,
+        {"文件夹轨 / FOLDERS","收藏 / FAV","已选 / SELECTED","有插件 / WITH FX","录音准备 / ARMED","静音 / MUTED"})
+    end
+    if ok then state.trackMode=key end
+  end
+  if ok and not finderState then self:setQuery(state.query) end
+  return ok
+end
+
+local function hit(self,_,t,label,wide,start)
+  if wide and self.x<start then self:beginDrop("SEND",t,nil,label)
+  else self:chooseTrack(t,wide and self.shift) end
+end
+
+local function controls(self,tool,query)
+  if tool("GO",30,"GO TO TRACK NUMBER")==1 then self:jumpTrack();return true end
+  if query~="" and tool("X",18,"CLEAR SEARCH","rose")==1 then self:setQuery("");return true end
+  if tool("FIND",40,"FIND TRACK / #NUMBER","light")==1 then self:findTrack();return true end
+end
+
+local function draw(self,state,c)
+  local count,matches
+  if c.wide then
+    count,matches=self:trackRows()
+    c.query=state.query
+  else count=r.CountTracks(0) end
+  if c.changed then
+    local tr,offsets,rows=c.tr,self.offsets,c.rows
+    local i=tr and floor(get_tr_num(tr,"IP_TRACKNUMBER",1)) or 1
+    if matches then
+      local idx=i-1
+      i=0
+      for j,v in ipairs(matches) do if v==idx then i=j;break end end
+    end
+    if i>0 and (i<=offsets[1] or i>offsets[1]+rows) then offsets[1]=(i-1)//rows*rows end
+  end
+  if not c:begin(count,controls) then return end
+  if c.wide then
+    local bw=min(94,floor(c.room*.46))
+    local key=c:chip("ALL",state.trackMode,bw,"FILTER TRACKS")
+    if key then self:trackFilter(false,key==2);return end
+    key=c:chip("FOLDER",state.folderName,min(171,c.room-bw-4),"FILTER FOLDER")
+    if key then self:trackFilter(true,key==2);return end
+  end
+  if count==0 then return c:empty(matches and "NO MATCHES" or "NO TRACKS") end
+  for i=c.at,c.finish do
+    local real=matches and matches[i+1] or i
+    local t=r.GetTrack(0,real)
+    if not t then break end
+    local label=self:trackLabel(t)
+    local color=get_track_color_rgb(t) or c.accent
+    local active=t==c.tr or (c.wide and r.IsTrackSelected and r.IsTrackSelected(t))
+    local tip=c.wide and "DRAG NUMBER: SEND / SHIFT: RANGE" or "SELECT TRACK"
+    local indent,group
+    if c.wide then
+      indent=min(4,r.GetTrackDepth and r.GetTrackDepth(t) or 0)*8
+      if get_tr_num(t,"I_FOLDERDEPTH",0)>0 then label="> "..label;group=real end
+    end
+    local hot,cy=c:row(i,tip,active,group,t)
+    local start=c:label(cy,string.format("%02d",real+1),label,color,db(get_tr_num(t,"D_VOL",1)),indent)
+    if hot and self.left and self:same() then ui.hit(self,"TRACKS",t,label,c.wide,start) end
+  end
+end
+
+ui.register{id="TRACKS",title="TRACKS",slot="tools",order=10,state=function() return {query=""} end,draw=draw,hit=hit}

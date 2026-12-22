@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.8 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.9 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -415,6 +415,8 @@ function night:read(now)
   self.last=now
   if not reaper.GetLastColorThemeFile then return end
   local file=(reaper.GetLastColorThemeFile() or ""):lower()
+  self.marine=file:find("marinepocketstage.reapertheme",1,true)~=nil or
+              file:find("marinepocketstage_night.reapertheme",1,true)~=nil
   local state=file:find("marinepocketstage_night.reapertheme",1,true)~=nil
   if state~=self.on then
     self.on=state
@@ -648,6 +650,7 @@ end
 canvas:init()
 if reaper.atexit then
   reaper.atexit(function()
+    if canvas.wheelMode and canvas.wheelMode>0 then pcall(reaper.MarineDeck_Wheel,0) end
     if canvas.mac then pcall(reaper.MarineCanvas_Set,0,0) end
     if canvas.cleanup then pcall(canvas.cleanup,true) end
     if reaper.DeleteExtState then
@@ -896,17 +899,13 @@ local vuL, vuR     = -99, -99   -- smoothed dB!
 local pkL, pkR     = -99, -99   -- peak hold dB!
 local pkL_t, pkR_t = 0, 0
 local clipL, clipR = false, false
-local scope_gain   = 1.0        -- click SCOPE toggles 1.0 / 2.8
 local tap_times    = {}
 local tap_msg      = nil
 local tap_msg_t    = 0
 local work = {page="VU", pins={}, slots={}, marks={}, regions={}}
 local acc          = nil
 local acc_tr       = nil
-local acc_dead     = false
 local osc_buf      = nil
-local OSC_COLS, SAMPLES_PER_COL = 180, 6
-local OSC_N        = OSC_COLS * SAMPLES_PER_COL
 
 -- Closing the gfx surface releases the docker slot but keeps the arrange
 -- renderer alive. No hidden draw, transport controls, or sample polling.
@@ -915,7 +914,6 @@ local function closeDeck(stop)
   canvas.hidden = true
   if canvas.cleanup then canvas.cleanup() end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
-  acc,acc_tr,acc_dead=nil,nil,false
   was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
   work.cargo,work.scrollGrab=nil,nil
   fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
@@ -1129,29 +1127,6 @@ local function jump_bars(delta, st)
   if t and not st.recing then seek_to(t) end
 end
 
--- Timeline audio before track FX on the selected or pinned track.
-local function read_osc(pos, live, tr, srate)
-  if not live or not tr then return nil end
-  if acc_dead and acc_tr==tr then return nil end
-  if acc and acc_tr ~= tr then
-    pcall(reaper.DestroyAudioAccessor, acc); acc = nil; acc_tr = nil
-  end
-  if not acc then
-    acc_tr=tr;acc_dead=false
-    local ok, a = pcall(reaper.CreateTrackAudioAccessor, tr)
-    if ok and a then acc = a; acc_tr = tr else acc_dead = true; return nil end
-  end
-  if not osc_buf then
-    local ok, b = pcall(reaper.new_array, OSC_N + 2)
-    if ok and b then osc_buf = b else acc_dead = true; return nil end
-  end
-  local start = max(0, pos - 0.012)
-  local ok, rv = pcall(reaper.GetAudioAccessorSamples, acc, srate or 44100, 1, start, OSC_N, osc_buf)
-  if not ok then acc_dead = true; return nil end
-  if rv == nil or rv <= 0 then return nil end
-  return osc_buf
-end
-
 local function inside(b, mx, my)
   return mx >= b.x and mx < b.x + b.w and my >= b.y and my < b.y + b.h
 end
@@ -1245,11 +1220,14 @@ local function draw_true_vu(bar_x, nseg, seg_w, seg_step, y, dbv, pk_db, clipped
 end
 
 -- ============================================================================
+--@@SCOPE@@
+--@@WHEEL@@
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
 --@@LIBRARY@@
 --@@TRANSFER@@
 --@@SAMPLES@@
+--@@COMPARE@@
 --@@PAGES@@
 --@@TEMPO@@
 
@@ -1324,7 +1302,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.8", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.9", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1332,6 +1310,7 @@ local function draw_full(now, dt, key_ch)
   for _, b in ipairs(WINB) do draw_winbtn(b, hot_win == b, down and hot_win == b) end
 
   local rdown = (buttons & 2) == 2
+  if canvas:wheelButton(315,mx,my,clicked,right) then status="WHEEL / RIGHT: NATIVE" end
   night:switch(392,mx,my,clicked)
   canvas:control(now, 479, mx, my, clicked, rdown and not was_rdown)
   was_rdown = rdown
@@ -1489,37 +1468,12 @@ local function draw_full(now, dt, key_ch)
   draw_true_vu(296, 39, 7, 8, 322, vuL, pkL, clipL, "L", 10)
   draw_true_vu(296, 39, 7, 8, 336, vuR, pkR, clipR, "R", 10)
 
-  -- Oscilloscope (real project sample rate!)
-  do
-    local ox, oy, ow, oh, cyc = 274, 356, 360, 60, 386
-    for xx = ox, ox + ow - 2, 6 do rect(xx, cyc, 2, 1, PERI, 0.28) end
-    for xt = 0, 4 do
-      local tx = ox + floor(ow * xt / 4)
-      rect(tx, oy, 1, 3, PERI, 0.45); rect(tx, oy + oh - 3, 1, 3, PERI, 0.45)
-    end
-    local buf = read_osc(st.pos, st.active, tr, st.srate)
-    if buf then
-      for col = 0, OSC_COLS - 1 do
-        local base, mn, mxx = col * SAMPLES_PER_COL, 1e9, -1e9
-        for k = 1, SAMPLES_PER_COL do
-          local v = buf[base + k] or 0
-          if v < mn then mn = v end
-          if v > mxx then mxx = v end
-        end
-        local y1 = floor(clamp(cyc - mxx * 25 * scope_gain, oy, oy + oh - 1) + 0.5)
-        local y2 = floor(clamp(cyc - mn * 25 * scope_gain, oy, oy + oh - 1) + 0.5)
-        rect(ox + 1 + col * 2, y1, 2, max(1, y2 - y1 + 1), MINT, 0.92)
-      end
-    else
-      for xx = ox + 4, ox + ow - 6, 8 do rect(xx, cyc, 4, 1, MINT, 0.55) end
-      px_r(tr and (st.active and "NO PRE-FX AUDIO" or "IDLE") or "SELECT TRACK", ox + ow - 2, cyc - 12, 1, PERI, 0.65)
-    end
-    rect(ox, oy, 1, oh, PERI, 0.35); rect(ox + ow - 1, oy, 1, oh, PERI, 0.35)
-  end
+  work:input(mx,my,clicked,right,down,false,wheel)
+  work.scope:draw(st,tr,274,356,360,60)
 
   spr("note", 8, 442, 1, PINK_D)
   work:text(status,20,443,340,night:ink(status_c))
-  px_r(tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE",466,443,1,night:ink(PLUM),.95)
+  px_r(work.scope.open and "PROJECTED" or tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE",466,443,1,night:ink(PLUM),.95)
   px_c("V STAGE", 511, 443, 1, night.on and PINK or RASPBERRY)
   px_r(fmt_srate(st.srate), 650, 443, 1, PLUM)
 end
@@ -1615,7 +1569,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- ---------------- keyboard shortcuts (when panel is focused)
   local mx, my = fit:mouse(drag_mode and fit.drag)
-  if (key_ch==30064 or key_ch==1685026670) and work:stepSample(key_ch,mx,my) then key_ch=0 end
+  if work:pageKey(key_ch,mx,my) then key_ch=0 end
   if key_ch and key_ch > 0 then
     if key_ch == 32 then reaper.Main_OnCommand(st.playing and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
     elseif key_ch == 114 or key_ch == 82 then reaper.Main_OnCommand(CMD_REC, 0)       -- R
@@ -1810,7 +1764,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.8", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.9", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
     spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
@@ -1825,6 +1779,7 @@ local function draw_compact(now, dt, key_ch)
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
+  if canvas:wheelButton(608+extra,mx,my,clicked,rclicked) then tip="WHEEL / RIGHT: NATIVE" end
   night:switch(685+extra,mx,my,clicked)
   canvas:control(now,762+extra,mx,my,clicked,rclicked)
 
@@ -2135,6 +2090,7 @@ local function loop()
   local now = reaper.time_precise()
   work:peakTick()
   night:read(now)
+  canvas:syncWheel(night.marine)
   canvas:transport()
   if reaper.GetExtState and reaper.GetExtState("MarinePocketStage","deckRequest")=="toggle" then
     reaper.SetExtState("MarinePocketStage","deckRequest","",false)
@@ -2149,10 +2105,18 @@ local function loop()
     return reaper.defer(loop)
   end
   local ch = GFX.getchar()
+  if work.audition then
+    if ch~=0 or (GFX.mouse_cap & 3)~=1 or not work:same() or (reaper.GetPlayState() & 4)~=0
+       or (GFX.getchar(65537)&work.audition.focus)~=work.audition.focus or now-work.audition.start>=15 then
+      work:endTrackListen()
+      if ch==27 then ch=0 end
+    end
+  end
   if ch==-1 then closeDeck(false);return reaper.defer(loop) end
   if ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
+  elseif ch==27 and work.compare then work:cancelMix();ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 then
     closeDeck((GFX.mouse_cap & 8)~=0)
@@ -2171,18 +2135,19 @@ local function loop()
     if dt > 0.12 then dt = 0.12 end
     last_draw = now
     local ww, hh = GFX.w or W, GFX.h or H
-    if ww<=0 or hh<=0 then work:clearDrop();return reaper.defer(loop) end
+    if ww<=0 or hh<=0 then work.scope:close();work:endTrackListen();work:clearDrop();work:cancelMix();return reaper.defer(loop) end
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
       canvas.lastDock=dock
       local compact = (dock & 1)~=0 or ww/hh>=1.95
       local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
+        work:endTrackListen()
         work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
       end
       fit:arrange(ww,hh,compact,ratio)
       work:sync(now,compact)
-      work:sampleTick(now,compact and fit.rackH>=105 and fit.rectW>=926 and work.fileOpen)
+      work:sampleTick(now,compact and fit.rackH>=105 and fit.rectW>=926 and work.fileOpen and not work.finderOpen)
       GFX.dest=fit.slot
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
       if running and not canvas.hidden then
@@ -2195,6 +2160,9 @@ local function loop()
     end)
     if running and not canvas.hidden then GFX.dest=-1 end
     if not ok then
+      work.scope:close()
+      work:endTrackListen()
+      work:cancelMix()
       work:clearDrop()
       if not _G.__mv_err then
         _G.__mv_err = true

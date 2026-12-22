@@ -56,7 +56,9 @@ def check_files(out):
                     dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
                     assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
                     for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "deck_preview.h",
-                                 "preview_guard.h", "preview_source_api.h"):
+                                 "deck_compare.h", "preview_guard.h", "preview_source_api.h",
+                                 "deck_scope.h", "scope_surface.h", "scope_screen.h", "scope_signal.h", "scope_font.h",
+                                 "deck_wheel.h", "wheel_motion.h"):
                         assert z.read(path.stem + "/Source/" + name) == (ROOT / "src/canvas" / name).read_bytes()
             print("PASS", path.name)
 

@@ -15,7 +15,7 @@ try {
         Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
     }
     $tmp=New-Item -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString())) -ItemType Directory
-    & cl.exe /nologo /std:c++17 /EHsc /O2 /W3 /LD /MT /utf-8 "/Fo$tmp/deck.obj" /Fe:reaper_marine_deck.dll deck_action.cpp /link /Brepro "/IMPLIB:$tmp/deck.lib"
+    & cl.exe /nologo /std:c++17 /EHsc /O2 /W3 /LD /MT /utf-8 "/Fo$tmp/deck.obj" /Fe:reaper_marine_deck.dll deck_action.cpp user32.lib gdi32.lib /link /Brepro "/IMPLIB:$tmp/deck.lib"
     if ($LASTEXITCODE -ne 0){throw 'Deck action build failed'}
     Remove-Item -LiteralPath "$tmp/deck.obj","$tmp/deck.lib","$tmp/deck.exp" -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $tmp.FullName

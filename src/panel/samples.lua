@@ -134,15 +134,18 @@ function work:sampleMenu(recent,quick)
 end
 function work:showSamples(show)
   if self.fileOpen==show then return end
+  self:cancelMix()
   self:stopSample()
   if show then
     self.sampleWide=false
-    self.routeOffset=self.offsets[3];self.offsets[3]=self.fileOffset
+    self.bookmarks.routing,self.offsets[3]=self.offsets[3],self.bookmarks.samples
     self:sampleHistory()
     self.fileRows=self.fileRows or {}
     self.fileQuery=self.fileQuery or ""
     self:restoreLibrary()
-  else self.fileOffset=self.offsets[3];self.offsets[3]=self.routeOffset end
+  else
+    self.bookmarks.samples,self.offsets[3]=self.offsets[3],self.bookmarks.routing
+  end
   self.fileOpen=show
   self.rackNext=nil
 end
@@ -228,6 +231,7 @@ function work:saveListenSettings()
   r.SetExtState(ns,"auditionAuto",self.listenAuto and "1" or "0",true)
 end
 function work:listen(row,ratio)
+  if self.compare then return self:auditionMix(row) end
   local active=self.playingFile==row.path
   if active and not ratio then self:stopSample();return end
   if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
@@ -242,6 +246,10 @@ function work:listen(row,ratio)
   self.sampleChanged=r.time_precise()
 end
 function work:sampleTick(now,visible)
+  if self.compare then
+    if not visible or not self.sampleWide or fit.rackH<188 then self:cancelMix()
+    else self:checkMix() end
+  end
   if self.saveListen and now>=self.saveListen then self:saveListenSettings() end
   if not self.playingFile then return end
   if not visible or not self.sample or (r.GetPlayState()&4)~=0 then self:stopSample();return end

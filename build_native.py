@@ -23,7 +23,7 @@ def installer(payload, platform):
             .replace("--@START@", hook).encode())
 
 
-def build_packages(windows_zip, out):
+def build_packages(windows_zip, out, platforms=("Win64", "macOS")):
     if digest(windows_zip.read_bytes()) != EXPECTED:
         raise ValueError("Use the published MARINE 4.1 Preview Windows standalone ZIP")
     deck = build().encode()
@@ -35,7 +35,7 @@ def build_packages(windows_zip, out):
     files.update(mixer_files())
     files.update(windows_modules())
     files[BASE + SCRIPT] = deck
-    for platform in ("Win64", "macOS"):
+    for platform in platforms:
         payload = {}
         for key, data in files.items():
             if not key.startswith("Profile/"):
@@ -61,5 +61,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("windows_zip", type=Path)
     parser.add_argument("--out", type=Path, default=ROOT / "build")
+    parser.add_argument("--platform", choices=("Win64", "macOS"), help="Build just one native installer")
     args = parser.parse_args()
-    build_packages(args.windows_zip, args.out)
+    if args.platform:
+        build_packages(args.windows_zip, args.out, (args.platform,))
+    else:
+        build_packages(args.windows_zip, args.out)

@@ -139,6 +139,8 @@ function work:favorite(i,edit)
     self:notice(self.lock and "SELECTED / PIN HELD" or "TRACK SELECTED")
   end
 end
+function work:projectValue(key) return get(key) end
+function work:setProjectValue(key,value) put(key,value) end
 function work:loadProject()
   local id=get("lock")
   self.lock=id~="" and id or nil
@@ -176,14 +178,14 @@ function work:addMarker(pos,ask)
   self:scanMap()
   for i,m in ipairs(self.marks) do
     if abs(m.a-pos)<1e-6 then
-      self.markPage=floor((i-1)/2)
+      self:pageState("MARK").page=floor((i-1)/2)
       return self:notice("HERE / M"..m.num)
     end
   end
   local id=r.AddProjectMarker2(0,false,pos,0,label,-1,0)
   if not id or id<0 then return self:notice("MARK FAILED") end
   self:markerChanged("Add marker")
-  for i,m in ipairs(self.marks) do if abs(m.a-pos)<1e-6 then self.markPage=floor((i-1)/2);break end end
+  for i,m in ipairs(self.marks) do if abs(m.a-pos)<1e-6 then self:pageState("MARK").page=floor((i-1)/2);break end end
   self:notice("MARK "..fmt_time(pos))
 end
 function work:mark(m,action)
@@ -228,7 +230,7 @@ function work:allMarkers(search)
   if #ids==0 then return self:notice("NO MARKERS FOUND") end
   local i=ids[self:menu(labels)]
   if i then
-    self.markPage=floor((i-1)/2)
+    self:pageState("MARK").page=floor((i-1)/2)
     self:mark(self.marks[i],"seek")
   end
 end
@@ -339,12 +341,7 @@ function work:fxMenu(tr)
   if idx<1 then return end
   if idx==1 then return r.TrackFX_Show(tr,0,1) end
   if idx>#self.fxStars+1 then return self:fxStar(self.fxStars[idx-1-#self.fxStars]) end
-  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
-  local i=r.TrackFX_AddByName(tr,self.fxStars[idx-1],false,-1)
-  if i>=0 then
-    r.TrackFX_Show(tr,i,3)
-    if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Add FX",-1,-1) end
-  else self:notice("FX NOT FOUND") end
+  self:insertFromLibrary(tr,self.fxStars[idx-1])
 end
 function work:fx(tr,i,op)
   if not tr or i>=r.TrackFX_GetCount(tr) then return end
@@ -374,9 +371,11 @@ function work:sync(now,compact)
   if self.dryState and (changed or (GFX.mouse_cap&1)==0 or self.page~="FX" or not compact or
      (r.GetPlayState()&4)~=0 or now-self.dryState.start>8 or self:target()~=self.dryState.tr) then self:wet() end
   if changed then
+    self:cancelMix()
+    self:resetPages()
     self:stopPicker();self:clearTempo()
     self:resetNavigator()
-    self.proj=proj;self.markPage=0;self.fxPage=0;self.fxTarget=nil;self.mapHit=nil
+    self.proj=proj;self.mapHit=nil
     self:cancelTap();self.msg=nil;self.hover=nil;self.pending=nil
     drag_mode=nil;fit.drag=nil;last_click_id=nil
     clipL,clipR,pkL,pkR,vuL,vuR=false,false,-99,-99,-99,-99
@@ -387,7 +386,6 @@ function work:sync(now,compact)
   if changed or self.index==nil or (self.index~=index and now>=self.nextScan) then
     self.nextScan=now+.22
     self.index=index;self:loadProject();self:scanMap()
-    self.matches=nil
     self.tracks={}
     if self.lock or next(self.pins) then
       local wanted={}
@@ -409,18 +407,19 @@ function work:sync(now,compact)
   local target=self:target()
   if self.lastTarget~=target or changed then
     if drag_mode=="vol" or drag_mode=="pan" then drag_mode=nil;fit.drag=nil end
-    last_click_id=nil;self.lastTarget=target;self.fxPage=0
+    last_click_id=nil;self.lastTarget=target
+    self:pageState("FX").page=0
   end
-  if acc and (changed or target~=acc_tr or (compact and self.page~="VU")) then
-    pcall(r.DestroyAudioAccessor,acc);acc=nil;acc_tr=nil;acc_dead=false
-  end
+  if changed or (compact and self.page~="VU") then self.scope:close() end
 end
 canvas.cleanup=function(exiting)
+  work.scope:close()
+  work:endTrackListen()
   work:clearDrop()
+  work:cancelMix()
   if exiting or not running then work:peakTick(true) end
   work:stopSample()
   work:saveListenSettings()
   work:wet();work:stopPicker();work:clearTempo()
-  if acc then pcall(r.DestroyAudioAccessor,acc);acc=nil;acc_tr=nil end
 end
 end

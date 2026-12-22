@@ -29,7 +29,7 @@ function work:peakTick(closing)
     if #pending==0 or (not closing and r.time_precise()>=untilTime) then return end
   end
 end
-local function buildPeaks(item,take)
+function work:refreshPeaks(item,take)
   if not r.PCM_Source_BuildPeaks then return end
   local source=r.GetMediaItemTake_Source(take)
   if source and r.PCM_Source_BuildPeaks(source,0)~=0 then
@@ -55,7 +55,7 @@ local function placeAudio(tr,row,pos,lane)
   r.SetMediaItemInfo_Value(item,"D_LENGTH",length)
   if lane then r.SetMediaItemInfo_Value(item,"I_FIXEDLANE",lane) end
   r.GetSetMediaItemTakeInfo_String(take,"P_NAME",row.name,true)
-  buildPeaks(item,take)
+  work:refreshPeaks(item,take)
   r.UpdateItemInProject(item)
   return nil,"Insert audio"
 end
@@ -227,7 +227,7 @@ function work:dropFrame()
   if blocked then tr=nil end
   pos=pos or r.GetCursorPosition()
   if not self.down then
-    if tr then commit(self,d,tr,pos,lane) else self:notice(blocked and "RECORDING" or "DROP CANCELLED") end
+    if tr then self:cancelMix();commit(self,d,tr,pos,lane) else self:notice(blocked and "RECORDING" or "DROP CANCELLED") end
     return
   end
   local line=d.kind.."   "..(tr and (">  "..floor(get_tr_num(tr,"IP_TRACKNUMBER",0)).."  "..self:trackLabel(tr)) or " / DRAG TO TRACK")

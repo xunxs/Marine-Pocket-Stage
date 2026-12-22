@@ -105,6 +105,7 @@ end
       return data
     end''')()
     work=f.work; fit=f.fit
+    def page_state(name): return work.pageState(work,name)
     def step(x=-200,y=-200,b=0,dt=.04):
         p.set_state(mx=x,my=y,cap=b);p.step(dt)
         assert not h.err,(size,h.err)
@@ -297,7 +298,7 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         rows=work.rackRows
         assert rows>=8 and work.rackWide and not h.reads
         h.text="bAsS";click(t-166,272)
-        assert len(work.matches)==45 and h.sel==1
+        assert len(page_state("TRACKS").matches)==45 and h.sel==1
         click(74,work.rackTop+9)
         assert h.sel==2 and h.scroll==2
         click(t-17,272)
@@ -308,7 +309,7 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         h.text="1";click(t-86,272)
         assert work.offsets[1]==0
         h.text="63";click(t-128,272)
-        assert h.sel==63 and h.scroll==63 and work.query=="" and work.offsets[1]==62//rows*rows
+        assert h.sel==63 and h.scroll==63 and page_state("TRACKS").query=="" and work.offsets[1]==62//rows*rows
         h.text="#999";click(t-166,272)
         assert h.sel==63 and not h.reads
         click(t+120,272)
@@ -436,9 +437,9 @@ end
             a,b=point(x1,y1) if x1>0 else (-75,-75)
             step(a,b,1);step(a,b);step()
         h.response=2;click(120,295)
-        assert len(work.matches)==6 and work.matches[6]==8 and h.menu.count("|")==2
+        assert len(page_state("TRACKS").matches)==6 and page_state("TRACKS").matches[6]==8 and h.menu.count("|")==2
         click(120,295,2)
-        assert not work.folder
+        assert not page_state("TRACKS").folder
         h.response=3;click(x,295) # BYPASS row is really slot 3
         click(x+30,y)
         assert h.show==3
@@ -446,12 +447,12 @@ end
         assert h.copied==3 and h.copyTarget==work.offsets[1]+1
         click(x,295,2)
         h.response=4;click(io,295)
-        assert work.routeKind=="HW" and len(work.routeIndex)==2
+        assert page_state("ROUTING").kind=="HW" and len(page_state("ROUTING").index)==2
         h.text="out 1";click(end-118,272)
-        assert len(work.routeIndex)==1 and work.routeIndex[1]==36
+        assert len(page_state("ROUTING").index)==1 and page_state("ROUTING").index[1]==36
         click(end-70,272)
         click(io,295,2)
-        assert work.routeQuery=="" and not work.routeKind
+        assert page_state("ROUTING").query=="" and not page_state("ROUTING").kind
         # Clear previous search and re-read the library just once.
         work.filterFX(work,"")
         click(t+120,272,2)
@@ -599,7 +600,7 @@ end
         step(*point(io,fy))
         assert work.offsets[3]==1
         click(fx+34,272)
-        assert work.offsets[3]==0 and not work.routeQuery
+        assert work.offsets[3]==0 and not page_state("ROUTING").query
         click(fx+110,272)
         assert work.offsets[3]==1 and work.fileQuery=="Kick1"
         click(end-70,272)
@@ -725,9 +726,81 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
         h.item.file="other.wav"
         h.slowPeaks=False;step()
         assert h.peakDone==2
+        if fit.rackH>=188:
+            # The expanded sampler owns the six numeric slots only while
+            # the shelf is visible. Nothing in this path inserts a new item.
+            click(fx+158,272)
+            origin=work.sampleLeft
+            assert work.sampleWide and work.sampleTop==359
+            click(origin+80,work.sampleTop+work.sampleH+7)
+            picked=work.sample.path
+            star=work.starSet[picked]
+            click(end-165,338)
+            assert page_state("BASKET").open and page_state("BASKET").count==1 and page_state("BASKET").slots[1].path==picked
+            assert work.sampleTop>359 and work.starSet[picked]==star
+            click(end-165,338)
+            assert page_state("BASKET").count==1
+            # Small docks fit fewer rows after opening the shelf.
+            h.ch=1685026670;step(*point(origin+80,work.sampleTop+7));h.ch=0
+            assert work.sample.path!=picked
+            h.ch=49;step(*point(origin+80,370));h.ch=0
+            assert work.sample.path==picked
+            assert work.pageKey(work,49,64,370)  # waveform to the left of the shelf
+            click(end-64,338)
+            assert not page_state("BASKET").open and not work.pageKey(work,49,64,370)
+            click(end-64,338)
+            assert page_state("BASKET").open
+            click(origin+130,340)
+            assert not work.compare  # older extension
+            p.rt.execute('''
+local r=reaper
+function r.CountSelectedMediaItems() return 1 end
+function r.GetSelectedMediaItem() return H.item end
+function r.GetActiveTake(it) return it end
+function r.TakeIsMIDI() return false end
+function r.GetMediaItemInfo_Value(it,key) return it[key] or 0 end
+function r.GetMediaItemTakeInfo_Value(it,key) return it[key] or 0 end
+function r.GetTakeName() return "Custom label" end
+function r.GetMediaSourceFileName(src) return src end
+function r.GetMediaSourceParent() end
+function r.file_exists() return true end
+function r.MarineDeck_Compare(file,token,op)
+  if op==0 then H.trial=nil;return 0 end
+  if op==2 then return H.trial and token or -1 end
+  H.trial=file;return 9
+end
+function r.Undo_BeginBlock2() assert(not H.trial);H.block=true end
+function r.Undo_EndBlock2() assert(H.block);H.block=false;H.applied=true end
+''')
+            h.item.C_LOCK=1;click(origin+130,340)
+            assert not work.compare
+            h.item.C_LOCK=0;click(origin+130,340)
+            assert work.compare and not h.trial
+            click(origin+38,378)
+            assert h.trial==picked and h.item.file=="other.wav"
+            click(origin+198,340)
+            assert work.compare and not h.trial
+            click(origin+237,340)
+            assert h.trial==picked
+            h.ch=27;step();h.ch=0
+            assert not work.compare and not h.trial and h.item.file=="other.wav"
+            click(origin+130,340)
+            click(origin+237,340)
+            click(origin+285,340)
+            assert h.applied and not work.compare and h.item.file==picked and h.drops==3
+            click(origin+38,378,2)
+            assert page_state("BASKET").count==0
+            click(end-165,338)
+            assert page_state("BASKET").count==1
+            click(31,275)
         click(fx+34,272)
         h.project="B";step()
-        assert not work.query and not work.navFocus
+        assert not page_state("TRACKS").query and not work.navFocus and page_state("BASKET").count==0
+        if fit.rackH>=188:
+            h.project="A";step()
+            assert page_state("BASKET").count==1 and page_state("BASKET").slots[1].path==picked and not page_state("BASKET").open
+            assert len(page_state("BASKET").slots[1].wave)==64
+            assert not work.pageKey(work,49,64,370)
     # Native close, keyboard focus and the custom close button all release
     # the gfx window. Hidden mode keeps only the renderer active.
     if canvas or size==(960,260):

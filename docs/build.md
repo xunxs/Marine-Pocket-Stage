@@ -10,10 +10,53 @@ python build_panel.py
 
 脚本通过 Python 标准库把 `src/panel` 中的像素字表、工作流、宽屏导航、采样目录、试听、拖放、展开视图、分页和速度模块合并到 `panel_src.lua`。输出为 `build/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua`。要试用改动，请在解压后的独立版副本中关闭掌机，将生成的脚本放入 `Profile/Scripts/MarineVSTAGE`，保留旁边的 `assets` 目录。
 
+## 新增掌机页面
+
+在 `src/panel/pages/` 下新建一个 Lua 文件，在文件末尾调用一次 `ui.register`。构建器按文件名排序，把每个文件包进独立的局部作用域，最终仍只分发一份掌机脚本。每个页面的 `id` 必须唯一，以大写字母开头，其余字符可用大写字母、数字和下划线。显示顺序由 `order` 决定，默认值为 100，同序按 `id` 排列。
+
+| 放置方式 | 入口 | 示例 |
+| --- | --- | --- |
+| `slot="deck"`（默认） | 掌机标签，超过六页时末格变为 `MORE` 菜单 | `pages/loop.lua` |
+| `slot="tools"` | 宽屏下方第一栏，注册第二个工具后出现 `...` 切换菜单，分别保留滚动位置 | `pages/track_finder.lua` |
+| `slot="embedded"` | 由父视图在自己的区域调用 `ui.draw(self,id,ctx)`，不单独占用标签 | `pages/basket.lua`、`pages/routing.lua` |
+
+下面的例子只在宽屏工具栏出现。点击列表行或把鼠标放在该栏按 `A`，都可以切换选中状态。示例只改变本页状态。
+
+```lua
+local function draw(self,state,c)
+  if not c:begin(1) then return end
+  local hot,cy=c:row(0,"SELECT",state.selected)
+  c:label(cy,"01","EXAMPLE",c.accent,state.selected and "ON" or "OFF")
+  if hot and self.left then ui.hit(self,"EXAMPLE","toggle") end
+end
+
+ui.register{
+  id="EXAMPLE", title="EXAMPLE", slot="tools",
+  state=function() return {selected=false} end,
+  draw=draw,
+  hit=function(self,state,action)
+    if action=="toggle" then state.selected=not state.selected end
+  end,
+  key=function(self,state,ch,x,y)
+    if ch~=65 and ch~=97 then return false end
+    ui.hit(self,"EXAMPLE","toggle")
+    return true
+  end,
+}
+```
+
+- `id`、`title`、`draw(self,state,ctx)` 必填。标签页的 `ctx` 提供 `x/w/st/tr/master/muted`。宽屏工具先调用 `c:begin(总行数)` 绘制标题和滚动条，返回假值时结束本次绘制。只遍历从零开始的可见区间 `c.at` 到 `c.finish`。
+- `state(self)` 可选，首次访问时创建表，缺省为空表。切换工程会清空页面临时状态。有意跨会话保存的内容由页面自行读写，例如采样篮沿用原工程的槽位和缩略图。
+- `hit(self,state,...)` 可选。控件命中时调用 `ui.hit` 分派动作。只在用户明确操作时写入工程，绘制、切页和浏览不应触发工程修改。
+- `key(self,state,ch,x,y)` 可选。鼠标所在栏内可见的子页面优先，其次是父页面、当前掌机标签和掌机通用快捷键。只在处理了按键时返回 `true`。这里不修改 REAPER 键位文件。
+
 ## 运行模拟测试及构建主题
 
 ```powershell
 python -m pip install -r requirements-dev.txt
+python tests/check_registry.py
+python tests/check_fx_browser.py
+python tests/check_track_finder.py
 python tests/check.py
 python tests/check_piano.py
 python tests/check_items.py
@@ -24,7 +67,7 @@ python src/theme/build_theme.py
 
 主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 4.8 Windows 版
+## 构建 4.9 Windows 版
 
 安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术和示例素材来源。保留 ZIP 格式。各平台构建只提取需要的资源，打包前会检查是否混入个人配置。
 
@@ -37,6 +80,28 @@ Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Stud
 
 在 x64 开发人员命令行中运行 `cl /std:c++17 /EHsc /O2 /Fobuild/preview_guard.obj /Fe:build/preview_guard.exe tests/preview_guard.cpp` 并执行生成的测试程序。离线测试覆盖瞬态峰值、持续强信号、立体声比例、静音和定位淡入，不访问音频设备。
 
+用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
+
+投影示波器与掌机动作一起编译。音频回调的接口定义参见 [REAPER SDK](https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h)，许可见 `preview_source_api.h`。OUT 只在投影请求时注册输出回调。回调写入固定容量的立体声缓冲，主线程处理触发、绘制和窗口跟随。PRE 使用独立的轨道音频读取器。运行以下测试核对波形、布局、鼠标穿透和掌机控制。
+
+```powershell
+python tests/check_scope.py
+g++.exe -std=c++17 -O2 -static tests/scope_signal.cpp -o build/testscope.exe
+.\build\testscope.exe
+g++.exe -std=c++17 -O2 -static tests/scope_windows.cpp -o build/testscopewin.exe -luser32 -lgdi32
+.\build\testscopewin.exe
+```
+
+平滑滚轮仅在 Windows 掌机扩展中按需开启。用以下测试检查滚动距离、反向刹停、窗口焦点、计时器退出和菜单状态。实机检查时，请在编排区和钢琴窗分别快滚、反向、按住鼠标拖动，再对照原生模式确认音高行和轨道高度的步长。
+
+```powershell
+python tests/check_wheel.py
+g++.exe -std=c++17 -O2 -static tests/wheel_motion.cpp -o build/testwheel.exe
+.\build\testwheel.exe
+g++.exe -std=c++17 -O2 -static tests/wheel_windows.cpp -o build/testwheelwin.exe -luser32
+.\build\testwheelwin.exe
+```
+
 构建器检查输入 ZIP 的 SHA-256，使用当前仓库的脚本、Windows 模块和主题生成器，在 build 目录生成独立版、升级版、五张原图的独立壁纸包和对应校验文件。夜版颜色与静态底板见 src/theme/midnight_theme.py。独立版与升级包均按明确的文件清单构建，运行后的个人目录不参与打包。
 
 日夜钢琴窗由 `src/theme/piano.py` 生成。同步主题包后，运行 `python tests/check_piano.py` 检查两套主题的 MIDI 色图、音符与底色对比度、网格层次及重复构建结果。
@@ -45,7 +110,7 @@ Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Stud
 
 日夜混音台共用 `src/theme/mixer.py`。修改主题后，将 Windows 独立包里的两个 ColorThemes 主题包和 `Profile/Scripts/MarineVSTAGE/assets/ui` 下的 midnight.png、midnight_full.png 按原文件名同步至 `themes/`，供 Mac 和 Native 构建使用。
 
-## 构建 4.8 macOS 版
+## 构建 4.9 macOS 版
 
 下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
 
@@ -74,8 +139,8 @@ python tests/check_native.py build
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 
 ```powershell
-python tests/check_rim.py build/MARINE_4.8_Preview_Standalone_Win64
-Get-FileHash -Algorithm SHA256 .\build\MARINE_4.8_Preview_Standalone_Win64.zip
+python tests/check_rim.py build/MARINE_4.9_Preview_Standalone_Win64
+Get-FileHash -Algorithm SHA256 .\build\MARINE_4.9_Preview_Standalone_Win64.zip
 ```
 
 将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。

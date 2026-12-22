@@ -338,7 +338,7 @@ function work:revealSample(row)
     starSamples=self.starSamples,starReturn=self.starReturn,libraryRoot=self.libraryRoot,rootIndex=self.rootIndex,
     fileCategory=self.fileCategory,fileType=self.fileType,fileKind=self.fileKind,fileWords=self.fileWords,
     fileQuery=self.fileQuery,offset=self.offsets[3],browseAt=self.browseAt,
-    searchBusy=self.searchBusy,filterCursor=self.filterCursor}
+    searchBusy=self.searchBusy,filterCursor=self.filterCursor,fileDeep=self.fileDeep}
   self:fileFolder(dir,false,row.path)
   self.returnSearch=old
 end
@@ -357,7 +357,7 @@ function work:fileAction(cmd,right)
       self.hasAudio=#self.files>0 and not self.files[#self.files].dir
       self.fileCategory,self.fileType,self.fileKind=old.fileCategory,old.fileType,old.fileKind
       self.fileQuery,self.offsets[3],self.browseAt=old.fileQuery,old.offset,old.browseAt
-      self.fileWords,self.fileDeep,self.searchBusy,self.filterCursor=old.fileWords,true,old.searchBusy,old.filterCursor
+      self.fileWords,self.fileDeep,self.searchBusy,self.filterCursor=old.fileWords,old.fileDeep,old.searchBusy,old.filterCursor
       if old.starSamples then self:fileFilter(old.fileQuery);self.offsets[3]=old.offset end
     elseif self.directory~=self.libraryRoot then
       local dir=parent(self.directory)
