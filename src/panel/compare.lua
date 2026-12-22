@@ -20,13 +20,18 @@ function work:selectedAudioName()
 end
 function work:mixTime(s)
   local m=self.compare
-  if not m or not m.token or m.candidate.path~=s.path or (r.GetPlayState()&1)==0 then return end
+  if not m or not s or (r.GetPlayState()&1)==0 then return end
+  local active
+  if m.token then active=m.candidate else active=m.original end
+  if not active or active.path~=s.path then return end
   if r.GetTakeNumStretchMarkers and r.GetTakeNumStretchMarkers(m.take)>0 then return end
   local t=r.GetPlayPosition()-r.GetMediaItemInfo_Value(m.item,"D_POSITION")
   if t<0 or t>=r.GetMediaItemInfo_Value(m.item,"D_LENGTH") then return end
   t=t*r.GetMediaItemTakeInfo_Value(m.take,"D_PLAYRATE")+r.GetMediaItemTakeInfo_Value(m.take,"D_STARTOFFS")
-  if r.GetMediaItemInfo_Value(m.item,"B_LOOPSRC")==1 then t=t%s.duration end
-  if t<s.duration then return t end
+  local duration=s.duration
+  if not duration or duration<=0 then return end
+  if r.GetMediaItemInfo_Value(m.item,"B_LOOPSRC")==1 then t=t%duration end
+  if t<duration then return t end
 end
 function work:locateItem()
   local _,_,source=target(self)
@@ -55,7 +60,17 @@ function work:startMix()
   local path=r.GetMediaSourceFileName(source)
   if not path or path=="" or not r.file_exists(path) then return self:notice("SOURCE OFFLINE") end
   self:stopSample()
-  self.compare={item=item,take=take,source=source,path=path,name=filename(path),
+  local name=filename(path)
+  -- Keep the original's own name, duration and envelope. It must remain
+  -- available while B is auditioned and when switching back to A.
+  local original=self:readSample({path=path,name=name},true)
+  if not original then original={path=path,name=name} end
+  if not original.duration then
+    local length,beats=r.GetMediaSourceLength(source)
+    if length and not beats and length>0 then original.duration=length end
+  end
+  original.duration=original.duration or 0
+  self.compare={item=item,take=take,source=source,path=path,name=name,original=original,
     candidate=self.sample and self.sample.path~=path and self.sample or nil}
   self:notice("PLAY PROJECT / PICK B")
 end

@@ -182,9 +182,14 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   if focus.toggle(self,x+7,y+4,true) then return true end
   for i,v in ipairs({5,11,17,9,13,5}) do rect(x+42+i*4,y+17-v//2,2,v,c) end
   px("SAMPLES",x+76,y+10,2,primary())
-  local s=self.compare and self.compare.token and self.compare.candidate or self.sample
+  local m=self.compare
+  local s
+  if m then
+    s=m.token and m.candidate or m.original
+    if not s then s={path=m.path,name=m.name,duration=0} end
+  else s=self.sample end
   if s then
-    label(self,string.format("%.2f s",s.duration),x+w-71,y+2,64,30,15,soft(),1,true)
+    label(self,string.format("%.2f s",s.duration or 0),x+w-71,y+2,64,30,15,soft(),1,true)
   end
   local bottom=y+h-5
   local tags=h>=290 and not self.scan and self.directory
@@ -210,8 +215,8 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   if bottom-top>=87 then
     if s then
       if sampleStar(self,s,x+5,top,26,soft()) and self.starSamples then return true end
-      local isB=self.compare and self.compare.candidate and s.path==self.compare.candidate.path
-      if isB then label(self,"B",x+28,top,20,26,0,self.compare.token and c or soft()) end
+      local isB=m and m.candidate and s.path==m.candidate.path
+      if isB then label(self,"B",x+28,top,20,26,0,m.token and c or soft()) end
       local inset=isB and 51 or 30
       label(self,s.name,x+inset,top,w-inset-8,26,detailSize(self),primary(),0,true)
     else label(self,"AUDITION",x+10,top,w-20,26,15,soft(),0,true) end
@@ -227,7 +232,7 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     label(self,msg,start+4,top,sw-8,wh,16,soft(),.5)
     return
   end
-  local hot=not self.compare and self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
+  local hot=not m and self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
   if hot and self.left then self:listen(s,(self.x-start)/sw)
   elseif hot and self.right then self:stopSample() end
   local t=self:mixTime(s)
@@ -247,7 +252,7 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   if hot then rect(floor(self.x),top,1,wh,c) end
   if wh>=95 then
     label(self,string.format("%.2f s",hot and (self.x-start)/sw*s.duration or progress*s.duration),start+6,top,sw-12,20,14,soft())
-    label(self,self.compare and "TRACK LEVEL" or self.playingFile and "PLAYING" or "PREVIEW",start+6,top,sw-12,20,14,c,1,true)
+    label(self,m and "TRACK LEVEL" or self.playingFile and "PLAYING" or "PREVIEW",start+6,top,sw-12,20,14,c,1,true)
   end
 end
 focus.label,focus.accent,focus.primary,focus.soft=label,accent,primary,soft

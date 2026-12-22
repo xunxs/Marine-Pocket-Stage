@@ -190,15 +190,21 @@ local function readWave(src,s)
   end
   s.wave=wave
 end
-function work:readSample(row)
+function work:readSample(row,quiet)
   if not row or row.dir then return end
-  if self.sample and self.sample.path==row.path then return self.sample end
+  if not quiet and self.sample and self.sample.path==row.path then return self.sample end
   local src=r.PCM_Source_CreateFromFile(row.path)
-  if not src then return self:notice("CANNOT OPEN AUDIO") end
+  if not src then
+    if not quiet then self:notice("CANNOT OPEN AUDIO") end
+    return
+  end
   local s={path=row.path,name=row.name}
   local ok=pcall(readWave,src,s)
   r.PCM_Source_Destroy(src)
-  if not s.duration then return self:notice("UNSUPPORTED AUDIO") end
+  if not s.duration then
+    if not quiet then self:notice("UNSUPPORTED AUDIO") end
+    return
+  end
   if not ok then s.wave=nil end
   return s
 end

@@ -57,6 +57,7 @@ python -m pip install -r requirements-dev.txt
 python tests/check_registry.py
 python tests/check_fx_browser.py
 python tests/check_track_finder.py
+python tests/check_compare.py
 python tests/check.py
 python tests/check_piano.py
 python tests/check_items.py
