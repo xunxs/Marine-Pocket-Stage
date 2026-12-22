@@ -7,6 +7,7 @@ local function key(self,_,ch,x,y)
 end
 
 local function draw(self,_,c)
+  self:syncMetaTempo()
   self:scanFiles()
   local x,w,height,expanded,k,offsets,full=c.x,c.w,c.height,c.expanded,c.k,self.offsets,#self.fileRows
   local footer=0
@@ -80,6 +81,7 @@ local function draw(self,_,c)
       or object.category~="OTHER" and object.category or object.type
     local color=object.dir and c.accent or c.accents[2]
     local tip=object.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: AUDITION / DRAG: INSERT"
+    if not object.dir then tip=tip.."  ·  "..self:metaTagText(object.path) end
     local hot,cy,y=c:row(i,tip,active,nil,nil,object.dir)
     if indent>0 then rect(x+11+indent-8,y,1,rowH,line) end
     if active then rect(x+3,y,2,rowH-1,dark and PINK or RASPBERRY) end

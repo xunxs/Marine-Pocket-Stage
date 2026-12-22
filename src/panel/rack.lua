@@ -45,7 +45,7 @@ local function browserHeader(self,c)
   else target,q="col_"..tostring(c.id),c.query or "" end
   local editing=self:searchEditing(target)
   local edge=x+w-60
-  if q~="" or editing or (not fx and files and (self.fileType or self.fileCategory or self.fileKind)) then
+  if q~="" or editing or (not fx and files and (self.fileType or self.fileCategory or self.fileKind or self:metaFilterActive())) then
     if self:key(edge-19,264,19,18,"X","rose","CLEAR SEARCH")==1 then
       if target=="fx" then self:filterFX("")
       elseif target=="samples" then self:fileAction("clear")

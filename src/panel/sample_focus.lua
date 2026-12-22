@@ -258,6 +258,25 @@ end
 focus.label,focus.accent,focus.primary,focus.soft=label,accent,primary,soft
 focus.button,focus.destinations=button,destinations
 function focus.shelfHeight(height) return clamp(height-140,48,66) end
+local function metaBar(self,y,u)
+  local bpmName,keyName,barsName,unkName=self:metaLabels()
+  local mx=u
+  local function item(bw,name,tip,style)
+    local k=button(self,mx,y,bw,26,name,tip,style)
+    mx=mx+bw+4
+    return k
+  end
+  local k
+  k=item(90,bpmName,"BPM FILTER: NEAR PROJECT TEMPO / RANGE / RIGHT CLEAR",self:metaBpmActive() and "rose" or "light")
+  if k then self:metaButtonAction("bpm",k==2);return true,mx-4 end
+  k=item(46,keyName,"KEY FILTER / RIGHT CLEAR",self.metaKey and "rose" or "light")
+  if k then self:metaButtonAction("key",k==2);return true,mx-4 end
+  k=item(58,barsName,"BAR COUNT FILTER / RIGHT CLEAR",self.metaBars and "rose" or "light")
+  if k then self:metaButtonAction("bars",k==2);return true,mx-4 end
+  k=item(54,unkName,"UNKNOWN TAGS: SHOWN WHEN FILTERING / RIGHT RESET",self.metaUnknown==false and "rose" or "light")
+  if k then self:metaButtonAction("unknown",k==2);return true,mx-4 end
+  return false,mx-4
+end
 local function compareBar(self,x,w,height,line,stripe)
   local m=self.compare
   local u=x+6
@@ -272,6 +291,12 @@ local function compareBar(self,x,w,height,line,stripe)
     return true
   end
   local start=x+w-206
+  local metaEnd=u
+  if not m then
+    local hit
+    hit,metaEnd=metaBar(self,327,u)
+    if hit then return true end
+  end
   if m then
     if key(34,"A","ORIGINAL ITEM",not m.token and "rose" or nil) then self:originalMix();return true end
     if key(34,"B","LAST CANDIDATE",m.token and "mint" or nil,not m.candidate) then
@@ -285,7 +310,11 @@ local function compareBar(self,x,w,height,line,stripe)
     end
   else
     local selected=self:selectedAudioName()
-    label(self,selected and ("A   /   "..selected) or "Select one audio item to compare",u+6,327,start-u-12,26,15,soft())
+    local labelX=metaEnd+6
+    if start-labelX-8>90 then
+      label(self,selected and ("A   /   "..selected) or "Select one audio item to compare",
+        labelX,327,start-labelX-6,26,15,soft())
+    end
   end
   rect(x+4,356,w-8,1,line)
   u=start
@@ -316,7 +345,7 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
   local parentIndex=first and first.parentIndex
   local parent=parentIndex and self.fileRows[parentIndex]
   local path=parent and parent.path or dir
-  local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory
+  local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory or self:metaFilterActive()
   local edge=x+w-6
   local search=clamp(floor(w*.30),175,420)
   local sx=edge-search
@@ -410,6 +439,7 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     return
   end
   local right=x+w-(n>rows and 16 or 0)
+  local metaW=min(118,max(92,floor(w*.17)))
   for i=at+1,min(n,at+rows) do
     local row=self.fileRows[i]
     local y=top+(i-at-1)*rh
@@ -417,8 +447,11 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     local active=self.sample and row.path==self.sample.path
     local playing=self.playingFile==row.path or self.compare and self.compare.token and self.compare.candidate.path==row.path
     local indent=self.fileDeep and 0 or min(8,row.depth or 0)*14
-    local hot=not self.scrollGrab and not self.cargo and self:hit(x+3,y,right-x-6,rh,
-      row.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: LISTEN / DRAG: INSERT")
+    local metaX=not row.dir and (right-153-metaW-4) or nil
+    local overMeta=metaX and self.x>=metaX and self.x<metaX+metaW and self.y>=y and self.y<y+rh
+    local tip=row.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or overMeta and "CLICK: EDIT TAGS / RIGHT: CLEAR OR UNDO" or
+      self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: LISTEN / DRAG: INSERT"
+    local hot=not self.scrollGrab and not self.cargo and self:hit(x+3,y,right-x-6,rh,tip)
     local bg
     if row.dir then
       bg=dark and (hot and C(83,66,72) or C(56,49,62)) or (hot and C(255,224,184) or C(255,241,219))
@@ -449,12 +482,23 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
       local cut=right-153
       label(self,row.category or "OTHER",cut,y,70,rh,14,active and c or audio,.5,true)
       label(self,row.kind or row.type,right-80,y,67,rh,14,soft(),1,true)
+      if metaX then
+        local meta=self:metaFor(row.path)
+        local manual=meta.manual and (meta.manual.bpm or meta.manual.key or meta.manual.bars)
+        local metaColor=manual and accent() or self:metaFilterActive() and audio or soft()
+        label(self,self:metaTagText(row.path),metaX,y,metaW,rh,12,metaColor,.5,manual and true or nil)
+        cut=metaX-4
+      end
       if self.fileDeep and row.rel and row.rel~="" then
-        local col=min(360,floor(w*.25))
+        local col=min(metaX and 110 or 360,floor(w*.25))
         label(self,row.rel:gsub("[/\\]$",""):gsub("[/\\]"," / "),cut-col,y,col-12,rh,detailSize(self),soft())
         cut=cut-col
       end
       label(self,row.name,bx+39,y,cut-bx-48,rh,sz,c,0,active)
+      if overMeta and (self.left or self.right) and self:same() then
+        if self.right then self:metaTagMenu(row) else self:editSampleMeta(row) end
+        return
+      end
       if hot and self.right and self.fileDeep then self:revealSample(row);return end
       if hot and self.left and self:same() then self:beginDrop("SAMPLE",nil,row,row.name) end
     end

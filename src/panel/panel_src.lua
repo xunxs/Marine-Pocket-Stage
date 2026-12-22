@@ -1225,6 +1225,8 @@ end
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
 --@@SEARCH@@
+--@@SAMPLE_METADATA@@
+--@@SAMPLE_FILTER@@
 --@@LIBRARY@@
 --@@TRANSFER@@
 --@@SAMPLES@@
