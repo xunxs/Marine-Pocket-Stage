@@ -168,8 +168,14 @@ function R.endDrag(s)
       for _,e in pairs(d.edits) do
         if R.live(s,e.n) then r.TrackFX_EndParamEdit(s.tr,e.n.idx,e.k) end
       end
-      if d.macro then R.persist(s) end
-      r.Undo_OnStateChangeEx2(0,"MARINE Rack / "..d.label,2,-1)
+      -- Capture the release as its own native undo point. OnStateChangeEx2
+      -- alone can coalesce this edit with the next Container operation.
+      -- Never leave an undo block open across deferred frames.
+      if next(d.edits) then
+        r.Undo_BeginBlock2(0)
+        if d.macro then R.persist(s) end
+        r.Undo_EndBlock2(0,"MARINE Rack / "..d.label,-1)
+      end
     end
   end
 end
@@ -212,14 +218,16 @@ function R.switch(s,lane,k)
     local l=R.at(s,lane.id)
     local i=l.trim.idx
     local on=r.TrackFX_GetParam(s.tr,i,k)>.5
+    R.beginWrite(s)
     assert(r.TrackFX_SetParam(s.tr,i,k,on and 0 or 1))
     if k==3 then R.gates(s,l.parent.id) end
   end)
 end
 function R.bypass(s,n)
   if R.live(s,n) and r.GetPlayState()&4==0 then
+    r.Undo_BeginBlock2(0)
     r.TrackFX_SetEnabled(s.tr,n.idx,not r.TrackFX_GetEnabled(s.tr,n.idx))
-    r.Undo_OnStateChangeEx2(0,"MARINE Rack / Bypass",2,-1)
+    r.Undo_EndBlock2(0,"MARINE Rack / Bypass",2)
   end
 end
 function R.close(s)

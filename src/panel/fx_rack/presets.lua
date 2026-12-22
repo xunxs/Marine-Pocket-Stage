@@ -42,20 +42,36 @@ function R.save(s,name)
   local stem=base()..name
   if r.file_exists(stem..".RfxChain") and r.MB("Replace "..name.."?","MARINE",4)~=6 then return end
   r.RecursiveCreateDirectory(base(),0)
-  if not write(stem..".RfxChain",data) or not write(stem..".mps",R.encode(s,true)) then
+  -- Only pins and macro metadata need a sidecar. Reset an existing sidecar
+  -- when replacing a mapped preset with a plain one.
+  local sidecar=stem..".mps"
+  local mapped=next(s.pins)~=nil
+  for i,m in ipairs(s.macros) do
+    if #m.targets>0 or m.link or m.name~="Macro "..i then mapped=true;break end
+  end
+  if not write(stem..".RfxChain",data) or
+     ((mapped or r.file_exists(sidecar)) and not write(sidecar,mapped and R.encode(s,true) or "")) then
     return R.note(s,"Preset write failed")
   end
   R.note(s,"Saved / "..name)
   return true
 end
 function R.restore(s,name,pid)
-  local path=base()..name..".mps"
-  local f=io.open(path,"rb")
+  local path=base()..name
+  local f=io.open(path..".RfxChain","rb")
   if not f then return R.note(s,"Missing rack preset") end
-  local meta=f:read("a");f:close()
+  local mixer=false
+  for line in f:lines() do
+    if line:find("^%s*<JS ") and line:gsub("\\","/"):find(R.file,1,true) then mixer=true;break end
+  end
+  f:close()
+  if mixer and r.MB("This preset uses MARINE Rack Output (JSFX). Load it with MIX+?","MARINE",4)~=6 then return end
+  f=io.open(path..".mps","rb")
+  local meta=""
+  if f then meta=f:read("a");f:close() end
   local new
   if R.change(s,"Insert preset",function()
-    assert(R.install(),"Cannot install Rack Output")
+    if mixer then assert(R.install(),"Cannot install Rack Output") end
     local target=R.at(s,pid or "")
     assert(not pid or target.kind=="chain","Choose a chain")
     new=R.insert(s,target.id,R.size(target)+1,"MarinePocketStage/"..name..".RfxChain")
@@ -77,7 +93,7 @@ function R.restore(s,name,pid)
       s.root=new.id
       R.verify(s);R.decode(s,meta,true)
     end
-    R.persist(s)
+    if meta~="" then R.persist(s) end
   end) then
     if pid then R.focus(s,new.id) else R.open(s,new.id) end
     return true
@@ -88,7 +104,7 @@ function R.presets(s,pid)
   for j=0,1023 do
     local file=r.EnumerateFiles(base(),j)
     if not file then break end
-    local nm=file:match("^(.*)%.mps$")
+    local nm=file:match("^(.*)%.RfxChain$")
     if nm then opts[#opts+1]=nm end
   end
   if #opts==0 then return R.note(s,"No presets yet / SAVE a rack") end

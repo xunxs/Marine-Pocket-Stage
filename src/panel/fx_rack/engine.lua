@@ -1,13 +1,7 @@
 -- A rack is a REAPER container. Its children are parallel containers with
--- ordinary serial inserts and one stereo output stage each. No background
--- Lua is needed for the saved mix, including a muted single chain.
---
--- Architectural boundary: this file is an inspector/controller for REAPER's
--- native FX graph. It does not host plug-ins, render audio, or keep a second
--- routing graph. The small Rack Output JSFX is only a transparent stereo
--- gain/balance/mute/solo stage needed for native parallel-chain controls.
--- Every structural edit below is written to the track's native Container
--- state and remains editable in REAPER's own FX window after MARINE closes.
+-- ordinary serial inserts. By default the only mix parameter is REAPER Wet.
+-- MIX+ is an explicit per-container choice (also used by older projects).
+-- Derive it from the actual last FX in each lane, never from panel metadata.
 local R={prefix="MPS Rack - ",branch="MPS Chain - ",file="MarinePocketStage/RackOutput_v1.jsfx"}
 work.fxRack=R
 R.source=[=[desc:MARINE Rack Output v1
@@ -100,7 +94,7 @@ function R.read(s)
       elseif kind=="chain" then name=name:sub(#R.branch+1)
       else name=name:gsub("^[%w]+:%s*",""):gsub("%s+%([^()]+%)$","") end
       local ident=get(t,i,"fx_ident") or ""
-      if ident:gsub("\\","/"):find(R.file,1,true) then kind="trim" end
+      if ident:gsub("\\","/"):sub(-#R.file)==R.file then kind="trim" end
       local base=parent.base+j*parent.step
       local node={idx=i,id=id,pos=j,parent=parent,name=name,kind=kind,title=title or name,ident=ident,
         path=parent.path=="" and name or parent.path.." / "..name,base=base,step=parent.step*(n+1),
@@ -126,15 +120,26 @@ function R.inside(n,parent)
   while n do if n==parent then return true end;n=n.parent end
 end
 function R.size(lane) return #lane.kids-(lane.trim and 1 or 0) end
+function R.wet(s,l)
+  local k=r.TrackFX_GetParamFromIdent(s.tr,l.idx,":wet")
+  if k<0 then return end
+  return r.TrackFX_GetParamNormalized(s.tr,l.idx,k),k
+end
 function R.verify(s)
   local rack=R.at(s,s.root)
   assert(rack.kind=="rack" and #rack.kids>0,"Rack unavailable")
   for _,n in ipairs(s.order) do
     if R.inside(n,rack) then
       if n.kind=="rack" then
+        assert(#n.kids>0,"Empty rack / check Container")
+        local mixer=n.kids[1].trim~=nil
         for j,l in ipairs(n.kids) do
-          assert(l.kind=="chain" and l.trim and l.parallel==(j==1 and 0 or 1),"Check parallel routing in REAPER")
-          assert(r.TrackFX_GetEnabled(s.tr,l.trim.idx) and not r.TrackFX_GetOffline(s.tr,l.trim.idx),"Check Rack Output")
+          assert(l.kind=="chain" and l.parallel==(j==1 and 0 or 1),"Check parallel routing in REAPER")
+          assert((l.trim~=nil)==mixer,"Mixed output stages / check Rack Output")
+          if mixer then
+            assert(r.TrackFX_GetEnabled(s.tr,l.trim.idx) and not r.TrackFX_GetOffline(s.tr,l.trim.idx),"Check Rack Output")
+          end
+          assert(R.wet(s,l),"Missing Container Wet")
           for k,f in ipairs(l.kids) do
             assert(f.parallel==0 and (k==#l.kids or f.kind~="trim"),"Check serial routing in REAPER")
           end
@@ -152,10 +157,19 @@ local function address(p,j)
   assert(a>=0x2000000 and a<0x4000000,"Container address limit")
   return a
 end
+-- Start a native undo block only after validation, immediately before the
+-- first write. A rejected request must not undo the user's last Wet edit.
+function R.beginWrite(s)
+  if s.writing==false then
+    r.Undo_BeginBlock2(0)
+    s.writing=true
+  end
+end
 function R.insert(s,pid,pos,name)
   local p=R.at(s,pid)
   local n=#p.kids
   local idx=address(p,pos)
+  R.beginWrite(s)
   assert(r.TrackFX_AddByName(s.tr,name,false,-1000-idx)>=0,"Cannot load "..name)
   R.read(s)
   local after=R.at(s,pid)
@@ -170,6 +184,7 @@ function R.move(s,id,pid,pos,copy)
   if same and not copy and (pos==n.pos or pos==n.pos+1) then return id end
   if same and not copy and pos>n.pos then pos=pos-1 end
   local addr=address(p,pos)
+  R.beginWrite(s)
   r.TrackFX_CopyToTrack(s.tr,n.idx,s.tr,addr,not copy)
   R.read(s)
   local list=R.at(s,pid).kids
@@ -182,7 +197,7 @@ function R.change(s,what,fn)
   local label="MARINE Rack / "..what
   local version=r.GetProjectStateChangeCount(0)
   local old=s.root
-  r.Undo_BeginBlock2(0)
+  s.writing=false
   r.PreventUIRefresh(1)
   local ok,reason=pcall(function()
     R.read(s)
@@ -195,11 +210,14 @@ function R.change(s,what,fn)
     end
   end)
   r.PreventUIRefresh(-1)
-  local changed=r.GetProjectStateChangeCount(0)~=version
   local action=ok and label or label.." (incomplete)"
-  r.Undo_EndBlock2(0,action,-1)
+  local writing=s.writing
+  s.writing=nil
+  if writing then r.Undo_EndBlock2(0,action,-1) end
   if not ok then
-    if changed and r.Undo_CanUndo2(0)==action then r.Undo_DoUndo2(0) end
+    -- REAPER can defer the state counter increment until EndBlock2.
+    local changed=r.GetProjectStateChangeCount(0)~=version
+    if writing and changed and r.Undo_CanUndo2(0)==action then r.Undo_DoUndo2(0) end
     s.root=old;s.version=nil;s.saved=nil
     R.note(s,tostring(reason):match(":%d+: (.*)") or tostring(reason))
     return false
@@ -209,26 +227,63 @@ function R.change(s,what,fn)
 end
 function R.rename(s,n,name)
   assert(name and name~="" and not name:find("[%c]"),"Invalid name")
+  R.beginWrite(s)
   set(s.tr,n.idx,"renamed_name",(n.kind=="chain" and R.branch or n.kind=="rack" and R.prefix or "")..name)
+end
+local function output(s,lane,muted,solo)
+  local trim=R.insert(s,lane.id,#lane.kids+1,"JS: "..R.file)
+  assert(trim.kind=="trim","Rack Output not found")
+  if muted then
+    assert(r.TrackFX_SetParam(s.tr,trim.idx,0,-6))
+    assert(r.TrackFX_SetParam(s.tr,trim.idx,2,1))
+  end
+  if solo then assert(r.TrackFX_SetParam(s.tr,trim.idx,4,1)) end
+end
+-- Wet is a crossfade on a lone serial Container and a multiplier in a
+-- parallel group. Do not silently change the meaning of a user's blend.
+local function staticWet(s,l)
+  local v,k=R.wet(s,l)
+  assert(not r.GetFXEnvelope(s.tr,l.idx,k,false) and get(s.tr,l.idx,"param."..k..".mod.active")~="1"
+    and not get(s.tr,l.parent.idx,"container_map.get."..l.idx.."."..k),"Check Wet automation or mapping in REAPER")
+  return v,k
+end
+function R.enableMixer(s,rid)
+  return R.change(s,"Add Rack Output JSFX",function()
+    local lanes=R.at(s,rid).kids
+    assert(#lanes>0 and not lanes[1].trim,"Check mixer mode")
+    local plan={}
+    for i,l in ipairs(lanes) do
+      local wet,k=staticWet(s,l)
+      assert(#lanes>1 or wet==1,"Set serial Wet to 100% before MIX+")
+      -- Leave fractional levels on REAPER Wet. Rack Output quantizes dB.
+      plan[i]={id=l.id,mute=wet==0,k=k}
+    end
+    assert(R.install(),"Cannot install Rack Output")
+    for _,p in ipairs(plan) do
+      output(s,R.at(s,p.id),p.mute,false)
+      if p.mute then assert(r.TrackFX_SetParamNormalized(s.tr,R.at(s,p.id).idx,p.k,1)) end
+    end
+  end)
 end
 function R.lane(s,rid,name,muted)
   local parent=R.at(s,rid)
   local j=#parent.kids+1
+  local mixer=j>1 and parent.kids[1].trim
+  if j==2 then assert(staticWet(s,parent.kids[1])==1,"Set serial Wet to 100% before splitting") end
   local lane=R.insert(s,rid,j,"Container")
   lane.kind="chain"
   R.rename(s,lane,name)
-  local trim=R.insert(s,lane.id,1,"JS: "..R.file)
-  assert(trim.kind=="trim","Rack Output not found")
-  if muted then assert(r.TrackFX_SetParam(s.tr,trim.idx,2,1)) end
-  local solo=false
-  for _,l in ipairs(R.at(s,rid).kids) do
-    if l.trim and r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5 then solo=true end
+  if mixer then
+    local solo=false
+    for _,l in ipairs(R.at(s,rid).kids) do
+      if l.trim and r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5 then solo=true end
+    end
+    output(s,lane,muted,solo)
+  elseif j>1 then
+    local _,k=R.wet(s,lane)
+    assert(r.TrackFX_SetParamNormalized(s.tr,lane.idx,k,0),"Cannot silence new branch")
   end
-  if solo then assert(r.TrackFX_SetParam(s.tr,trim.idx,4,1)) end
-  if j>1 then
-    set(s.tr,R.at(s,lane.id).idx,"parallel",1)
-    assert(r.TrackFX_SetParam(s.tr,trim.idx,0,-6),"Safe parallel gain")
-  end
+  if j>1 then set(s.tr,R.at(s,lane.id).idx,"parallel",1) end
   return lane.id
 end
 -- Create an empty, editable signal skeleton. Templates deliberately contain
@@ -241,13 +296,22 @@ function R.structure(s,kind)
   elseif kind==2 then names={"Sub","Punch","Air"}
   elseif kind==3 then names={"Dry","Punch","Space","Air"}
   else return false end
-  local made={}
+  local first
   if not R.change(s,"Create structure",function()
-    local rid=R.at(s,s.rid or s.root).id
-    for _,name in ipairs(names) do made[#made+1]=R.lane(s,rid,name,false) end
+    local rack=R.at(s,s.rid or s.root)
+    local main=rack.kids[1]
+    if #rack.kids==1 then assert(staticWet(s,main)==1,"Set serial Wet to 100% before splitting") end
+    local reuse=#rack.kids==1 and main.name=="Main" and R.size(main)==0
+    for i,name in ipairs(names) do
+      if i==1 and reuse then R.rename(s,main,name)
+      else
+        local id=R.lane(s,rack.id,name,true)
+        first=first or id
+      end
+    end
   end) then return false end
-  if made[#made] then R.focus(s,made[#made]) end
-  R.note(s,table.concat(names," / ").." structure ready")
+  R.focus(s,first)
+  R.note(s,s.nodes[first].trim and "New branches muted / M to enable" or "New branches at 0% / raise LEVEL")
   return true
 end
 function R.group(s,pid,items,name)
@@ -265,7 +329,6 @@ function R.group(s,pid,items,name)
       assert(outs<=2 and (ins<=2 or r.GetMediaTrackInfo_Value(s.tr,"I_NCHAN")==2),"Check multichannel pins before grouping")
     end
   end
-  assert(R.install(),"Cannot install Rack Output")
   local group=R.insert(s,pid,pos,"Container")
   group.kind="rack"
   R.rename(s,group,name)
@@ -275,17 +338,22 @@ function R.group(s,pid,items,name)
 end
 function R.remove(s,id)
   local n=R.at(s,id)
-  assert(n.kind~="trim" and r.TrackFX_Delete(s.tr,n.idx),"Cannot remove FX")
+  assert(n.kind~="trim","Cannot remove Rack Output")
+  R.beginWrite(s)
+  assert(r.TrackFX_Delete(s.tr,n.idx),"Cannot remove FX")
   R.read(s)
 end
 function R.gates(s,rid)
   local lanes=R.at(s,rid).kids
   local any=false
-  for _,l in ipairs(lanes) do if r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5 then any=true end end
+  for _,l in ipairs(lanes) do if l.trim and r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5 then any=true end end
   for j,l in ipairs(lanes) do
-    set(s.tr,l.idx,"parallel",j>1 and 1 or 0)
-    local solo=r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5
-    assert(r.TrackFX_SetParam(s.tr,l.trim.idx,4,any and not solo and 1 or 0))
+    local mode=j>1 and 1 or 0
+    if l.parallel~=mode then set(s.tr,l.idx,"parallel",mode) end
+    if l.trim then
+      local solo=r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5
+      assert(r.TrackFX_SetParam(s.tr,l.trim.idx,4,any and not solo and 1 or 0))
+    end
   end
 end
 function R.dissolve(s,id)
@@ -324,7 +392,10 @@ end
 function R.open(s,id)
   s.root=id
   local ok=pcall(function() R.read(s);R.verify(s) end)
-  if not ok then return R.note(s,"Check rack routing / Rack Output in REAPER") end
+  if not ok then
+    if s.nodes and s.nodes[id] then R.editor(s,s.nodes[id]) end
+    return R.note(s,"Check routing or Rack Output in REAPER")
+  end
   R.load(s);R.enter(s,id)
   work:searchStop();work:clearDrop();work:stopSample();work:clearTempo()
   work.scope:close();work.rackNext=nil

@@ -13,6 +13,8 @@ function R.draw(s,now)
   if s.input then self:input(table.unpack(s.input));s.input=nil
   else self:input(-100,-100,false,false,false,false,0) end
   local root,rack,lane,sel=s.nodes[s.root],s.nodes[s.rid],s.nodes[s.lid],s.nodes[s.sel]
+  local mixer=lane.trim~=nil
+  local parallel=#rack.kids>1
   local map,macro=s.mode=="map",s.mode=="macro"
   local left,rc,mx,my=self.left,self.right,self.x,self.y
   local wheel=self.wheel~=0 and (self.wheel<0 and 1 or -1) or 0
@@ -143,7 +145,15 @@ function R.draw(s,now)
     local id
     if R.change(s,"Add chain",function()
       id=R.lane(s,rack.id,dry and "Dry" or "Chain "..(#rack.kids+1),true)
-    end) then R.focus(s,id);R.note(s,"New chain muted / M to enable") end
+    end) then R.focus(s,id);R.note(s,mixer and "New chain muted / M to enable" or "New branch at 0% / raise LEVEL") end
+  end
+  local function addMixer()
+    if r.MB("在本组每条链末尾添加 MARINE Rack Output JSFX，提供增益、平衡、静音、独奏和宏源。\n"..
+      "并联 0% 改为 JSFX 静音，其他电平保持原值。换机需带上 RackOutput_v1.jsfx。继续吗？\n\n"..
+      "Add Rack Output JSFX to each chain? Parallel 0% branches become muted. "..
+      "Keep the JSFX with your project when moving to another machine.","MARINE / MIX+",4)==6 then
+      R.enableMixer(s,rack.id)
+    end
   end
   local function menu(n)
     local branch=n.kind=="chain"
@@ -163,7 +173,8 @@ function R.draw(s,now)
     elseif k==2 then R.editor(s,n)
     elseif k==3 then
       if branch and #n.parent.kids<2 then return R.note(s,"Keep one chain") end
-      if r.MB("Delete "..n.name.." and its contents?","MARINE",4)==6 and
+      local warn=branch and #n.parent.kids==2 and "\nLast chain becomes serial. Wet will blend in dry signal below 100%." or ""
+      if r.MB("Delete "..n.name.." and its contents?"..warn,"MARINE",4)==6 and
         R.change(s,"Delete",function()
           R.remove(s,n.id)
           if branch then R.gates(s,n.parent.id) end
@@ -173,7 +184,7 @@ function R.draw(s,now)
       end
     elseif k==4 and branch then R.presets(s,n.id)
     elseif k==4 and group then
-      if r.MB("Ungroup and remove the chain level / balance stage?","MARINE",4)==6 and
+      if r.MB("Ungroup and remove Container Wet and any Rack Output stage?","MARINE",4)==6 and
         R.change(s,"Ungroup",function() R.dissolve(s,n.id) end) then
         if s.root then R.focus(s,n.parent.id) else R.close(s) end
       end
@@ -308,16 +319,16 @@ function R.draw(s,now)
     end
     if s.query~="" then matches() end
     local b=W-311
-    search(a+194,y,b-a-325,s,"Find FX / chains...",jump)
+    search(a+194,y,b-a-325,s,b-a<512 and "Find..." or "Find FX / chains...",jump)
     txt(s.query=="" and "" or (pos or 0).."/"..#hits,b-130,y,52,25,13,dim,.5,true)
     if key("<",b-75,y,28,25,nil,#hits==0)==1 then jump(-1) end
     if key(">",b-43,y,28,25,nil,#hits==0)==1 then jump(1) end
     local on=r.TrackFX_GetEnabled(s.tr,root.idx)
     if key(on and "RACK ON" or "BYPASS",b,y,84,25,on and "mint" or "gold")==1 then R.bypass(s,root) end
-    local preset=key("PRESETS",b+90,y,78,25,"normal")
+    local preset=key("PRESETS",b+90,y,91,25,"normal")
     if preset then later(function() R.presets(s,preset==2 and lane.id or nil) end) end
-    if key("SAVE",b+174,y,64,25)==1 then later(function() R.save(s) end) end
-    if key("...",b+244,y,48,25)==1 then later(function() menu(root) end) end
+    if key("SAVE",b+187,y,61,25)==1 then later(function() R.save(s) end) end
+    if key("...",b+254,y,38,25)==1 then later(function() menu(root) end) end
   end
   local function beginDrag(n)
     s.drag={id=n.id,label=n.name,fromX=mx,fromY=my,copy=s.copy}
@@ -407,22 +418,18 @@ function R.draw(s,now)
   local function mixView()
     local w=X-L-8
     front(L,w)
-    caption("PARALLEL",L+9,body,80,rose)
-    if key("+ SET",X-226,body+5,70,24,"normal")==1 then
-      local k=self:menu({"DRY + WET / A-B","SUB + PUNCH + AIR / Bass","DRY + PUNCH + SPACE + AIR / Design","Cancel"})
+    if w>=299 then caption(parallel and "PARALLEL" or "SERIAL",L+9,body,78,rose) end
+    if key("+ SET",X-216,body+5,56,24,"normal")==1 then
+      local k=self:menu({"Dry + Wet","Sub + Punch + Air","Dry + Punch + Space + Air","Cancel"})
       if k and k>0 and k<4 then later(function() R.structure(s,k) end) end
     end
-    if key("+ CHAIN",X-151,body+5,76,24,"normal")==1 then later(function() addLane(false) end) end
-    if key("+ DRY",X-71,body+5,55,24)==1 then later(function() addLane(false) end) end
+    if key("+ CHAIN",X-156,body+5,81,24,"normal")==1 then later(function() addLane(false) end) end
+    if key("+ DRY",X-71,body+5,55,24)==1 then later(function() addLane(true) end) end
     local y=body+41
     local room=B-y-29
     local rows=max(1,room//69)
     local h=min(82,room//rows)
     local first,last=window("lanes",#rack.kids,rows,L+2,y,w-4,room)
-    local activeCount=0
-    for _,l in ipairs(rack.kids) do
-      if r.TrackFX_GetParam(s.tr,l.trim.idx,2)<.5 and r.TrackFX_GetParam(s.tr,l.trim.idx,4)<.5 then activeCount=activeCount+1 end
-    end
     local colw=w-23
     for i=first,last do
       local l=rack.kids[i]
@@ -431,26 +438,44 @@ function R.draw(s,now)
       local hot=hit(x,cy,colw,h-5)
       local chosen=l==lane
       local target=hot and s.drag and s.drag.id
-      local gain=r.TrackFX_GetParam(s.tr,l.trim.idx,0)
-      local pan=r.TrackFX_GetParam(s.tr,l.trim.idx,1)
-      local mute=r.TrackFX_GetParam(s.tr,l.trim.idx,2)>.5
-      local solo=r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5
+      local wet,k=R.wet(s,l)
+      if not wet then s.version=nil;return end
+      local enabled=r.TrackFX_GetEnabled(s.tr,l.idx)
       panel(x,cy,colw,h-5,chosen and active or hot and soft or rail,target and aqua or chosen and rose or edge)
       rect(x,cy+3,3,h-11,c)
       txt(fmt("%02d",i),x+10,cy+4,25,27,14,c,0,true)
-      txt(l.name,x+34,cy+4,colw-107,27,16,ink,0,true)
-      if hot and (rc or left and mx<x+colw-72 and my<cy+34) then choose(l) end
-      if key("M",x+colw-69,cy+6,28,22,mute and "rose" or nil)==1 then later(function() R.switch(s,l,2) end) end
-      if key("S",x+colw-36,cy+6,28,22,solo and "gold" or nil)==1 then later(function() R.switch(s,l,3) end) end
-      local sw=floor((colw-102)*.65)
+      local extra=mixer and (wet<1 or not enabled) and 51 or 0
+      txt(l.name,x+34,cy+4,colw-107-extra,27,16,enabled and ink or dim,0,true)
+      if hot and (rc or left and mx<x+colw-72-extra and my<cy+34) then choose(l) end
+      if extra>0 and key(enabled and fmt("%.0f%%",100*wet) or "BYP",x+colw-120,cy+6,47,22,"gold")==1 then
+        R.editor(s,l)
+      end
       local sy=cy+h-25
-      control(x+13,sy,sw,c,R.binding(s,l.trim,0),nil,.5)
-      txt(fmt("%.1f",gain),x+sw+17,sy-10,42,20,13,dim,.5)
-      control(x+sw+64,sy,colw-sw-103,lilac,R.binding(s,l.trim,1),nil,.5)
-      txt(pan==0 and "C" or (pan<0 and "L" or "R")..floor(abs(pan)),x+colw-37,sy-10,33,20,12,dim,.5,true)
+      if mixer then
+        local gain=r.TrackFX_GetParam(s.tr,l.trim.idx,0)
+        local pan=r.TrackFX_GetParam(s.tr,l.trim.idx,1)
+        local mute=r.TrackFX_GetParam(s.tr,l.trim.idx,2)>.5
+        local solo=r.TrackFX_GetParam(s.tr,l.trim.idx,3)>.5
+        if key("M",x+colw-69,cy+6,28,22,mute and "rose" or nil)==1 then later(function() R.switch(s,l,2) end) end
+        if key("S",x+colw-36,cy+6,28,22,solo and "gold" or nil)==1 then later(function() R.switch(s,l,3) end) end
+        local sw=floor((colw-102)*.65)
+        control(x+13,sy,sw,c,R.binding(s,l.trim,0),nil,60/72)
+        txt(fmt("%.1f",gain),x+sw+17,sy-10,42,20,13,dim,.5)
+        control(x+sw+64,sy,colw-sw-103,lilac,R.binding(s,l.trim,1),nil,.5)
+        txt(pan==0 and "C" or (pan<0 and "L" or "R")..floor(abs(pan)),x+colw-37,sy-10,33,20,12,dim,.5,true)
+      else
+        if key(enabled and "ON" or "BYP",x+colw-60,cy+6,51,22,not enabled and "gold" or wet>0 and "mint" or "normal")==1 then R.bypass(s,l) end
+        txt(parallel and "LEVEL" or "WET",x+10,sy-11,43,22,12,dim,0,true)
+        control(x+57,sy,colw-111,c,R.binding(s,l,k),nil,parallel and 0 or 1)
+        txt(fmt("%.0f%%",100*wet),x+colw-49,sy-11,41,22,14,wet>0 and ink or gold,1,true)
+      end
       if target then drop={pid=l.id,pos=R.size(l)+1} end
     end
-    txt(fmt("%d / %d active    ·    %d FX",activeCount,#rack.kids,R.size(lane)),L+13,B-28,w-20,24,14,dim)
+    if key("NATIVE",L+7,B-27,80,22,"normal")==1 then R.editor(s,rack) end
+    txt(fmt("%d FX",R.size(lane)),L+87,B-28,w-157,24,13,dim,.5)
+    if key(mixer and "JSFX" or "MIX+",L+w-70,B-27,62,22,mixer and "gold" or "normal")==1 then
+      if mixer then R.editor(s,lane.trim) else later(addMixer) end
+    end
     front(X,cW)
     if key("<",X+7,body+5,30,24,nil,rack==root)==1 then later(function() R.focus(s,rack.id) end) end
     txt(rack.name.."  /  "..lane.name,X+46,body,cW-213,35,16,ink,0,true)
@@ -599,11 +624,21 @@ function R.draw(s,now)
       local visible=min(page,len)
       local nodeW=min(200,floor(full/max(1,visible))-20)
       local nodeH=min(64,max(28,floor(h*.65)-10))
-      local off=r.TrackFX_GetParam(s.tr,l.trim.idx,2)>.5 or r.TrackFX_GetParam(s.tr,l.trim.idx,4)>.5
-      local db=r.TrackFX_GetParam(s.tr,l.trim.idx,0)
-      txt(fmt("%02d   %s",i,l.name),x0+16,y0,full-148,23,15,c,0,true)
-      txt((off and "MUTE    " or "")..fmt("%.1f dB",db),x1-125,y0,112,23,14,off and rose or dim,1)
-      if hit(x0,y0,full,23) then block=true;choose(l) end
+      local wet=R.wet(s,l)
+      if not wet then s.version=nil;return end
+      local off=not r.TrackFX_GetEnabled(s.tr,l.idx)
+      local level=fmt("%s %.0f%%",parallel and "LEVEL" or "WET",100*wet)
+      if off then level="BYPASS"
+      elseif mixer then
+        off=r.TrackFX_GetParam(s.tr,l.trim.idx,2)>.5 or r.TrackFX_GetParam(s.tr,l.trim.idx,4)>.5
+        level=off and "MUTE" or (wet<1 and fmt("%.0f%%  ",100*wet) or "")..fmt("%.1f dB",r.TrackFX_GetParam(s.tr,l.trim.idx,0))
+      end
+      local outW=mixer and 62 or 0
+      txt(fmt("%02d   %s",i,l.name),x0+16,y0,full-148-outW,23,15,c,0,true)
+      txt(level,x1-125-outW,y0,112,23,14,off and rose or dim,1)
+      if mixer and key("JSFX",x1-61,y0,57,21,"gold")==1 then
+        block=true;R.editor(s,l.trim)
+      elseif hit(x0,y0,full-outW,23) then block=true;choose(l) end
       wire(x0,cy,x1,cy,trace,1);led(x0,cy,c);led(x1,cy,c)
       if len==0 then chip("DRY",x0+full//2-29,cy-9,58,gold,false) end
       for j=1,visible do
@@ -644,7 +679,7 @@ function R.draw(s,now)
     if over and left and not block and not s.drag then s.drag={pan=true,col=xoff,row=first-1,x=mx,y=my} end
     sep(X+1,B-60,cW-2)
     txt(lane.name.."   /   "..(sel and sel.pos or 0).." of "..R.size(lane),X+14,B-59,cW-194,24,15,ink,0,true)
-    txt(#rack.kids.." parallel chains",rx-175,B-59,170,24,14,gold,1,true)
+    txt(parallel and #rack.kids.." parallel chains" or "Serial chain",rx-175,B-59,170,24,14,gold,1,true)
     strip(lane,X+12,B-35,cW-24)
     if cap>0 then
       rect(X+13,B-8,cW-26,3,soft)
@@ -739,7 +774,8 @@ function R.draw(s,now)
         R.editor(s,n)
       end
     end
-    txt(activeMacro.link and "REAPER link   /   Automate on the outer container" or "LINK   /   native linear mapping for VST targets",X+12,B-34,cW-24,30,14,dim)
+    txt(activeMacro.link and "REAPER link   /   Automate on the outer container" or
+      root.kids[1].trim and "Direct   /   LINK for linear VST targets" or "Direct   /   LINK needs MIX+ on the root rack",X+12,B-34,cW-24,30,14,dim)
     front(Z,Cw);caption("PINNED",Z+10,body,78,gold)
     if key("MIX",right-66,body+5,56,24,"normal")==1 then later(function()
       if contextNode then R.focus(s,contextNode.id) end

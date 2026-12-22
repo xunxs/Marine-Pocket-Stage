@@ -7,7 +7,10 @@ local function mapped(s,n,k,create)
     if not p or p==s.tree then return end
     local suffix="."..n.idx.."."..k
     local index=R.get(s.tr,p.idx,"container_map.get"..suffix)
-    if not index and create then index=R.get(s.tr,p.idx,"container_map.add"..suffix) end
+    if not index and create then
+      R.beginWrite(s)
+      index=R.get(s.tr,p.idx,"container_map.add"..suffix)
+    end
     k=tonumber(index)
     if not k or k<0 then return end
     n=p
@@ -56,6 +59,7 @@ function R.link(s,i)
   local m=s.macros[i]
   if #m.targets==0 then return R.note(s,"Map a parameter first") end
   local enable=not m.link
+  if enable and not R.sourcePin(s,i) then return R.note(s,"LINK needs MIX+ on the root rack") end
   for _,b in ipairs(m.targets) do
     local n=R.resolve(s,b)
     if enable and (not n or r.TrackFX_GetIOSize(s.tr,n.idx)~=3) then
@@ -76,6 +80,7 @@ function R.link(s,i)
     local root=s.nodes[s.root]
     local src=route(s,assert(R.sourcePin(s,i),"Missing macro source"),enable)
     local function put(k,v)
+      R.beginWrite(s)
       assert(r.TrackFX_SetNamedConfigParm(s.tr,root.idx,k,tostring(v)),"Could not write link")
     end
     if enable then
