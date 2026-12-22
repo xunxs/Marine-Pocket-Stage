@@ -208,31 +208,71 @@ function work:sampleMeter(pos)
   if not d or d<1 then d=4 end
   return n,d
 end
+-- Tempo at a project time position. Placement follows the tempo map at the
+-- landing point, not the edit cursor, so a tempo change under the ghost changes
+-- the preview and the inserted take together.
+function work:tempoAt(pos)
+  pos=max(0,tonumber(pos) or 0)
+  if r.TimeMap_GetTimeSigAtTime then
+    local ok,_,_,tp=pcall(r.TimeMap_GetTimeSigAtTime,0,pos)
+    if ok then local v=tonumber(tp);if v and v>0 then return v end end
+  end
+  if r.TimeMap2_GetDividedBpmAtTime then
+    local ok,v=pcall(r.TimeMap2_GetDividedBpmAtTime,0,pos)
+    if ok then v=tonumber(v);if v and v>0 then return v end end
+  end
+  if r.Master_GetTempo then
+    local ok,v=pcall(r.Master_GetTempo)
+    if ok then v=tonumber(v);if v and v>0 then return v end end
+  end
+  return self:projectTempo()
+end
 -- Single source of truth for audition, the waveform display and L04 placement.
+-- opts.pos: evaluate the target tempo at this project time (placement).
+-- opts.placement: one-shot placement; never forces the audition beat loop.
 function work:sampleSyncModel(s,row,opts)
   self:sampleSyncSettings()
   opts=opts or {}
   local path=(s and s.path) or (row and row.path)
   local meta=path and self:metaFor(path,row or s) or nil
-  local pos=opts.pos or (r.GetPlayPosition and r.GetPlayPosition() or 0)
-  local target=self:projectTempo()
+  local pos=opts.pos
+  if pos==nil then pos=r.GetPlayPosition and r.GetPlayPosition() or 0 end
+  local target=opts.targetBpm
+  if not target then
+    if opts.pos~=nil then target=self:tempoAt(pos) else target=self:projectTempo() end
+  end
   local tsNum,tsDen=self:sampleMeter(pos)
-  local playing=((r.GetPlayState() or 0)&1)~=0
+  local playing=not opts.placement and ((r.GetPlayState() or 0)&1)~=0
   local hasEx,stretch=self:sampleNativeSync()
-  local native=stretch and not self.syncDenied
+  local native=opts.native
+  if native==nil then native=stretch and not self.syncDenied end
+  local sync=opts.sync
+  if sync==nil then sync=self.syncOn end
   local m=sampleSync.compute{
     duration=s and s.duration,sourceBpm=meta and meta.bpm,targetBpm=target,
     bars=meta and meta.bars,tsNum=tsNum,tsDen=tsDen,
-    sync=self.syncOn,preserve=self.syncPitch,loop=native and self.syncLoop or false,
+    sync=sync,preserve=self.syncPitch,loop=native and self.syncLoop or false,
     userRate=self.syncRate,playing=playing,native=native,
   }
   m.path=path
   m.manualBpm=meta and meta.manual and meta.manual.bpm and true or false
   m.extension=hasEx
   m.stretch=stretch
+  m.pos=pos
+  m.placement=opts.placement and true or false
   m.projectQN=self:sampleProjectQN(pos)
   m.startFraction=sampleSync.startFraction(m,m.projectQN)
   return m
+end
+-- L04 drop preview: explicit placement mode plus a warning when the arrival
+-- point sits in a different tempo region than the edit cursor.
+function work:sampleDropLabel(m)
+  local txt=sampleSync.placeLabel(m)
+  local cur=self:projectTempo()
+  if m and m.targetBpm and abs(m.targetBpm-cur)>0.005 then
+    txt=txt.."  /  TEMPO "..sampleSync.fmtNum(cur).."→"..sampleSync.fmtNum(m.targetBpm)
+  end
+  return txt
 end
 function work:sampleEffectiveDuration(s,row)
   if not s then return 0 end

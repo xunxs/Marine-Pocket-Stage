@@ -132,6 +132,7 @@ function reaper.GetTrackSendInfo_Value() return 0 end
 function reaper.GetTrackSendName() return true,"" end
 function reaper.GetCursorPosition() return 0 end
 function reaper.GetToggleCommandState() return 0 end
+function reaper.TrackCtl_SetToolTip(s) H.dropTip=tostring(s or '') end
 function reaper.Main_OnCommand(c,f) H.clicks[#H.clicks+1]=c end
 function reaper.GetPlayPosition() return H.pos end
 function reaper.GetPlayState() return H.ps end
@@ -187,6 +188,59 @@ function reaper.file_exists() return false end
 function reaper.GetMousePosition() return 0,0 end
 function reaper.UpdateArrange() end
 function reaper.atexit(f) H.exit=f end
+"""
+
+MOCK += r"""
+-- L04 placement mocks: virtual track, inserted items/takes, undo, external
+-- arrange geometry and tempo map at the landing point.
+H.tr=nil; H.items={}; H.undos=0; H.built=0; H.tempoAt=nil; H.clip=nil
+H.zoom=100; H.cursor=0; H.arrangePos=0; H.hitFlags=0
+function reaper.ValidatePtr2(_,t,_) return H.tr and t==H.tr end
+function reaper.CountTracks() return H.tr and 1 or 0 end
+function reaper.GetTrack(_,i) if i==0 then return H.tr end end
+function reaper.GetSelectedTrack() return H.tr end
+function reaper.GetMediaTrackInfo_Value(t,k)
+  if k=="IP_TRACKNUMBER" then return t.IP_TRACKNUMBER or 1 end
+  return t[k] or 0
+end
+function reaper.GetSetMediaTrackInfo_String(t,k) return true,t.name or "Track 1" end
+function reaper.Undo_OnStateChangeEx2() H.undos=H.undos+1 end
+function reaper.AddMediaItemToTrack(t)
+  local it={track=t,take={},props={}}
+  H.items[#H.items+1]=it; H.item=it; return it
+end
+function reaper.AddTakeToMediaItem(it) return it.take end
+function reaper.SetMediaItemTake_Source(take,s) take.file=s; return true end
+function reaper.GetMediaItemTake_Source(take) return take and take.file end
+function reaper.SetMediaItemInfo_Value(it,k,v) it.props[k]=v end
+function reaper.GetMediaItemInfo_Value(it,k) return it.props[k] or 0 end
+function reaper.SetMediaItemTakeInfo_Value(take,k,v) take[k]=v end
+function reaper.GetMediaItemTakeInfo_Value(take,k) return take[k] or 0 end
+function reaper.GetSetMediaItemTakeInfo_String(take,k,v,set)
+  if set then take[tostring(k)]=v end
+  return true,tostring(take[tostring(k)] or "")
+end
+function reaper.UpdateItemInProject() end
+function reaper.PCM_Source_BuildPeaks(src,mode) H.built=H.built+1; return 0 end
+function reaper.GetCursorPosition() return H.cursor or 0 end
+function reaper.GetHZoomLevel() return H.zoom or 100 end
+function reaper.GetSet_ArrangeView2(_,set,x,x2)
+  if x==0 and x2==0 then return 0,0 end
+  return H.arrangePos or 0,(H.arrangePos or 0)+.02
+end
+function reaper.GetThingFromPoint(x,y) return H.tr,"arrange" end
+function reaper.GetTrackFromPoint(x,y) return H.tr,H.hitFlags or 0 end
+function reaper.GetMousePosition() return 991,300 end
+function reaper.GetToggleCommandState() return 0 end
+function reaper.MarineCanvas_Drop(x,y,r,b,dark,peaks)
+  if r<=x then H.clip=nil;return end
+  H.clip={x,y,r,b,peaks}
+end
+function reaper.TimeMap_GetTimeSigAtTime(p,t)
+  if H.tempoAt and t then local v=H.tempoAt(t); if v then return 4,4,v end end
+  return H.tsnum,H.tsden,H.bpm
+end
+function reaper.TimeMap2_timeToQN(p,t) return t*H.bpm/60 end
 """
 
 SYNC = "C:/Lib/Loops/Sync_Loop_120BPM_2bars.wav"
@@ -1016,6 +1070,175 @@ def check_ui_layout(code):
     print("OK: expanded browser sync strip layout")
 
 
+
+def check_drop_sync(code):
+    p, h = start(code)
+    work = h.work
+
+    def step(x=-200, y=-200, cap=0, ch=0, dt=.04):
+        p.set_state(mx=x, my=y, cap=cap, ch=ch)
+        p.step(dt)
+        assert not h.err, h.err
+
+    def wait(cond, frames=120):
+        for _ in range(frames):
+            if cond():
+                return True
+            step()
+        return cond()
+
+    def lua(text, *args):
+        return p.rt.eval("function(w, ...) " + text + " end")(work, *args)
+
+    step()
+    step()
+    work.showSamples(work, True)
+    work.fileFolder(work, "C:/Lib/Loops/")
+    assert wait(lambda: work.scan is None and len(work.files) > 0)
+    work.sampleWide = True
+    work.offsets[3] = 0
+    work.rackNext = None
+    step()
+    work.rackWide = True
+    work.proj = h.project
+    p.rt.execute("H.tr={IP_TRACKNUMBER=1,name='Track 1',I_TCPY=80,I_TCPH=60,I_FREEMODE=0,I_NUMFIXEDLANES=3}")
+
+    def setup(sync=False, rate=1, pitch=True, loop=False, bpm=150, tsnum=4, tsden=4):
+        h.bpm = bpm
+        h.tsnum, h.tsden = tsnum, tsden
+        work.syncOn, work.syncRate = sync, rate
+        work.syncPitch, work.syncLoop = pitch, loop
+        work.saveSampleSyncSettings(work)
+        p.rt.execute("""H.items={}; H.undos=0; H.built=0; H.pos=0; H.sel='keep'; H.ps=0;
+          H.clip=nil; H.dropTip=nil; H.tempoAt=nil; H.cursor=0; H.arrangePos=0; H.hitFlags=0;
+          H.tr.I_FREEMODE=0; H.tr.I_NUMFIXEDLANES=3""")
+
+    def drop(name, pos=4.0, lane=None, mode="arrange", cancel_right=False, cursor=0):
+        # mode "arrange" / "lane" go through the external arrange geometry;
+        # mode "mixer" drops onto the internal track row at the edit cursor.
+        path = "C:/Lib/Loops/" + name
+        res = p.rt.eval("""function(w,path,pos,lane,mode,cancelRight,cursor)
+          local row
+          for _,r in ipairs(w.fileRows) do if r.path==path then row=r end end
+          assert(row, "row missing "..path)
+          H.cursor=cursor or 0
+          H.arrangePos=pos or 0
+          if mode=="lane" then
+            H.tr.I_FREEMODE=2; H.tr.I_NUMFIXEDLANES=3; H.hitFlags=(lane or 1)<<8
+          else
+            H.tr.I_FREEMODE=0; H.hitFlags=0
+          end
+          w.rackWide=true; w.right=false; w.down=true; w.left=false
+          w.x,w.y=100,100
+          w:beginDrop("SAMPLE",nil,row,row.name)
+          w.x,w.y=140,140
+          if mode=="mixer" then
+            gfx.mouse_x,gfx.mouse_y=200,300; w.dropRow=H.tr
+          else
+            gfx.mouse_x,gfx.mouse_y=-75,-75; w.dropRow=nil
+          end
+          local label,shape,m={"",nil,nil}
+          local clipOn=0
+          if cancelRight then
+            w.right=true; w:dropFrame()
+          else
+            w:dropFrame()
+            label=tostring(H.dropTip or w.dropLine or "")
+            m=w.cargo and w.cargo.syncModel
+            shape=H.clip and (H.clip[3]-H.clip[1]) or nil
+            clipOn=H.clip and 1 or 0
+            w.down=false; w:dropFrame()
+          end
+          local out={label=label,width=shape,items=#H.items,undos=H.undos,built=H.built,
+            clip=clipOn,pos=H.pos,sel=H.sel,ps=H.ps}
+          if m then out.rate=m.rate;out.len=m.effectiveDuration;out.active=m.active
+            out.fallback=m.fallback;out.preserve=m.preserve;out.loop=m.loop end
+          local it=H.items[#H.items]
+          if it then
+            out.dpos=it.props.D_POSITION;out.dlen=it.props.D_LENGTH
+            out.loop2=it.props.B_LOOPSRC;out.lane=it.props.I_FIXEDLANE
+            out.rate2=it.take.D_PLAYRATE;out.ppitch=it.take.B_PPITCH
+            out.pitch=it.take.D_PITCH;out.track=it.track.name;out.file=it.take.file
+            out.tname=it.take.P_NAME
+          end
+          w:clearDrop()
+          return out
+        end""")(work, path, pos, lane, mode, cancel_right, cursor)
+        return res
+
+    # ---- Original placement (SYNC off): 4 s stays 4 s at rate 1 ----
+    setup(sync=False)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0)
+    assert r["items"] == 1 and r["undos"] == 1, r
+    assert approx(r["dlen"], 4.0) and approx(r["rate2"], 1.0) and approx(r["dpos"], 4.0), r
+    assert "ORIGINAL" in r["label"] and "1.00x" in r["label"] and "4.00 s" in r["label"], r["label"]
+    assert r["width"] == 400 and r["clip"] == 1, r
+    assert r["ppitch"] == 1 and r["loop2"] == 0 and r["pitch"] == 0, r
+    assert r["file"] == SYNC and r["track"] == "Track 1" and r["built"] > 0, r
+    assert r["pos"] == 0 and r["sel"] == "keep", r
+
+    # ---- SYNC placement at 150 BPM: 120 BPM 2-bar 4 s -> 3.2 s at 1.25x ----
+    setup(sync=True, bpm=150)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0)
+    assert r["items"] == 1 and r["undos"] == 1, r
+    assert approx(r["dlen"], 3.2) and approx(r["rate2"], 1.25) and approx(r["dpos"], 4.0), r
+    assert approx(r["len"], 3.2) and approx(r["rate"], 1.25) and r["active"] is True, r
+    assert "SYNC" in r["label"] and "120→150" in r["label"] and "×1.25" in r["label"] and "3.20 s" in r["label"] and "PITCH" in r["label"], r["label"]
+    assert r["width"] == 320 and r["clip"] == 1, r
+    assert r["ppitch"] == 1 and r["loop2"] == 0 and r["pitch"] == 0, r
+    assert r["pos"] == 0 and r["sel"] == "keep", r
+
+    setup(sync=True, bpm=150, rate=0.5)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0)
+    assert approx(r["dlen"], 6.4) and approx(r["rate2"], 0.625) and r["width"] == 640, r
+    assert "×0.625" in r["label"] and "6.40 s" in r["label"], r["label"]
+    setup(sync=True, bpm=150, rate=2)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0)
+    assert approx(r["dlen"], 1.6) and approx(r["rate2"], 2.5) and r["width"] == 160, r
+    assert "×2.5" in r["label"] and "1.60 s" in r["label"], r["label"]
+
+    setup(sync=True, bpm=150, pitch=False, loop=True)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0)
+    assert approx(r["dlen"], 3.2) and r["ppitch"] == 0 and r["loop2"] == 1, r
+    assert "VARISPEED" in r["label"], r["label"]
+
+    # ---- Tempo change under the landing point: preview and item agree ----
+    setup(sync=True, bpm=150)
+    p.rt.execute("H.tempoAt=function(t) if t and t>=10 then return 100 end return 150 end")
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=12.0)
+    assert approx(r["dlen"], 4.8) and approx(r["rate2"], 100 / 120), r
+    assert "SYNC" in r["label"] and "120→100" in r["label"] and "4.80 s" in r["label"], r["label"]
+    assert "TEMPO 150→100" in r["label"], r["label"]
+    assert r["width"] == 480, r
+
+    # ---- Track row / mixer target: internal drop uses the edit cursor ----
+    setup(sync=True, bpm=150)
+    r = drop("Sync_Loop_120BPM_2bars.wav", mode="mixer", cursor=5)
+    assert r["items"] == 1 and approx(r["dlen"], 3.2) and approx(r["dpos"], 5.0), r
+
+    # ---- Fixed lane target keeps the lane and shared length ----
+    setup(sync=True, bpm=150)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0, lane=1, mode="lane")
+    assert r["items"] == 1 and r["lane"] == 1 and approx(r["dlen"], 3.2), r
+    assert "LANE 2" in r["label"], r["label"]
+
+    # ---- Cancel before release and recording guard write nothing ----
+    setup(sync=True, bpm=150)
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0, cancel_right=True)
+    assert r["items"] == 0 and r["undos"] == 0, r
+    setup(sync=True, bpm=150)
+    p.rt.execute("H.ps=4")
+    r = drop("Sync_Loop_120BPM_2bars.wav", pos=4.0)
+    assert r["items"] == 0 and r["undos"] == 0 and r["ps"] == 4, r
+
+    # ---- Unknown source BPM: SYNC safely falls back to original speed ----
+    setup(sync=True, bpm=150)
+    r = drop("Plain_Loop.wav", pos=4.0)
+    assert r["items"] == 1 and approx(r["dlen"], 4.0) and approx(r["rate2"], 1.0), r
+    assert "原速 / ORIGINAL" in r["label"] and "NO BPM" in r["label"], r["label"]
+
+    print("OK: L04 drop preview/ghost, arrange/mixer/lane placement, 4.0 s original vs 3.2 s sync, tempo point, cancel and undo")
+
 with TemporaryDirectory() as tmp:
     code = build_panel.assemble()
     check_model(code)
@@ -1023,4 +1246,5 @@ with TemporaryDirectory() as tmp:
     check_unknown_and_fallback(code)
     check_beat_grid(code)
     check_ui_layout(code)
-print("OK: L03 sample tempo sync complete")
+    check_drop_sync(code)
+print("OK: L03/L04 sample tempo sync and placement complete")

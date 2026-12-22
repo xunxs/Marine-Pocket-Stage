@@ -117,6 +117,25 @@ function sampleSync.compute(o)
   }
 end
 
+-- L04 placement summary. Always names the mode (SYNC / ORIGINAL), the tempo
+-- and rate, the effective length and the pitch mode so the drag ghost and the
+-- inserted item can be checked against the audition model.
+function sampleSync.placeLabel(m)
+  if not m then return "" end
+  local len=string.format("%.2f s",m.effectiveDuration or m.duration or 0)
+  if m.fallback then
+    local reason=m.reason
+    if reason=="NO STRETCH" and m.extension==false then reason="OLD DECK" end
+    return "原速 / ORIGINAL  "..len..(reason and ("  "..reason) or "")
+  end
+  local tag=m.changed and (m.preserve and "PITCH" or "VARISPEED") or nil
+  if m.active then
+    return "SYNC  "..fmtNum(m.sourceBpm).."→"..fmtNum(m.targetBpm)..
+      "  ×"..fmtRate(m.rate).."  "..len..(tag and ("  "..tag) or "")
+  end
+  return "ORIGINAL  "..fmtRate(m.rate).."x  "..len..(tag and ("  "..tag) or "")
+end
+
 -- Fraction of the loop [0,1) that matches a project quarter-note position.
 -- Starting the source at that fraction keeps the loop on the project beat.
 function sampleSync.phase(qn,loopQN)
