@@ -207,11 +207,37 @@ function activity.overloads(proj)
   if proj==nil or proj==h.project then return h.ovl end
   return h.ovlProjects[proj] or {}
 end
+-- A send to destination channels past 1/2 (for example 3/4) is a sidechain or
+-- auxiliary path, never the track's stereo main path. Values come from REAPER
+-- as integers; tolerate missing or non-integer mock values as ordinary 1/2.
+local function channelOffset(v)
+  if type(v)~="number" or v~=v or v<0 or v~=floor(v) then return 0 end
+  v=v%1024
+  if v>=2 then return v end
+  return 0
+end
+local function sendSidechain(t,cat,i)
+  if not r.GetTrackSendInfo_Value then return false end
+  local ok1,d=pcall(r.GetTrackSendInfo_Value,t,cat,i,"I_DSTCHAN")
+  local ok2,s=pcall(r.GetTrackSendInfo_Value,t,cat,i,"I_SRCCHAN")
+  return (ok1 and channelOffset(d)>=2) or (ok2 and channelOffset(s)>=2)
+end
+local function receiveCounts(t)
+  local total=r.GetTrackNumSends and r.GetTrackNumSends(t,-1) or 0
+  local normal=0
+  for i=0,total-1 do
+    if not sendSidechain(t,-1,i) then normal=normal+1 end
+  end
+  return total,normal
+end
 local function trackRole(t,depth)
   if depth>0 then return ROLE_BUS end
-  local receives=r.GetTrackNumSends and r.GetTrackNumSends(t,-1) or 0
-  if receives>0 then
-    local sends=r.GetTrackNumSends and r.GetTrackNumSends(t,0) or 0
+  local sends=r.GetTrackNumSends and r.GetTrackNumSends(t,0) or 0
+  local _,normal=receiveCounts(t)
+  if normal>0 then
+    -- A track whose receives are only sidechain/key paths keeps its own main
+    -- signal and is still a SOURCE. Normal receives without sends are an FX
+    -- return; normal receives that keep forwarding are a BUS.
     if sends>0 then return ROLE_BUS end
     return ROLE_RETURN
   end
@@ -654,19 +680,30 @@ function activity.listen(self,s,e)
 end
 
 -- Show both explicit sends and the implicit parent/child paths of a folder.
-function activity.routes(self,s,e)
-  local tracks,names={},{}
+-- Labels distinguish ordinary sends, sidechain sends/receives and sends into
+-- an FX return or bus track. Ordering stays receives, sends, folder links.
+local function routeEntries(self,e)
+  local out={}
   local function add(t,kind)
     if self:validTrack(t) then
-      tracks[#tracks+1]=t
-      names[#names+1]=string.format("%s   %02d   %s",kind,get_tr_num(t,"IP_TRACKNUMBER",0),self:trackLabel(t))
+      out[#out+1]={track=t,kind=kind,
+        label=string.format("%s   %02d   %s",kind,get_tr_num(t,"IP_TRACKNUMBER",0),self:trackLabel(t))}
     end
   end
   for _,k in ipairs({-1,0}) do
     for i=0,r.GetTrackNumSends(e.tr,k)-1 do
       local muted=r.GetTrackSendInfo_Value(e.tr,k,i,"B_MUTE")==1
-      add(r.GetTrackSendInfo_Value(e.tr,k,i,k==0 and "P_DESTTRACK" or "P_SRCTRACK"),
-          (k==0 and "TO" or "IN")..(muted and " (MUTE)" or ""))
+      local other=r.GetTrackSendInfo_Value(e.tr,k,i,k==0 and "P_DESTTRACK" or "P_SRCTRACK")
+      local tag=k==0 and "TO" or "IN"
+      local side=sendSidechain(e.tr,k,i)
+      if side then
+        tag=tag.." SC"
+      elseif k==0 and other then
+        local role=trackRole(other,get_tr_num(other,"I_FOLDERDEPTH",0))
+        if role==ROLE_RETURN then tag="TO RETURN"
+        elseif role==ROLE_BUS then tag="TO BUS" end
+      end
+      add(other,tag..(muted and " (MUTE)" or ""))
     end
   end
   if r.GetParentTrack then
@@ -677,8 +714,26 @@ function activity.routes(self,s,e)
       end
     end
   end
-  if #tracks==0 then return self:notice("NO TRACK ROUTES") end
+  return out
+end
+
+function activity.routes(self,s,e)
+  local entries=routeEntries(self,e)
+  if #entries==0 then return self:notice("NO TRACK ROUTES") end
+  local tracks,names={},{}
+  for i,v in ipairs(entries) do
+    tracks[i],names[i]=v.track,v.label
+  end
   local ok,t=self:pick("保持当前位置 / Stay here",tracks,nil,nil,names)
   if ok and self:validTrack(t) then return t end
+end
+-- Read-only classification helpers for tests and callers.
+function work:trackRoleOf(t)
+  if not self:validTrack(t) then return nil end
+  return trackRole(t,get_tr_num(t,"I_FOLDERDEPTH",0))
+end
+function work:trackRouteList(e)
+  if not e or not e.tr or not self:validTrack(e.tr) then return {} end
+  return routeEntries(self,e)
 end
 end

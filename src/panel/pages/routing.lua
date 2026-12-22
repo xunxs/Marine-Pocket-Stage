@@ -2,6 +2,25 @@
 -- addressed by their exact send index, never by destination name: a source
 -- may feed the same destination track more than once. Receives and hardware
 -- outputs stay read-only until their write rules are specified separately.
+local function channelOffset(v)
+  if type(v)~="number" or v~=v or v<0 or v~=floor(v) then return 0 end
+  v=v%1024
+  if v>=2 then return v end
+  return 0
+end
+local function pairName(off) return (off+1).."/"..(off+2) end
+local function sendSide(tr,kind,idx)
+  if not r.GetTrackSendInfo_Value or (kind~=0 and kind~=-1) then return 0 end
+  local ok,d=pcall(r.GetTrackSendInfo_Value,tr,kind,idx,"I_DSTCHAN")
+  if ok then
+    local off=channelOffset(d)
+    if off>=2 then return off end
+  end
+  local ok2,s=pcall(r.GetTrackSendInfo_Value,tr,kind,idx,"I_SRCCHAN")
+  if ok2 then return channelOffset(s) end
+  return 0
+end
+
 local function route(self,tr,i,ns,nr)
   local kind=i<ns and 0 or i<ns+nr and -1 or 1
   local idx=i-(kind==0 and 0 or kind==-1 and ns or ns+nr)
@@ -11,6 +30,10 @@ local function route(self,tr,i,ns,nr)
   if kind==1 and r.GetTrackSendName then
     local ok,s=r.GetTrackSendName(tr,idx)
     if ok and s and s~="" then label=s end
+  end
+  if kind==0 or kind==-1 then
+    local sc=sendSide(tr,kind,idx)
+    if sc>=2 then label=label.."  SC "..pairName(sc) end
   end
   local mute=r.GetTrackSendInfo_Value(tr,kind,idx,"B_MUTE")==1
   return tag,label,mute,dest,kind,idx
@@ -246,17 +269,27 @@ end
 
 function work:routingCancel()
   local g=self.routingDrag
-  if not g then return false end
-  self.routingDrag=nil
-  local ok,why=identitySame(self,g)
-  if ok then
-    restoreGesture(self,g)
-    self:notice("SEND EDIT CANCELLED")
-  else
-    self:notice(why)
+  if g then
+    self.routingDrag=nil
+    local ok,why=identitySame(self,g)
+    if ok then
+      restoreGesture(self,g)
+      self:notice("SEND EDIT CANCELLED")
+    else
+      self:notice(why)
+    end
+    self.rackNext=nil
+    return true
   end
-  self.rackNext=nil
-  return true
+  local states=self.pageStates
+  local s=states and states.ROUTING_WIDE
+  if s and s.plan then
+    s.plan=nil
+    self:notice("CANCELLED")
+    self.rackNext=nil
+    return true
+  end
+  return false
 end
 
 local function writeImmediate(self,tr,idx,dest,key,value,desc,msg)
@@ -276,6 +309,7 @@ end
 local function closeWide(self,s)
   if self.routingDrag then self:routingCancel() end
   if self:searchEditing("routing_wide") then self:searchStop() end
+  s.plan=nil
   s.open=false
   self.rackNext=nil
 end
@@ -325,6 +359,25 @@ local function sidebarWide(self,s,c)
       "CLICK: MUTE / SEND MODE","RIGHT CLICK BAR: RESET","RECEIVE AND HW: VIEW ONLY"}
     for i,line in ipairs(lines) do
       label(self,line,x+8,top+(i-1)*20,w-16,20,14,soft())
+    end
+    top=top+#lines*20
+  end
+  if tr then
+    local gap=6
+    local by=top+8
+    local bw=floor((w-16-gap)/2)
+    if bw>40 and h+260-by>=44 then
+      if button(self,x+8,by,bw,30,"SIDECHAIN","PREVIEW AND CREATE SIDECHAIN SEND","rose")==1 then
+        ui.hit(self,"ROUTING_WIDE","newSidechain")
+        return true
+      end
+      if button(self,x+8+bw+gap,by,bw,30,"FX RETURN","PREVIEW AND CREATE FX RETURN TRACK","mint")==1 then
+        ui.hit(self,"ROUTING_WIDE","newReturn")
+        return true
+      end
+      if h+260-by>=66 then
+        label(self,"PREVIEW FIRST / ESC CANCEL",x+8,by+33,w-16,18,13,soft(),.5,true)
+      end
     end
   end
   return false
@@ -388,6 +441,149 @@ local function headerWide(c,self)
     label(self,string.format("%d SEND  /  %d RECEIVE  /  %d HW",c.ns or 0,c.nr or 0,c.nh or 0),
       u+90,295,w-(u-x)-104,25,14,soft(),1,true)
   end
+end
+
+-- Route creation previews -------------------------------------------------
+-- A plan never writes during preview. Source and target start from the
+-- current track and can be changed from the preview rows; channels default to
+-- an explicit sidechain pair of 3/4 while the target main path stays 1/2.
+local PLAN_Y,PLAN_ROW_H,PLAN_ROW_STEP=328,30,33
+
+local function trackChoices(self,current)
+  local labels,tracks={},{}
+  if r.CountTracks and r.GetTrack then
+    for i=0,r.CountTracks(0)-1 do
+      local t=r.GetTrack(0,i)
+      if t and self:validTrack(t) then
+        local n=floor(tonumber(get_tr_num(t,"IP_TRACKNUMBER",0)) or 0)
+        labels[#labels+1]=(t==current and "• " or "  ")..string.format("%02d   %s",n,self:trackLabel(t))
+        tracks[#tracks+1]=t
+      end
+    end
+  end
+  return labels,tracks
+end
+
+local function newSidechainPlan(self,tr)
+  local dst
+  if r.CountTracks and r.GetTrack then
+    for i=0,r.CountTracks(0)-1 do
+      local t=r.GetTrack(0,i)
+      if t and t~=tr and self:validTrack(t) then dst=t;break end
+    end
+  end
+  if not dst then return nil end
+  return self:newRoutePlan("sidechain",tr,dst,{dstChan=2})
+end
+
+local function newReturnPlan(self,tr)
+  local name=self.routeTrackName and self:routeTrackName("FX RETURN") or "FX RETURN"
+  return self:newRoutePlan("return",tr,nil,{newTrack=true,name=name})
+end
+
+local function pickPlanField(self,s,field)
+  local p=s.plan
+  if not p then return end
+  if field=="src" then
+    local labels,tracks=trackChoices(self,p.src)
+    local i=self:menu(labels)
+    local t=tracks[i]
+    if t and self:same() then
+      if not p.newTrack and t==p.dst then self:notice("SAME TRACK")
+      else p.src=t;p.srcId=r.GetTrackGUID and r.GetTrackGUID(t) or nil end
+    end
+  elseif field=="target" then
+    if p.kind=="return" then
+      local labels,tracks={"+ NEW FX RETURN TRACK"},{false}
+      local all,list=trackChoices(self,p.newTrack and nil or p.dst)
+      if p.newTrack then labels[1]="• "..labels[1] end
+      for i=1,#all do labels[#labels+1],tracks[#tracks+1]=all[i],list[i] end
+      local i=self:menu(labels)
+      if i and i>=1 then
+        local t=tracks[i]
+        if t==false then
+          p.newTrack=true;p.dst=nil;p.dstId=nil;p.dstChan=0
+          p.name=self.routeTrackName and self.routeTrackName("FX RETURN") or "FX RETURN"
+        elseif t then
+          if t==p.src then self:notice("SAME TRACK")
+          else
+            p.newTrack=false;p.dst=t;p.dstId=r.GetTrackGUID and r.GetTrackGUID(t) or nil
+            p.dstChan=0;p.name=nil
+          end
+        end
+      end
+    else
+      local labels,tracks=trackChoices(self,p.dst)
+      local i=self:menu(labels)
+      local t=tracks[i]
+      if t and self:same() then
+        if t==p.src then self:notice("SAME TRACK")
+        else p.dst=t;p.dstId=r.GetTrackGUID and r.GetTrackGUID(t) or nil end
+      end
+    end
+  elseif field=="chan" then
+    if p.kind=="sidechain" then
+      local keys={2,4,6}
+      local names={"3/4   SIDECHAIN 3-4","5/6   SIDECHAIN 5-6","7/8   SIDECHAIN 7-8"}
+      for i,k in ipairs(keys) do if p.dstChan==k then names[i]="• "..names[i] end end
+      local i=self:menu(names)
+      if keys[i] then p.dstChan=keys[i] end
+    end
+  end
+  self.rackNext=nil
+end
+
+local function drawPlan(self,s,c)
+  local plan=s.plan
+  local info=self:routePlanInfo(plan)
+  local err=self:routePlanCheck(plan)
+  local x,w=c.x+8,c.w-20
+  local y=PLAN_Y
+  rect(x,y,w,262,c.line)
+  rect(x+1,y+1,w-2,260,c.paper)
+  rect(x+2,y+2,w-4,30,c.stripe)
+  local title=info.sidechain and "PREVIEW  /  CREATE SIDECHAIN" or
+    (plan.kind=="return" and "PREVIEW  /  CREATE FX RETURN" or "PREVIEW  /  CREATE SEND")
+  label(self,title,x+12,y+2,w-24,30,16,primary(),0,true)
+  local rowX,rowW=x+10,w-20
+  local ry0=y+40
+  local function row(i,titleText,value,action,tip)
+    local ry=ry0+i*PLAN_ROW_STEP
+    local k=button(self,rowX,ry,rowW,PLAN_ROW_H,"",action and tip or nil,"light")
+    label(self,titleText,rowX+10,ry,84,PLAN_ROW_H,14,soft(),0,true)
+    label(self,value or "",rowX+96,ry,rowW-106,PLAN_ROW_H,16,action and primary() or soft(),0,true)
+    if k==1 and action then
+      ui.hit(self,"ROUTING_WIDE","planPick",action)
+      return true
+    end
+  end
+  local srcText=string.format("%02d   %s",info.srcIndex,info.srcName)
+  local dstText=info.newTrack and ("NEW  "..string.format("%02d   %s",info.dstIndex,info.newName)) or
+    string.format("%02d   %s",info.dstIndex,info.dstName)
+  if row(0,"SOURCE",srcText,"src","CLICK: CHANGE SOURCE TRACK") then return end
+  if row(1,"TARGET",dstText,"target",info.sidechain and "CLICK: CHANGE TARGET TRACK"
+      or "CLICK: NEW RETURN OR EXISTING TRACK") then return end
+  if row(2,"MAPPING",info.routeText,info.sidechain and "chan" or nil,
+      info.sidechain and "CLICK: CHOOSE SIDECHAIN CHANNELS" or nil) then return end
+  if row(3,"ADD",info.addText,nil,nil) then return end
+  local sy=ry0+4*PLAN_ROW_STEP
+  if err then
+    label(self,"BLOCKED: "..err,rowX+4,sy,rowW-8,22,15,CORAL,0,true)
+  else
+    label(self,"READY / CONFIRM TO WRITE ONCE",rowX+4,sy,rowW-8,22,15,
+      night.on and MINT or INDIGO,0,true)
+  end
+  label(self,info.pluginHint,rowX+4,sy+22,rowW-8,18,13,soft(),0,true)
+  local by=y+222
+  if button(self,x+12,by,150,30,"CONFIRM","WRITE TRACK / CHANNELS / SEND AS ONE UNDO","rose")==1 then
+    ui.hit(self,"ROUTING_WIDE","planConfirm")
+    return
+  end
+  if button(self,x+170,by,110,30,"CANCEL","CLOSE PREVIEW WITHOUT WRITING","light")==1 then
+    ui.hit(self,"ROUTING_WIDE","planCancel")
+    return
+  end
+  label(self,"ESC: CANCEL   /   CLICK A ROW TO CHANGE",x+290,by,w-300,30,13,soft(),1,true)
 end
 
 local function wideHit(self,s,action,value,right)
@@ -461,6 +657,43 @@ local function wideHit(self,s,action,value,right)
       writeImmediate(self,v.tr,v.idx,v.dest,"D_PAN",np,"Send pan","SEND PAN "..panText(np))
     end
     return
+  elseif action=="newSidechain" or action=="newReturn" then
+    local tr=self:target()
+    if not self:validTrack(tr) or get_tr_num(tr,"IP_TRACKNUMBER",0)<=0 then
+      return self:notice("SELECT A TRACK")
+    end
+    local p
+    if action=="newSidechain" then
+      p=newSidechainPlan(self,tr)
+      if not p then return self:notice("NEED TWO TRACKS") end
+    else
+      p=newReturnPlan(self,tr)
+    end
+    s.plan=p
+    self.rackNext=nil
+    return
+  elseif action=="planPick" then
+    pickPlanField(self,s,value)
+    return
+  elseif action=="planConfirm" then
+    local p=s.plan
+    if not p then return end
+    local res,err=self:confirmRoutePlan(p)
+    if not res then
+      self:notice(err or "ROUTE FAILED")
+      self.rackNext=nil
+      return
+    end
+    s.plan=nil
+    local msg=p.kind=="sidechain" and ("SIDECHAIN CREATED  "..tostring(res.dstPair or "3/4"))
+      or p.kind=="return" and "FX RETURN CREATED" or "SEND CREATED"
+    self:notice(msg)
+    self.rackNext=nil
+    return
+  elseif action=="planCancel" then
+    if s.plan then s.plan=nil;self:notice("CANCELLED") end
+    self.rackNext=nil
+    return
   end
 end
 
@@ -507,6 +740,7 @@ local function drawWide(self,s,c)
   local ok=c:begin(n)
   if suppress then self.wheel=wheel end
   if not ok then return end
+  if s.plan then drawPlan(self,s,c);return end
   if n==0 then
     local msg=not tr and "SELECT A TRACK" or total==0 and "NO SENDS OR RECEIVES" or "NO MATCHES"
     label(self,msg,c.x+8,c.top,c.w-16,c.available,17,soft(),.5)
