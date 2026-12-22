@@ -218,10 +218,7 @@ local function header(c,self)
   -- Keep GO, RESET and text size at their original right-aligned positions;
   -- the history window selector shares the freed space beside the search box.
   local field=w-372
-  local editing=self:searchEditing("finder")
-  local k=button(self,x+6,265,field,25,"","FIND TRACK / SHIFT: DIALOG / RIGHT: CLEAR",editing and "mint" or "light")
-  label(self,self:searchDisplay("finder",s.query,"Find tracks or #number..."),x+16,265,field-20,25,17,
-        s.query=="" and soft() or primary())
+  local k=focus.searchField(self,"finder",s.query,"Find tracks or #number...",x+6,field,"FIND TRACK / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return act(self,"search",nil,k==2) end
     return act(self,"edit")

@@ -20,7 +20,7 @@ WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.p
 # binaries export Audition but omit sync, or declare rateX100000 as a double.
 DECK_API = tuple(b"API_MarineDeck_" + name + b"\0" for name in (
     b"Audition", b"AuditionEx", b"AuditionInfo", b"Compare", b"CompareLevel",
-    b"CompareTrim", b"CompareAlign", b"Scope",
+    b"CompareTrim", b"CompareAlign", b"Scope", b"ScopeView",
 )) + (b"int\0const char*,int,int,int,int,int,int\0file,db,ms,automatic,rateX100000,preserve,loop\0",)
 
 
@@ -31,7 +31,7 @@ def windows_modules():
     binary = (canvas/"reaper_marine_deck.dll").read_bytes()
     if (not binary.startswith(b"MZ") or b"MARINEPOCKETSTAGE" not in binary
             or any(name not in binary for name in DECK_API + (b"API_MarineDeck_Wheel\0",))):
-        raise ValueError("Rebuild the Win64 Pocket Stage action with synchronized audition and IN MIX")
+        raise ValueError("Rebuild the Win64 Pocket Stage action with synchronized audition, IN MIX and ScopeView")
     renderer = (canvas/"MarineCanvas.dll").read_bytes()
     if not renderer.startswith(b"MZ") or b"DropPaint" not in renderer:
         raise ValueError("Rebuild the Win64 canvas with sample drop preview")
@@ -39,7 +39,7 @@ def windows_modules():
             ART+"arrange/MarineCanvas.dll": renderer,
             **{"Source/"+name: (canvas/name).read_bytes()
                for name in ("deck_action.cpp","deck_action.h","deck_preview.h","deck_compare.h","Build.ps1",
-                            "preview_guard.h","preview_source_api.h","deck_scope.h","scope_signal.h",
+                            "preview_guard.h","preview_source_api.h","deck_scope.h","scope_signal.h","scope_analysis.h",
                             "scope_screen.h","scope_surface.h","scope_font.h","wheel_motion.h","deck_wheel.h",
                             "arrange_canvas.cpp","deck_row.h","ruler_sky.h","drop_overlay.h")}}
 
@@ -56,7 +56,7 @@ def mac_canvas():
         size = int.from_bytes(binary[header+12:header+16], "big")
         arch = binary[offset:offset+size]
         if any(name not in arch for name in DECK_API + (b"API_MarineCanvas_Drop",)):
-            raise ValueError("Rebuild the Mac canvas with synchronized audition and IN MIX for both architectures")
+            raise ValueError("Rebuild the Mac canvas with synchronized audition, IN MIX and ScopeView for both architectures")
     return binary
 
 

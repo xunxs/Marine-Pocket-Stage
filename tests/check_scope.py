@@ -30,12 +30,14 @@ function r.MarineDeck_Scope(src,num,ms,mode,rate)
 end
 """
 
-def exercise(script, size, ratio):
+def exercise(script, size, ratio, modes=True):
     extra = f"""
 function reaper.GetOS() return '{"OSX64" if ratio==2 else "Other"}' end
 local init=gfx.init
 function gfx.init(...) init(...);gfx.ext_retina={ratio} end
 """
+    if modes:
+        extra += "\nreaper.MarineDeck_ScopeView=reaper.MarineDeck_Scope\n"
     with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA + MOCK + extra):
         p = gfx.PanelPreview(str(script), scale=1, dock_size=size, auto_dock=False)
     h = p.H
@@ -65,6 +67,25 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     for ps in (2,0):
         step()
         assert work.scope.autoHold and work.scope.hold and h.mode&2
+    if modes:
+        click(x+7,y+7)
+        assert h.mode>>6==1 and work.scope.autoHold and h.mode&2
+        click(x+key+6,y+30)
+        assert h.mode&4 and h.mode&2
+        h.zoom=2
+        step()
+        step()
+        assert h.mode>>4==5 and work.scope.tilt==1
+        click(x+7,y+7)
+        assert h.mode>>6==2 and h.mode&2 and not h.mode&12
+        click(x+key+6,y+30)
+        assert h.mode>>4==9 and work.scope.vecZoom==1
+        click(x+7,y+7)
+        assert h.mode<4 and work.scope.hold and work.scope.zoom==0
+        click(x+7,y+7)
+        assert h.mode>>4==5 and h.mode&4
+        click(x+7,y+7)
+        click(x+7,y+7)
     click(x+2*key+8,y+30)
     assert not work.scope.hold and not work.scope.autoHold
     step()
@@ -143,3 +164,5 @@ with TemporaryDirectory() as tmp:
     script.write_text(build_panel.assemble().replace(entry,"_G.H.work,_G.H.fit=work,fit\n"+entry),encoding="utf-8")
     for size,ratio in [(None,1),((926,260),1),((720,410),1),((2560,1582),2)]:
         exercise(script,size,ratio)
+
+    exercise(script,None,1,modes=False)

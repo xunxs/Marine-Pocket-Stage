@@ -388,10 +388,7 @@ local function headerWide(c,self)
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
   local search=w-300
-  local editing=self:searchEditing("routing_wide")
-  local k=button(self,x+6,265,search,25,"","SEARCH ROUTES / RIGHT: CLEAR","light")
-  label(self,self:searchDisplay("routing_wide",s.query,"Find routes..."),x+15,265,search-19,25,17,
-    s.query~="" and primary() or soft())
+  local k=focus.searchField(self,"routing_wide",s.query,"Find routes...",x+6,search,"SEARCH ROUTES")
   if k then
     if k==2 then setQuery(self,s,"")
     else

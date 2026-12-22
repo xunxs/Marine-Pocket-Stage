@@ -209,9 +209,7 @@ local function header(c,self)
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
   local search=w-300
-  local editing=self:searchEditing("fx_browser")
-  local k=button(self,x+6,265,search,25,"","SEARCH / SHIFT: DIALOG / RIGHT: CLEAR",editing and "mint" or "light")
-  label(self,self:searchDisplay("fx_browser",s.query,"Find plug-ins..."),x+15,265,search-19,25,17,s.query~="" and primary() or soft())
+  local k=focus.searchField(self,"fx_browser",s.query,"Find plug-ins...",x+6,search,"SEARCH / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return action(self,"search",nil,k==2) end
     return action(self,"edit")

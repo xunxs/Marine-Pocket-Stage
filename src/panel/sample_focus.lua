@@ -112,6 +112,17 @@ local function button(self,x,y,w,h,name,hint,style,off)
   label(self,name,x,y+(pressed and 1 or -1),w,h,0,ink)
   if hot then return self.left and 1 or self.right and 2 or nil end
 end
+-- Wide browsers share the keycap, baseline, font and focus indication.
+-- A page owns its filter and decides what an explicit Shift-click does.
+function focus.searchField(self,target,value,placeholder,x,w,tip,off)
+  local editing=self:searchEditing(target)
+  local k=button(self,x,265,w,25,"",tip.." / RIGHT: CLEAR",editing and "mint" or "light",off)
+  local ink=editing and DEEP or value and value~="" and primary() or soft()
+  local delta=target=="samples" and self.sampleSize-2 or target=="routing_wide" and 0
+    or ((self.rackFontSize or 21)-21)//3
+  label(self,self:searchDisplay(target,value,placeholder),x+10,265,w-20,25,17+2*delta,ink)
+  return k
+end
 function focus.rackPager(c,self,at,last)
   local x=c.x+c.w
   if button(self,x-69,265,29,25,"<","PREVIOUS PAGE",nil,at==0)==1 then return -1 end
@@ -495,23 +506,6 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
   self.rackText={}
   if monitor(self,x,height,ink,line,paper,stripe) then return true end
   rect(x+2,262,w-4,61,stripe)
-  local m=self.compare
-  if m then
-    -- M03 replacement strategy: the cap names the mode and clicking cycles
-    -- KEEP -> TRANSIENT -> SYNC (right-click reverses). The line beside it
-    -- reports the offset/rate/length, unavailability reason and loop state.
-    local modeLabel,modeTip,status,statusKind=self:compareModeInfo(m)
-    local modeStyle=statusKind=="bad" and "rose" or (m.mode~="keep" and "mint" or "light")
-    local k=button(self,x+10,273,64,24,modeLabel,modeTip,modeStyle)
-    if k then
-      self:cycleCompareMode(k==2 and -1 or 1)
-      return true
-    end
-    if status and status~="" then
-      local sc=statusKind=="bad" and accent() or (statusKind=="ok" and primary() or soft())
-      label(self,status,x+82,273,w-92,24,13,sc,0,true)
-    end
-  end
   rect(x+4,323,w-8,1,line)
   if height>=188 and compareBar(self,x,w,height,line,stripe) then return true end
   local dir=self.directory
@@ -533,16 +527,23 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
   local path=parent and parent.path or dir
   local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory or self:metaFilterActive()
   local edge=x+w-6
-  local search=clamp(floor(w*.30),175,420)
+  local compactMix=self.compare and w<920
+  local search=min(floor(w*.46),edge-u-(compactMix and 229 or 122))
   local sx=edge-search
   local pw=sx-u-5
   if path then
     local hot=self:hit(u,265,pw,26,self.fileDeep and "JUMP TO FOLDER" or "FOLD / RIGHT: JUMP TO FOLDER")
     if hot then rect(u,265,pw,26,paper) end
-    folderIcon(u+6,275,night.on)
     local trail=path:gsub("[/\\]$",""):gsub("[/\\]","  /  ")
     if self.rootClosed and not self.fileDeep then trail="+ "..trail end
-    label(self,trail,u+28,265,pw-32,26,detailSize(self),primary(),0,true)
+    if compactMix and not hot then
+      -- Hover restores the path and its folder actions in short headers.
+      local _,_,status,kind=self:compareModeInfo(self.compare)
+      label(self,status,u+4,265,pw-8,26,13,kind=="bad" and accent() or primary(),0,true)
+    else
+      folderIcon(u+6,275,night.on)
+      label(self,trail,u+28,265,pw-32,26,detailSize(self),primary(),0,true)
+    end
     if hot and self.left and not self.fileDeep then self:toggleFolder(parent,parentIndex);return true
     elseif hot and (self.left or self.right) then
       if parent then self:fileFolder(parent.path) else self:fileAction("path") end
@@ -550,16 +551,10 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
     end
   else label(self,"Sample library",u+6,265,pw-8,26,detailSize(self),soft()) end
   local sw=search-(clear and 32 or 0)
-  local editing=self:searchEditing("samples")
-  local hot=not locked and self:hit(sx,265,sw,26,"SEARCH FILES AND SUBFOLDERS / SHIFT: DIALOG")
-  rect(sx,265,sw,26,(hot or editing) and accent() or line)
-  rect(sx+1,266,sw-2,24,paper)
-  local c=(hot or editing) and accent() or soft()
-  frame(sx+9,272,9,9,c,1,2)
-  for i=0,3 do rect(sx+17+i,280+i,2,2,c) end
-  label(self,self:searchDisplay("samples",self.fileQuery,"Find samples..."),sx+29,265,sw-34,26,detailSize(self),self.fileQuery~="" and primary() or soft())
-  if hot and self.left then
-    if self.shift then self:fileAction("find")
+  k=focus.searchField(self,"samples",self.fileQuery,"Find samples...",sx,sw,"SEARCH SUBFOLDERS / SHIFT: DIALOG",locked)
+  if k then
+    if k==2 then self:fileFilter("")
+    elseif self.shift then self:fileAction("find")
     else
       self:searchStart("samples",self.fileQuery or "",{
         apply=function(v) self:fileFilter(v) end,
@@ -595,6 +590,14 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
       return true
     end
   end
+  -- Keep IN MIX controls away from OPEN, the path and the editor.
+  local m=self.compare
+  if m then
+    local name,tip,status,kind=self:compareModeInfo(m)
+    k=key(295,74,name,tip,kind=="bad" and "rose" or m.mode~="keep" and "mint" or "light")
+    if k then self:cycleCompareMode(k==2 and -1 or 1);return true end
+    if not compactMix then label(self,status,u,295,x+w-208-u,26,13,kind=="bad" and accent() or soft(),0,true) end
+  end
 end
 function focus.pages(self,edge,at,last,rows,n)
   if button(self,edge-68,295,29,26,"<","PREVIOUS ROWS",nil,at==0)==1 then return -1 end
@@ -605,7 +608,8 @@ function focus.range(self,edge,at,rows,n)
   if n<=rows then focus.pages(self,edge,0,0,rows,n) end
   local badge=self.sampleIndexBadge and self:sampleIndexBadge(n)
   local txt=badge or (self.searchBusy and "SCAN  "..n or n==0 and "0 / 0" or (at+1).."-"..min(at+rows,n).." / "..n)
-  label(self,txt,edge-202,295,125,26,14,soft(),1)
+  local bw=self.compare and min(125,edge-self.sampleLeft-620) or 125
+  label(self,txt,edge-77-bw,295,bw,26,14,soft(),1)
 end
 
 function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)

@@ -361,6 +361,9 @@ with TemporaryDirectory() as tmp:
     typein(end - 110, 272, "snare")
     assert wait(lambda: not work.searchBusy, 8)
     assert work.fileQuery == "snare" and len(work.fileRows) == 1
+    # The same recessed input as Finder and FX, with space for long names.
+    found = [v for _, v in work.rackText.items() if v[1] == "snare" and v[3] == 265]
+    assert len(found) == 1 and found[0][5] == 25 and found[0][6] == 17
     # Typing digits/spaces inside the field never reaches BASKET or transport.
     starts, clicks_before = h.starts, len(h.clicks)
     click(end - 110, 272)

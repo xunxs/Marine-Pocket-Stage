@@ -92,11 +92,13 @@ Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Stud
 
 用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。该测试同时核对 MATCH 的 FX 前源电平测量窗口（同源相差 12 dB、静音、短瞬态和窗口截断）以及只作用于临时试听的候选补偿（限幅、不写入、恢复与异常退出后清除），并核对 M03 的对齐映射 `MarineDeck_CompareAlign`（保留原偏移的透传、瞬态偏移的源时间映射、SYNC 倍率下的有效长度与限幅、无音高变速接口时的拒绝及 Trial 专属、不序列化）。`check_compare_match.py` 用模拟宿主覆盖比较栏的 MATCH 开关、补偿读数、FX 前后区分、非线性效果和目标变化后的清理，以及旧版扩展缺少测量接口时的回退。`check_compare_apply.py` 覆盖 M03 的 KEEP/TRANS/SYNC 选择与状态显示、前导静音瞬态对齐与钳位、候选短于偏移、120→150 的 ×1.25 / 3.2 秒有效长度与保调、淡入淡出与锁定、MATCH 不写增益、APPLY 与撤销恢复 A、临时循环在取消/页签/换工程/退出及录音后的恢复，以及自动化写入和拉伸标记的拒绝。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
 
-投影示波器与掌机动作一起编译。音频回调的接口定义参见 [REAPER SDK](https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h)，许可见 `preview_source_api.h`。OUT 只在投影请求时注册输出回调。回调写入固定容量的立体声缓冲，主线程处理触发、绘制和窗口跟随。PRE 使用独立的轨道音频读取器。运行以下测试核对波形、布局、鼠标穿透和掌机控制。
+投影示波器与掌机动作一起编译。音频回调的接口定义参见 [REAPER SDK](https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h)，许可见 `preview_source_api.h`。OUT 只在投影请求时注册输出回调。回调写入固定容量的立体声缓冲，主线程处理触发、绘制和窗口跟随。PRE 使用独立的轨道音频读取器。扩展通过 MarineDeck_ScopeView 声明多视图支持，旧扩展仍可运行 SCOPE。FFT 和 VEC 在主线程复用一次双声道打包变换，使用 Hann 窗，44.1/48 kHz 时为 4096 点。只在当前视图需要新数据时计算，定格后使用已保存的双声道片段。运行以下测试核对波形、布局、鼠标穿透和掌机控制。
 
 ```powershell
 python tests/check_scope.py
 g++.exe -std=c++17 -O2 -static tests/scope_signal.cpp -o build/testscope.exe
+g++.exe -std=c++17 -O2 -static tests/scope_analysis.cpp -o build/testanalysis.exe
+./build/testanalysis.exe
 .\build\testscope.exe
 g++.exe -std=c++17 -O2 -static tests/scope_windows.cpp -o build/testscopewin.exe -luser32 -lgdi32
 .\build\testscopewin.exe

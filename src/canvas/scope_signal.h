@@ -100,6 +100,17 @@ struct Trace {
             prev=y;
         }
         data.assign(src.begin()+start,src.begin()+start+n);
+        measure(channel);
+    }
+    void window(const std::vector<Pair>& src,int rate,int length) {
+        clear(); hz=rate;
+        if (src.size()<2) return;
+        data.assign(src.end()-std::min(src.size(),size_t(length)),src.end());
+        measure(0);
+    }
+private:
+    void measure(int channel) {
+        const int n=int(data.size());
         double ll=0,rr=0,lr=0;
         for (auto p:data) {
             double a=p.l,b=p.r;

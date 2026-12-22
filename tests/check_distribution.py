@@ -49,7 +49,8 @@ def check_guards():
         with patch("release_zip.ROOT", out):
             dylib.write_bytes(universal([current, current]))
             assert mac_canvas() == dylib.read_bytes()
-            for stale in (current.replace(b"AuditionEx", b"Old"), current.replace(b"rateX100000", b"rate")):
+            for stale in (current.replace(b"AuditionEx", b"Old"), current.replace(b"rateX100000", b"rate"),
+                          current.replace(b"ScopeView", b"OldScope")):
                 (canvas / "reaper_marine_deck.dll").write_bytes(b"MZ MARINEPOCKETSTAGE API_MarineDeck_Wheel\0" + stale)
                 for load, slices in ((windows_modules, None), (mac_canvas, [stale, current]), (mac_canvas, [current, stale])):
                     if slices:
@@ -59,7 +60,7 @@ def check_guards():
                     except ValueError as error:
                         assert "synchronized audition" in str(error)
                     else:
-                        raise AssertionError("accepted stale native audition API")
+                        raise AssertionError("accepted stale Pocket Stage API")
 
 
 def check_files(out):
@@ -90,7 +91,7 @@ def check_files(out):
                     assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
                     for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "deck_preview.h",
                                  "deck_compare.h", "preview_guard.h", "preview_source_api.h",
-                                 "deck_scope.h", "scope_surface.h", "scope_screen.h", "scope_signal.h", "scope_font.h",
+                                 "deck_scope.h", "scope_surface.h", "scope_screen.h", "scope_signal.h", "scope_analysis.h", "scope_font.h",
                                  "deck_wheel.h", "wheel_motion.h"):
                         assert z.read(path.stem + "/Source/" + name) == (ROOT / "src/canvas" / name).read_bytes()
             print("PASS", path.name)

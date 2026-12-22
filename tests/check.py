@@ -510,7 +510,7 @@ end
             return {a[1]:a[6] for a in work.rackText.values()}
         sizes=rack_sizes()
         assert all(sizes[s]==0 for s in ("OPEN","UP","ROOT","FAV","RECENT","SOUND","TYPE","MEDIA","AUTO"))
-        assert sizes["Find samples..."]==16 and sizes["Kick1.wav"]==18
+        assert sizes["Find samples..."]==17 and sizes["Kick1.wav"]==18
         if fit.rackH>=298:
             # The same word (e.g. KICK) can also be a non-button metadata tag.
             keys={a[1] for a in work.rackText.values() if a[6]==0}

@@ -1,5 +1,5 @@
 #pragma once
-#include "scope_signal.h"
+#include "scope_analysis.h"
 #include "scope_font.h"
 #include <cstdio>
 #include <string>
@@ -60,6 +60,7 @@ inline std::string db(double value) {
 class Screen {
     int w=0,h=0,s=1,bottom=0,x0=0,x1=0,mid=0,amp=0,zoom=1;
     bool night=false;
+    View view=View::Scope;
     std::vector<Color> base;
     void dot(int x,int y,Color c,int a) {
         if ((unsigned)x>=(unsigned)w || (unsigned)y>=(unsigned)h || a<=0) return;
@@ -110,6 +111,106 @@ class Screen {
             block(x+i*s*d,y+(6-a-b)*s,s,s,iris);
         }
     }
+    int frequencyX(double f) const {
+        return x0+int(std::lround(std::log10(f/20.)*(x1-x0)/3));
+    }
+    void spectrumGrid() {
+        for (int hz:{20,50,100,200,500,1000,2000,5000,10000,20000}) {
+            int x=frequencyX(hz);
+            block(x,mid-amp,1,2*amp+1,ice,hz==1000?106:55);
+            text(x,bottom-30*s,hz<1000?std::to_string(hz):std::to_string(hz/1000)+"K",
+                 hz==1000?gold:ice,s,hz==20000?2:1);
+        }
+        for (int i=0;i<=5;++i) {
+            int y=mid-amp+2*amp*i/5;
+            text(x0-5*s,y-3*s,std::to_string(-18*i),i==1?gold:ice,s,2);
+            if (i==0 || i==5) block(x0,y,x1-x0+1,1,ice,75);
+            else for (int x=x0;x<x1;x+=6*s) block(x,y,3*s,1,i==1?gold:ice,i==1?148:57);
+        }
+    }
+    void spectrum(const Analysis& a) {
+        if (a.amplitude.empty()) return;
+        const int last=int(a.amplitude.size())-1;
+        const double tilt=zoom==1?0:zoom==2?3:4.5;
+        // Interpolate at low frequencies. At high frequencies retain *all*
+        // local maxima in a pixel, including narrow tones between x samples.
+        double bin=20/a.step,ratio=std::pow(1000.,1./(x1-x0));
+        int prev[2]={},first=int(std::ceil(bin));
+        for (int x=x0;x<=x1 && bin<last+1;++x,bin*=ratio) {
+            int k=std::clamp(int(bin),1,last),j=std::min(k+1,last);
+            double t=std::max(0.,bin-k);
+            auto p=a.amplitude[k],q=a.amplitude[j];
+            double v[]={p.l+(q.l-p.l)*t,p.r+(q.r-p.r)*t};
+            for (;first<=int(bin) && first<=last;++first) {
+                v[0]=std::max(v[0],double(a.amplitude[first].l));
+                v[1]=std::max(v[1],double(a.amplitude[first].r));
+            }
+            double correction=tilt*std::log2(bin*a.step/1000.);
+            for (int i=1;i>=0;--i) {
+                double level=20*std::log10(std::max(1e-8,v[i]))+correction;
+                int y=mid-amp+int(std::lround(2*amp*std::clamp(-level/90.,0.,1.)));
+                Color color=i?iris:mint;
+                if (x>x0 && (y<mid+amp || prev[i]<mid+amp)) {
+                    line(x-1,prev[i]+1,x,y+1,color,76);
+                    line(x-1,prev[i],x,y,color,i?242:210);
+                }
+                prev[i]=y;
+            }
+        }
+        if (a.peakHz>0) {
+            int x=frequencyX(a.peakHz);
+            for (int y=mid-amp;y<mid+amp;y+=5*s) block(x,y,1,2*s,gold,165);
+            star(x,mid-amp,4*s,gold,255);
+        }
+    }
+    void vectors(const Trace& tr,const Analysis *a) {
+        int cx=w/5,cy=mid+3*s,r=std::min(cx-20*s,amp+2*s);
+        int x=w*42/100,end=w-22*s;
+        block(x-12*s,mid-amp,1,amp*2+5*s,ice,70);
+        for (int d:{-1,1}) {
+            line(cx+d*r,cy,cx,cy-r,ice,110);
+            line(cx+d*r,cy,cx,cy+r,ice,110);
+            line(cx-d*r/2,cy+r/2,cx+d*r/2,cy-r/2,iris,115);
+        }
+        line(cx-r,cy,cx+r,cy,rose,140);
+        line(cx,cy-r,cx,cy+r,mint,140);
+        text(cx-r/2-10*s,cy-r/2-5*s,"L",mint);
+        text(cx+r/2+6*s,cy-r/2-5*s,"R",iris);
+        text(cx,cy+r+3*s,"M",ice,s,1);
+        text(cx-r-10*s,cy-3*s,"S",rose);
+        text(cx+r+5*s,cy-3*s,"S",rose);
+        if (a) {
+            size_t n=tr.data.size(),stride=std::max<size_t>(1,n/5000);
+            for (size_t i=0;i<n;i+=stride) {
+                auto p=tr.data[i];
+                double side=(p.r-p.l)*.5*zoom,m=(p.l+p.r)*.5*zoom;
+                double radius=std::abs(side)+std::abs(m);
+                double scale=r/std::max(1.,radius);
+                int dx=int(std::lround(scale*side)),dy=int(std::lround(scale*m));
+                block(cx+dx-s/2,cy-dy-s/2,s,s,radius>1.001?gold:dx>0?iris:mint,38+int(156*i/n));
+            }
+        }
+        int left=x+44*s,right=end-38*s,zero=(left+right)/2;
+        int top=mid-amp;
+        text(x,top,"BAND",ice); text(left,top,"-1",rose);
+        text(zero,top,"0",ice,s,1); text(right,top,"+1",mint,s,2);
+        text(end,top,"CORR",ice,s,2);
+        const char *labels[]={"LOW","MID","HIGH"};
+        for (int i=0;i<3;++i) {
+            int y=top+12*s+(2*i+1)*(amp*2-6*s)/6;
+            auto b=a?a->bands[i]:Analysis::Band{};
+            text(x,y-3*s,labels[i],ice);
+            int segments=std::min(24,(right-left)/(8*s));
+            for (int j=-segments;j<segments;++j) {
+                int x0=zero+(right-left)*j/(2*segments),x1=zero+(right-left)*(j+1)/(2*segments);
+                bool active=b.valid && (j<0 ? b.corr*segments<j+.5 : b.corr*segments>j+.5);
+                block(x0,y-4*s,x1-x0-s,8*s,j<0?rose:mint,active?242:43);
+            }
+            block(zero-s,y-6*s,s,12*s,ice,164);
+            char v[24]; std::snprintf(v,sizeof(v),"%+.2f",b.corr);
+            text(end,y-3*s,b.valid?v:"--",!b.valid?ice:b.corr<0?rose:mint,s,2);
+        }
+    }
     void background(Box box,bool dark) {
         w=box.w; h=box.h; bottom=h-box.beam-1; night=dark;
         s=box.scale();
@@ -157,20 +258,23 @@ class Screen {
         x0=37*s; x1=w-12*s;
         int top=29*s,low=bottom-36*s;
         mid=(top+low)/2; amp=(low-top)/2;
-        for (int i=0;i<=20;++i) {
-            int x=x0+(x1-x0)*i/20;
-            block(x,mid-amp,1,2*amp+1,ice,i%2?28:57);
-            block(x,mid-2*s,1,4*s+1,ice,188);
-        }
-        for (int i=-4;i<=4;++i) {
-            int y=mid-i*amp/4;
-            if (!(i%4)) block(x0,y,x1-x0+1,1,ice,i?84:148);
-            else for (int x=x0;x<x1;x+=6*s) block(x,y,2*s,1,ice,i%2?38:98);
-            if (!(i%2)) {
-                const char *units[]={"1",".5",".25",".125"};
-                int idx=(zoom==4?2:zoom==2?1:0)+(std::abs(i)==2);
-                text(x0-5*s,y-3*s,i?std::string(i>0?"+":"-")+units[idx]:"0",ice,s,2);
-                block(x0-2*s,y,3*s,1,ice,205);
+        if (view==View::FFT) spectrumGrid();
+        if (view==View::Scope) {
+            for (int i=0;i<=20;++i) {
+                int x=x0+(x1-x0)*i/20;
+                block(x,mid-amp,1,2*amp+1,ice,i%2?28:57);
+                block(x,mid-2*s,1,4*s+1,ice,188);
+            }
+            for (int i=-4;i<=4;++i) {
+                int y=mid-i*amp/4;
+                if (!(i%4)) block(x0,y,x1-x0+1,1,ice,i?84:148);
+                else for (int x=x0;x<x1;x+=6*s) block(x,y,2*s,1,ice,i%2?38:98);
+                if (!(i%2)) {
+                    const char *units[]={"1",".5",".25",".125"};
+                    int idx=(zoom==4?2:zoom==2?1:0)+(std::abs(i)==2);
+                    text(x0-5*s,y-3*s,i?std::string(i>0?"+":"-")+units[idx]:"0",ice,s,2);
+                    block(x0-2*s,y,3*s,1,ice,205);
+                }
             }
         }
         for (int x:{8*s,w-9*s}) star(x,bottom-8*s,3*s,gold,206);
@@ -224,54 +328,82 @@ class Screen {
 public:
     std::vector<Color> pixels;
     void render(Box box,bool dark,const Trace& tr,int ms,int channel,bool hold,
-                const std::string& source,const std::string& idle,int gain=1,bool stopped=false) {
-        if (w!=box.w || h!=box.h || bottom!=box.h-box.beam-1 || night!=dark || zoom!=gain) {
+                const std::string& source,const std::string& idle,int gain=1,bool stopped=false,
+                View next=View::Scope,const Analysis *analysis=nullptr) {
+        if (w!=box.w || h!=box.h || bottom!=box.h-box.beam-1 || night!=dark || zoom!=gain || view!=next) {
+            view=next;
             zoom=gain;
             background(box,dark);
         }
         else pixels=base;
         Color ink=dark?ice:0x4c4067, accent=dark?gold:0x963760;
         text(44*s,7*s,stopped?"STOPPED":"MARINE",stopped?accent:ink);
-        text((stopped?90:84)*s,7*s,"// SCOPE",dark?0xf7bada:0xa23768);
+        text((stopped?90:84)*s,7*s,view==View::Scope?"// SCOPE":view==View::FFT?"// FFT":"// VEC",dark?0xf7bada:0xa23768);
         text(144*s,7*s,source,ink);
-        if (w>465*s && tr.hz) text(244*s,7*s,std::to_string(tr.hz)+" HZ",ink);
-        std::string mode=hold && !stopped?"HOLD":tr.trigger==1?"RISE L":tr.trigger==2?"RISE R":"FREE";
+        if (w>482*s && tr.hz) text(244*s,7*s,std::to_string(tr.hz)+" HZ",ink);
         int right=w-12*s;
-        text(right-103*s,7*s,mode,accent,s,2);
-        text(right-47*s,7*s,std::to_string(ms)+" MS",ink,s,2);
-        for (int i=0;i<2;++i) {
-            Color c=i?(dark?iris:0x8754a4):(dark?mint:0x13635c);
-            if (channel && channel!=i+1) c=dark?0x887792:0xc29eb6;
-            int xx=right-(33-i*20)*s;
-            block(xx,8*s,5*s,5*s,c); text(xx+8*s,7*s,i?"R":"L",ink);
-        }
-        if (tr.trigger) {
-            int x=x0+(x1-x0)/10;
-            for (int y=mid-amp;y<mid+amp;y+=5*s) block(x,y,1,2*s,gold,152);
-            for (int i=0;i<4*s;++i) block(x-i,mid-amp-i-1,2*i+1,1,gold);
-        }
-        for (int i=0;i<=5;++i) {
-            int x=x0+(x1-x0)*i/5;
-            text(x, bottom-30*s, std::to_string(ms*i/5)+(i==5?" MS":""),ice,s,i==5?2:1);
+        if (view==View::Scope) {
+            std::string mode=hold && !stopped?"HOLD":tr.trigger==1?"RISE L":tr.trigger==2?"RISE R":"FREE";
+
+            text(right-103*s,7*s,mode,accent,s,2);
+            text(right-47*s,7*s,std::to_string(ms)+" MS",ink,s,2);
+            for (int i=0;i<2;++i) {
+                Color c=i?(dark?iris:0x8754a4):(dark?mint:0x13635c);
+                if (channel && channel!=i+1) c=dark?0x887792:0xc29eb6;
+                int xx=right-(33-i*20)*s;
+                block(xx,8*s,5*s,5*s,c); text(xx+8*s,7*s,i?"R":"L",ink);
+            }
+            if (tr.trigger) {
+                int x=x0+(x1-x0)/10;
+                for (int y=mid-amp;y<mid+amp;y+=5*s) block(x,y,1,2*s,gold,152);
+                for (int i=0;i<4*s;++i) block(x-i,mid-amp-i-1,2*i+1,1,gold);
+            }
+            for (int i=0;i<=5;++i) {
+                int x=x0+(x1-x0)*i/5;
+                text(x, bottom-30*s, std::to_string(ms*i/5)+(i==5?" MS":""),ice,s,i==5?2:1);
+            }
+        } else {
+            if (hold && !stopped) text(right-122*s,7*s,"HOLD",accent,s,2);
+            if (view==View::FFT) {
+                text(right-45*s,7*s,zoom==1?"0 DB/OCT":zoom==2?"+3 DB/OCT":"+4.5 DB/OCT",accent,s,2);
+                block(right-33*s,8*s,5*s,5*s,dark?mint:0x13635c);
+                block(right-13*s,8*s,5*s,5*s,dark?iris:0x8754a4);
+                text(right-25*s,7*s,channel?"M":"L",ink);
+                text(right-5*s,7*s,channel?"S":"R",ink);
+            } else text(right,7*s,"200 / 2000 HZ",accent,s,2);
         }
         bool valid=idle.empty() && tr.data.size()>=2;
-        if (valid) {
+        if (view==View::Vector) vectors(tr,valid?analysis:nullptr);
+        if (valid && view==View::FFT && analysis) spectrum(*analysis);
+        if (valid && view==View::Scope) {
             if (channel!=1) plot(tr,true,iris);
             if (channel!=2) plot(tr,false,mint);
-        } else if (idle!="STOPPED") {
+        } else if (!valid && idle!="STOPPED") {
             int hw=int(idle.size()*3+9)*s;
             block(w/2-hw,mid-8*s,2*hw,16*s,0x26253f,222);
             text(w/2,mid-3*s,idle,ice,s,1);
         }
         int y=bottom-13*s;
-        text(17*s,y,"PEAK",ice);
-        text(47*s,y,valid?db(tr.peak)+" DBFS":"--",tr.peak>=1?rose:mint);
-        text(w*31/100,y,"RMS",ice);
-        text(w*31/100+24*s,y,valid?db(tr.rms)+" DBFS":"--",gold);
-        text(w*60/100,y,"CORR",ice);
-        char v[24]; std::snprintf(v,sizeof(v),"%+.2f",tr.corr);
-        text(w*60/100+30*s,y,valid && tr.stereo?v:"--",tr.corr<0?rose:iris);
-        if (valid && tr.peak>=1) text(w-60*s,y,"0 DBFS",rose,s,2);
+        if (view==View::FFT) {
+            text(17*s,y,"PEAK",ice);
+            std::string readout="--";
+            if (valid && analysis && analysis->peakHz>0) {
+                char f[32]; std::snprintf(f,sizeof(f),"%.1f HZ  ",analysis->peakHz);
+                readout=f+pitch(analysis->peakHz);
+            }
+            text(48*s,y,readout,gold);
+            text(w*39/100,y,"REF -18 DB",ice);
+            text(w*61/100,y,"TILT AT 1K",iris);
+        } else {
+            text(17*s,y,"PEAK",ice);
+            text(47*s,y,valid?db(tr.peak)+" DBFS":"--",tr.peak>=1?rose:mint);
+            text(w*31/100,y,"RMS",ice);
+            text(w*31/100+24*s,y,valid?db(tr.rms)+" DBFS":"--",gold);
+            text(w*60/100,y,"CORR",ice);
+            char v[24]; std::snprintf(v,sizeof(v),"%+.2f",tr.corr);
+            text(w*60/100+30*s,y,valid && tr.stereo?v:"--",tr.corr<0?rose:iris);
+            if (valid && tr.peak>=1 && w>=488*s) text(w-60*s,y,"0 DBFS",rose,s,2);
+        }
         // Same backing-pixel bounds for the key and its native hit target.
         auto k=box.zoomKey();
         Color edge=zoom>1?gold:iris,fill=zoom>1?0x564059:0x3b3864;
@@ -280,9 +412,10 @@ public:
             block(k.x+cut,k.y+j*s,k.w-2*cut,s,edge);
             if (j>0 && j<15) block(k.x+cut+s,k.y+j*s,k.w-2*cut-2*s,s,fill);
         }
-        text(k.x+8*s,y,std::to_string(zoom)+"X",zoom>1?gold:ice);
+        if (view==View::FFT) text(k.x+3*s,y,zoom==1?"FLAT":zoom==2?"+3":"+4.5",zoom>1?gold:ice);
+        else text(k.x+8*s,y,std::to_string(zoom)+"X",zoom>1?gold:ice);
         for (int j=-3;j<=3;++j)
-            block(k.x+(28-std::abs(j))*s,y+(3+j)*s,2*s,s,edge);
+            block(k.x+((view==View::FFT?32:28)-std::abs(j))*s,y+(3+j)*s,2*s,s,edge);
     }
     void reset() { *this=Screen{}; }
 };
