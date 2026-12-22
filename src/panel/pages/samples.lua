@@ -68,7 +68,12 @@ local function draw(self,_,c)
       end
       return
     end
-    return c:empty(self.scan and "READING FOLDER" or self.searchBusy and "SEARCHING SUBFOLDERS" or
+    local badge=self.sampleIndexBadge and self:sampleIndexBadge(0)
+    local idx=self.sampleIdx and self.sampleIdx.idx
+    if idx and idx.limited and not self.searchBusy then
+      return c:empty("INDEX LIMITED ("..string.upper(tostring(idx.limitReason or "ROWS"))..") / PARTIAL")
+    end
+    return c:empty(self.scan and "READING FOLDER" or badge or self.searchBusy and "SEARCHING SUBFOLDERS" or
       self.starSamples and #self.starPaths==0 and "STAR A SAMPLE TO SAVE IT" or
       self.rootClosed and not self.fileDeep and "CLICK FOLDER NAME TO EXPAND" or
       self.files and #self.files>0 and "NO MATCHES" or "NO AUDIO / CHECK FOLDER")
@@ -81,7 +86,7 @@ local function draw(self,_,c)
       or object.category~="OTHER" and object.category or object.type
     local color=object.dir and c.accent or c.accents[2]
     local tip=object.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: AUDITION / DRAG: INSERT"
-    if not object.dir then tip=tip.."  ·  "..self:metaTagText(object.path) end
+    if not object.dir then tip=tip.."  ·  "..self:metaTagText(object.path,object) end
     local hot,cy,y=c:row(i,tip,active,nil,nil,object.dir)
     if indent>0 then rect(x+11+indent-8,y,1,rowH,line) end
     if active then rect(x+3,y,2,rowH-1,dark and PINK or RASPBERRY) end

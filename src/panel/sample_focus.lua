@@ -417,7 +417,8 @@ function focus.pages(self,edge,at,last,rows,n)
 end
 function focus.range(self,edge,at,rows,n)
   if n<=rows then focus.pages(self,edge,0,0,rows,n) end
-  local txt=self.searchBusy and "SCAN  "..n or n==0 and "0 / 0" or (at+1).."-"..min(at+rows,n).." / "..n
+  local badge=self.sampleIndexBadge and self:sampleIndexBadge(n)
+  local txt=badge or (self.searchBusy and "SCAN  "..n or n==0 and "0 / 0" or (at+1).."-"..min(at+rows,n).." / "..n)
   label(self,txt,edge-202,295,125,26,14,soft(),1)
 end
 
@@ -426,7 +427,12 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
   local dark=night.on
   local sz=focus.sizes[self.sampleSize]
   if n==0 then
-    local text=self.scan and "Reading folder..." or self.searchBusy and "Searching subfolders..." or
+    local badge=self.sampleIndexBadge and self:sampleIndexBadge(0)
+    local idx=self.sampleIdx and self.sampleIdx.idx
+    local text=self.scan and "Reading folder..." or
+        (idx and idx.limited and not self.searchBusy) and
+          ("Index limited: "..tostring(idx.limitReason or "rows").." / partial results, right-click OPEN to refresh") or
+        badge or self.searchBusy and "Searching subfolders..." or
         self.starSamples and #self.starPaths==0 and "Use the star beside a sample to save it here" or
         self.rootClosed and not self.fileDeep and "Click the folder path above to expand" or
         self.fileDeep and "No matches" or "No audio files in this folder"
@@ -483,10 +489,10 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
       label(self,row.category or "OTHER",cut,y,70,rh,14,active and c or audio,.5,true)
       label(self,row.kind or row.type,right-80,y,67,rh,14,soft(),1,true)
       if metaX then
-        local meta=self:metaFor(row.path)
+        local meta=self:metaFor(row.path,row)
         local manual=meta.manual and (meta.manual.bpm or meta.manual.key or meta.manual.bars)
         local metaColor=manual and accent() or self:metaFilterActive() and audio or soft()
-        label(self,self:metaTagText(row.path),metaX,y,metaW,rh,12,metaColor,.5,manual and true or nil)
+        label(self,self:metaTagText(row.path,row),metaX,y,metaW,rh,12,metaColor,.5,manual and true or nil)
         cut=metaX-4
       end
       if self.fileDeep and row.rel and row.rel~="" then

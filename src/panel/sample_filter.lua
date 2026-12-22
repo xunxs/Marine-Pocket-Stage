@@ -228,12 +228,16 @@ function work:metaSaveFixes()
   self.metaFixPages=#pages
 end
 
-function work:metaFor(path)
-  if type(path)~="string" or path=="" then return {source={},confidence={},manual={},auto={}} end
-  self:metaEnsureFixes()
-  self.metaCache=self.metaCache or {}
-  local cached=self.metaCache[path]
-  if cached then return cached end
+local function autoKeyLabel(auto)
+  local root=normAcc(auto and auto.keyRoot)
+  if auto and auto.key and root and auto.keyMode then return keyLabel(root,auto.keyMode) end
+end
+
+-- Parse the automatic tags once for the D01 sample index. The index cache
+-- keeps these values instead of the full parser tables, so indexing a large
+-- library never grows metaCache file by file. metaBuilds still counts every
+-- parse so the L02 acceptance check can compare cached re-filtering.
+function work:metaParseAuto(path)
   local rel=path
   local root=self.libraryRoot
   if root and #root>0 and #path>#root and path:sub(1,#root)==root then rel=path:sub(#root+1) end
@@ -243,6 +247,43 @@ function work:metaFor(path)
     local ok,res=pcall(mod.parse,rel)
     if ok and type(res)=="table" then auto=res end
   end
+  self.metaBuilds=(self.metaBuilds or 0)+1
+  return auto
+end
+
+function work:metaIndexMeta(path)
+  local auto=self:metaParseAuto(path)
+  if auto.bpm==nil and auto.key==nil and auto.bars==nil then return nil end
+  local function conf(v) if v=="high" then return 1 elseif v=="medium" then return 2 elseif v=="low" then return 3 end end
+  local function src(v) if v=="filename" then return 1 elseif v=="directory" then return 2 end end
+  local c=auto.confidence or {}
+  local s=auto.source or {}
+  return {bpm=auto.bpm,key=autoKeyLabel(auto),bars=auto.bars,
+          conf=conf(c.bpm) or conf(c.key) or conf(c.bars),
+          src=src(s.bpm) or src(s.key) or src(s.bars)}
+end
+
+-- Index rows carry automatic tags only. Rebuild the same auto shape that the
+-- parser returns so display, filters and manual edits stay identical when the
+-- index was restored from its cache.
+local function autoFromHint(row)
+  local auto={source={},confidence={}}
+  auto.bpm=tonumber(row.bpm)
+  auto.bars=tonumber(row.bars)
+  local key=row.key
+  if type(key)=="string" and key~="" then
+    local k=key:gsub("♯","#"):gsub("♭","b")
+    local root,suffix=k:match("^([A-G][#b]?)(m?)$")
+    if root then
+      auto.keyRoot,auto.keyMode=root,suffix=="m" and "minor" or "major"
+      auto.key=keyLabel(root,auto.keyMode)
+    end
+  end
+  return auto
+end
+
+local function metaResolve(self,path,auto)
+  self:metaEnsureFixes()
   local m={auto=auto,bpm=auto.bpm,bars=auto.bars,source={},confidence={},manual={}}
   if type(auto.source)=="table" then for k,v in pairs(auto.source) do m.source[k]=v end end
   if type(auto.confidence)=="table" then for k,v in pairs(auto.confidence) do m.confidence[k]=v end end
@@ -266,20 +307,45 @@ function work:metaFor(path)
       m.bars=fix.bars;m.manual.bars=true;m.source.bars="manual";m.confidence.bars="manual"
     end
   end
-  self.metaCache[path]=m
-  self.metaBuilds=(self.metaBuilds or 0)+1
   return m
 end
 
-function work:metaTagText(path)
-  local m=self:metaFor(path)
+function work:metaFor(path,hint)
+  if type(path)~="string" or path=="" then return {source={},confidence={},manual={},auto={}} end
+  self:metaEnsureFixes()
+  self.metaCache=self.metaCache or {}
+  local cached=self.metaCache[path]
+  if cached then return cached end
+  local auto
+  if hint and rawget(hint,"_i")~=nil then auto=autoFromHint(hint)
+  else auto=self:metaParseAuto(path) end
+  local m=metaResolve(self,path,auto)
+  self.metaCache[path]=m
+  return m
+end
+
+-- Filters use the index row's automatic tags directly instead of caching a
+-- full table for every candidate. Manual ExtState overrides still win.
+function work:rowMeta(row)
+  if not row then return nil end
+  if rawget(row,"_i")~=nil then
+    local path=row.path
+    local cached=self.metaCache and self.metaCache[path]
+    if cached then return cached end
+    return metaResolve(self,path,autoFromHint(row))
+  end
+  return self:metaFor(row.path)
+end
+
+function work:metaTagText(path,row)
+  local m=self:metaFor(path,row)
   local b=m.bpm and fmtNum(m.bpm) or "?"
   local k=m.keyText or "?"
   local ba=m.bars and (tostring(m.bars).."b") or "?"
   return b.." "..k.." "..ba
 end
-function work:metaTagManual(path)
-  local m=self:metaFor(path)
+function work:metaTagManual(path,row)
+  local m=self:metaFor(path,row)
   local f=m.manual or {}
   return (f.bpm or f.key or f.bars) and true or false
 end
@@ -315,7 +381,7 @@ end
 function work:rowMatchesMeta(row)
   if not self:metaFilterActive() then return true end
   if not row or row.dir or not row.path then return true end
-  local m=self:metaFor(row.path)
+  local m=self:rowMeta(row)
   local unknownAllowed=self.metaUnknown~=false
   local tol=self.metaNearTol or 0
   if tol>0 then
@@ -470,8 +536,8 @@ end
 
 -- Manual tag edit: one compact line "BPM KEY BARS"; "-" means auto.
 -- Cancel/Esc in the native dialog leaves the stored tags untouched.
-function work:metaEditValue(path)
-  local m=self:metaFor(path)
+function work:metaEditValue(path,row)
+  local m=self:metaFor(path,row)
   local b=m.bpm and fmtNum(m.bpm) or "-"
   local k=m.keyText or "-"
   local ba=m.bars and tostring(m.bars) or "-"
@@ -503,7 +569,7 @@ function work:editSampleMeta(row)
   if path:find("[\t\r\n]") then self:notice("UNSUPPORTED PATH");return false end
   local ok,s=r.GetUserInputs("MARINE  /  SAMPLE TAGS",1,
     "BPM KEY BARS（空格分隔；- 表示自动；留空清除手工标签）,extrawidth=320,separator="..string.char(31),
-    self:metaEditValue(path))
+    self:metaEditValue(path,row))
   if not ok or not self:same() then return false end
   s=trim(s or "")
   local fixes=self:metaEnsureFixes()
@@ -520,7 +586,7 @@ function work:editSampleMeta(row)
   elseif #toks==2 then bpmTok,keyTok,barsTok=toks[1],toks[2],"-"
   else bpmTok,keyTok,barsTok=toks[1],table.concat(toks," ",2,#toks-1),toks[#toks] end
   local function blank(t) return t=="-" or t=="_" or t=="?" or t=="" end
-  local auto=self:metaFor(path).auto or {}
+  local auto=self:metaFor(path,row).auto or {}
   local fix={}
   if not blank(bpmTok) then
     local v=tonumber(bpmTok)
