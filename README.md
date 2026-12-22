@@ -379,6 +379,8 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 ## 源码与反馈
 
+[开发任务清单](TODO.md) · [接手项目与版本管理](HANDOFF.md)
+
 [构建与测试](docs/build.md) · [Lua 掌机](src/panel) · [主题生成器](src/theme) · [Windows 背景模块](src/canvas) · [Mac 壁纸扩展](src/macos/MarineCanvas.mm) · [反馈问题](https://github.com/xunxs/Marine-Pocket-Stage/issues)
 
 开发者可以在 [pages 目录](src/panel/pages) 中添加掌机标签或宽屏工具。[页面注册示例](docs/build.md#新增掌机页面) 介绍了如何绘制列表、响应点击和按键，以及在切换工程时隔离页面状态。
