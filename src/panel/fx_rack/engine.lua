@@ -1,6 +1,13 @@
 -- A rack is a REAPER container. Its children are parallel containers with
 -- ordinary serial inserts and one stereo output stage each. No background
 -- Lua is needed for the saved mix, including a muted single chain.
+--
+-- Architectural boundary: this file is an inspector/controller for REAPER's
+-- native FX graph. It does not host plug-ins, render audio, or keep a second
+-- routing graph. The small Rack Output JSFX is only a transparent stereo
+-- gain/balance/mute/solo stage needed for native parallel-chain controls.
+-- Every structural edit below is written to the track's native Container
+-- state and remains editable in REAPER's own FX window after MARINE closes.
 local R={prefix="MPS Rack - ",branch="MPS Chain - ",file="MarinePocketStage/RackOutput_v1.jsfx"}
 work.fxRack=R
 R.source=[=[desc:MARINE Rack Output v1
@@ -223,6 +230,25 @@ function R.lane(s,rid,name,muted)
     assert(r.TrackFX_SetParam(s.tr,trim.idx,0,-6),"Safe parallel gain")
   end
   return lane.id
+end
+-- Create an empty, editable signal skeleton. Templates deliberately contain
+-- no third-party FX and no hidden track. They only call the same native
+-- Container operations used by +CHAIN and +DRY, so the user can inspect,
+-- rename, reorder, bypass, or delete every part in REAPER itself.
+function R.structure(s,kind)
+  local names
+  if kind==1 then names={"Dry","Wet"}
+  elseif kind==2 then names={"Sub","Punch","Air"}
+  elseif kind==3 then names={"Dry","Punch","Space","Air"}
+  else return false end
+  local made={}
+  if not R.change(s,"Create structure",function()
+    local rid=R.at(s,s.rid or s.root).id
+    for _,name in ipairs(names) do made[#made+1]=R.lane(s,rid,name,false) end
+  end) then return false end
+  if made[#made] then R.focus(s,made[#made]) end
+  R.note(s,table.concat(names," / ").." structure ready")
+  return true
 end
 function R.group(s,pid,items,name)
   local p=R.at(s,pid)

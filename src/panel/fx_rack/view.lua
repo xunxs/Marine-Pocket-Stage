@@ -408,6 +408,10 @@ function R.draw(s,now)
     local w=X-L-8
     front(L,w)
     caption("PARALLEL",L+9,body,80,rose)
+    if key("+ SET",X-226,body+5,70,24,"normal")==1 then
+      local k=self:menu({"DRY + WET / A-B","SUB + PUNCH + AIR / Bass","DRY + PUNCH + SPACE + AIR / Design","Cancel"})
+      if k and k>0 and k<4 then later(function() R.structure(s,k) end) end
+    end
     if key("+ CHAIN",X-151,body+5,76,24,"normal")==1 then later(function() addLane(false) end) end
     if key("+ DRY",X-71,body+5,55,24)==1 then later(function() addLane(false) end) end
     local y=body+41
