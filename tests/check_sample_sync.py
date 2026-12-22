@@ -536,6 +536,14 @@ def check_audition(code):
     step()
     assert approx(last("start")["rate"], 1.25)
 
+    # Playhead crossed a tempo marker. The edit cursor stayed at 0 (150 BPM).
+    p.rt.execute("H.tempoAt=function(t) if t>0.1 then return 132 end end")
+    step()
+    assert approx(last("start")["rate"], 1.1) and work.syncPlaying.targetBpm == 132
+    p.rt.execute("H.tempoAt=nil")
+    step()
+    assert approx(last("start")["rate"], 1.25)
+
     # Stopping the project ends the beat-loop preview with no residue.
     h.ps = 0
     step()

@@ -237,12 +237,12 @@ function work:sampleSyncModel(s,row,opts)
   local meta=path and self:metaFor(path,row or s) or nil
   local pos=opts.pos
   if pos==nil then pos=r.GetPlayPosition and r.GetPlayPosition() or 0 end
+  local playing=not opts.placement and ((r.GetPlayState() or 0)&1)~=0
   local target=opts.targetBpm
   if not target then
-    if opts.pos~=nil then target=self:tempoAt(pos) else target=self:projectTempo() end
+    if opts.pos~=nil or playing then target=self:tempoAt(pos) else target=self:projectTempo() end
   end
   local tsNum,tsDen=self:sampleMeter(pos)
-  local playing=not opts.placement and ((r.GetPlayState() or 0)&1)~=0
   local hasEx,stretch=self:sampleNativeSync()
   local native=opts.native
   if native==nil then native=stretch and not self.syncDenied end
@@ -514,7 +514,7 @@ function work:sampleTick(now,visible)
     if sp.beatLoop then
       if not playing then self:stopSample();return end
       -- A tempo change while beat-looping restarts on the new grid.
-      local tempo=self:projectTempo()
+      local tempo=r.GetPlayPosition and self:tempoAt(r.GetPlayPosition()) or self:projectTempo()
       if sp.targetBpm and abs(tempo-sp.targetBpm)>0.005 then
         self:startSamplePreview(row,nil);return
       end

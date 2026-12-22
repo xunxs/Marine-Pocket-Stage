@@ -79,7 +79,7 @@ static int update(int db,int ms,int automatic) {
 static int start(const char *path,int db,int ms,int automatic,double rate,bool preserve,bool loop) {
     if (!path || !*path) return -1;
     finish();
-    if (!(rate>0)) rate=1.0;
+    if (!(rate>0)) return -1;
     if (rate!=1.0 && (!pitchShiftAvailable() || rate<minRate || rate>maxRate)) return -1;
     auto *source=openFile(path);
     if (!source) return -1;
@@ -124,22 +124,18 @@ static void *vararg(void **args,int n) {
     return reinterpret_cast<void *>(static_cast<intptr_t>(result));
 }
 static void *varargEx(void **args,int n) {
-    if (n<4) return reinterpret_cast<void *>(static_cast<intptr_t>(-1));
+    if (n!=7) return reinterpret_cast<void *>(static_cast<intptr_t>(-1));
     auto number=[&](int i){return static_cast<int>(reinterpret_cast<intptr_t>(args[i]));};
-    double rate=1.0;
-    if (n>4 && args[4]) rate=*static_cast<double *>(args[4]);
-    if (!(rate>0)) rate=1.0;
-    const int preserve=n>5 && args[5] ? number(5) : 1;
-    const int loop=n>6 && args[6] ? number(6) : 0;
+    // An integer zero (including pitch OFF) arrives as a null pointer.
     const int result=auditionEx(static_cast<const char *>(args[0]),number(1),number(2),number(3),
-        static_cast<int>(rate*100000.0+0.5),preserve,loop);
+        number(4),number(5),number(6));
     return reinterpret_cast<void *>(static_cast<intptr_t>(result));
 }
-static void *varargInfo(void **,int) {
-    return reinterpret_cast<void *>(static_cast<intptr_t>(info(0)));
+static void *varargInfo(void **args,int n) {
+    return reinterpret_cast<void *>(static_cast<intptr_t>(n==1 ? info(static_cast<int>(reinterpret_cast<intptr_t>(args[0]))) : 0));
 }
 static char definition[]="int\0const char*,int,int,int\0file,db,ms,automatic\0Preview audio with independent level. Empty file: ms -1 query, -2 stop, -3 change gain, otherwise seek.";
-static char definitionEx[]="int\0const char*,int,int,int,double,int,int\0file,db,ms,automatic,rate,preserve,loop\0Preview at a playback rate (1=original), optional pitch preservation and looping. ms is the source start offset. Returns source ms or -1.";
+static char definitionEx[]="int\0const char*,int,int,int,int,int,int\0file,db,ms,automatic,rateX100000,preserve,loop\0Preview at a playback rate (100000=original), optional pitch preservation and looping. ms is the source start offset. Returns source ms or -1.";
 static char definitionInfo[]="int\0int\0what\0Preview capabilities. what=0: bit 0 variable speed / pitch preservation.";
 static void unload() {
     if (!reg) return;

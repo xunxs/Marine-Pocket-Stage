@@ -7,6 +7,7 @@
 #include "../src/canvas/deck_preview.h"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <vector>
 using namespace marine_preview;
@@ -175,8 +176,8 @@ int main() {
         FakeShift *ps=lastShift;
         assert(src->ready() && ps);
         closeTo(ps->tempo,1.25);
-        closeTo(ps->shift,0.0);
-        closeTo(ps->formant,0.0);
+        closeTo(ps->shift,1.0);
+        closeTo(ps->formant,1.0);
         assert(ps->quality==-1);
         closeTo(src->GetLength(),3.2);
         // Output frames follow source frames 1:1 in order (FIFO stand-in);
@@ -208,7 +209,7 @@ int main() {
         delete src;
         assert(alive==0);
     }
- // ---- Varispeed (no pitch preservation): shift follows rate in semitones. ----
+ // ---- Varispeed (no pitch preservation): shift follows the rate ratio. ----
     {
         lastShift=nullptr;
         std::atomic<bool> autoLv{false};
@@ -217,7 +218,7 @@ int main() {
         FakeShift *ps=lastShift;
         assert(src->ready() && ps);
         closeTo(ps->tempo,0.5);
-        closeTo(ps->shift,-12.0);
+        closeTo(ps->shift,0.5);
         closeTo(src->GetLength(),8.0);
         Block b(100);
         b.t.time_s=0.0;
@@ -232,7 +233,7 @@ int main() {
         ps=lastShift;
         assert(ps);
         closeTo(ps->tempo,2.0);
-        closeTo(ps->shift,12.0);
+        closeTo(ps->shift,2.0);
         closeTo(src->GetLength(),2.0);
         delete src;
     }
@@ -293,6 +294,7 @@ int main() {
             b.t.samples_out=0;
             src->GetSamples(&b.t);
             assert(b.t.samples_out==256);
+            assert(ps->q.size()/2<=80); // queued output must not grow per block
             for (int i=0;i<256;++i) {
                 const double p=b.at(i);
                 assert(std::isfinite(p) && std::fabs(p)<=1.0);
@@ -348,8 +350,22 @@ int main() {
         // Half speed without pitch preservation.
         assert(auditionEx("a.wav",-18,0,0,50000,0,0)==0);
         FakeShift *ps=lastShift;
-        assert(ps && std::fabs(ps->tempo-0.5)<1e-9 && std::fabs(ps->shift+12.0)<1e-9);
+        assert(ps && std::fabs(ps->tempo-0.5)<1e-9 && std::fabs(ps->shift-0.5)<1e-9);
         assert(audition("",0,-2,0)==-1);
+        // Exercise the actual ReaScript declaration and vararg entry point.
+        // Passing 125000 as a double and scaling twice used to play at 1x.
+        assert(std::strcmp(definitionEx+4,"const char*,int,int,int,int,int,int")==0);
+        auto arg=[](intptr_t v){return reinterpret_cast<void *>(v);};
+        char path[]="a.wav";
+        void *args[]={path,arg(-18),arg(1000),arg(0),arg(125000),arg(0),arg(1)};
+        assert(varargEx(args,7)==arg(1000));
+        closeTo(player.position,.8);
+        closeTo(player.source->GetLength(),3.2);
+        closeTo(lastShift->shift,1.25);
+        closeTo(lastShift->formant,1.);
+        assert(player.loop && varargEx(args,6)==arg(-1));
+        args[4]=nullptr;
+        assert(varargEx(args,7)==arg(-1));
         // Rate range and missing pitch API are refused instead of faked.
         assert(auditionEx("a.wav",-18,0,0,500000,1,0)==-1 && player.source==nullptr);
         createPitchShift=nullptr;

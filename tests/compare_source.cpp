@@ -83,17 +83,18 @@ public:
 // block plumbing and length can be verified without a host or audio device.
 class FakeShift final : public marine_preview::IReaperPitchShift {
     std::vector<marine_preview::ReaSample> buf;
-    int filled=0, read=0;
+    int filled=0, read=0, channels=0;
 public:
     double tempo=1., shift=0.;
     void set_srate(double) override {}
-    void set_nch(int) override {}
+    void set_nch(int n) override { channels=n; }
     void set_shift(double s) override { shift=s; }
     void set_formant_shift(double) override {}
     void set_tempo(double t) override { tempo=t; }
     void Reset() override { filled=0; read=0; }
     marine_preview::ReaSample *GetBuffer(int size) override {
-        if (static_cast<int>(buf.size())<size) buf.resize(static_cast<size_t>(size));
+        assert(channels>0);
+        buf.resize(static_cast<size_t>(size)*channels);
         return buf.data();
     }
     void BufferDone(int n) override { filled=n; read=0; }
@@ -101,7 +102,7 @@ public:
     bool IsReset() override { return false; }
     int GetSamples(int requested, marine_preview::ReaSample *out) override {
         const int n=std::min(requested,filled-read);
-        for (int i=0;i<n;++i) out[i]=buf[static_cast<size_t>(read+i)];
+        std::copy_n(buf.data()+static_cast<size_t>(read)*channels,static_cast<size_t>(n)*channels,out);
         read+=n;
         return n;
     }
@@ -278,20 +279,21 @@ int main() {
         return lastShift;
     };
     assert(mix::alignSet(synced,0,125000,1)==0);
-    assert(lastShift && std::fabs(lastShift->tempo-1.25)<1e-9 && std::fabs(lastShift->shift)<1e-9);
+    assert(lastShift && std::fabs(lastShift->tempo-1.25)<1e-9 && std::fabs(lastShift->shift-1.)<1e-9);
     // Loud is 2.0 s; at 1.25x the effective audition length is 1.6 s.
     assert(std::fabs(source->GetLength()-1.6)<1e-9);
     mb.samples_out=0; blockBuf[0]=0;
     mb.length=4;
     source->GetSamples(&mb);
-    assert(mb.samples_out==4 && std::abs(blockBuf[0]-.5)<1e-9);
+    assert(mb.samples_out==4);
+    for (double sample:blockBuf) assert(std::abs(sample-.5)<1e-9);
     // Beyond the effective 1.6 s end, the rate branch returns silence.
     mb.time_s=1.7; mb.samples_out=0; blockBuf[0]=7;
     source->GetSamples(&mb);
     assert(mb.samples_out==0 && blockBuf[0]==0.);
-    // Pitch-off uses varispeed shift 12*log2(rate).
+    // Pitch-off follows the speed ratio.
     assert(mix::alignSet(synced,0,125000,0)==0);
-    assert(lastShift && std::fabs(lastShift->shift-12.*std::log2(1.25))<1e-9);
+    assert(lastShift && std::fabs(lastShift->shift-1.25)<1e-9);
     // Trim still applies after the mapping, before track FX.
     assert(mix::trimSet(synced,-1200)==-1200);
     mb.time_s=0; mb.samples_out=0; blockBuf[0]=0;

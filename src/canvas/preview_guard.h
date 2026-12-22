@@ -12,6 +12,20 @@ namespace marine_preview {
 static IReaperPitchShift *(*createPitchShift)(int)=nullptr;
 inline bool pitchShiftAvailable() { return createPitchShift!=nullptr; }
 
+// REAPER uses ratios for both pitch and formants. Zero is not neutral.
+inline void configurePitch(IReaperPitchShift *shifter,double rate,bool preserve) {
+    shifter->SetQualityParameter(-1);
+    shifter->set_tempo(rate);
+    shifter->set_shift(preserve ? 1.0 : rate);
+    shifter->set_formant_shift(1.0);
+}
+
+// A stretch engine can return more than a block per input block. Consume
+// queued frames before feeding more, particularly for long slow loops.
+inline int drainPitch(IReaperPitchShift *shifter,int want,ReaSample *samples) {
+    return std::clamp(shifter->GetSamples(want,samples),0,want);
+}
+
 // All channels share the same attenuation. Never amplify quiet material.
 // No allocations, locks, analysis of other files or project routing here.
 class Guard {
@@ -103,12 +117,7 @@ public:
         if (std::fabs(rate-1.0)<1e-9) rate=1.0;
         if (rate!=1.0) {
             shifter=createPitchShift ? createPitchShift(REAPER_PITCHSHIFT_API_VER) : nullptr;
-            if (shifter) {
-                shifter->SetQualityParameter(-1);
-                shifter->set_tempo(rate);
-                shifter->set_shift(preserve ? 0.0 : 12.0*std::log2(rate));
-                shifter->set_formant_shift(0.0);
-            }
+            if (shifter) configurePitch(shifter,rate,preserve);
         }
         length=duration/rate;
     }
@@ -190,6 +199,7 @@ public:
             shifter->set_nch(nch);
             formatRate=sr;
             formatChannels=nch;
+            primed=false;
         }
         // While looping the feed already wraps the file, so the shifter keeps
         // running across the loop point whichever way the host advances
@@ -202,10 +212,10 @@ public:
             readTime=loop ? wrapTime(outTime*rate,duration) : outTime*rate;
             primed=true;
         }
-        int produced=0,iterations=0;
+        int produced=seek ? 0 : drainPitch(shifter,want,b->samples),iterations=0;
         while (produced<want && iterations++<64) {
             const int need=want-produced;
-            int request=static_cast<int>(std::ceil(need*(rate>1.0 ? rate : 1.0)))+16;
+            int request=static_cast<int>(std::ceil(need*rate));
             if (request>16384) request=16384;
             if (request<16) request=16;
             ReaSample *buf=shifter->GetBuffer(request);
@@ -237,9 +247,7 @@ public:
             shifter->BufferDone(filled);
             if (eof && !loop) shifter->FlushSamples();
             const int remaining=want-produced;
-            int got=shifter->GetSamples(remaining,b->samples+static_cast<size_t>(produced)*nch);
-            if (got<0) got=0;
-            if (got>remaining) got=remaining;
+            int got=drainPitch(shifter,remaining,b->samples+static_cast<size_t>(produced)*nch);
             produced+=got;
             if (eof && got==0) break;
             if (filled==0 && got==0) break;

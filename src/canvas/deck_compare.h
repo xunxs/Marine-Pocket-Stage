@@ -145,6 +145,7 @@ public:
             a->shifter->set_nch(nch);
             a->formatRate=sr;
             a->formatChannels=nch;
+            a->primed=false;
         }
         bool seek=!a->primed;
         if (!seek && std::fabs(outTime-a->expectOut)>1.5/sr) seek=true;
@@ -153,10 +154,10 @@ public:
             a->readTime=outTime*rate;
             a->primed=true;
         }
-        int produced=0, iterations=0;
+        int produced=seek ? 0 : drainPitch(a->shifter,want,block->samples), iterations=0;
         while (produced<want && iterations++<64) {
             const int need=want-produced;
-            int request=static_cast<int>(std::ceil(need*(rate>1. ? rate : 1.)))+16;
+            int request=static_cast<int>(std::ceil(need*rate));
             if (request>16384) request=16384;
             if (request<16) request=16;
             ReaSample *buf=a->shifter->GetBuffer(request);
@@ -182,9 +183,7 @@ public:
             }
             a->shifter->BufferDone(filled);
             if (eof) a->shifter->FlushSamples();
-            int got=a->shifter->GetSamples(need,block->samples+static_cast<size_t>(produced)*nch);
-            if (got<0) got=0;
-            if (got>need) got=need;
+            int got=drainPitch(a->shifter,need,block->samples+static_cast<size_t>(produced)*nch);
             produced+=got;
             if (eof && got==0) break;
             if (filled==0 && got==0) break;
@@ -357,10 +356,7 @@ static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
     if (!unity) {
         a->shifter=createPitchShift ? createPitchShift(REAPER_PITCHSHIFT_API_VER) : nullptr;
         if (!a->shifter) { delete a; return ALIGN_ERROR; }
-        a->shifter->SetQualityParameter(-1);
-        a->shifter->set_tempo(a->rate);
-        a->shifter->set_shift(a->preserve ? 0. : 12.*std::log2(a->rate));
-        a->shifter->set_formant_shift(0.);
+        configurePitch(a->shifter,a->rate,a->preserve);
     }
     try { s->aligns.push_back(a); }
     catch (...) { delete a; return ALIGN_ERROR; }

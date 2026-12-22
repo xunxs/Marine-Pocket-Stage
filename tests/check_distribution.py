@@ -1,13 +1,25 @@
 """Check the release archives without starting REAPER or reading user preferences."""
 from pathlib import Path, PurePosixPath
+from struct import pack
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from zipfile import ZipFile
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from release_zip import BASE, MAC_CANVAS, SCRIPT, VERSION, WIN_DECK, archive, mac_canvas
+from release_zip import BASE, DECK_API, MAC_CANVAS, SCRIPT, VERSION, WIN_DECK, archive, mac_canvas, windows_modules
 from build_panel import DST
+
+
+def universal(slices):
+    header = bytes.fromhex("cafebabe00000002")
+    payload = b""
+    for cpu, data in zip((0x01000007, 0x0100000c), slices):
+        part = data + b"API_MarineCanvas_Drop"
+        header += pack(">5I", cpu, 0, 48 + len(payload), len(part), 0)
+        payload += part
+    return header + payload
 
 
 def check_guards():
@@ -27,6 +39,27 @@ def check_guards():
             else:
                 raise AssertionError(key)
         assert not list(out.iterdir())
+
+        # Pre-sync builds and the earlier double-rate ABI must never ship.
+        canvas = out / "src/canvas"
+        canvas.mkdir(parents=True)
+        (out / "build").mkdir()
+        current = b"".join(DECK_API)
+        dylib = out / "build/reaper_marine_canvas.dylib"
+        with patch("release_zip.ROOT", out):
+            dylib.write_bytes(universal([current, current]))
+            assert mac_canvas() == dylib.read_bytes()
+            for stale in (current.replace(b"AuditionEx", b"Old"), current.replace(b"rateX100000", b"rate")):
+                (canvas / "reaper_marine_deck.dll").write_bytes(b"MZ MARINEPOCKETSTAGE API_MarineDeck_Wheel\0" + stale)
+                for load, slices in ((windows_modules, None), (mac_canvas, [stale, current]), (mac_canvas, [current, stale])):
+                    if slices:
+                        dylib.write_bytes(universal(slices))
+                    try:
+                        load()
+                    except ValueError as error:
+                        assert "synchronized audition" in str(error)
+                    else:
+                        raise AssertionError("accepted stale native audition API")
 
 
 def check_files(out):
