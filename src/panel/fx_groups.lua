@@ -241,4 +241,444 @@ function fxGroups.results(self,s)
     for _,item in ipairs(self.catalog) do match(item) end
   end
 end
+
+-- F02: saved whole-chain presets. They live in this machine's ExtState (the
+-- same paged format as groups), never in the project or the sample library.
+-- Each item keeps the exact registration name returned by TrackFX_GetFXName,
+-- the chain order, the enabled/bypass state, and named normalized parameter
+-- values. Applying adds new instances (resolved by FX GUID after every add)
+-- and only writes template state to those new instances; existing plug-ins on
+-- a target track are never toggled or rewritten. REPLACE deletes the original
+-- chain only after every new instance was added and verified, and the whole
+-- batch is one undo block.
+do
+local PARAM_CAP=128
+local function clean(s) return (tostring(s):gsub("[%c]"," ")) end
+local function encodeItem(it)
+  local names,vals={},{}
+  for i,p in ipairs(it.params or {}) do
+    names[i]=clean(p.name)
+    vals[i]=string.format("%.12g",p.value)
+  end
+  return table.concat({clean(it.name),it.enabled and "1" or "0",it.offline and "1" or "0",
+    table.concat(names,"\30"),table.concat(vals,"\30")},"\31")
+end
+local function decodeItem(s)
+  local f={}
+  for part in (s.."\31"):gmatch("(.-)\31") do f[#f+1]=part end
+  local name=f[1] or ""
+  if name=="" then return nil end
+  local params={}
+  local names,vals=f[4] or "",f[5] or ""
+  if names~="" and vals~="" then
+    local nl,vl={},{}
+    for part in (names.."\30"):gmatch("(.-)\30") do nl[#nl+1]=part end
+    for part in (vals.."\30"):gmatch("(.-)\30") do vl[#vl+1]=part end
+    for i=1,min(#nl,#vl) do
+      local v=tonumber(vl[i])
+      if v then params[#params+1]={name=nl[i],value=v} end
+    end
+  end
+  return {name=name,enabled=f[2]~="0",offline=f[3]=="1",params=#params>0 and params or nil}
+end
+local function encodeItems(items)
+  local list={}
+  for i,it in ipairs(items) do list[i]=encodeItem(it) end
+  return list
+end
+local function decodeItems(list)
+  local items={}
+  for _,s in ipairs(list) do
+    local it=decodeItem(s)
+    if it then items[#items+1]=it end
+  end
+  return items
+end
+local function lib(self)
+  local cache=self.fxChainLib
+  if cache then return cache end
+  cache={names=read("fxChains"),items={}}
+  for i=1,#cache.names do cache.items[i]=decodeItems(read("fxChain"..i)) end
+  self.fxChainLib=cache
+  return cache
+end
+function work:fxApplyChain(index) return fxGroups.applyChain(self,index) end
+function work:fxChains() return fxGroups.chains(self) end
+function fxGroups.chains(self)
+  local l=lib(self)
+  return l.names,l.items
+end
+local function captureParams(tr,i)
+  if not (r.TrackFX_GetNumParams and r.TrackFX_GetParamName and r.TrackFX_GetParamNormalized) then return nil end
+  local ok,n=pcall(r.TrackFX_GetNumParams,tr,i)
+  if not ok or type(n)~="number" or n<=0 then return nil end
+  local list={}
+  for p=0,min(n,PARAM_CAP)-1 do
+    local ok1,a,b=pcall(r.TrackFX_GetParamName,tr,i,p,"")
+    local name=type(a)=="string" and a or type(b)=="string" and b or nil
+    local ok2,v=pcall(r.TrackFX_GetParamNormalized,tr,i,p)
+    if ok1 and ok2 and name and name~="" and type(v)=="number" then
+      list[#list+1]={name=name,value=v}
+    end
+  end
+  return #list>0 and list or nil
+end
+local function applyInstance(tr,idx,item)
+  if r.TrackFX_GetEnabled and r.TrackFX_SetEnabled then
+    local ok,cur=pcall(r.TrackFX_GetEnabled,tr,idx)
+    local want=item.enabled and true or false
+    if ok and (cur and true or false)~=want then pcall(r.TrackFX_SetEnabled,tr,idx,want) end
+  end
+  if item.params and r.TrackFX_SetParamNormalized and r.TrackFX_GetParamName then
+    local n=0
+    if r.TrackFX_GetNumParams then
+      local ok,v=pcall(r.TrackFX_GetNumParams,tr,idx)
+      if ok and type(v)=="number" then n=v end
+    end
+    for k,p in ipairs(item.params) do
+      local pos=k-1
+      if pos>=0 and pos<n then
+        local ok1,a,b=pcall(r.TrackFX_GetParamName,tr,idx,pos,"")
+        local name=type(a)=="string" and a or type(b)=="string" and b or nil
+        if ok1 and name==p.name then pcall(r.TrackFX_SetParamNormalized,tr,idx,pos,p.value) end
+      end
+    end
+  end
+end
+-- Read-only availability check. The installed FX index is only enumerated when
+-- the library has not cached it yet; an unknown host is optimistic and relies
+-- on TrackFX_AddByName reporting failure at apply time.
+local function available(self,targets,name)
+  -- instantiate=0 only queries an existing instance on the track and never
+  -- creates one, so a preview can check targets without touching the project.
+  if r.TrackFX_AddByName then
+    for _,tr in ipairs(targets) do
+      local ok,idx=pcall(r.TrackFX_AddByName,tr,name,false,0)
+      if ok and type(idx)=="number" and idx>=0 then return true end
+    end
+  end
+  if self.fxLookup then return self.fxLookup[name]~=nil end
+  local set=self.fxInstalledSet
+  if not set then
+    if not r.EnumInstalledFX then return true end
+    set={}
+    local any=false
+    for i=0,20000 do
+      local ok,a=r.EnumInstalledFX(i)
+      if not ok then break end
+      if type(a)=="string" then set[a]=true;any=true end
+    end
+    if not any then return true end
+    self.fxInstalledSet=set
+  end
+  return set[name]~=nil
+end
+function fxGroups.saveChain(self,tr,name)
+  if not self:validTrack(tr) then return self:notice(self.lock and "PIN TRACK MISSING" or "SELECT A TRACK") end
+  local count=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  if count<=0 then return self:notice("NO FX TO SAVE") end
+  if name==nil then
+    name=self:ask("SAVE FX CHAIN","效果链名称 / Chain name","")
+    if name==nil then return end
+  end
+  name=tostring(name)
+  if name=="" or name:find("[%c]") or #name>128 then return self:notice("INVALID CHAIN NAME") end
+  local l=lib(self)
+  for _,v in ipairs(l.names) do
+    if v:lower()==name:lower() then return self:notice("CHAIN EXISTS") end
+  end
+  local items={}
+  for i=0,count-1 do
+    local _,fxname=r.TrackFX_GetFXName(tr,i,"")
+    if type(fxname)~="string" or fxname=="" then return self:notice("FX NAME UNAVAILABLE") end
+    local enabled=true
+    if r.TrackFX_GetEnabled then
+      local ok,v=pcall(r.TrackFX_GetEnabled,tr,i)
+      if ok then enabled=v and true or false end
+    end
+    local offline=false
+    if r.TrackFX_GetOffline then
+      local ok,v=pcall(r.TrackFX_GetOffline,tr,i)
+      if ok then offline=v and true or false end
+    end
+    items[#items+1]={name=fxname,enabled=enabled,offline=offline,params=captureParams(tr,i)}
+  end
+  local idx=#l.names+1
+  l.names[idx]=name
+  l.items[idx]=items
+  write("fxChains",l.names)
+  write("fxChain"..idx,encodeItems(items))
+  self:notice("CHAIN SAVED  "..#items.." FX")
+  return idx
+end
+local function snapshotTrack(self,tr)
+  local n=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+  local guids={}
+  for i=0,n-1 do guids[i+1]=self:fxGUID(tr,i) end
+  return {count=n,guids=guids}
+end
+-- Delete instances added by this attempt, newest first, verifying each GUID so
+-- a concurrent chain edit can never remove the wrong plug-in.
+local function removeAdded(self,list,trOnly)
+  local ok=true
+  for i=#list,1,-1 do
+    local a=list[i]
+    if not a.removed and (not trOnly or a.tr==trOnly) then
+      if not self:validTrack(a.tr) then
+        ok=false
+      else
+        local idx=a.guid and self:fxFind(a.tr,a.guid) or a.index
+        if idx and (r.TrackFX_GetCount(a.tr)>idx) then
+          local g=self:fxGUID(a.tr,idx)
+          if (not a.guid) or g==a.guid then
+            local before=r.TrackFX_GetCount(a.tr)
+            if r.TrackFX_Delete then pcall(r.TrackFX_Delete,a.tr,idx) end
+            if r.TrackFX_GetCount(a.tr)<before then a.removed=true else ok=false end
+          else ok=false end
+        else
+          a.removed=true
+        end
+      end
+    end
+  end
+  return ok
+end
+local function runChain(self,name,mode,targets,items,usable,missing,skipped)
+  if not self:same() then return end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  local plans={}
+  for _,tr in ipairs(targets) do
+    if not self:validTrack(tr) then return self:notice("TRACK CHANGED") end
+    local snap=snapshotTrack(self,tr)
+    plans[#plans+1]={tr=tr,num=get_tr_num(tr,"IP_TRACKNUMBER",0),label=self:trackLabel(tr),
+      orig=snap.count,guids=snap.guids,added={},removed=0,status="OK",error=nil}
+  end
+  local added={}
+  local undoOpen=false
+  local function beginUndo()
+    if undoOpen then return end
+    undoOpen=true
+    if r.Undo_BeginBlock2 then r.Undo_BeginBlock2(0) end
+  end
+  local function endUndo(desc)
+    if not undoOpen then return end
+    undoOpen=false
+    if r.Undo_EndBlock2 then
+      r.Undo_EndBlock2(0,"MARINE - "..desc,-1)
+    elseif r.Undo_OnStateChangeEx2 then
+      r.Undo_OnStateChangeEx2(0,"MARINE - "..desc,-1,-1)
+    end
+  end
+  local function failAll(reason)
+    local rolled=removeAdded(self,added)
+    local lost=false
+    for _,p in ipairs(plans) do
+      if p.removed>0 then lost=true end
+      if p.status=="OK" then
+        p.status=rolled and "ROLLED BACK" or "PARTIAL"
+        p.error=reason
+      end
+    end
+    local clean=rolled and not lost
+    self.fxChainResult={ok=false,preset=name,mode=mode,reason=reason,rolledBack=clean,missing=missing,
+      skipped=skipped,tracks=plans}
+    if undoOpen then endUndo(mode=="REPLACE" and "Replace FX Chain" or "Append FX Chain") end
+    self.rackNext=nil
+    self:notice(clean and ((mode=="REPLACE" and "REPLACE FAILED / ROLLED BACK") or "APPEND FAILED / ROLLED BACK")
+      or "PARTIAL / SEE REPORT")
+    return false
+  end
+  -- Phase 1: add every usable instance to every target; originals stay intact.
+  for _,p in ipairs(plans) do
+    local tr=p.tr
+    for _,it in ipairs(usable) do
+      beginUndo()
+      local before=r.TrackFX_GetCount(tr)
+      local ok,idx=pcall(r.TrackFX_AddByName,tr,it.name,false,-1)
+      local after=r.TrackFX_GetCount(tr)
+      if not ok or type(idx)~="number" or idx<0 or after~=before+1 then
+        p.status,p.error="FAILED","ADD FAILED: "..it.name
+        return failAll("ADD FAILED: "..it.name)
+      end
+      local g=self:fxGUID(tr,idx)
+      local rec={tr=tr,guid=g,index=idx,item=it}
+      added[#added+1]=rec
+      p.added[#p.added+1]=rec
+      applyInstance(tr,idx,it)
+      if g and self:fxFind(tr,g)~=idx then
+        p.status,p.error="FAILED","VERIFY FAILED: "..it.name
+        return failAll("VERIFY FAILED: "..it.name)
+      end
+    end
+  end
+  -- Phase 2: only after every add succeeded, remove the original chain for
+  -- REPLACE. Original instances are re-checked by GUID right before deletion.
+  if mode=="REPLACE" then
+    for _,p in ipairs(plans) do
+      local tr=p.tr
+      if p.orig>0 then
+        local intact=true
+        for i=0,p.orig-1 do
+          local want=p.guids[i+1]
+          if want and self:fxGUID(tr,i)~=want then intact=false;break end
+        end
+        if not intact then
+          p.status,p.error="FAILED","CHAIN CHANGED"
+          return failAll("CHAIN CHANGED")
+        end
+        for k=1,p.orig do
+          local want=p.guids[k]
+          local before=r.TrackFX_GetCount(tr)
+          if (want and self:fxGUID(tr,0)~=want) or not r.TrackFX_Delete then
+            p.status,p.error="FAILED","DELETE FAILED"
+            removeAdded(self,added,tr)
+            return failAll("DELETE FAILED")
+          end
+          pcall(r.TrackFX_Delete,tr,0)
+          if r.TrackFX_GetCount(tr)~=before-1 then
+            p.status,p.error="FAILED","DELETE FAILED"
+            removeAdded(self,added,tr)
+            return failAll("DELETE FAILED")
+          end
+          p.removed=p.removed+1
+        end
+      end
+    end
+  end
+  for _,p in ipairs(plans) do
+    for _,rec in ipairs(p.added) do
+      if rec.guid and not rec.removed and self:fxFind(p.tr,rec.guid)==nil then
+        p.status,p.error="FAILED","VERIFY FAILED"
+        return failAll("VERIFY FAILED")
+      end
+    end
+    p.status="OK"
+  end
+  endUndo(mode=="REPLACE" and "Replace FX Chain" or "Append FX Chain")
+  self.fxChainResult={ok=true,preset=name,mode=mode,missing=missing,skipped=skipped,tracks=plans}
+  self.rackNext=nil
+  local note=mode=="REPLACE" and "REPLACE OK" or "APPEND OK"
+  note=note.."  "..#plans.." TR"
+  if missing>0 then note=note.."  /  "..missing.." MISSING" end
+  self:notice(note)
+  return true
+end
+-- Preview first, then ask for APPEND or REPLACE explicitly. Missing plug-ins
+-- are skipped (never guessed); REPLACE needs a second native confirmation.
+function fxGroups.applyChain(self,index)
+  local l=lib(self)
+  local name=l.names[index]
+  local items=l.items[index]
+  if not name or not items then return self:notice("CHAIN PRESET MISSING") end
+  if not self:same() then return end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  local targets=self:fxTargets()
+  if self.lock and #targets==0 then return self:notice("PIN TRACK MISSING") end
+  if #targets==0 then return self:notice("SELECT A TRACK") end
+  if #items==0 then return self:notice("EMPTY CHAIN") end
+  local missing,skipped,usable,shown=0,{},{},{}
+  for i,it in ipairs(items) do
+    local have=available(self,targets,it.name)
+    shown[i]={name=it.name,enabled=it.enabled,offline=it.offline,missing=not have}
+    if have then usable[#usable+1]=it
+    else missing=missing+1;skipped[#skipped+1]=it.name end
+  end
+  if #usable==0 then return self:notice("PLUGINS MISSING") end
+  local labels,keyOf,ordinal={},{},0
+  local function row(text,key)
+    labels[#labels+1]=text
+    ordinal=ordinal+1
+    keyOf[ordinal]=key
+  end
+  local function sep() labels[#labels+1]="" end
+  row(string.format("PRESET: %s   %d FX%s",name,#items,missing>0 and ("   "..missing.." MISSING") or ""),nil)
+  for i,s in ipairs(shown) do
+    local state=s.missing and "MISSING / SKIP" or (s.offline and "OFFLINE" or (s.enabled and "ON" or "BYPASS"))
+    row(string.format("  %02d  %s   [%s]",i,s.name,state),nil)
+  end
+  sep()
+  row(string.format("TARGETS / %d TRACK(S)",#targets),nil)
+  for _,tr in ipairs(targets) do
+    local have=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+    local tail=have>0 and string.format("   (%d EXISTING FX)",have) or "   (EMPTY)"
+    row(string.format("  %02d  %s   +%d FX%s",get_tr_num(tr,"IP_TRACKNUMBER",0),self:trackLabel(tr),#usable,tail),nil)
+  end
+  sep()
+  row(string.format("追加到 %d 轨 / APPEND  (%d FX%s)",#targets,#usable,missing>0 and (", "..missing.." SKIPPED") or ""),"APPEND")
+  row(string.format("替换 %d 轨原有效果链 / REPLACE  (%d FX)",#targets,#usable),"REPLACE")
+  row("取消 / CANCEL","CANCEL")
+  local pick=self:menu(labels)
+  local choice=pick and pick>0 and keyOf[pick] or nil
+  if not choice or (choice~="APPEND" and choice~="REPLACE") then return self:notice("CANCEL") end
+  if not self:same() then return end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  local mode=choice
+  if mode=="REPLACE" then
+    local lines={}
+    for _,tr in ipairs(targets) do
+      local n=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
+      lines[#lines+1]=string.format("%02d %s: %d -> %d FX",get_tr_num(tr,"IP_TRACKNUMBER",0),self:trackLabel(tr),n,#usable)
+    end
+    local msg="将移除以下轨道原有的全部插件，改为模板效果链。\n可用一次撤销还原。\n\n"..table.concat(lines,"\n")
+    if r.MB(msg,"MARINE / REPLACE FX CHAINS",4)~=6 then return self:notice("CANCEL") end
+    if not self:same() then return end
+    if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  end
+  -- Re-resolve targets right before writing so a selection or PIN change cancels.
+  local now=self:fxTargets()
+  local sameSet=#now==#targets
+  if sameSet then
+    for i=1,#targets do if now[i]~=targets[i] then sameSet=false;break end end
+  end
+  if not sameSet then return self:notice("TRACK CHANGED") end
+  return runChain(self,name,mode,targets,items,usable,missing,skipped)
+end
+function fxGroups.chainMenu(self,state,index)
+  local l=lib(self)
+  local name=l.names[index]
+  if not name then return self:notice("CHAIN PRESET MISSING") end
+  local k=self:menu({"应用到选中轨道 / Apply chain","重命名 / Rename","删除 / Delete"})
+  if k==0 then return end
+  if k==1 then return fxGroups.applyChain(self,index) end
+  if k==2 then
+    local s=self:ask("RENAME FX CHAIN","效果链名称 / Chain name",name)
+    if s==nil then return end
+    if s=="" or s:find("[%c]") or #s>128 then return self:notice("INVALID CHAIN NAME") end
+    l=lib(self)
+    if l.names[index]~=name then return self:notice("CHAIN CHANGED") end
+    for j,v in ipairs(l.names) do
+      if j~=index and v:lower()==s:lower() then return self:notice("CHAIN EXISTS") end
+    end
+    if s==name then return end
+    l.names[index]=s
+    write("fxChains",l.names)
+    if state and state.selected==name then state.selected=s end
+    self:notice("CHAIN RENAMED")
+  elseif k==3 then
+    if r.MB("仅删除效果链预设，不会改动工程轨道。\n\n"..name,"MARINE / FX CHAINS",4)~=6 then return end
+    if not self:same() then return end
+    l=lib(self)
+    if l.names[index]~=name then return self:notice("CHAIN CHANGED") end
+    table.remove(l.names,index)
+    table.remove(l.items,index)
+    for j=index,#l.names do write("fxChain"..j,encodeItems(l.items[j])) end
+    write("fxChain"..#l.names+1,{})
+    write("fxChains",l.names)
+    if state and state.selected==name then state.selected=nil end
+    self:notice("CHAIN DELETED")
+  end
+end
+function fxGroups.chainListMenu(self,tr)
+  local l=lib(self)
+  local labels={"保存当前效果链 / Save current chain..."}
+  for i,name in ipairs(l.names) do
+    labels[#labels+1]=string.format("%s  (%d FX)",name,#(l.items[i] or {}))
+  end
+  local k=self:menu(labels)
+  if k==0 then return end
+  if k==1 then return fxGroups.saveChain(self,tr) end
+  local idx=k-1
+  if l.names[idx] then return fxGroups.applyChain(self,idx) end
+end
+end
 end

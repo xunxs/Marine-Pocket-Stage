@@ -30,7 +30,16 @@ local function draw(self,state,c)
   if c.wide then
     if c:filterChip("STATE","mode",min(99,c.room),"FILTER STATUS","全部插件 / ALL FX",
                     {"ON","BYPASS","OFFLINE"}) then return end
-    if tr then self:text(self:trackLabel(tr),c.cx+5,293,c.room-(c.cx-c.x)-4,c.dim) end
+    -- Save the whole chain as a local preset. Right-click lists saved chains
+    -- to preview and apply; the rack keeps the same row geometry.
+    local rangeW=max(79,px_w(c.range or "",1))
+    local saveW=38
+    local saveX=c.x+c.w-9-rangeW-saveW-2
+    local labelW=max(0,c.room-(c.cx-c.x)-4-saveW-4)
+    if tr then self:text(self:trackLabel(tr),c.cx+5,293,labelW,c.dim) end
+    local k=tr and self:key(saveX,286,saveW,19,"SAVE","light","SAVE CHAIN AS PRESET / RIGHT: SAVED CHAINS")
+    if k==1 then fxGroups.saveChain(self,tr);return end
+    if k==2 then fxGroups.chainListMenu(self,tr);return end
   end
   local cargo=self.cargo
   local idle=not cargo

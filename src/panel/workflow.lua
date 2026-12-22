@@ -570,6 +570,32 @@ function work:fxResolveGap(tr,fxAt)
   end
   return nil,"FX CHANGED"
 end
+-- Target tracks for a whole-chain preset write. PIN holds the deck to one
+-- track; otherwise every selected track (multi-select in TRACKS) is a target
+-- in project order, and a single selection is simply the current track.
+function work:fxTargets()
+  local list,seen={},{}
+  local function add(t)
+    if not t or not self:validTrack(t) or get_tr_num(t,"IP_TRACKNUMBER",0)<=0 then return end
+    local id=guid(t)
+    if id~="" then
+      if seen[id] then return end
+      seen[id]=true
+    end
+    list[#list+1]=t
+  end
+  if self.lock then
+    add(self:lookup(self.lock))
+  else
+    if r.CountSelectedTracks and r.GetSelectedTrack then
+      local n=r.CountSelectedTracks(0) or 0
+      for i=0,n-1 do add(r.GetSelectedTrack(0,i)) end
+    end
+    if #list==0 then add(self:target()) end
+  end
+  table.sort(list,function(a,b) return get_tr_num(a,"IP_TRACKNUMBER",0)<get_tr_num(b,"IP_TRACKNUMBER",0) end)
+  return list
+end
 function work:fxGapText(tr,gap)
   local count=tr and r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
   if type(gap)~="number" or gap>=count then return "APPEND AT END" end

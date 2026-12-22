@@ -46,7 +46,22 @@ local function hit(self,s,action,value,right)
     at=s.offsets[2]
   elseif action=="group" then
     fxGroups.menu(self,s,value and value.label)
+    if not value then s.view=nil end
     if value then at=s.offsets[2] end
+  elseif action=="chains" then
+    if s.view=="CHAINS" then s.view=nil else s.view="CHAINS" end
+    s.selected,s.offsets[2]=nil,0
+    at=0
+  elseif action=="saveChain" then
+    local tr=self:target()
+    if not tr then return self:notice(self.lock and "PIN TRACK MISSING" or "SELECT A TRACK") end
+    local idx=fxGroups.saveChain(self,tr)
+    if idx then s.selected=fxGroups.chains(self)[idx] end
+    return
+  elseif action=="chainApply" then
+    return fxGroups.applyChain(self,value)
+  elseif action=="chainMenu" then
+    return fxGroups.chainMenu(self,s,value)
   elseif action=="search" then
     local q=right and "" or self:ask("FIND FX","名称、类型、格式或厂商 / Search",s.query)
     if not q then return end
@@ -74,7 +89,7 @@ local function hit(self,s,action,value,right)
     })
     return
   elseif action=="clear" then
-    s.query,s.format,s.maker,s.kind,s.group,s.mode="",nil,nil,nil,nil,"ALL"
+    s.query,s.format,s.maker,s.kind,s.group,s.mode,s.view="",nil,nil,nil,nil,"ALL",nil
   elseif action=="size" then
     s.size=right and defaultSize or clamp(s.size+value,1,#focus.sizes)
     r.SetExtState(ns,"fxTextSize",tostring(s.size),true)
@@ -84,11 +99,11 @@ local function hit(self,s,action,value,right)
     self:browseFX(true)
     at=s.offsets[2]
   elseif action=="mode" then
-    s.mode,s.group=value,nil
+    s.mode,s.group,s.view=value,nil,nil
   elseif action=="selectGroup" then
-    s.mode,s.group="ALL",s.group~=value and value or nil
+    s.mode,s.group,s.view="ALL",s.group~=value and value or nil,nil
   elseif action=="kind" then
-    s.kind=value~=s.kind and value or nil
+    s.kind,s.view=value~=s.kind and value or nil,nil
   elseif action=="format" or action=="maker" then
     local counts=action=="format" and s.formats or s.makers
     local ok,key=true
@@ -140,12 +155,15 @@ local function sidebar(self,s,c)
   local space=h-101
   local rows=clamp((space-(tall and 124 or 0))//30,0,2)
   local visible=min(#s.names,rows*2)
-  local bw=tall and w-12 or w-104
+  local bw=tall and floor((w-9)*.58) or (w-104)
   local title=visible==0 and s.names[s.group]
   local k=button(self,x+6,326,bw,25,title and "" or "MY GROUPS  +","CHOOSE / NEW / RENAME / DELETE",title and "gold" or "normal")
   if title then label(self,title,x+11,326,bw-10,25,16,DEEP,.5,true) end
   if k then return action(self,"group") end
-  if not tall then
+  if tall then
+    local ck=button(self,x+6+bw+3,326,w-9-bw-3,25,"CHAINS","SAVED FX CHAIN PRESETS",s.view=="CHAINS" and "gold" or "light")
+    if ck then return action(self,"chains") end
+  else
     k=button(self,x+w-94,326,88,25,s.kind or "TYPE","CATEGORY / RIGHT RESET",s.kind and "rose" or "light")
     if k then return action(self,"types",nil,k==2) end
   end
@@ -225,12 +243,70 @@ local function header(c,self)
   if key then return action(self,"target") end
 end
 
+-- Saved whole-chain presets share the expanded browser list. The header keeps
+-- SAVE TARGET and the pager; rows open the preview/confirm flow before writing.
+local function presetHeader(c,self)
+  local names=fxGroups.chains(self)
+  local x,w=c.x,c.w
+  rect(x+2,262,w-4,62,c.stripe)
+  label(self,"FX CHAIN PRESETS  /  "..#names,x+10,265,max(0,w-190),25,17,primary(),0,true)
+  if button(self,x+w-171,265,96,25,"SAVE TARGET","SAVE TARGET TRACK CHAIN AS PRESET","normal")==1 then
+    return action(self,"saveChain")
+  end
+  if #names<=c.rows then pager(c,self,0,0) end
+end
+
+local function drawChains(self,s,c)
+  local names,items=fxGroups.chains(self)
+  local sz=focus.sizes[s.size]
+  c.top,c.available=326,c.height-76
+  c.rows=clamp(c.available//(sz+13),1,60)
+  c.rowH=min(43,c.available//c.rows)
+  c.state,c.header,c.pager,c.expanded,c.offsets=s,presetHeader,pager,true,s.offsets
+  local n=#names
+  if not c:begin(n) then return end
+  local x,w=c.x,c.w
+  if n==0 then
+    label(self,"No saved chains. Use SAVE in FX CHAIN or SAVE TARGET here.",x+8,c.top,w-16,c.available,17,soft(),.5)
+    return
+  end
+  local rh=c.rowH
+  local targets=self:fxTargets()
+  local blocked=(r.GetPlayState()&4)~=0 or #targets==0
+  for i=c.at,c.finish do
+    local idx=i+1
+    local name=names[idx]
+    local list=items[idx] or {}
+    local active=s.selected==name
+    local y=c.top+(i-c.at)*rh
+    local cy=y+rh//2
+    local edge=c.right-7
+    local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,"PREVIEW / APPLY CHAIN")
+    if active or hot then
+      rect(x+3,y,edge-x,rh-1,active and (night.on and C(83,53,86) or PINK_LL) or night.on and night.key or C(231,225,253))
+      rect(x+3,y,3,rh-1,accent())
+    elseif (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
+    px(string.format("%02d",idx),x+8,cy,1,soft())
+    label(self,name,x+32,y,edge-x-32-150,rh,sz,primary(),0,active)
+    label(self,string.format("%d FX",#list),edge-150,y,40,rh,max(14,sz-3),soft(),1)
+    local bh=min(rh-5,26)
+    if button(self,edge-100,cy-bh//2,30,bh,"...","APPLY / RENAME / DELETE","light")==1 then
+      return action(self,"chainMenu",idx)
+    end
+    if button(self,edge-65,cy-bh//2,65,bh,"APPLY","PREVIEW AND APPLY TO TARGET TRACKS",hot and "mint" or "normal",blocked)==1 then
+      return action(self,"chainApply",idx)
+    end
+    if hot and self.x<edge-100 and self.left then return action(self,"chainApply",idx) end
+  end
+end
+
 local function draw(self,s,c)
   self.rackText={}
   local sz=focus.sizes[s.size]
   self.rackFontSize=sz
   fxGroups.results(self,s)
   if sidebar(self,s,c) then return end
+  if s.view=="CHAINS" then return drawChains(self,s,c) end
   -- Carrying a plug-in from the expanded library: the sidebar lists destination
   -- tracks (append on drop) while this area shows the target chain so a drop
   -- between rows inserts at an explicit real position.
