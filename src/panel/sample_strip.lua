@@ -142,7 +142,8 @@ local function waveform(self,x,y,w,h,ink,dim,stripe)
   local full=h>=40
   local by=y+floor((h-19)/2)
   local start=x+6
-  local time=string.format("%.2f S",s.duration)
+  local duration=not self.compare and self:sampleEffectiveDuration(s,self.sampleRow or {path=s.path,name=s.name}) or s.duration
+  local time=string.format("%.2f S",duration)
   local tw=px_w(time,1)
   local extent=w-12
   if full then

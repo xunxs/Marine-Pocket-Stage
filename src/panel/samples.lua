@@ -2,6 +2,7 @@
 do
 local r=reaper
 local ns="MarinePocketStage4"
+local sampleSync=work.sampleSync
 local function readList(key)
   local list={}
   for s in (r.GetExtState(ns,key) or ""):gmatch("[^\t\r\n]+") do list[#list+1]=s end
@@ -18,6 +19,7 @@ function work:sampleHistory()
   self.listenDB=clamp(floor(tonumber(r.GetExtState(ns,"auditionGain")) or -18),-49,-18)
   self.listenAuto=r.GetExtState(ns,"auditionAuto")~="0"
   self.sampleSize=clamp(floor(tonumber(r.GetExtState(ns,"sampleSize")) or 2),1,4)
+  self:sampleSyncSettings()
   self.sampleFav=readList("sampleFolders")
   self.recent=readList("sampleHistory")
   self.starPaths,self.starSet={},{}
@@ -153,9 +155,158 @@ function work:showSamples(show)
 end
 function work:stopSample(clear)
   if self.playingFile and r.MarineDeck_Audition then r.MarineDeck_Audition("",0,-2,0) end
-  self.playingFile,self.samplePos=nil,nil
+  self.playingFile,self.samplePos,self.syncPlaying=nil,nil,nil
   if clear then self.sample,self.sampleRow=nil,nil end
   self.rackNext=nil
+end
+
+-- L03 shared tempo / rate model. Defaults keep the original click-to-listen
+-- behaviour: SYNC off, LOOP off, PITCH on, 1x. Preferences are per machine.
+function work:sampleSyncSettings()
+  if self.syncPrefs then return end
+  self.syncPrefs=true
+  self.syncOn=r.GetExtState(ns,"auditionSync")=="1"
+  self.syncPitch=r.GetExtState(ns,"auditionPitch")~="0"
+  self.syncLoop=r.GetExtState(ns,"auditionLoop")=="1"
+  local rate=tonumber(r.GetExtState(ns,"auditionRate"))
+  self.syncRate=(rate==0.5 or rate==2) and rate or 1
+end
+function work:saveSampleSyncSettings()
+  self:sampleSyncSettings()
+  r.SetExtState(ns,"auditionSync",self.syncOn and "1" or "0",true)
+  r.SetExtState(ns,"auditionPitch",self.syncPitch and "1" or "0",true)
+  r.SetExtState(ns,"auditionLoop",self.syncLoop and "1" or "0",true)
+  r.SetExtState(ns,"auditionRate",tostring(self.syncRate),true)
+end
+-- hasEx: new extension with rate / loop arguments. stretch: the host exposes
+-- ReaperGetPitchShiftAPI (bit 0 of MarineDeck_AuditionInfo), so a speed change
+-- can really be rendered. Anything else must fall back to the original speed.
+function work:sampleNativeSync()
+  if not r.MarineDeck_Audition or not r.MarineDeck_AuditionEx then return false,false end
+  local flags=0
+  if r.MarineDeck_AuditionInfo then
+    local ok,v=pcall(r.MarineDeck_AuditionInfo,0)
+    if ok then flags=tonumber(v) or 0 end
+  end
+  return true,(flags&1)~=0
+end
+function work:sampleProjectQN(pos)
+  pos=max(0,tonumber(pos) or 0)
+  if r.TimeMap2_timeToQN then
+    local ok,v=pcall(r.TimeMap2_timeToQN,0,pos)
+    if ok and tonumber(v) then return tonumber(v) end
+  end
+  return pos*self:projectTempo()/60
+end
+function work:sampleMeter(pos)
+  local n,d=4,4
+  if r.TimeMap_GetTimeSigAtTime then
+    local ok,a,b=pcall(r.TimeMap_GetTimeSigAtTime,0,pos or 0)
+    if ok then n=tonumber(a) or 4;d=tonumber(b) or 4 end
+  end
+  if not n or n<1 then n=4 end
+  if not d or d<1 then d=4 end
+  return n,d
+end
+-- Single source of truth for audition, the waveform display and L04 placement.
+function work:sampleSyncModel(s,row,opts)
+  self:sampleSyncSettings()
+  opts=opts or {}
+  local path=(s and s.path) or (row and row.path)
+  local meta=path and self:metaFor(path,row or s) or nil
+  local pos=opts.pos or (r.GetPlayPosition and r.GetPlayPosition() or 0)
+  local target=self:projectTempo()
+  local tsNum,tsDen=self:sampleMeter(pos)
+  local playing=((r.GetPlayState() or 0)&1)~=0
+  local hasEx,stretch=self:sampleNativeSync()
+  local native=stretch and not self.syncDenied
+  local m=sampleSync.compute{
+    duration=s and s.duration,sourceBpm=meta and meta.bpm,targetBpm=target,
+    bars=meta and meta.bars,tsNum=tsNum,tsDen=tsDen,
+    sync=self.syncOn,preserve=self.syncPitch,loop=native and self.syncLoop or false,
+    userRate=self.syncRate,playing=playing,native=native,
+  }
+  m.path=path
+  m.manualBpm=meta and meta.manual and meta.manual.bpm and true or false
+  m.extension=hasEx
+  m.stretch=stretch
+  m.projectQN=self:sampleProjectQN(pos)
+  m.startFraction=sampleSync.startFraction(m,m.projectQN)
+  return m
+end
+function work:sampleEffectiveDuration(s,row)
+  if not s then return 0 end
+  local m=self:sampleSyncModel(s,row)
+  return m.effectiveDuration or s.duration or 0
+end
+function work:clearSourceBpm(s,row)
+  if not s or not s.path then return end
+  local fixes=self:metaEnsureFixes()
+  local existing=fixes[s.path]
+  if not existing or not existing.bpm then self:syncApply();return end
+  local fix={}
+  if existing.keyRoot and existing.keyMode then fix.keyRoot,fix.keyMode=existing.keyRoot,existing.keyMode end
+  if existing.bars then fix.bars=existing.bars end
+  self:metaSetFix(s.path,(fix.keyRoot or fix.bars) and fix or nil,"BPM AUTO")
+  self:syncApply()
+end
+function work:syncApply()
+  if self.playingFile and self.sample and self:same() then
+    local row=self.sampleRow or {path=self.sample.path,name=self.sample.name}
+    self:startSamplePreview(row,nil)
+  else self.rackNext=nil end
+end
+function work:syncToggle(which,right)
+  self:sampleSyncSettings()
+  self.syncDenied=nil
+  if which=="sync" then self.syncOn=not self.syncOn
+  elseif which=="pitch" then self.syncPitch=not self.syncPitch
+  elseif which=="loop" then self.syncLoop=not self.syncLoop
+  elseif which=="half" then self.syncRate=(not right and self.syncRate~=0.5) and 0.5 or 1
+  elseif which=="double" then self.syncRate=(not right and self.syncRate~=2) and 2 or 1
+  end
+  self:saveSampleSyncSettings()
+  self.rackNext=nil
+  if which=="sync" and self.syncOn and self.sample then
+    local m=self:sampleSyncModel(self.sample,self.sampleRow)
+    if m.fallback and m.reason=="NO BPM" then
+      self:notice("SOURCE BPM UNKNOWN / ENTER BPM")
+      self:editSourceBpm(self.sample,self.sampleRow)
+      return true
+    end
+  end
+  self:syncApply()
+  return true
+end
+-- Manual source tempo for files without a reliable tag. Stored with the L02
+-- manual tags (ExtState, per machine); manual values win over parsed ones.
+function work:editSourceBpm(s,row)
+  if not s or not s.path then return end
+  local path=s.path
+  if path:find("[\t\r\n]") then return self:notice("UNSUPPORTED PATH") end
+  local meta=self:metaFor(path,row or s)
+  local current=meta.bpm and sampleSync.fmtNum(meta.bpm) or ""
+  local ok,v=r.GetUserInputs("MARINE  /  SOURCE BPM",1,
+    "源速度 BPM（20-400；留空恢复自动解析）,extrawidth=260,separator="..string.char(31),current)
+  if not ok or not self:same() then self:syncApply();return end
+  v=tostring(v or ""):match("^%s*(.-)%s*$")
+  local fixes=self:metaEnsureFixes()
+  local existing=fixes[path]
+  local fix={}
+  if existing then
+    if existing.keyRoot and existing.keyMode then fix.keyRoot,fix.keyMode=existing.keyRoot,existing.keyMode end
+    if existing.bars then fix.bars=existing.bars end
+  end
+  if v=="" then
+    if not existing or not existing.bpm then self:syncApply();return end
+    self:metaSetFix(path,(fix.keyRoot or fix.bars) and fix or nil,"BPM AUTO")
+  else
+    local bpm=tonumber(v)
+    if not bpm or bpm<20 or bpm>400 then self:notice("INVALID BPM 20-400");self:syncApply();return end
+    fix.bpm=bpm
+    self:metaSetFix(path,fix,"BPM SAVED")
+  end
+  self:syncApply()
 end
 
 -- Read only the chosen file. Store a small mono amplitude envelope, never the
@@ -238,20 +389,66 @@ function work:saveListenSettings()
   r.SetExtState(ns,"auditionGain",tostring(min(self.listenDB,-18)),true)
   r.SetExtState(ns,"auditionAuto",self.listenAuto and "1" or "0",true)
 end
-function work:listen(row,ratio)
-  if self.compare then return self:auditionMix(row) end
-  local active=self.playingFile==row.path
-  if active and not ratio then self:stopSample();return end
-  if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+-- fraction nil: automatic start (beat phase when following a playing project,
+-- otherwise the beginning); a number seeks to that source fraction (waveform).
+function work:startSamplePreview(row,fraction)
   local s=self:selectSample(row)
   if not s then return end
   if not r.MarineDeck_Audition then return self:notice("RESTART WITH NEW DECK") end
   if self.listenDB<=-49 then return self:notice("PREVIEW MUTED") end
-  local ms=floor((ratio or 0)*max(0,s.duration*1000-1))
-  local pos=r.MarineDeck_Audition(active and "" or s.path,self.listenDB,ms,self.listenAuto and 1 or 0)
+  local m=self:sampleSyncModel(s,row)
+  -- Clicks from lists and the keyboard pass 0 (start); waveform clicks pass a
+  -- source fraction. When following a playing project, 0 means "on the beat".
+  local srcFraction=tonumber(fraction)
+  if not srcFraction or srcFraction<=0 then srcFraction=m.startFraction or 0 end
+  srcFraction=clamp(srcFraction,0,1)
+  local ms=floor(srcFraction*max(0,s.duration*1000-1))
+  -- Seeking inside the same playing preview keeps the stream (no reopen).
+  -- Looping previews restart instead so the shifter and loop phase are fresh.
+  local prev=self.syncPlaying
+  if prev and prev.path==s.path and self.playingFile==s.path and prev.model and
+     not prev.loop and not m.loop and abs(prev.rate-m.rate)<1e-9 and
+     prev.model.preserve==m.preserve and prev.loop==m.loop and prev.beatLoop==m.beatLoop then
+    local pos=r.MarineDeck_Audition("",self.listenDB,ms,self.listenAuto and 1 or 0)
+    if pos>=0 then
+      self.samplePos=pos
+      self.sampleChanged=r.time_precise()
+      prev.fraction=srcFraction
+      self.syncView=m
+      return
+    end
+  end
+  local ex=r.MarineDeck_AuditionEx
+  local function call(model)
+    if ex then
+      local rateQ=floor(model.rate*100000+.5)
+      return ex(s.path,self.listenDB,ms,self.listenAuto and 1 or 0,rateQ,
+        model.preserve and 1 or 0,model.loop and 1 or 0),model
+    end
+    return r.MarineDeck_Audition(s.path,self.listenDB,ms,self.listenAuto and 1 or 0),model
+  end
+  local pos
+  pos,m=call(m)
+  if pos<0 and ex and m.rate~=1 and not self.syncDenied then
+    -- The host refused the speed change: retry at original speed, never fake it.
+    self.syncDenied=true
+    m=self:sampleSyncModel(s,row)
+    pos,m=call(m)
+    if pos>=0 then self:notice("ORIGINAL / 原速") end
+  end
   if pos<0 then self:stopSample();return self:notice("PREVIEW FAILED") end
   self.playingFile,self.samplePos=s.path,pos
   self.sampleChanged=r.time_precise()
+  self.syncPlaying={path=s.path,model=m,fraction=srcFraction,loop=m.loop,beatLoop=m.beatLoop,
+    targetBpm=m.targetBpm,rate=m.rate,started=r.time_precise()}
+  self.syncView=m
+end
+function work:listen(row,ratio)
+  if self.compare then return self:auditionMix(row) end
+  local active=self.playingFile==row.path
+  if active and ratio==nil then self:stopSample();return end
+  if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  return self:startSamplePreview(row,ratio)
 end
 function work:sampleTick(now,visible)
   if self.compare then
@@ -261,8 +458,25 @@ function work:sampleTick(now,visible)
   if self.saveListen and now>=self.saveListen then self:saveListenSettings() end
   if not self.playingFile then return end
   if not visible or not self.sample or (r.GetPlayState()&4)~=0 then self:stopSample();return end
+  local sp=self.syncPlaying
+  if sp and self.playingFile==sp.path and sp.model and sp.model.active then
+    local playing=((r.GetPlayState() or 0)&1)~=0
+    local row=self.sampleRow or {path=self.sample.path,name=self.sample.name}
+    if sp.beatLoop then
+      if not playing then self:stopSample();return end
+      -- A tempo change while beat-looping restarts on the new grid.
+      local tempo=self:projectTempo()
+      if sp.targetBpm and abs(tempo-sp.targetBpm)>0.005 then
+        self:startSamplePreview(row,nil);return
+      end
+    elseif playing then
+      -- Transport started during a stopped SYNC preview: follow it aligned.
+      self:startSamplePreview(row,nil);return
+    end
+  end
   local ms=r.MarineDeck_Audition("",0,-1,0)
-  if ms<0 or ms>=self.sample.duration*1000 or (ms==self.samplePos and now-self.sampleChanged>1) then
+  local loop=sp and sp.loop
+  if ms<0 or (not loop and ms>=self.sample.duration*1000) or (ms==self.samplePos and now-self.sampleChanged>1) then
     self:stopSample();return
   end
   if self.samplePos~=ms then self.sampleChanged=now;self.samplePos=ms;self.rackNext=nil end

@@ -16,6 +16,7 @@ def assemble():
         ("NAVIGATOR", "navigator.lua"),
         ("SEARCH", "search_field.lua"),
         ("SAMPLE_METADATA", "sample_metadata.lua"),
+        ("SAMPLE_SYNC", "sample_sync.lua"),
         ("SAMPLE_INDEX", "sample_index.lua"),
         ("SAMPLE_FILTER", "sample_filter.lua"),
         ("LIBRARY", "library.lua"),
@@ -37,11 +38,12 @@ def assemble():
         if src.count(slot) != 1:
             raise ValueError(f"Expected one insertion point for {tag}")
         body = (SRC / file).read_text(encoding="utf-8").rstrip()
-        if tag in ("SAMPLE_METADATA", "SAMPLE_INDEX"):
-            # Keep the standalone parser and index modules off the main chunk's
-            # local limit and out of _G; browser modules use work.sampleMetadata
-            # and work.sampleIndex.
-            name = "sampleMetadata" if tag == "SAMPLE_METADATA" else "sampleIndex"
+        if tag in ("SAMPLE_METADATA", "SAMPLE_SYNC", "SAMPLE_INDEX"):
+            # Keep the standalone parser, tempo model and index modules off the
+            # main chunk's local limit and out of _G; browser modules use
+            # work.sampleMetadata, work.sampleSync and work.sampleIndex.
+            name={"SAMPLE_METADATA": "sampleMetadata", "SAMPLE_SYNC": "sampleSync",
+                  "SAMPLE_INDEX": "sampleIndex"}[tag]
             body = "work." + name + " = (function()\n" + body + "\nend)()"
         src = src.replace(slot, body)
     # Give each page its own Lua local scope. Only ship the assembled action.

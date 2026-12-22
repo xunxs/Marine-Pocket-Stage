@@ -3,6 +3,7 @@
 -- at the destination resolution, including fractional scaling and Retina.
 -- Give these helpers their own scope outside the panel chunk's local limit.
 ;(function()
+local sampleSync=work.sampleSync
 local ns="MarinePocketStage4"
 local function accent() return night.on and PINK or RASPBERRY end
 local function soft() return night.on and night.soft or C(99,81,118) end
@@ -207,6 +208,42 @@ local function matchLines(mm,full)
   return lines
 end
 
+-- L03: SYNC / PITCH / LOOP / HALF / 2X plus the shared tempo summary. The
+-- SRC button edits the per-machine manual source BPM (L02 tags) for files
+-- whose tempo is unknown or wrong. Fallback always reads 原速 / ORIGINAL.
+local function syncBar(self,x,y,w,m,s)
+  local origin=x
+  local function key(bw,name,tip,style)
+    local k=button(self,x,y,bw,22,name,tip,style)
+    x=x+bw+3
+    return k
+  end
+  local k
+  k=key(43,"SYNC","FOLLOW PROJECT TEMPO / BEAT-ALIGNED LOOP",self.syncOn and "rose" or "light")
+  if k then self:syncToggle("sync",k==2);return true end
+  k=key(47,"PITCH","PRESERVE PITCH WHEN SPEED CHANGES",self.syncPitch and "mint" or "light")
+  if k then self:syncToggle("pitch",k==2);return true end
+  k=key(42,"LOOP","LOOP THE PREVIEW",self.syncLoop and "mint" or "light")
+  if k then self:syncToggle("loop",k==2);return true end
+  k=key(40,"HALF","HALF SPEED 0.5x / RIGHT: 1x",self.syncRate==0.5 and "rose" or "light")
+  if k then self:syncToggle("half",k==2);return true end
+  k=key(28,"2X","DOUBLE SPEED 2x / RIGHT: 1x",self.syncRate==2 and "rose" or "light")
+  if k then self:syncToggle("double",k==2);return true end
+  local by=y+25
+  local style=m and (m.manualBpm and "gold" or (not m.sourceBpm and "rose" or "light")) or "light"
+  k=button(self,origin,by,34,22,"SRC","SOURCE BPM: CLICK TO ENTER MANUAL / RIGHT: CLEAR MANUAL",style)
+  if k then
+    if k==2 then self:clearSourceBpm(s) else self:editSourceBpm(s) end
+    return true
+  end
+  local info,tag=sampleSync.describe(m)
+  local tx=origin+38
+  local tw=w-(tx-origin)-(tag and 64 or 0)
+  local color=m and m.fallback and CORAL or (m and m.active and accent() or soft())
+  label(self,info,tx,by,tw,22,12,color,0,m and m.active and true or nil)
+  if tag then label(self,tag,tx+tw+2,by,62,22,11,soft(),1,true) end
+end
+
 local function monitor(self,width,height,ink,line,paper,stripe)
   local x,y,w,h=10,260,width-16,height-8
   rect(x,y,w,h,line);rect(x+1,y+1,w-2,h-2,paper)
@@ -227,8 +264,14 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     s=m.token and m.candidate or m.original
     if not s then s={path=m.path,name=m.name,duration=0} end
   else s=self.sample end
+  local view
+  if s and not m then
+    view=self:sampleSyncModel(s,self.sampleRow or {path=s.path,name=s.name})
+  end
+  self.syncView=view
   if s then
-    label(self,string.format("%.2f s",s.duration or 0),x+w-71,y+2,64,30,15,soft(),1,true)
+    local duration=view and view.effectiveDuration or s.duration or 0
+    label(self,string.format("%.2f s",duration),x+w-71,y+2,64,30,15,soft(),1,true)
   end
   local bottom=y+h-5
   local mm=m and m.match
@@ -274,14 +317,17 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     else label(self,"AUDITION",x+10,top,w-20,26,15,soft(),0,true) end
     top=top+28
   end
-  local wh=bottom-top-28
+  local syncH=(view and h>=180) and 52 or 0
+  local wh=bottom-top-28-syncH
   local start,sw=x+7,w-14
   self.waveY,self.waveHeight=top,wh
+  self.syncY=syncH>0 and (top+wh+2) or nil
   local mid=top+wh//2
   rect(start,top,sw,wh,night.on and night.bg or C(235,231,247))
   if not s or not s.wave then
     local msg=s and "No waveform" or not self.directory and "Choose a library" or "Click a file to listen"
     label(self,msg,start+4,top,sw-8,wh,16,soft(),.5)
+    if syncH>0 then syncBar(self,start,self.syncY,sw,view,s) end
     return
   end
   local hot=not m and self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
@@ -300,12 +346,24 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     local col=i*sw//bars
     rect(start+col,mid-bh//2,max(1,(i+1)*sw//bars-col-1),bh,i/bars<progress and c or full)
   end
+  -- Source beat grid (quarter notes) for checking beat alignment by eye.
+  local beats=view and view.sourceBeats
+  if beats and beats>=1 and beats<=512 then
+    local perBar=view.beatsPerBar
+    for k=1,floor(beats+1e-6)-1 do
+      local tx=start+floor(k/beats*(sw-1))
+      local bar=perBar and perBar>0 and abs(k/perBar-floor(k/perBar+.5))<1e-6
+      rect(tx,top,1,wh,(bar and ink or full),bar and .5 or .22)
+    end
+  end
   if self.playingFile or t then rect(start+floor(progress*(sw-1)),top,2,wh,ink) end
   if hot then rect(floor(self.x),top,1,wh,c) end
   if wh>=95 then
     label(self,string.format("%.2f s",hot and (self.x-start)/sw*s.duration or progress*s.duration),start+6,top,sw-12,20,14,soft())
-    label(self,m and "TRACK LEVEL" or self.playingFile and "PLAYING" or "PREVIEW",start+6,top,sw-12,20,14,c,1,true)
+    local state=m and "TRACK LEVEL" or self.playingFile and (self.syncPlaying and self.syncPlaying.beatLoop and "SYNC LOOP" or "PLAYING") or "PREVIEW"
+    label(self,state,start+6,top,sw-12,20,14,c,1,true)
   end
+  if syncH>0 then syncBar(self,start,self.syncY,sw,view,s) end
 end
 focus.label,focus.accent,focus.primary,focus.soft=label,accent,primary,soft
 focus.button,focus.destinations=button,destinations

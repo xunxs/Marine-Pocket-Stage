@@ -94,4 +94,28 @@ class PCM_source
     virtual int Extended(int call, void *parm1, void *parm2, void *parm3) { return 0; } // return 0 if unsupported
 };
 
+// REAPER's built-in pitch shift / time stretch API (elastique or the project
+// pitch shifter mode). Obtained with ReaperGetPitchShiftAPI(version). tempo is
+// the playback speed multiplier, shift is in semitones: tempo=rate with
+// shift=0 preserves pitch, shift=12*log2(rate) is plain varispeed.
+#define REAPER_PITCHSHIFT_API_VER 0x14
+class IReaperPitchShift
+{
+  public:
+    virtual ~IReaperPitchShift() { };
+    virtual void set_srate(double srate)=0;
+    virtual void set_nch(int nch)=0;
+    virtual void set_shift(double shift)=0;
+    virtual void set_formant_shift(double shift)=0;
+    virtual void set_tempo(double tempo)=0;
+    virtual void Reset()=0;
+    virtual ReaSample *GetBuffer(int size)=0;
+    virtual void BufferDone(int input_filled)=0;
+    virtual void FlushSamples()=0;
+    virtual bool IsReset()=0;
+    virtual int GetSamples(int requested_output, ReaSample *buffer)=0;
+    virtual void SetQualityParameter(int parm)=0;
+    virtual int Extended(int call, void *parm1, void *parm2, void *parm3) { return 0; }
+};
+
 }
