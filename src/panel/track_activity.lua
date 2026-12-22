@@ -4,6 +4,151 @@
 local activity={}
 do
 local function id(t) return r.GetTrackGUID(t) end
+
+-- Optional recent-signal history. Capture runs from the main loop, independent
+-- of the finder being expanded, and stores only project identity, track GUID,
+-- capture time and level. Defaults to off; the window is persisted per machine.
+local ns="MarinePocketStage4"
+local HIST_GAP,HIST_MAX,HIST_FLOOR=.1,48000,10^(-60/20)
+local hist={window=0,loaded=false,project=nil,active=false,nextAt=0,cursor=nil,
+  g={},t={},v={},first=1,last=0,list={},built=false,
+  polls=0,reads=0,stored=0,dropped=0}
+local function projectId()
+  if not r.EnumProjects then return tostring(0) end
+  local p=r.EnumProjects(-1,"")
+  return tostring(p)
+end
+local function clearEvents()
+  local g,t,v=hist.g,hist.t,hist.v
+  for i=hist.first,hist.last do g[i],t[i],v[i]=nil,nil,nil end
+  hist.g,hist.t,hist.v={},{},{}
+  hist.first,hist.last=1,0
+  hist.cursor=nil
+end
+local function compact()
+  local h=hist
+  local f,l=h.first,h.last
+  if f>l then
+    h.g,h.t,h.v={},{},{}
+    h.first,h.last=1,0
+    return
+  end
+  local g,t,v=h.g,h.t,h.v
+  local ng,nt,nv={},{},{}
+  local k=0
+  for i=f,l do
+    k=k+1;ng[k],nt[k],nv[k]=g[i],t[i],v[i]
+  end
+  h.g,h.t,h.v=ng,nt,nv
+  h.first,h.last=1,k
+end
+local function prune(cutoff)
+  local h=hist
+  local g,t,v=h.g,h.t,h.v
+  local f,l=h.first,h.last
+  while f<=l and t[f]<cutoff do g[f],t[f],v[f]=nil,nil,nil;f=f+1 end
+  h.first=f
+  if f>l or f>4096 then compact() end
+end
+local function record(guid,now,level)
+  local h=hist
+  if h.last-h.first+1>=HIST_MAX then
+    local f=h.first
+    h.g[f],h.t[f],h.v[f]=nil,nil,nil
+    h.first=f+1
+    h.dropped=h.dropped+1
+  end
+  local idx=h.last+1
+  h.last=idx
+  h.g[idx],h.t[idx],h.v[idx]=guid,now,level
+  h.stored=h.stored+1
+  if h.first>4096 then compact() end
+end
+local function load()
+  if hist.loaded then return end
+  hist.loaded=true
+  local raw=r.GetExtState and r.GetExtState(ns,"trackHistory") or ""
+  local v=tonumber(raw)
+  if v==5 or v==15 or v==30 then hist.window=v end
+end
+function activity.window() load();return hist.window end
+function activity.cursor() return hist.cursor end
+function activity.count() return hist.last-hist.first+1 end
+function activity.clear()
+  if hist.window<=0 then clearEvents();return end
+  clearEvents()
+  hist.active=false
+  hist.nextAt=0
+end
+function activity.cycleWindow()
+  load()
+  local h=hist
+  local w=h.window
+  w=w==0 and 5 or w==5 and 15 or w==15 and 30 or 0
+  h.window=w
+  if r.SetExtState then r.SetExtState(ns,"trackHistory",tostring(w),true) end
+  if w==0 then
+    clearEvents()
+    h.list,h.built,h.project=nil,false,nil
+    h.active=false
+  else
+    h.nextAt=0
+    if h.cursor then prune(h.cursor-w) else clearEvents() end
+  end
+  return w
+end
+function activity.stats()
+  local h=hist
+  return {enabled=h.window>0,window=h.window,active=h.active,project=h.project,cursor=h.cursor,
+    count=h.last-h.first+1,cap=HIST_MAX,interval=HIST_GAP,polls=h.polls,reads=h.reads,
+    stored=h.stored,dropped=h.dropped}
+end
+-- Called every main-loop iteration. Returns immediately while disabled. While
+-- playing it polls at most ten times per second; when stopped the cursor and
+-- stored events freeze in place until playback resumes or history is cleared.
+function activity.tick(self,now)
+  load()
+  local h=hist
+  if h.window<=0 then return end
+  local proj=projectId()
+  if proj~=h.project then
+    clearEvents()
+    h.project,h.list,h.built,h.version=proj,{},false,nil
+    h.active,h.nextAt,h.dropped=false,0,0
+  end
+  local ps=r.GetPlayState and r.GetPlayState() or 0
+  if (ps&5)==0 then h.active=false;return end
+  if now<h.nextAt then return end
+  h.nextAt=now+HIST_GAP
+  h.active=true
+  h.cursor=now
+  h.polls=h.polls+1
+  prune(now-h.window)
+  local version=r.GetProjectStateChangeCount and r.GetProjectStateChangeCount(0) or nil
+  if not h.built or version~=h.version then
+    h.built,h.version=true,version
+    local list={}
+    for i=0,r.CountTracks(0)-1 do
+      local t=r.GetTrack(0,i)
+      if t then list[#list+1]={t=t,id=id(t)} end
+    end
+    h.list=list
+  end
+  local list,floor=h.list,HIST_FLOOR
+  for i=1,#list do
+    local e=list[i]
+    local l=r.Track_GetPeakInfo(e.t,0) or 0
+    local rr=r.Track_GetPeakInfo(e.t,1) or 0
+    h.reads=h.reads+2
+    if l<0 then l=0 end
+    if rr<0 then rr=0 end
+    local v=l>rr and l or rr
+    if v>=floor then record(e.id,now,v) end
+  end
+end
+function work:trackHistoryTick(now) activity.tick(self,now) end
+function work:trackHistoryStats() return activity.stats() end
+
 local function rebuild(self,s,n,version)
   local tracks,lookup={},{}
   for _,e in ipairs(s.tracks or {}) do e.missing=true end
@@ -65,6 +210,7 @@ end
 
 function activity.reset(s)
   s.hold,s.capture,s.offsets[1],s.reset,s.nextSample=false,nil,0,true,nil
+  s.rowsMode=nil
   if s.mode=="HOT" or s.mode=="RECENT" then s.capture=true end
 end
 
@@ -76,6 +222,84 @@ local function qualifies(s,e,stars,now)
       filter=="ARMED" and e.armed or filter=="MUTED" and e.mute or
       filter=="SELECTED" and r.IsTrackSelected(e.tr) or filter=="FAV" and stars[e.id]) then return false end
   return s.query=="" or e.name:lower():find(s.needle,1,true)
+end
+
+local function histQualifies(s,e,stars)
+  if not e.inside or (s.role=="BUS" and not e.bus) or (s.role=="SOURCE" and e.bus) then return false end
+  local filter=s.trackMode
+  if filter and not (filter=="FOLDERS" and e.folder or filter=="WITH FX" and e.fx>0 or
+      filter=="ARMED" and e.armed or filter=="MUTED" and e.mute or
+      filter=="SELECTED" and r.IsTrackSelected(e.tr) or filter=="FAV" and stars[e.id]) then return false end
+  return s.query=="" or e.name:lower():find(s.needle,1,true)
+end
+
+-- Aggregate stored events for the selected window. The newest level per GUID
+-- and the highest level in the window are enough for the list; no signals are
+-- kept as audio or arrays. Order is newest first with the track index as a
+-- stable tie breaker. While the pointer or scrollbar owns the list, existing
+-- rows keep their slots and new rows append at the end.
+local function historyRows(s,stars,now)
+  local h=hist
+  local endT=h.cursor or now
+  local startT=endT-h.window
+  local agg={}
+  for i=h.first,h.last do
+    local t=h.t[i]
+    if t>=startT then
+      local guid=h.g[i]
+      local a=agg[guid]
+      local level=h.v[i]
+      if not a then
+        agg[guid]={t=t,v=level,peak=level,count=1}
+      else
+        if t>=a.t then a.t,a.v=t,level end
+        if level>a.peak then a.peak=level end
+        a.count=a.count+1
+      end
+    end
+  end
+  local list,missing={},{}
+  for _,e in ipairs(s.tracks) do
+    local a=agg[e.id]
+    if a then
+      e.hTime,e.hLevel,e.hPeak,e.hCount,e.hAge=a.t,a.v,a.peak,a.count,endT-a.t
+      agg[e.id]=nil
+      if histQualifies(s,e,stars) then list[#list+1]=e end
+    elseif e.hTime then
+      e.hTime,e.hLevel,e.hPeak,e.hCount,e.hAge=nil,nil,nil,nil,nil
+    end
+  end
+  local unfiltered=s.query=="" and not s.role and not s.trackMode and not s.folder
+  if unfiltered then
+    for guid,a in pairs(agg) do
+      local m={id=guid,missing=true,name="Track removed",l=0,r=0,last=-math.huge,index=1e9,
+        inside=true,hTime=a.t,hLevel=a.v,hPeak=a.peak,hCount=a.count,hAge=endT-a.t}
+      missing[#missing+1]=m
+    end
+  end
+  for _,m in ipairs(missing) do list[#list+1]=m end
+  table.sort(list,function(a,b)
+    if a.hTime==b.hTime then
+      if a.index==b.index then return tostring(a.id)<tostring(b.id) end
+      return a.index<b.index
+    end
+    return a.hTime>b.hTime
+  end)
+  if s.protect and not s.reset and s.rowsMode=="HIST" and #s.rows>0 then
+    local current,rows,seen={},{},{}
+    for _,e in ipairs(list) do current[e.id]=e end
+    for _,old in ipairs(s.rows) do
+      if not seen[old.id] then
+        local e=current[old.id] or old
+        rows[#rows+1],seen[e.id]=e,true
+      end
+    end
+    for _,e in ipairs(list) do
+      if not seen[e.id] then rows[#rows+1],seen[e.id]=e,true end
+    end
+    return rows
+  end
+  return list
 end
 
 function activity.update(self,s,c)
@@ -94,14 +318,19 @@ function activity.update(self,s,c)
   if s.trackMode=="FAV" then for _,guid in pairs(self.pins) do stars[guid]=true end end
   s.needle=s.query:lower()
   local live,clips=0,0
+  local history=s.mode=="HIST"
   for _,e in ipairs(s.tracks) do
     sample(e,now,threshold)
     if now-e.last<=.35 then live=live+1 end
     if e.clip then clips=clips+1 end
-    if not s.hold then e.match=qualifies(s,e,stars,now) end
+    if not s.hold and not history then e.match=qualifies(s,e,stars,now) end
   end
   s.live,s.clips=live,clips
   if s.hold then return end
+  if history then
+    s.rows,s.reset,s.rowsMode=historyRows(s,stars,now),nil,"HIST"
+    return
+  end
   -- Do not shift existing rows down when an earlier track starts sounding
   -- while the user is still aiming at the list. Prune expired rows in batches
   -- only when the pointer is clear, including a grace period after it leaves.
@@ -127,7 +356,7 @@ function activity.update(self,s,c)
     end)
     s.capture,s.hold=nil,true
   end
-  s.rows,s.reset=rows,nil
+  s.rows,s.reset,s.rowsMode=rows,nil,s.hold and "HOLD" or s.mode
 end
 
 -- Touch only the ordinary solo switches needed for the momentary audition.

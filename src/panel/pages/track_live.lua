@@ -113,6 +113,17 @@ local function hit(self,s,action,v,right)
   elseif action=="filter" then
     if not self:trackFilter(v,right,s) then return end
   elseif action=="state" then s.trackMode=v~=s.trackMode and v or nil
+  elseif action=="window" then
+    if right then
+      activity.clear()
+      self:notice("HISTORY CLEARED")
+    else
+      local w=activity.cycleWindow()
+      self:notice(w>0 and ("HISTORY "..w.." S") or "HISTORY OFF")
+    end
+  elseif action=="clear" then
+    activity.clear()
+    self:notice("HISTORY CLEARED")
   else
     if not activity.exists(self,v) then return self:notice("TRACK CHANGED") end
     if action=="select" then
@@ -137,9 +148,10 @@ local function act(self,...)
   return true
 end
 
-local modes={"ALL","LIVE","HOLD","RECENT","HOT","CLIP"}
+local modes={"ALL","LIVE","HOLD","RECENT","HOT","CLIP","HIST"}
 local hints={"ALL TRACKS","LIVE L/R / 3 SECOND TAIL","FREEZE ROWS / METERS STAY LIVE",
-  "SNAPSHOT / MOST RECENT FIRST","SNAPSHOT / HIGHEST PEAK IN LAST 3 S","PEAK AT OR ABOVE 0 DBFS"}
+  "SNAPSHOT / MOST RECENT FIRST","SNAPSHOT / HIGHEST PEAK IN LAST 3 S",
+  "PEAK AT OR ABOVE 0 DBFS","RECENT SIGNAL HISTORY / SET WINDOW IN HEADER"}
 local filters={"SOURCE","BUS","WITH FX","ARMED","FAV","MUTED","SELECTED","FOLDERS"}
 local function sidebar(self,s,c)
   local x,w,h=10,c.x-16,c.height-8
@@ -151,7 +163,9 @@ local function sidebar(self,s,c)
   px("TRACK FINDER",x+69,270,2,primary())
   local cols=h>=129 and 2 or 3
   local four=h>=245
-  local rowH=min(44,(h-(four and 62 or 40))//(four and 7 or 6//cols))
+  local items,mrows=#modes+1,0
+  mrows=math.ceil(items/cols)
+  local rowH=four and clamp((h-50)//8,16,44) or min(44,(h-40)//mrows)
   local top=296
   for i,v in ipairs(modes) do
     local a,b=cell(x+6,w-9,(i-1)%cols+1,cols)
@@ -162,13 +176,19 @@ local function sidebar(self,s,c)
     local text=cols==3 and v=="RECENT" and "LAST" or v
     if button(self,a,y,b,rowH-5,text,hints[i],style)==1 then return act(self,hold and "hold" or "mode",v) end
   end
-  top=top+(6//cols)*rowH
+  do
+    local i=items
+    local a,b=cell(x+6,w-9,(i-1)%cols+1,cols)
+    local y=top+((i-1)//cols)*rowH
+    if button(self,a,y,b,rowH-5,"CLEAR","CLEAR SIGNAL HISTORY","light")==1 then return act(self,"clear") end
+  end
+  top=top+mrows*rowH
   if four then
     local len=w//2-62
-    rect(x+8,top+8,len,1,c.line)
-    rect(x+w-len-8,top+8,len,1,c.line)
-    label(self,"FILTERS",x+4,top-2,w-8,21,0,soft())
-    top=top+22
+    rect(x+8,top+4,len,1,c.line)
+    rect(x+w-len-8,top+4,len,1,c.line)
+    label(self,"FILTERS",x+4,top-2,w-8,14,0,soft())
+    top=top+14
     for i,v in ipairs(filters) do
       local a,b=cell(x+6,w-9,(i-1)%2+1,2)
       local y=top+((i-1)//2)*rowH
@@ -188,7 +208,9 @@ end
 local function header(c,self)
   local s,x,w=c.state,c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
-  local field=w-294
+  -- Keep GO, RESET and text size at their original right-aligned positions;
+  -- the history window selector shares the freed space beside the search box.
+  local field=w-372
   local editing=self:searchEditing("finder")
   local k=button(self,x+6,265,field,25,"","FIND TRACK / SHIFT: DIALOG / RIGHT: CLEAR",editing and "mint" or "light")
   label(self,self:searchDisplay("finder",s.query,"Find tracks or #number..."),x+16,265,field-20,25,17,
@@ -197,7 +219,12 @@ local function header(c,self)
     if k==2 or self.shift then return act(self,"search",nil,k==2) end
     return act(self,"edit")
   end
-  local u=x+field+11
+  local hw=activity.window()
+  k=button(self,x+field+12,265,66,25,hw>0 and ("HIST "..hw.."S") or "HIST OFF",
+    hw>0 and "HISTORY WINDOW / CLICK: 5 15 30 OFF / RIGHT: CLEAR" or "SIGNAL HISTORY OFF / CLICK: 5 15 30 SECONDS",
+    hw>0 and "rose" or "light")
+  if k then return act(self,"window",nil,k==2) end
+  local u=x+w-283
   if button(self,u,265,58,25,"GO","JUMP TO TRACK","normal")==1 then return act(self,"go") end
   if button(self,u+63,265,72,25,"RESET","CLEAR FILTERS / SHOW ALL")==1 then return act(self,"reset") end
   for i=-1,1,2 do
@@ -228,11 +255,12 @@ local function phones(x,y,color)
   rect(x-8,y-3,2,8,color);rect(x+6,y-3,2,8,color)
   rect(x-6,y,4,7,color);rect(x+2,y,4,7,color)
 end
-local function meter(e,x,y,n,h)
+local function meter(e,x,y,n,h,level)
   local step=6
+  local l,r=level or e.l,level or e.r
   rect(x-3,y-h-3,n*step+10,2*h+6,LCDBG)
-  draw_true_vu(x,n,step-1,step,y-h-1,amp_to_db(e.l),-99,e.clipL,"",h)
-  draw_true_vu(x,n,step-1,step,y+1,amp_to_db(e.r),-99,e.clipR,"",h)
+  draw_true_vu(x,n,step-1,step,y-h-1,amp_to_db(l),-99,e.clipL,"",h)
+  draw_true_vu(x,n,step-1,step,y+1,amp_to_db(r),-99,e.clipR,"",h)
 end
 
 local function draw(self,s,c)
@@ -257,13 +285,21 @@ local function draw(self,s,c)
   local x,w=c.x,c.w
   local range=n==0 and "0 / 0" or (c.at+1).."-"..(c.finish+1).." / "..n
   if w>=950 then
-    local mode=s.hold and "HOLD" or s.protect and "LOCK" or "L / R"
+    local mode=s.hold and "HOLD" or s.protect and "LOCK" or s.mode=="HIST" and "HIST" or "L / R"
     label(self,mode,x+w-221,295,103,25,0,soft())
   end
   label(self,range,x+w-113,295,104,25,15,soft(),1,true)
   if n==0 then
-    local msg=s.mode=="CLIP" and "No clips detected" or s.mode=="ALL" and "No matching tracks"
-      or s.hold and "No recent signals. Click LIVE to resume." or "Listening for signal...    /    ALL shows every track"
+    local msg
+    if s.mode=="CLIP" then msg="No clips detected"
+    elseif s.mode=="ALL" then msg="No matching tracks"
+    elseif s.mode=="HIST" then
+      local hw=activity.window()
+      if hw<=0 then msg="History off. Click HIST OFF to enable."
+      elseif not activity.cursor() then msg="No history yet. Play with history on."
+      else msg="No tracks in the last "..hw.." seconds" end
+    elseif s.hold then msg="No recent signals. Click LIVE to resume."
+    else msg="Listening for signal...    /    ALL shows every track" end
     label(self,msg,x+8,c.top,w-16,c.available,17,soft(),.5)
     return
   end
@@ -301,10 +337,18 @@ local function draw(self,s,c)
         local role=e.mute and "MUTE" or e.armed and "ARM" or e.folder and "FOLDER" or e.bus and "BUS" or "SOURCE"
         label(self,role,meterX-roleW-9,y,roleW,rh,0,e.mute and accent() or soft())
       end
-      meter(e,meterX,cy,meterN,min(8,(rh-10)//2))
-      local peak=(s.mode=="HOT" or s.mode=="RECENT") and e.snap or s.mode=="CLIP" and e.clip or e.peak
-      local value=peak and peak>0.00001 and string.format("%.1f",amp_to_db(peak)) or "-inf"
-      label(self,value,right-215,y,56,rh,16,e.clip and accent() or soft(),1,true)
+      local isHist=s.mode=="HIST"
+      meter(e,meterX,cy,meterN,min(8,(rh-10)//2),isHist and e.hLevel or nil)
+      local value,color
+      if isHist then
+        value=e.hAge and string.format("%.1fs",e.hAge) or "-"
+        color=e.hPeak and e.hPeak>=1 and accent() or soft()
+      else
+        local peak=(s.mode=="HOT" or s.mode=="RECENT") and e.snap or s.mode=="CLIP" and e.clip or e.peak
+        value=peak and peak>0.00001 and string.format("%.1f",amp_to_db(peak)) or "-inf"
+        color=e.clip and accent() or soft()
+      end
+      label(self,value,right-215,y,56,rh,16,color,1,true)
       local bh=min(rh-6,26)
       local by=cy-bh//2
       local listen=button(self,right-147,by,41,bh,"","HOLD TO SOLO / RELEASE TO RESTORE",
