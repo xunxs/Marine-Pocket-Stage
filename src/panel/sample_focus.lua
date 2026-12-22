@@ -228,8 +228,15 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     if not s then s={path=m.path,name=m.name,duration=0} end
   else s=self.sample end
   if s then
-    label(self,string.format("%.2f s",s.duration or 0),x+w-71,y+2,64,30,15,soft(),1,true)
+    local offS=s.path and r.file_exists and not r.file_exists(s.path)
+    if offS then
+      label(self,"OFFLINE",x+w-71,y+2,64,30,14,CORAL,1,true)
+    else
+      label(self,string.format("%.2f s",s.duration or 0),x+w-71,y+2,64,30,15,soft(),1,true)
+    end
   end
+  local candOff=m and m.candidate and m.candidate.path and r.file_exists and not r.file_exists(m.candidate.path)
+  local shownOff=s and s.path and r.file_exists and not r.file_exists(s.path)
   local bottom=y+h-5
   local mm=m and m.match
   local report,reportH
@@ -267,10 +274,21 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   if bottom-top>=87 then
     if s then
       if sampleStar(self,s,x+5,top,26,soft()) and self.starSamples then return true end
-      local isB=m and m.candidate and s.path==m.candidate.path
+      local isB=m and self:sameSample(m.candidate,s)
       if isB then label(self,"B",x+28,top,20,26,0,m.token and c or soft()) end
       local inset=isB and 51 or 30
-      label(self,s.name,x+inset,top,w-inset-8,26,detailSize(self),primary(),0,true)
+      local folderTarget=m and (m.candidate or m.original) or self.sample
+      local dirW=46
+      local reserve=folderTarget and folderTarget.path and (dirW+6) or 0
+      label(self,s.name,x+inset,top,w-inset-8-reserve,26,detailSize(self),primary(),0,true)
+      if reserve>0 then
+        local offTarget=folderTarget.path and r.file_exists and not r.file_exists(folderTarget.path)
+        local tip=offTarget and "CANDIDATE OFFLINE / OPEN SAMPLE FOLDER" or
+          (m and m.candidate and "GO TO B CANDIDATE FOLDER / BACK RETURNS" or
+           "GO TO SAMPLE FOLDER / BACK RETURNS")
+        local k=button(self,x+w-dirW-4,top+1,dirW,24,"DIR",tip,"light")
+        if k==1 then self:returnSampleFolder(folderTarget);return true end
+      end
     else label(self,"AUDITION",x+10,top,w-20,26,15,soft(),0,true) end
     top=top+28
   end
@@ -279,9 +297,19 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   self.waveY,self.waveHeight=top,wh
   local mid=top+wh//2
   rect(start,top,sw,wh,night.on and night.bg or C(235,231,247))
+  local function offlineNotice()
+    local msg=shownOff and "SAMPLE OFFLINE" or candOff and "B CANDIDATE OFFLINE"
+    if not msg then return end
+    local bw=min(sw-8,170)
+    local by=wh>=40 and (top+wh-20) or top+2
+    rect(start+2,by,bw,18,night.on and C(62,30,38) or C(255,232,232))
+    label(self,msg,start+6,by,bw-8,18,12,CORAL,0,true)
+  end
   if not s or not s.wave then
-    local msg=s and "No waveform" or not self.directory and "Choose a library" or "Click a file to listen"
-    label(self,msg,start+4,top,sw-8,wh,16,soft(),.5)
+    if not shownOff then offlineNotice() end
+    local msg=shownOff and "SAMPLE OFFLINE" or s and "No waveform" or
+      not self.directory and "Choose a library" or "Click a file to listen"
+    label(self,msg,start+4,top,sw-8,wh,16,shownOff and CORAL or soft(),.5)
     return
   end
   local hot=not m and self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
@@ -302,6 +330,7 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   end
   if self.playingFile or t then rect(start+floor(progress*(sw-1)),top,2,wh,ink) end
   if hot then rect(floor(self.x),top,1,wh,c) end
+  offlineNotice()
   if wh>=95 then
     label(self,string.format("%.2f s",hot and (self.x-start)/sw*s.duration or progress*s.duration),start+6,top,sw-12,20,14,soft())
     label(self,m and "TRACK LEVEL" or self.playingFile and "PLAYING" or "PREVIEW",start+6,top,sw-12,20,14,c,1,true)
@@ -348,7 +377,7 @@ local function compareBar(self,x,w,height,line,stripe)
   local function key(bw,name,tip,style,off)
     local k=button(self,u,327,bw,26,name,tip,style,off)
     u=u+bw+4
-    return k==1
+    return k==1,k==2
   end
   local start=x+w-206
   if not m then
@@ -376,9 +405,9 @@ local function compareBar(self,x,w,height,line,stripe)
     end
     if key(84,"IN MIX","END COMPARISON ON SELECTED ITEM","mint") then self:cancelMix();return true end
     if key(38,"A","ORIGINAL ITEM",not m.token and "rose" or nil) then self:originalMix();return true end
-    if key(34,"B","LAST CANDIDATE",m.token and "mint" or nil,not m.candidate) then
-      self:auditionMix(m.candidate);return true
-    end
+    local bLeft,bRight=key(34,"B","LAST CANDIDATE / RIGHT: FOLDER",m.token and "mint" or nil,not m.candidate)
+    if bLeft then self:auditionMix(m.candidate);return true end
+    if bRight and m.candidate then self:returnSampleFolder(m.candidate);return true end
     if key(70,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token) then self:applyMix();return true end
     if key(78,"CANCEL","RESTORE ORIGINAL / ESC") then self:cancelMix();return true end
     local text,color=matchReadout(m)
@@ -524,7 +553,7 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     local y=top+(i-at-1)*rh
     local cy=y+rh//2
     local active=self.sample and row.path==self.sample.path
-    local playing=self.playingFile==row.path or self.compare and self.compare.token and self.compare.candidate.path==row.path
+    local playing=self.playingFile==row.path or self.compare and self.compare.token and self:sameSample(self.compare.candidate,row)
     local indent=self.fileDeep and 0 or min(8,row.depth or 0)*14
     local metaX=not row.dir and (right-153-metaW-4) or nil
     local overMeta=metaX and self.x>=metaX and self.x<metaX+metaW and self.y>=y and self.y<y+rh

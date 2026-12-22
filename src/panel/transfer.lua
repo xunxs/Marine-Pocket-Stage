@@ -523,7 +523,10 @@ function work:dropFrame()
   if abs(self.x-d.x)+abs(self.y-d.y)>=6 then d.moved=true end
   if not self.down then self:clearDrop() end
   if not d.moved then
-    if not self.down and d.kind=="SAMPLE" then self:listen(d.data,0) end
+    if not self.down and d.kind=="SAMPLE" then
+      if d.basketSlot and self.basketSampleClick then self:basketSampleClick(d)
+      else self:listen(d.data,0) end
+    end
     if not self.down and self:validTrack(d.src) then
       if d.kind=="SEND" then self:chooseTrack(d.src,d.shift)
       elseif d.kind=="COPY FX" and self:target()==d.src then
@@ -531,6 +534,18 @@ function work:dropFrame()
         if idx then self:fx(d.src,idx,"show",d.guid) else self:notice("FX CHANGED") end
       end
     end
+    return
+  end
+  -- A basket slot carried over another slot stays in the tray; the shelf
+  -- draws the swap target and commits the exchange on release.
+  if d.kind=="SAMPLE" and d.basketSlot and d.basketOver and self.down then
+    self:hideClip()
+    local from,to=d.basketSlot,d.basketTarget
+    local line=from==to and "BASKET   SAME SLOT / RELEASE CANCEL" or
+      string.format("BASKET   SWAP SLOT %d <> SLOT %d",from,to or from)
+    local w=fit.rectW
+    rect(10,260,w-20,25,MINT)
+    self:text(line.."    /    "..d.label,19,269,w-38,DEEP)
     return
   end
   local tr,pos,lane=self.dropRow

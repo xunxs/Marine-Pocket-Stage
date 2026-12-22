@@ -210,10 +210,19 @@ function work:readSample(row,quiet)
   if not ok then s.wave=nil end
   return s
 end
+-- Candidate identity is shared by the browser, the basket and IN MIX. The
+-- same sample may be held by different tables (a project-loaded slot keeps
+-- only its saved path and thumbnail), so compare by path and object alike.
+function work:sameSample(a,b)
+  if not a or not b then return false end
+  return a==b or (a.path~=nil and a.path==b.path)
+end
 function work:selectSample(row)
   if not row or row.dir then return end
   if self.sample and self.sample.path==row.path then return self.sample end
-  self:stopSample(true)
+  -- Keep the previous selection when the new file cannot be opened; a
+  -- failed or offline click must never clear a valid candidate.
+  self:stopSample()
   local s=self:readSample(row)
   if not s then return end
   self.sample,self.sampleRow=s,row
