@@ -15,6 +15,7 @@ function work:resetNavigator()
   self.wideOffsets,self.rackTrack=nil,nil
   self:clearDrop()
   self.fileOpen=false
+  self.search,self.fxPick=nil,nil
   self.bookmarks={chain=0,library=0,routing=0,samples=0}
 end
 
@@ -91,6 +92,7 @@ function work:filterFX(s)
   self.fxResults,self.formats,self.makers=matches,formats,makers
   self.starKey,self.fxStarred=table.concat(self.fxStars,"\t"),stars
   self.offsets[2]=0
+  self.fxPick=nil
   self.rackNext=nil
 end
 

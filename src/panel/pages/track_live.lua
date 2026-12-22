@@ -62,6 +62,36 @@ local function hit(self,s,action,v,right)
       locate(self,s,r.GetTrack(0,i-1))
     elseif go then return self:notice("TRACK NOT FOUND")
     else s.query=answer end
+  elseif action=="edit" then
+    self:searchStart("finder",s.query or "",{
+      apply=function(v)
+        s.query,s.pick=(tostring(v):match("^%s*(.-)%s*$")),nil
+        self.rackNext=nil
+        activity.reset(s)
+      end,
+      commit=function(v,ed)
+        local num=v:match("^#(%d+)$")
+        if not num then return end
+        local i=tonumber(num)
+        if i and i>=1 and i<=r.CountTracks(0) then
+          locate(self,s,r.GetTrack(0,i-1))
+        else
+          s.query=ed.seed or ""
+          self:notice("TRACK NOT FOUND")
+          activity.reset(s)
+        end
+      end,
+      move=function(dir)
+        local n=#s.rows
+        if n==0 then return end
+        local k=clamp((s.pick or 0)+dir,1,n)
+        s.pick=k
+        local rows=max(1,self.rackRows or 1)
+        s.offsets[1]=clamp(floor((k-1)/rows)*rows,0,max(0,n-rows))
+        self.rackNext=nil
+      end,
+    })
+    return
   elseif action=="role" then
     if not v and not right then
       local ok,key=self:pick("所有类型 / All roles",{"SOURCE","BUS"},nil,s.role,
@@ -159,10 +189,14 @@ local function header(c,self)
   local s,x,w=c.state,c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
   local field=w-294
-  local k=button(self,x+6,265,field,25,"","FIND TRACK / RIGHT CLEAR","light")
-  label(self,s.query~="" and s.query or "Find tracks or #number...",x+16,265,field-20,25,17,
+  local editing=self:searchEditing("finder")
+  local k=button(self,x+6,265,field,25,"","FIND TRACK / SHIFT: DIALOG / RIGHT: CLEAR",editing and "mint" or "light")
+  label(self,self:searchDisplay("finder",s.query,"Find tracks or #number..."),x+16,265,field-20,25,17,
         s.query=="" and soft() or primary())
-  if k then return act(self,"search",nil,k==2) end
+  if k then
+    if k==2 or self.shift then return act(self,"search",nil,k==2) end
+    return act(self,"edit")
+  end
   local u=x+field+11
   if button(self,u,265,58,25,"GO","JUMP TO TRACK","normal")==1 then return act(self,"go") end
   if button(self,u+63,265,72,25,"RESET","CLEAR FILTERS / SHOW ALL")==1 then return act(self,"reset") end
@@ -246,10 +280,11 @@ local function draw(self,s,c)
     local cy=y+rh//2
     local valid=not e.missing and self:validTrack(e.tr)
     local selected=valid and (e.tr==c.tr or r.IsTrackSelected(e.tr))
+    local picked=s.pick==i+1
     local hot=valid and not self.scrollGrab and self:hit(x+4,y,right-x-4,rh,"SELECT TRACK / SHIFT RANGE")
     local listening=self.audition and self.audition.track==e
-    if selected or hot or listening then
-      rect(x+3,y,right-x,rh-1,selected and (night.on and C(83,53,86) or PINK_LL) or night.on and night.key or C(231,225,253))
+    if selected or hot or listening or picked then
+      rect(x+3,y,right-x,rh-1,selected and (night.on and C(83,53,86) or PINK_LL) or picked and (night.on and night.key or PINK_LL) or night.on and night.key or C(231,225,253))
       rect(x+3,y,3,rh-1,accent())
     elseif i%2==0 then rect(x+3,y,right-x,rh-1,c.stripe) end
     if not valid then

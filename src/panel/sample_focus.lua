@@ -330,14 +330,24 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
     end
   else label(self,"Sample library",u+6,265,pw-8,26,detailSize(self),soft()) end
   local sw=search-(clear and 32 or 0)
-  local hot=not locked and self:hit(sx,265,sw,26,"SEARCH FILES AND SUBFOLDERS")
-  rect(sx,265,sw,26,hot and accent() or line)
+  local editing=self:searchEditing("samples")
+  local hot=not locked and self:hit(sx,265,sw,26,"SEARCH FILES AND SUBFOLDERS / SHIFT: DIALOG")
+  rect(sx,265,sw,26,(hot or editing) and accent() or line)
   rect(sx+1,266,sw-2,24,paper)
-  local c=hot and accent() or soft()
+  local c=(hot or editing) and accent() or soft()
   frame(sx+9,272,9,9,c,1,2)
   for i=0,3 do rect(sx+17+i,280+i,2,2,c) end
-  label(self,self.fileQuery~="" and self.fileQuery or "Find samples...",sx+29,265,sw-34,26,detailSize(self),self.fileQuery~="" and primary() or soft())
-  if hot and self.left then self:fileAction("find");return true end
+  label(self,self:searchDisplay("samples",self.fileQuery,"Find samples..."),sx+29,265,sw-34,26,detailSize(self),self.fileQuery~="" and primary() or soft())
+  if hot and self.left then
+    if self.shift then self:fileAction("find")
+    else
+      self:searchStart("samples",self.fileQuery or "",{
+        apply=function(v) self:fileFilter(v) end,
+        move=function(dir) self:stepSampleDir(dir) end,
+      })
+    end
+    return true
+  end
   if clear and button(self,edge-28,265,28,26,"X","CLEAR SEARCH AND FILTERS","rose")==1 then
     self:fileAction("clear");return true
   end

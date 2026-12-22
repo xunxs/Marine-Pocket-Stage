@@ -14,6 +14,7 @@ def assemble():
         ("TABLES", "tables_snippet.lua"),
         ("WORKFLOW", "workflow.lua"),
         ("NAVIGATOR", "navigator.lua"),
+        ("SEARCH", "search_field.lua"),
         ("LIBRARY", "library.lua"),
         ("TRANSFER", "transfer.lua"),
         ("SAMPLES", "samples.lua"),

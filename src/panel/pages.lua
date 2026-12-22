@@ -44,6 +44,9 @@ function work:text(s,x,y,w,c,center)
 end
 function work:input(x,y,l,b,d,shift,wheel)
   self.x,self.y,self.left,self.right,self.down,self.shift,self.wheel=x,y,l,b,d,shift,wheel
+  -- Any click outside the field being edited ends inline search; a click that
+  -- lands on a field starts that field's own editor after this frame's hit map.
+  if (l or b) and self.search then self.search=nil;self.rackNext=nil end
 end
 function work:menu(labels)
   local list={}

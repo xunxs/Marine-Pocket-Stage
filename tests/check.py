@@ -241,6 +241,12 @@ end
     h.bpm=155.37
     def key(k):
         h.ch=k;step();h.ch=0
+    def typein(x,y,text,enter=True):
+        click(x,y)
+        for c in text:
+            h.ch=ord(c);step();h.ch=0
+        if enter:
+            h.ch=13;step();h.ch=0
     def edit():
         for _ in range(2):click(580+fit.middle,53)
         assert work.edit
@@ -297,7 +303,7 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         fx=math.floor(fit.rectW*.68)-6
         rows=work.rackRows
         assert rows>=8 and work.rackWide and not h.reads
-        h.text="bAsS";click(t-166,272)
+        typein(t-166,272,"bAsS")
         assert len(page_state("TRACKS").matches)==45 and h.sel==1
         click(74,work.rackTop+9)
         assert h.sel==2 and h.scroll==2
@@ -310,7 +316,7 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert work.offsets[1]==0
         h.text="63";click(t-128,272)
         assert h.sel==63 and h.scroll==63 and page_state("TRACKS").query=="" and work.offsets[1]==62//rows*rows
-        h.text="#999";click(t-166,272)
+        typein(t-166,272,"#999")
         assert h.sel==63 and not h.reads
         click(t+120,272)
         assert work.catalogOpen and h.reads==41 and not h.added
@@ -318,7 +324,7 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         assert work.instruments and len(work.fxResults)==1
         click(t+195,272)
         assert not work.instruments and len(work.fxResults)==40
-        h.text="synth";click(fx-86,272)
+        typein(fx-86,272,"synth")
         assert len(work.fxResults)==1 and not h.added
         # Shrink with the library open. A click on the narrow chain opens
         # the existing effect rather than invoking an invisible Add button.
@@ -448,7 +454,7 @@ end
         click(x,295,2)
         h.response=4;click(io,295)
         assert page_state("ROUTING").kind=="HW" and len(page_state("ROUTING").index)==2
-        h.text="out 1";click(end-118,272)
+        typein(end-118,272,"out 1")
         assert len(page_state("ROUTING").index)==1 and page_state("ROUTING").index[1]==36
         click(end-70,272)
         click(io,295,2)
@@ -594,7 +600,7 @@ end
         assert not work.starSamples and len(work.fileRows)==321
         h.response=1;click(favButton,295,2)
         assert work.sampleFav[1]=="C:/Test/"
-        h.text="Kick1";click(end-108,272)
+        typein(end-108,272,"Kick1")
         assert work.fileQuery=="Kick1"
         p.rt.globals().gfx.mouse_wheel=-120
         step(*point(io,fy))
@@ -665,7 +671,7 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
         click(fx+158,272)
         assert work.sampleWide and work.sampleLeft<fx and work.sampleLeft>0
         origin=work.sampleLeft
-        h.text="perc 深夜 150";click(end-110,272)
+        typein(end-110,272,"perc 深夜 150")
         for _ in range(4):step()
         assert len(work.fileRows)==1 and work.fileRows[1].kind=="LOOP"
         assert work.fileRows[1].category=="SNARE" and work.fileRows[1].rel=="Perc/"
