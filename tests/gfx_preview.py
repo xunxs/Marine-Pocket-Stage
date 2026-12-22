@@ -51,7 +51,10 @@ function gfx.measurechar(c) return py_measurechar(c) end
 function gfx.drawstr(s,flags,right,bottom) py_drawstr(s,flags,right,bottom) end
 function gfx.loadimg(slot,path) return py_loadimg(slot,path) end
 function gfx.blit(a,b,c,d,e,f,g,h,i,j,k) py_blit(a,b,c,d,e,f,g,h,i,j,k) end
-function gfx.getchar() return H.ch or 0 end
+function gfx.getchar(k)
+  if k==65537 then return H.flags or 7 end
+  return H.ch or 0
+end
 function gfx.update() end
 function gfx.quit() H.quit = true end
 

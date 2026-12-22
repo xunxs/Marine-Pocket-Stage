@@ -261,6 +261,20 @@ with TemporaryDirectory() as tmp:
     step(a, b, 0, ch=27)
     assert not work.search and s.query == "star maker" and len(s.results) == 2
     assert not h.quit and not work.quit
+    # Clicking in the arrange view never generates a mouse event in gfx.
+    # The query remains applied, but a refocused deck must not keep typing.
+    click(x + 55, 277)
+    assert work.search
+    h.flags = 5  # gfx is visible and no longer has keyboard focus
+    step()
+    assert not work.search and s.query == "star maker"
+    h.flags = 7
+    click(x + 55, 277)
+    assert work.search
+    h.flags = 5
+    step(ch=32)  # pending input on the blur frame must not start playback
+    assert not work.search and s.query == "star maker" and len(h.clicks) == 0
+    h.flags = 7
     # Keys work again after blur/Esc.
     click(x + 140, 338)  # click a result row
     assert not work.search

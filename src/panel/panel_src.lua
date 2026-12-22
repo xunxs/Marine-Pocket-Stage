@@ -912,6 +912,7 @@ local osc_buf      = nil
 local function closeDeck(stop)
   running = not stop
   canvas.hidden = true
+  work:searchStop()
   if canvas.cleanup then canvas.cleanup() end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
@@ -2127,6 +2128,12 @@ local function loop()
     end
   end
   if ch==-1 then closeDeck(false);return reaper.defer(loop) end
+  -- A click in another REAPER pane never reaches work:input. Ignore the
+  -- final queued key on blur so a pending space cannot start transport.
+  if work.search and (GFX.getchar(65537)&3)==1 then
+    work:searchStop()
+    ch=0
+  end
   if work.search and ch~=0 then
     -- Inline search owns every key, including Esc, until it is closed.
     work:searchKey(ch,chcp);ch=0
