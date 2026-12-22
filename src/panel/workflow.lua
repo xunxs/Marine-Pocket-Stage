@@ -65,9 +65,19 @@ function work:setRange(a,b,on,label)
   r.GetSet_LoopTimeRange2(0,true,true,a,b,false)
   if repeatOn~=on then r.GetSetRepeatEx(0,on) end
   if r.Undo_EndBlock2 then r.Undo_EndBlock2(0,"MARINE - "..label,-1) end
+  -- Any loop change other than the temporary section loop itself abandons
+  -- that temporary state immediately, even before the next refresh.
+  local t=self.loopTemp
+  if t then
+    local nx,ny,non=self:range()
+    if abs(nx-t.a)>1e-7 or abs(ny-t.b)>1e-7 or non~=1 then self.loopTemp=nil end
+  end
   self:notice(label)
 end
 function work:loop(cmd,st)
+  if cmd=="SEG" then return self:loopSection(nil,st) end
+  if cmd=="ORIG" then return self:restoreSectionLoop() end
+  self:checkSectionLoop()
   local a,b=self:range()
   local i=self:measure(st.pos)
   if type(cmd)=="number" then
@@ -251,9 +261,164 @@ function work:scanMap()
     self.mapEnd=max(self.mapEnd,endpos)
     i=i+1
   end
+  -- Display order is deterministic: start time, then longer regions first so
+  -- an inner region sharing the same start wins as the current section.
+  table.sort(self.regions,function(x,y)
+    if abs(x.a-y.a)>1e-9 then return x.a<y.a end
+    if abs(x.b-y.b)>1e-9 then return x.b>y.b end
+    return x.index<y.index
+  end)
+  for i,v in ipairs(self.regions) do v.ord=i;v.bars=self:sectionBars(v) end
   self.mapCache=nil
 end
 function work:hasMap() return #self.regions+#self.marks>0 end
+
+-- K01: region sections. Bars follow the project TimeMap, including tempo and
+-- time-signature changes. All reads are side-effect free; only explicit loop
+-- gestures call setRange.
+function work:sectionBars(v)
+  if not v or not v.b or v.b<=v.a then return 0 end
+  local first=self:measure(v.a)
+  local last=self:measure(v.b-1e-6)
+  if last<first then last=first end
+  return last-first+1
+end
+function work:findRegion(v)
+  if not v then return nil end
+  for i,item in ipairs(self.regions) do
+    if item.num==v.num and abs(item.a-v.a)<1e-7 and abs(item.b-v.b)<1e-7 then return item,i end
+  end
+end
+function work:sectionOrd(v)
+  for i,item in ipairs(self.regions) do
+    if item==v or (item.num==v.num and abs(item.a-v.a)<1e-7 and abs(item.b-v.b)<1e-7) then return i end
+  end
+end
+-- Latest start wins inside overlaps; equal starts keep the inner (shorter)
+-- region because it sorts later. Gaps return nil.
+function work:currentSection(pos)
+  local best
+  for _,v in ipairs(self.regions) do
+    if v.a<=pos and pos<v.b then best=v end
+  end
+  return best
+end
+-- Previous/next section by start time. Both skip blank gaps and never touch
+-- the loop range or project state.
+function work:sectionNeighbor(dir,pos)
+  local best
+  for _,v in ipairs(self.regions) do
+    if dir>0 then
+      if v.a>pos+1e-6 and (not best or v.a<=best.a+1e-9) then best=v end
+    else
+      if v.a<pos-1e-6 and (not best or v.a>=best.a-1e-9) then best=v end
+    end
+  end
+  return best
+end
+function work:sectionGo(dir,st)
+  if not self:same() then return end
+  if (st and st.recing) or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if #self.regions==0 then return self:notice("NO REGIONS") end
+  local pos=st and st.pos or (r.GetCursorPosition and r.GetCursorPosition() or 0)
+  local v=self:sectionNeighbor(dir,pos)
+  if not v then return self:notice(dir<0 and "NO PREV SECTION" or "NO NEXT SECTION") end
+  seek_to(v.a)
+  self:notice("SECTION "..self:sectionOrd(v).."/"..#self.regions)
+end
+function work:gotoSection(region,st)
+  if not self:same() then return end
+  if (st and st.recing) or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  local v,ord=self:findRegion(region)
+  if not v then self:scanMap();v,ord=self:findRegion(region) end
+  if not v then return self:notice("SECTION CHANGED") end
+  seek_to(v.a)
+  self:notice("SECTION "..ord.."/"..#self.regions)
+end
+-- Temporary section loop keeps the user's own range and repeat state. Pressing
+-- the same section again, ORIG, leaving MARK/LOOP, deleting the region, closing
+-- the deck or switching projects restores it. A manual loop edit simply ends
+-- the temporary state, and a new project is never written on switch.
+function work:checkSectionLoop()
+  local t=self.loopTemp
+  if not t then return end
+  if not self:same() or t.proj~=self.proj then self.loopTemp=nil;return end
+  local x,y,on=self:range()
+  if abs(x-t.a)>1e-7 or abs(y-t.b)>1e-7 or on~=1 then self.loopTemp=nil;return end
+  if self:findRegion(t) then return end
+  if (r.GetPlayState()&4)~=0 then return end
+  self:restoreSectionLoop(true)
+end
+function work:restoreSectionLoop(quiet)
+  local t=self.loopTemp
+  if not t then if not quiet then self:notice("NO ORIGINAL LOOP") end;return end
+  if not self:same() or t.proj~=self.proj then
+    self.loopTemp=nil
+    if not quiet then self:notice("NO ORIGINAL LOOP") end
+    return
+  end
+  if (r.GetPlayState()&4)~=0 then if not quiet then self:notice("RECORDING") end;return end
+  local x,y,on=self:range()
+  if abs(x-t.a)>1e-7 or abs(y-t.b)>1e-7 or on~=1 then
+    self.loopTemp=nil
+    if not quiet then self:notice("LOOP CHANGED") end
+    return
+  end
+  local oa,ob,oo=t.origA,t.origB,t.origOn
+  self.loopTemp=nil
+  if abs(t.a-oa)<1e-7 and abs(t.b-ob)<1e-7 and oo==1 then
+    self:notice("RESTORE LOOP")
+  else
+    self:setRange(oa,ob,oo,"RESTORE LOOP")
+  end
+end
+-- A project switch still restores the old project's own range when that
+-- project is valid and untouched; the newly active project is never written.
+function work:restoreProjectLoop(t)
+  if not t or not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx or not r.ValidatePtr2 then return end
+  local ok,valid=pcall(r.ValidatePtr2,0,t.proj,"ReaProject*")
+  if not ok or not valid then return end
+  local ok1,a,b=pcall(r.GetSet_LoopTimeRange2,t.proj,false,true,0,0,false)
+  local ok2,on=pcall(r.GetSetRepeatEx,t.proj,-1)
+  if not ok1 or not ok2 or abs(a-t.a)>1e-7 or abs(b-t.b)>1e-7 or on~=1 then return end
+  local function write()
+    if r.Undo_BeginBlock2 then pcall(r.Undo_BeginBlock2,t.proj) end
+    r.GetSet_LoopTimeRange2(t.proj,true,true,t.origA,t.origB,false)
+    if on~=t.origOn then r.GetSetRepeatEx(t.proj,t.origOn) end
+    if r.Undo_EndBlock2 then pcall(r.Undo_EndBlock2,t.proj,"MARINE - RESTORE LOOP",-1) end
+  end
+  pcall(write)
+end
+function work:loopSection(region,st)
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if not self:same() then return end
+  self:checkSectionLoop()
+  local v=region
+  if v then
+    local found=self:findRegion(v)
+    if not found then self:scanMap();found=self:findRegion(v) end
+    if not found then return self:notice("SECTION CHANGED") end
+    v=found
+  else
+    local pos=st and st.pos or (r.GetCursorPosition and r.GetCursorPosition() or 0)
+    v=self:currentSection(pos)
+  end
+  if not v then
+    if #self.regions==0 then return self:notice("NO REGIONS") end
+    return self:notice("NO SECTION HERE")
+  end
+  if v.a<0 or v.b<=v.a then return self:notice("EMPTY SECTION") end
+  local t=self.loopTemp
+  if t and t.num==v.num and abs(t.a-v.a)<1e-7 and abs(t.b-v.b)<1e-7 then
+    return self:restoreSectionLoop()
+  end
+  local oa,ob,oo
+  if t then oa,ob,oo=t.origA,t.origB,t.origOn else oa,ob,oo=self:range() end
+  local x,y,on=self:range()
+  local already=abs(x-v.a)<1e-7 and abs(y-v.b)<1e-7 and on==1
+  self.loopTemp={proj=self.proj,num=v.num,a=v.a,b=v.b,origA=oa,origB=ob,origOn=oo}
+  if already then self:notice("SECTION LOOP") else self:setRange(v.a,v.b,1,"SECTION LOOP") end
+end
 
 -- Main-section actions are chosen explicitly on this machine. No action IDs are read from RPP files.
 function work:command(i)
@@ -371,6 +536,10 @@ function work:sync(now,compact)
   if self.dryState and (changed or (GFX.mouse_cap&1)==0 or self.page~="FX" or not compact or
      (r.GetPlayState()&4)~=0 or now-self.dryState.start>8 or self:target()~=self.dryState.tr) then self:wet() end
   if changed then
+    -- Leaving a project with a temporary section loop restores that project's
+    -- own range (when still open); the newly active project is never written.
+    if self.loopTemp then self:restoreProjectLoop(self.loopTemp) end
+    self.loopTemp=nil
     self:cancelMix()
     self:resetPages()
     self:stopPicker();self:clearTempo()
@@ -404,6 +573,14 @@ function work:sync(now,compact)
       end
     end
   end
+  if not changed and self.loopTemp then
+    self:checkSectionLoop()
+    -- Temporary section loops belong to MARK and LOOP. Leaving them restores
+    -- the user's range unless recording is still active.
+    if self.loopTemp and self.page~="MARK" and self.page~="LOOP" and (r.GetPlayState()&4)==0 then
+      self:restoreSectionLoop(true)
+    end
+  end
   local target=self:target()
   if self.lastTarget~=target or changed then
     if drag_mode=="vol" or drag_mode=="pan" then drag_mode=nil;fit.drag=nil end
@@ -413,6 +590,10 @@ function work:sync(now,compact)
   if changed or (compact and self.page~="VU") then self.scope:close() end
 end
 canvas.cleanup=function(exiting)
+  if work.loopTemp then
+    if work:same() and (r.GetPlayState()&4)==0 then work:restoreSectionLoop(true) end
+    work.loopTemp=nil
+  end
   work.scope:close()
   work:endTrackListen()
   work:clearDrop()
