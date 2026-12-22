@@ -7,62 +7,127 @@ local function id(t) return r.GetTrackGUID(t) end
 
 -- Optional recent-signal history. Capture runs from the main loop, independent
 -- of the finder being expanded, and stores only project identity, track GUID,
--- capture time and level. Defaults to off; the window is persisted per machine.
+-- capture time (monotonic), project position, observed L/R peaks and track
+-- role. Peaks are what Track_GetPeakInfo reports at each 0.1 s poll, not a
+-- per-sample true peak. Observed overload (either channel >= 0 dBFS) is merged
+-- into one segment until a poll drops below overload, the playhead jumps
+-- (loop wrap or drag), playback stops or the track disappears. Defaults to off;
+-- the window is persisted per machine.
 local ns="MarinePocketStage4"
 local HIST_GAP,HIST_MAX,HIST_FLOOR=.1,48000,10^(-60/20)
+local OVL_MAX,OVL_PROJECTS,OVERLOAD=256,8,1
+local ROLE_SOURCE,ROLE_BUS,ROLE_RETURN="SOURCE","BUS","RETURN"
 local hist={window=0,loaded=false,project=nil,active=false,nextAt=0,cursor=nil,
-  g={},t={},v={},first=1,last=0,list={},built=false,
-  polls=0,reads=0,stored=0,dropped=0}
+  g={},t={},p={},l={},r={},v={},k={},first=1,last=0,list={},built=false,
+  polls=0,reads=0,stored=0,dropped=0,breaks=0,lastPos=nil,lastAt=nil,
+  ovl={},ovlProjects={},ovlOrder={},openSeg={},token=0}
 local function projectId()
   if not r.EnumProjects then return tostring(0) end
   local p=r.EnumProjects(-1,"")
   return tostring(p)
 end
+local function closeOpen() hist.openSeg={} end
 local function clearEvents()
-  local g,t,v=hist.g,hist.t,hist.v
-  for i=hist.first,hist.last do g[i],t[i],v[i]=nil,nil,nil end
-  hist.g,hist.t,hist.v={},{},{}
+  local g,t,p,l,rr,v,k=hist.g,hist.t,hist.p,hist.l,hist.r,hist.v,hist.k
+  for i=hist.first,hist.last do
+    g[i],t[i],p[i],l[i],rr[i],v[i],k[i]=nil,nil,nil,nil,nil,nil,nil
+  end
+  hist.g,hist.t,hist.p,hist.l,hist.r,hist.v,hist.k={},{},{},{},{},{},{}
   hist.first,hist.last=1,0
   hist.cursor=nil
 end
 local function compact()
   local h=hist
   local f,l=h.first,h.last
-  if f>l then
-    h.g,h.t,h.v={},{},{}
-    h.first,h.last=1,0
-    return
-  end
-  local g,t,v=h.g,h.t,h.v
-  local ng,nt,nv={},{},{}
-  local k=0
+  local g,t,p,lv,rv,v,k=h.g,h.t,h.p,h.l,h.r,h.v,h.k
+  local ng,nt,np,nl,nr,nv,nk={},{},{},{},{},{},{}
+  local n=0
   for i=f,l do
-    k=k+1;ng[k],nt[k],nv[k]=g[i],t[i],v[i]
+    n=n+1
+    ng[n],nt[n],np[n],nl[n],nr[n],nv[n],nk[n]=g[i],t[i],p[i],lv[i],rv[i],v[i],k[i]
   end
-  h.g,h.t,h.v=ng,nt,nv
-  h.first,h.last=1,k
+  h.g,h.t,h.p,h.l,h.r,h.v,h.k=ng,nt,np,nl,nr,nv,nk
+  h.first,h.last=1,n
 end
 local function prune(cutoff)
   local h=hist
-  local g,t,v=h.g,h.t,h.v
+  local g,t,p,lv,rv,v,k=h.g,h.t,h.p,h.l,h.r,h.v,h.k
   local f,l=h.first,h.last
-  while f<=l and t[f]<cutoff do g[f],t[f],v[f]=nil,nil,nil;f=f+1 end
+  while f<=l and t[f]<cutoff do
+    g[f],t[f],p[f],lv[f],rv[f],v[f],k[f]=nil,nil,nil,nil,nil,nil,nil
+    f=f+1
+  end
   h.first=f
   if f>l or f>4096 then compact() end
 end
-local function record(guid,now,level)
+local function record(guid,now,pos,lv,rv,role)
   local h=hist
   if h.last-h.first+1>=HIST_MAX then
     local f=h.first
-    h.g[f],h.t[f],h.v[f]=nil,nil,nil
+    h.g[f],h.t[f],h.p[f],h.l[f],h.r[f],h.v[f],h.k[f]=nil,nil,nil,nil,nil,nil,nil
     h.first=f+1
     h.dropped=h.dropped+1
   end
   local idx=h.last+1
+  local v=lv>rv and lv or rv
   h.last=idx
-  h.g[idx],h.t[idx],h.v[idx]=guid,now,level
+  h.g[idx],h.t[idx],h.p[idx],h.l[idx],h.r[idx],h.v[idx],h.k[idx]=guid,now,pos,lv,rv,v,role
   h.stored=h.stored+1
   if h.first>4096 then compact() end
+end
+local function orderDrop(p)
+  local o=hist.ovlOrder
+  for i=1,#o do if o[i]==p then table.remove(o,i);break end end
+end
+local function orderTouch(p)
+  orderDrop(p)
+  local o=hist.ovlOrder
+  o[#o+1]=p
+end
+local function trimSegments(list)
+  while #list>OVL_MAX do
+    local old=table.remove(list,1)
+    if old and hist.openSeg[old.guid]==old then hist.openSeg[old.guid]=nil end
+  end
+end
+local function archiveCurrent()
+  local h=hist
+  closeOpen()
+  local p=h.project
+  if p and #h.ovl>0 then
+    trimSegments(h.ovl)
+    h.ovlProjects[p]=h.ovl
+    orderTouch(p)
+  elseif p then
+    h.ovlProjects[p]=nil
+    orderDrop(p)
+  end
+  h.ovl={}
+end
+local function evictProjects()
+  local h=hist
+  local o=h.ovlOrder
+  while #o>OVL_PROJECTS do
+    local idx
+    for i=1,#o do if o[i]~=h.project then idx=i;break end end
+    if not idx then break end
+    local p=table.remove(o,idx)
+    h.ovlProjects[p]=nil
+  end
+end
+local function switchProject(proj)
+  local h=hist
+  archiveCurrent()
+  local incoming=h.ovlProjects[proj]
+  h.ovlProjects[proj]=nil
+  h.ovl=incoming or {}
+  h.project=proj
+  orderTouch(proj)
+  evictProjects()
+  clearEvents()
+  h.list,h.built,h.version=nil,false,nil
+  h.active,h.nextAt,h.dropped=false,0,0
+  h.lastPos,h.lastAt=nil,nil
 end
 local function load()
   if hist.loaded then return end
@@ -74,11 +139,26 @@ end
 function activity.window() load();return hist.window end
 function activity.cursor() return hist.cursor end
 function activity.count() return hist.last-hist.first+1 end
+function activity.projectId() return projectId() end
+local function clearOverloads()
+  local h=hist
+  closeOpen()
+  h.ovl={}
+  if h.project then
+    h.ovlProjects[h.project]=nil
+    orderDrop(h.project)
+  end
+end
 function activity.clear()
-  if hist.window<=0 then clearEvents();return end
   clearEvents()
+  clearOverloads()
   hist.active=false
   hist.nextAt=0
+end
+-- Clear only this project's overload log and merged segments. Other open
+-- projects keep their own overload records. Signal window events stay.
+function activity.clearClips()
+  clearOverloads()
 end
 function activity.cycleWindow()
   load()
@@ -89,8 +169,11 @@ function activity.cycleWindow()
   if r.SetExtState then r.SetExtState(ns,"trackHistory",tostring(w),true) end
   if w==0 then
     clearEvents()
+    closeOpen()
+    h.ovl,h.ovlProjects,h.ovlOrder={},{},{}
     h.list,h.built,h.project=nil,false,nil
     h.active=false
+    h.lastPos,h.lastAt=nil,nil
   else
     h.nextAt=0
     if h.cursor then prune(h.cursor-w) else clearEvents() end
@@ -99,28 +182,103 @@ function activity.cycleWindow()
 end
 function activity.stats()
   local h=hist
+  local ovlTotal=#h.ovl
+  for _,list in pairs(h.ovlProjects) do ovlTotal=ovlTotal+#list end
   return {enabled=h.window>0,window=h.window,active=h.active,project=h.project,cursor=h.cursor,
     count=h.last-h.first+1,cap=HIST_MAX,interval=HIST_GAP,polls=h.polls,reads=h.reads,
-    stored=h.stored,dropped=h.dropped}
+    stored=h.stored,dropped=h.dropped,
+    precision="observed",pollHz=1/HIST_GAP,peakSource="Track_GetPeakInfo at poll",
+    precisionNote="observed peak per 0.1 s poll, not per-sample true peak",
+    overloads=#h.ovl,overloadCap=OVL_MAX,overloadProjects=OVL_PROJECTS,overloadTotal=ovlTotal,
+    overloadThreshold=OVERLOAD,breaks=h.breaks}
+end
+function activity.events(proj)
+  local h=hist
+  if h.window<=0 or (proj~=nil and proj~=h.project) then return {} end
+  local out={}
+  for i=h.first,h.last do
+    out[#out+1]={guid=h.g[i],time=h.t[i],pos=h.p[i],l=h.l[i],r=h.r[i],v=h.v[i],
+      role=h.k[i],project=h.project}
+  end
+  return out
+end
+function activity.overloads(proj)
+  local h=hist
+  if proj==nil or proj==h.project then return h.ovl end
+  return h.ovlProjects[proj] or {}
+end
+local function trackRole(t,depth)
+  if depth>0 then return ROLE_BUS end
+  local receives=r.GetTrackNumSends and r.GetTrackNumSends(t,-1) or 0
+  if receives>0 then
+    local sends=r.GetTrackNumSends and r.GetTrackNumSends(t,0) or 0
+    if sends>0 then return ROLE_BUS end
+    return ROLE_RETURN
+  end
+  return ROLE_SOURCE
+end
+local function startSegment(e,pos,now,lv,rv)
+  local h=hist
+  local seg={guid=e.id,role=e.role or ROLE_SOURCE,project=h.project,
+    startT=now,endT=now,startPos=pos,endPos=pos,
+    peakL=lv,peakR=rv,peak=max(lv,rv),polls=1,
+    clipL=lv>=OVERLOAD,clipR=rv>=OVERLOAD,mark=h.token}
+  h.openSeg[e.id]=seg
+  local list=h.ovl
+  list[#list+1]=seg
+  if #list>OVL_MAX then trimSegments(list) end
+  return seg
+end
+local function extendSegment(seg,pos,now,lv,rv)
+  seg.endT=now
+  seg.endPos=pos
+  seg.polls=seg.polls+1
+  if lv>seg.peakL then seg.peakL=lv end
+  if rv>seg.peakR then seg.peakR=rv end
+  local peak=lv>rv and lv or rv
+  if peak>seg.peak then seg.peak=peak end
+  if lv>=OVERLOAD then seg.clipL=true end
+  if rv>=OVERLOAD then seg.clipR=true end
+  seg.mark=hist.token
 end
 -- Called every main-loop iteration. Returns immediately while disabled. While
--- playing it polls at most ten times per second; when stopped the cursor and
--- stored events freeze in place until playback resumes or history is cleared.
+-- playing or recording it polls at most ten times per second. Stopping or
+-- pausing freezes the cursor and stored events. A playhead jump (loop wrap or
+-- drag) and a stop/resume split overload segments and are counted in breaks.
 function activity.tick(self,now)
   load()
   local h=hist
   if h.window<=0 then return end
   local proj=projectId()
-  if proj~=h.project then
-    clearEvents()
-    h.project,h.list,h.built,h.version=proj,{},false,nil
-    h.active,h.nextAt,h.dropped=false,0,0
-  end
+  if proj~=h.project then switchProject(proj) end
   local ps=r.GetPlayState and r.GetPlayState() or 0
-  if (ps&5)==0 then h.active=false;return end
+  if (ps&5)==0 then
+    if h.active or h.lastPos then
+      h.active=false
+      h.lastPos,h.lastAt=nil,nil
+      closeOpen()
+    end
+    return
+  end
   if now<h.nextAt then return end
   h.nextAt=now+HIST_GAP
   h.active=true
+  local pos=tonumber(r.GetPlayPosition and r.GetPlayPosition() or 0) or 0
+  if pos<0 or pos~=pos then pos=0 end
+  if h.lastPos and h.lastAt then
+    local dt=now-h.lastAt
+    local rate=1
+    if r.Master_GetPlayRate then
+      local ok,v=pcall(r.Master_GetPlayRate,0)
+      if ok and type(v)=="number" and v>0 then rate=v end
+    end
+    local dp=pos-h.lastPos
+    if dt>.45 or dp<-.04 or dp>max(.2,dt*rate*1.5+.08) then
+      closeOpen()
+      h.breaks=h.breaks+1
+    end
+  end
+  h.lastPos,h.lastAt=pos,now
   h.cursor=now
   h.polls=h.polls+1
   prune(now-h.window)
@@ -130,24 +288,43 @@ function activity.tick(self,now)
     local list={}
     for i=0,r.CountTracks(0)-1 do
       local t=r.GetTrack(0,i)
-      if t then list[#list+1]={t=t,id=id(t)} end
+      if t then
+        local depth=get_tr_num(t,"I_FOLDERDEPTH",0)
+        list[#list+1]={t=t,id=id(t),role=trackRole(t,depth)}
+      end
     end
     h.list=list
   end
   local list,floor=h.list,HIST_FLOOR
+  local token=h.token+1
+  h.token=token
+  local hasOpen=next(h.openSeg)~=nil
   for i=1,#list do
     local e=list[i]
-    local l=r.Track_GetPeakInfo(e.t,0) or 0
-    local rr=r.Track_GetPeakInfo(e.t,1) or 0
+    local lv=r.Track_GetPeakInfo(e.t,0) or 0
+    local rv=r.Track_GetPeakInfo(e.t,1) or 0
     h.reads=h.reads+2
-    if l<0 then l=0 end
-    if rr<0 then rr=0 end
-    local v=l>rr and l or rr
-    if v>=floor then record(e.id,now,v) end
+    if lv<0 then lv=0 end
+    if rv<0 then rv=0 end
+    if (lv>rv and lv or rv)>=floor then record(e.id,now,pos,lv,rv,e.role) end
+    if lv>=OVERLOAD or rv>=OVERLOAD then
+      local seg=h.openSeg[e.id]
+      if seg then extendSegment(seg,pos,now,lv,rv)
+      else seg=startSegment(e,pos,now,lv,rv) end
+      seg.mark=token
+      hasOpen=true
+    end
+  end
+  if hasOpen then
+    for guid,seg in pairs(h.openSeg) do
+      if seg.mark~=token then h.openSeg[guid]=nil end
+    end
   end
 end
 function work:trackHistoryTick(now) activity.tick(self,now) end
 function work:trackHistoryStats() return activity.stats() end
+function work:trackHistoryEvents(proj) return activity.events(proj) end
+function work:trackHistoryOverloads(proj) return activity.overloads(proj) end
 
 local function rebuild(self,s,n,version)
   local tracks,lookup={},{}
@@ -164,7 +341,12 @@ local function rebuild(self,s,n,version)
       e.name=self:trackLabel(t)
       e.folder,e.inside=delta>0,not s.folder or root~=nil
       e.receives=r.GetTrackNumSends and r.GetTrackNumSends(t,-1) or 0
-      e.bus=e.folder or e.receives>0
+      -- Keep three explicit kinds. Folder parents and receive+send sub-mixes
+      -- are BUS; a track that only receives sends (and feeds main/parent or
+      -- hardware outputs) is RETURN. Hardware output sends do not promote an
+      -- otherwise plain track. Everything else is SOURCE.
+      e.role=trackRole(t,delta)
+      e.bus=e.role~=ROLE_SOURCE
       e.fx=r.TrackFX_GetCount(t)
       e.armed=get_tr_num(t,"I_RECARM",0)>0
       e.mute=get_tr_num(t,"B_MUTE",0)>0
@@ -214,9 +396,13 @@ function activity.reset(s)
   if s.mode=="HOT" or s.mode=="RECENT" then s.capture=true end
 end
 
+local function rolePass(s,e)
+  return not s.role or e.role==s.role
+end
+
 local function qualifies(s,e,stars,now)
   local mode,filter=s.mode,s.trackMode
-  if not e.inside or (s.role=="BUS" and not e.bus) or (s.role=="SOURCE" and e.bus) then return false end
+  if not e.inside or not rolePass(s,e) then return false end
   if mode=="CLIP" and not e.clip or mode~="ALL" and mode~="CLIP" and now-e.last>3 then return false end
   if filter and not (filter=="FOLDERS" and e.folder or filter=="WITH FX" and e.fx>0 or
       filter=="ARMED" and e.armed or filter=="MUTED" and e.mute or
@@ -225,7 +411,7 @@ local function qualifies(s,e,stars,now)
 end
 
 local function histQualifies(s,e,stars)
-  if not e.inside or (s.role=="BUS" and not e.bus) or (s.role=="SOURCE" and e.bus) then return false end
+  if not e.inside or not rolePass(s,e) then return false end
   local filter=s.trackMode
   if filter and not (filter=="FOLDERS" and e.folder or filter=="WITH FX" and e.fx>0 or
       filter=="ARMED" and e.armed or filter=="MUTED" and e.mute or
@@ -233,11 +419,53 @@ local function histQualifies(s,e,stars)
   return s.query=="" or e.name:lower():find(s.needle,1,true)
 end
 
--- Aggregate stored events for the selected window. The newest level per GUID
--- and the highest level in the window are enough for the list; no signals are
--- kept as audio or arrays. Order is newest first with the track index as a
--- stable tie breaker. While the pointer or scrollbar owns the list, existing
--- rows keep their slots and new rows append at the end.
+local function clearRowHistory(e)
+  e.hTime,e.hPos,e.hEndPos,e.hLevel,e.hCount,e.hAge=nil,nil,nil,nil,nil,nil
+  e.hL,e.hR,e.hPeak,e.hPeakL,e.hPeakR=nil,nil,nil,nil,nil
+  e.hOverload,e.hOvlStart,e.hOvlEnd,e.hOvlPeakL,e.hOvlPeakR,e.hOvlPolls=nil,nil,nil,nil,nil,nil
+  e.hProject,e.hRole=nil,nil
+end
+-- One row may combine the newest window event and this project's merged
+-- overload segments. hEndPos is the newest observed project position; hPos is
+-- the seek target (the start of the newest overload segment when the latest
+-- observations are overloads, otherwise the newest event position).
+local function fillRowHistory(e,a,o,project,endT)
+  local t,pos
+  if a then
+    t,pos=a.t,a.pos
+    e.hL,e.hR,e.hLevel=a.l,a.r,a.v
+    e.hPeakL,e.hPeakR=a.peakL,a.peakR
+  end
+  if o then
+    e.hOverload=o.count
+    e.hOvlStart=o.latest.startPos
+    e.hOvlEnd=o.latest.endPos
+    e.hOvlPeakL=o.peakL
+    e.hOvlPeakR=o.peakR
+    e.hOvlPolls=o.polls
+    if not t or o.t>t then t=o.t end
+    if not pos then pos=o.latest.endPos end
+    if not e.hL then e.hL,e.hR=o.latest.peakL,o.latest.peakR end
+    if not e.hLevel then e.hLevel=o.latest.peak end
+    if not e.hPeakL or o.peakL>e.hPeakL then e.hPeakL=o.peakL end
+    if not e.hPeakR or o.peakR>e.hPeakR then e.hPeakR=o.peakR end
+  end
+  local overloadLatest=o and (not a or o.latest.endT>=a.t-1e-9)
+  e.hTime=t
+  e.hEndPos=pos
+  e.hPos=overloadLatest and o.latest.startPos or (a and a.pos or o.latest.startPos)
+  e.hPeak=max(e.hPeakL or 0,e.hPeakR or 0)
+  e.hCount=(a and a.count or 0)+(o and o.count or 0)
+  e.hAge=endT-(t or endT)
+  e.hProject=project
+  e.hRole=o and o.latest.role or (a and a.role)
+end
+-- Aggregate stored events for the selected window plus merged overload
+-- segments of this project. The newest L/R and highest peak per GUID are
+-- enough for the list; no signals are kept as audio. Order is newest capture
+-- time first (project position may jump at a loop wrap), with track index as
+-- a stable tie breaker. While the pointer or scrollbar owns the list, rows
+-- keep their slots and new rows append at the end.
 local function historyRows(s,stars,now)
   local h=hist
   local endT=h.cursor or now
@@ -248,34 +476,59 @@ local function historyRows(s,stars,now)
     if t>=startT then
       local guid=h.g[i]
       local a=agg[guid]
+      local lv,rv,pos,role=h.l[i],h.r[i],h.p[i],h.k[i]
       local level=h.v[i]
       if not a then
-        agg[guid]={t=t,v=level,peak=level,count=1}
+        agg[guid]={t=t,v=level,peak=level,count=1,pos=pos,l=lv,r=rv,role=role,peakL=lv,peakR=rv}
       else
-        if t>=a.t then a.t,a.v=t,level end
+        if t>=a.t then a.t,a.v,a.pos,a.l,a.r,a.role=t,level,pos,lv,rv,role end
         if level>a.peak then a.peak=level end
+        if lv>a.peakL then a.peakL=lv end
+        if rv>a.peakR then a.peakR=rv end
         a.count=a.count+1
       end
     end
   end
+  local ov={}
+  for _,seg in ipairs(h.ovl) do
+    local guid=seg.guid
+    local a=ov[guid]
+    if not a then
+      ov[guid]={count=1,latest=seg,peakL=seg.peakL,peakR=seg.peakR,polls=seg.polls,t=seg.endT,role=seg.role}
+    else
+      a.count=a.count+1
+      if seg.endT>=a.latest.endT then a.latest=seg end
+      if seg.peakL>a.peakL then a.peakL=seg.peakL end
+      if seg.peakR>a.peakR then a.peakR=seg.peakR end
+      a.polls=a.polls+seg.polls
+      if seg.endT>a.t then a.t=seg.endT end
+    end
+  end
   local list,missing={},{}
   for _,e in ipairs(s.tracks) do
-    local a=agg[e.id]
-    if a then
-      e.hTime,e.hLevel,e.hPeak,e.hCount,e.hAge=a.t,a.v,a.peak,a.count,endT-a.t
-      agg[e.id]=nil
+    local a,o=agg[e.id],ov[e.id]
+    if a or o then
+      fillRowHistory(e,a,o,h.project,endT)
+      agg[e.id],ov[e.id]=nil,nil
       if histQualifies(s,e,stars) then list[#list+1]=e end
-    elseif e.hTime then
-      e.hTime,e.hLevel,e.hPeak,e.hCount,e.hAge=nil,nil,nil,nil,nil
+    elseif e.hTime or e.hOverload then
+      clearRowHistory(e)
     end
   end
   local unfiltered=s.query=="" and not s.role and not s.trackMode and not s.folder
   if unfiltered then
-    for guid,a in pairs(agg) do
+    local function removed(guid,a,o)
       local m={id=guid,missing=true,name="Track removed",l=0,r=0,last=-math.huge,index=1e9,
-        inside=true,hTime=a.t,hLevel=a.v,hPeak=a.peak,hCount=a.count,hAge=endT-a.t}
+        inside=true,role=(o and o.latest.role or (a and a.role))}
+      fillRowHistory(m,a,o,h.project,endT)
       missing[#missing+1]=m
     end
+    for guid,a in pairs(agg) do
+      local o=ov[guid]
+      ov[guid]=nil
+      removed(guid,a,o)
+    end
+    for guid,o in pairs(ov) do removed(guid,nil,o) end
   end
   for _,m in ipairs(missing) do list[#list+1]=m end
   table.sort(list,function(a,b)

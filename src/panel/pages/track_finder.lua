@@ -96,6 +96,51 @@ function work:chooseTrack(t,extend,order)
   self.rackNext=nil
 end
 
+-- History rows remember a GUID, never a row number. Resolve it against the
+-- current project on every gesture so reordering follows the track and a
+-- removed track can never switch to a new track that reused its number.
+function work:trackByGuid(guid)
+  if not guid or guid=="" or not r.GetTrackGUID or not r.CountTracks or not r.GetTrack then return nil end
+  for i=0,r.CountTracks(0)-1 do
+    local t=r.GetTrack(0,i)
+    if t and r.GetTrackGUID(t)==guid then return self:validTrack(t) and t or nil end
+  end
+end
+
+function work:selectRecordedTrack(guid,extend,order)
+  if self.lock then return self:notice("UNPIN TO SWITCH") end
+  if not self:same() then return self:notice("PROJECT CHANGED") end
+  local t=self:trackByGuid(guid)
+  if not t then return self:notice("TRACK CHANGED") end
+  return self:chooseTrack(t,extend,order)
+end
+
+-- Jump to a recorded project position without starting playback. The record
+-- must belong to the open project. Any failure leaves cursor, selection and
+-- transport untouched and reports a notice instead.
+function work:seekRecordedTime(rec)
+  if not self:same() then return self:notice("PROJECT CHANGED") end
+  if not rec then return self:notice("NO TIME RECORDED") end
+  if rec.hProject and r.EnumProjects and rec.hProject~=tostring(r.EnumProjects(-1,"")) then
+    return self:notice("PROJECT CHANGED")
+  end
+  local pos=rec.hPos
+  if type(pos)~="number" or pos~=pos or pos<0 or pos==math.huge then
+    return self:notice("NO TIME RECORDED")
+  end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if not r.SetEditCurPos then return self:notice("SEEK UNAVAILABLE") end
+  local ok,res=pcall(r.SetEditCurPos,pos,true,true)
+  if not ok or res==false then return self:notice("SEEK FAILED") end
+  if r.GetCursorPosition then
+    local okc,cur=pcall(r.GetCursorPosition)
+    if not okc or (type(cur)=="number" and abs(cur-pos)>.125) then
+      return self:notice("SEEK FAILED")
+    end
+  end
+  self:notice("SEEK "..fmt_time(pos))
+end
+
 function work:jumpTrack(s)
   local state=self:pageState("TRACKS")
   if self.lock then return self:notice("UNPIN TO SWITCH") end
