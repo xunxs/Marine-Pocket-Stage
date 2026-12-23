@@ -32,9 +32,11 @@ Pocket Stage 停靠在 REAPER 调音台旁。上半区控制播放、循环和�
 
 让支持 stdio MCP 的客户端查询当前工程、批量编排 MIDI 和音频、接发送、调 FX、编辑包络并在本地导出。掌机顶栏默认 **MCP OFF**。先用 **READ** 查看工程，再用 **ASK** 核对整批修改。**AUTO** 对当前绑定的所有本机客户端开放写入、渲染及短 WAV 读取，重开工程后失效。
 
-**[独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Standalone_Win64.zip)** 自带 4.9.2 主题和单独配置。**[扩展包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_AddOn_Win64.zip)** 适合已有 4.9.2 的用户。[安装、连接和卸载](docs/mcp.md) · [校验文件与版本说明](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0)
+**[下载 Full 全家桶 · 主题 + MCP](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Full_Win64.zip)**　解压后双击 `Start.cmd`，从空白工程开始写歌。内含昼夜主题、掌机和独立配置，不带示例音乐。连接 AI 时运行 `Setup_MCP.cmd`，在掌机选择 `MCP OFF → READ`，请本地 agent 按解压目录中的 `AGENTS.md` 接入并只读检查当前工程。
 
-使用 MCP 需另装 REAPER 和 64 位 Python，桥接不需要模型密钥。云端客户端可能转发收到的工程数据。短片段试听需要客户端和模型支持音频。普通主题用户可继续使用下方各平台的安装包。
+**[带十轨示例的独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Standalone_Win64.zip)** 适合试用示例。**[扩展包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_AddOn_Win64.zip)** 适合已有 4.9.2 的用户。[安装、连接和卸载](docs/mcp.md) · [校验文件与版本说明](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0)
+
+请另装 REAPER 7 x64。连接 MCP 还需 64 位 Python，桥接不需要模型密钥。云端客户端可能转发收到的工程数据。短片段试听需要客户端和模型支持音频。普通主题用户可继续使用下方各平台的安装包。
 
 ### Pocket Stage 主题 · Windows 和 macOS
 

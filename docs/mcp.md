@@ -6,9 +6,22 @@
 
 [下载正式版](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0) · 每个 ZIP 都有独立的 SHA-256 校验文件。选用发布附件，GitHub 自动生成的源码包不含已编译扩展。
 
-- **Standalone** 适合第一次使用。自带 Pocket Stage 4.9.2 主题、MCP 掌机和十轨示例，使用独立配置。解压到新的可写目录，例如 `D:\MarineMCP`。双击根目录的 `Setup_MCP.cmd`，再用 `Start.cmd` 打开示例，或用 `Studio.cmd` 进入工作区。先将示例另存到自己的工程目录再编辑。
+- **[Full 全家桶](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Full_Win64.zip)** 适合从空白工作区开始。含 4.9.2 Preview 主题、掌机和 MCP 1.0.0，不含示例工程、模板或歌曲。完整解压到新目录，双击 `Start.cmd` 启动独立配置。
+- **Standalone** 适合需要十轨示例的用户。自带 Pocket Stage 4.9.2 主题、MCP 掌机和十轨示例，使用独立配置。解压到新的可写目录，例如 `D:\MarineMCP`。双击根目录的 `Setup_MCP.cmd`，再用 `Start.cmd` 打开示例，或用 `Studio.cmd` 进入工作区。先将示例另存到自己的工程目录再编辑。
 - **AddOn** 适合已有 4.9.2 的用户。先看下面的安装步骤。只用 REAPER 时也可通过动作列表控制 MCP。
-- 两包都需要另装 Windows x64 版 REAPER 7 和 64 位 Python，实测 REAPER 7.86、Python 3.12。未提供 macOS MCP 扩展。首次设置需要联网安装 Python 依赖，桥接本身不需要 API 密钥。
+- 请另装 Windows x64 版 REAPER 7。连接 MCP 还需要 64 位 Python，实测 REAPER 7.86、Python 3.12。未提供 macOS MCP 扩展。首次设置需要联网安装 Python 依赖，桥接本身不需要 API 密钥。
+
+## Full 快速连接
+
+1. 首次联网运行根目录的 `Setup_MCP.cmd`。看到 Ready 后，在目标工程的掌机顶栏选择 `MCP OFF → READ`。
+2. 把解压目录路径交给能访问本地文件的 agent，附上这句话。
+
+   > 请按这个目录里的 AGENTS.md 接入 MARINE，保留当前客户端的已有配置。连接后只读查询当前工程的速度、拍号和轨道数。
+
+3. 如果需要手动添加，根目录的 `client.json` 已含本机 stdio 命令和参数。按下方的首次连接说明添加配置并重新加载。设置脚本不会擅自改动客户端。
+4. `Check_MCP.cmd` 仅验证本机桥接。让 agent 实际调用 `marine_project_get` 并核对工程，确认客户端也已连接。空工程显示 0 条轨道是正常结果。
+
+[查看 agent 连接说明](../src/mcp/full/connect.md) · [从已发布的独立包构建 Full](../build_full.py)
 
 ## AddOn 安装
 

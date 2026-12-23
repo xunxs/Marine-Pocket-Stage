@@ -1,0 +1,22 @@
+MARINE // POCKET STAGE    ·    FULL   /   Windows x64
+主题 4.9.2 Preview    +    MARINE MCP 1.0.0    ·    空白工作区
+
+01   打开舞台
+先安装 REAPER 7 x64。把整个 ZIP 解压到新的可写目录，例如 D:\Marine。
+双击 Start.cmd。首次启动没有示例工程。今后也从这里启动，使用独立 Profile。
+只用主题和掌机不需要 Python。按 Ctrl+Shift+P 收起或唤回掌机。
+按 Ctrl+M 切换混音台。拉高底部停靠区并给掌机留够宽度，可见采样、FX 和路由。
+详细图解见 Guide.html。
+
+02   可选，连接 AI
+准备 64 位 Python（推荐 3.12）。首次联网双击 Setup_MCP.cmd，看到 Ready 后关闭窗口。
+在掌机顶栏点击 MCP OFF，选择 READ。让可访问此文件夹的本地 agent 读 AGENTS.md。
+把下面这句话连同此文件夹路径交给它即可。
+
+请按这个目录里的 AGENTS.md 接入 MARINE，保留客户端已有配置。连接后只读查询当前工程的速度、拍号和轨道数。
+
+脚本会在本目录生成 client.json。若客户端需要手动添加，选择 stdio，使用其中 marine 的
+command 和 args，保留每个参数的边界。重新加载 MCP 服务，再查询当前工程。
+Check_MCP.cmd 可在 READ 下自检本地桥接。移动文件夹后请重新设置并更新客户端路径。
+桥接不收取 API 密钥。AI 客户端和模型需自备，客户端可能将工程信息发送给云端。
+开始写入时再切至 ASK 并重连。断开请选 OFF。权限和卸载见 MCP.txt。
