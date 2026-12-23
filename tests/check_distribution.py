@@ -97,7 +97,7 @@ def check_files(out):
                 if platform == "Win64":
                     dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
                     assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
-                    for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "deck_preview.h",
+                    for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "piano_cursor.h", "deck_preview.h",
                                  "deck_compare.h", "preview_guard.h", "preview_source_api.h",
                                  "deck_scope.h", "scope_surface.h", "scope_screen.h", "scope_signal.h", "scope_analysis.h", "scope_font.h",
                                  "deck_wheel.h", "wheel_motion.h"):

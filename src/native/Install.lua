@@ -1,5 +1,5 @@
--- MARINE 4.9.1 Preview • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 4.9.1"
+-- MARINE 4.9.2 Preview • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 4.9.2"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@

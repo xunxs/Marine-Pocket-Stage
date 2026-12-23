@@ -1,4 +1,4 @@
-MARINE // POCKET STAGE 4.9.1     MIDNIGHT STAGE     预览版
+MARINE // POCKET STAGE 4.9.2     MIDNIGHT STAGE     预览版
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 

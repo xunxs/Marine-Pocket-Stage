@@ -360,6 +360,46 @@ end
     h.exit()
     print("OK mini views, stereo, fallback and projection",size,modes)
 
+def exercise_midi(script):
+    extra = r"""
+H.items,H.checked,H.revision=25,0,1
+function reaper.CountTrackMediaItems() return H.items end
+function reaper.GetTrackMediaItem(_,i) H.checked=H.checked+1;return i end
+function reaper.GetActiveTake(item) return item end
+function reaper.TakeIsMIDI(i) return i~=H.audio end
+function reaper.GetMediaItemInfo_Value() return H.all and 1 or 0 end
+function reaper.GetProjectStateChangeCount() return H.revision end
+function reaper.MIDIEditor_GetActive() return H.piano end
+function reaper.MIDIEditor_GetMode() return 0 end
+function gfx.getchar(k) if k==65537 then return 1 end return 0 end
+"""
+    with patch.object(gfx,"MOCK_LUA",gfx.MOCK_LUA+MOCK+extra):
+        p=gfx.PanelPreview(str(script),scale=1,auto_dock=False)
+    h=p.H
+    p.set_state(mx=-1,my=-1,ps=1,pos=1,acc_amp=.5,pkL=.4,pkR=.3)
+    def frame():
+        p.step(.033)
+        assert not h.err,h.err
+    frame()
+    assert h.checked==12
+    for _ in range(4): frame()
+    assert h.checked==25 and h.reads==2
+    h.audio,h.revision=0,2
+    frame()
+    assert h.reads==3
+    h.audio,h.revision,h.all=None,3,True
+    frame()
+    assert h.reads==4
+    h.piano=True
+    for _ in range(6): frame()
+    assert h.reads==6
+    p.set_state(mx=23,my=85)
+    frame()
+    assert h.reads==7
+    h.exit()
+    print("OK MIDI-only, mixed media, all takes, passive redraw and input wake")
+
+
 with TemporaryDirectory() as tmp:
     entry="last_draw = reaper.time_precise()\nloop()"
     script=Path(tmp) / build_panel.SCRIPT
@@ -367,6 +407,7 @@ with TemporaryDirectory() as tmp:
     px="local function px(s, x, y, d, c, a)"
     script.write_text(source.replace(px,px+"\n  if _G.H.labels then _G.H.labels[s]=true end"),encoding="utf-8")
     exercise_track_meter(script)
+    exercise_midi(script)
     for size in [None,(672,260),(926,260),(1920,260)]:
         exercise_mini_views(script,size)
     exercise_mini_views(script,None,modes=False)

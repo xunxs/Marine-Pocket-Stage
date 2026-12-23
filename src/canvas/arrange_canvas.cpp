@@ -1,5 +1,5 @@
-// MARINE Pocket Stage. Local Windows x64 Lua module. Targets just the native track view
-// and its ruler on the current REAPER UI thread. No input hooks.
+// MARINE Pocket Stage. Local Windows x64 Lua module. Targets the track view,
+// ruler and active piano roll on the current REAPER UI thread. No input hooks.
 // Exports return zero Lua values and require no private REAPER or Lua symbols.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -119,6 +119,26 @@ class FrameBuffer {
         retryAt=GetTickCount64()+15000;
     }
 public:
+    // Move a small opaque strip and its pixels in a single compositor
+    // transaction. No additional window and no writes to the host DC.
+    bool strip(HWND hwnd,const Surface &frame,int x){
+        if(GetTickCount64()<retryAt)return false;
+        if(!create(hwnd)){fail();return false;}
+        if(!surface || width!=frame.w || height!=frame.h){
+            drop(surface);
+            width=frame.w;height=frame.h;
+            if(FAILED(device->CreateSurface(width,height,DXGI_FORMAT_B8G8R8A8_UNORM,
+                     DXGI_ALPHA_MODE_IGNORE,&surface)) || FAILED(visual->SetContent(surface))){
+                fail();return false;
+            }
+        }
+        if(!upload(frame,{0,0,width,height}) || FAILED(visual->SetOffsetX(float(x))) ||
+           (!shown && FAILED(target->SetRoot(visual))) || FAILED(device->Commit())){
+            fail();return false;
+        }
+        shown=true;
+        return true;
+    }
     explicit FrameBuffer(FrameBuffer *other=nullptr):peer(other){
         if(peer)peer->peer=this;
     }
@@ -417,10 +437,11 @@ ENTRY(Detach){
 #include "ruler_sky.h"
 #include "deck_row.h"
 #include "drop_overlay.h"
+#include "piano_cursor.h"
 
 // REAPER 7 also restores strips directly from its backing store when moving
 // the play cursor. Those writes bypass WM_PAINT. Look for the actual themed
-// two-pixel play line on two scan lines, independent of tempo, zoom and DPI.
+// play line on two scan lines, independent of tempo, zoom and DPI.
 namespace {
 int cursorColumn(HDC dc,int width,int height){
     if(width!=work.w || height!=work.h || !work.dc)return -1;
@@ -429,8 +450,10 @@ int cursorColumn(HDC dc,int width,int height){
     GdiFlush();
     int single=-1;
     for(int x=0;x<width;++x){
-        if((work.data[x]&0xffffff)!=0xf8ce22 ||
-           (work.data[x+width]&0xffffff)!=0xf8ce22)continue;
+        const auto color=work.data[x]&0xffffff;
+        // DEBUT, MIDNIGHT, and the original yellow of older releases.
+        if(color!=0xa9512d && color!=0xb59b63 && color!=0xf8ce22)continue;
+        if((work.data[x+width]&0xffffff)!=color)continue;
         if(x==single+1 && single>=0)return single;
         single=x;
     }

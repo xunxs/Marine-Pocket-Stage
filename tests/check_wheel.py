@@ -87,10 +87,43 @@ def exercise(script, size, saved=None, available=True):
     assert h.native==0 and h.saved=="1"
     print("OK",size,"wheel menu, persistence, conflict and cleanup")
 
+def piano(script):
+    with patch.object(gfx,"MOCK_LUA",gfx.MOCK_LUA+MOCK):
+        p=gfx.PanelPreview(str(script),scale=1,dock_size=(926,260),auto_dock=False)
+    p.step(.25)
+    p.rt.execute("""
+        local c=H.canvas
+        c.present,c.pianoSmooth=true,true
+        local active,starts,stops=true,0,0
+        function reaper.MIDIEditor_GetActive() return active end
+        function reaper.MIDIEditor_GetMode() return 0 end
+        c.api={PianoPlay=function() starts=starts+1 end,PianoStop=function() stops=stops+1 end}
+        H.ps=1;c:transport()
+        assert(starts==1 and c.piano)
+        H.ps=2;c:transport()
+        assert(stops==1 and not c.piano)
+        H.ps=5;c:transport()
+        assert(starts==1)
+        H.ps=1;c:transport()
+        H.choice=4
+        c:wheelButton(608,623,10,true,false)
+        assert(H.menu:find("!钢琴窗平滑播放线",1,true) and not c.pianoSmooth)
+        c:transport()
+        assert(stops==2 and starts==2 and H.writes==0)
+        c:wheelButton(608,623,10,true,false)
+        c:transport()
+        active=nil;c:transport()
+        assert(starts==3 and stops==3 and H.writes==0)
+        c.present=false
+    """)
+    p.H.exit()
+    print("OK piano playhead, pause, recording, independent menu toggle and editor close")
+
 with TemporaryDirectory() as tmp:
     entry="last_draw = reaper.time_precise()\nloop()"
     script=Path(tmp)/build_panel.SCRIPT
-    script.write_text(build_panel.assemble().replace(entry,"_G.H.fit=fit\n"+entry),encoding="utf-8")
+    script.write_text(build_panel.assemble().replace(entry,"_G.H.fit,_G.H.canvas=fit,canvas\n"+entry),encoding="utf-8")
+    piano(script)
     for size in (None,(926,260),(672,410),(799,400),(1894,815)):
         exercise(script,size,"2" if size is None else None)
     exercise(script,(926,260),"99")

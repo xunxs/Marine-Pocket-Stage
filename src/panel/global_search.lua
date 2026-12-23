@@ -499,7 +499,7 @@ function work:globalEntryButton(mx,my,clicked,down)
   local s=self.pageStates and self.pageStates.GLOBAL_SEARCH
   local open=s and s.open
   local t2x=28+px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!",2)+9
-  local endX=t2x+px_w("MARINE // POCKET STAGE",1)+8+px_w("V4.9.1",1)
+  local endX=t2x+px_w("MARINE // POCKET STAGE",1)+8+px_w("V4.9.2",1)
   local bx,by,bw,bh=endX+14,4,80,19
   self.globalEntryBox={x=bx,y=by,w=bw,h=bh}
   local hot=mx>=bx and mx<bx+bw and my>=by and my<by+bh

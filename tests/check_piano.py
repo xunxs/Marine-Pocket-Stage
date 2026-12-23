@@ -49,6 +49,13 @@ def check(folder, night):
         return piano.mix(base, rgb(key), opacity)
 
     assert contrast(rgb("midi_rulerfg"), rgb("midi_rulerbg")) > 6
+    cursor = rgb("playcursor_color")
+    assert int(colors["playcursor_drawmode"]) == 0x30000
+    assert cursor != rgb("midi_editcurs")
+    for background in ("midi_trackbg1","midi_trackbg2","midi_rulerbg"):
+        assert contrast(cursor, rgb(background)) > 3.5
+    for module in ("piano_cursor.h", "arrange_canvas.cpp"):
+        assert "0x"+bytes(cursor).hex() in (ROOT/"src/canvas"/module).read_text("utf8")
     assert contrast(rgb("midi_pkey1"), rgb("midi_pkey2")) > 6
     floors = []
     for key in ("midi_trackbg1", "midi_trackbg2", "midi_rulerbg"):

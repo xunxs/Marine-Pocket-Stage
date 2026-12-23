@@ -4,30 +4,33 @@ import zipfile
 from PIL import Image, ImageDraw, ImageColor
 
 # Each pair is DEBUT / MIDNIGHT. The ruler doubles as the CC lane canvas.
+# The host shares its playhead between the piano roll and arrange. Keep a
+# solid colour so the wallpaper can find exactly the native cursor column.
 PALETTE = {
-    "midi_rulerbg":        ("EDE7F6", "1B2136"),
-    "midi_rulerfg":        ("493966", "DAE1FA"),
-    "midi_trackbg1":       ("FCF8FD", "21283F"),
-    "midi_trackbg2":       ("EBE6F4", "181E32"),
-    "midi_trackbg_outer1": ("DAD5E9", "14192A"),
-    "midi_trackbg_outer2": ("D4CFE4", "111626"),
-    "midi_selpitch1":      ("FFDDE9", "493851"),
-    "midi_selpitch2":      ("F4CFE3", "3D2F4C"),
-    "midi_selbg":          ("8671C6", "A6A2FB"),
-    "midi_grid2":          ("89568B", "B18AB3"),  # bar
-    "midi_grid3":          ("7976AA", "667EB1"),  # beat
-    "midi_grid1":          ("787FB3", "758DC4"),  # subdivision
-    "midioct":             ("B8AED0", "424E70"),
+    "playcursor_color":    ("A9512D", "B59B63"),
+    "midi_rulerbg":        ("EEE9F7", "1B2337"),
+    "midi_rulerfg":        ("46345F", "DAE5FF"),
+    "midi_trackbg1":       ("FAF7FD", "222A40"),
+    "midi_trackbg2":       ("EFEBF7", "1C2337"),
+    "midi_trackbg_outer1": ("DFD9EB", "14192A"),
+    "midi_trackbg_outer2": ("D8D3E6", "111626"),
+    "midi_selpitch1":      ("FFDDE9", "493750"),
+    "midi_selpitch2":      ("F7D6E7", "42324B"),
+    "midi_selbg":          ("6C70BB", "9095ED"),
+    "midi_grid2":          ("93577D", "C58DB0"),  # bar
+    "midi_grid3":          ("7876A9", "647EB0"),  # beat
+    "midi_grid1":          ("7D80AE", "7185B2"),  # subdivision
+    "midioct":             ("AE9DC8", "505D81"),
     "midi_gridh":          ("B0A2CA", "5A668C"),
     "midi_gridhc":         ("9686B9", "6677A0"),
     "midi_ccbut":          ("B3A4CF", "697CA6"),
     "midi_ccbut_text":     ("443458", "F0EBFF"),
     "midi_ccbut_arrow":    ("7D4370", "F5ACBF"),
-    "midi_inline_trackbg1":("FCF8FD", "21283F"),
-    "midi_inline_trackbg2":("EBE6F4", "181E32"),
-    "midioct_inline":      ("B8AED0", "424E70"),
+    "midi_inline_trackbg1":("FAF7FD", "222A40"),
+    "midi_inline_trackbg2":("EFEBF7", "1C2337"),
+    "midioct_inline":      ("AE9DC8", "505D81"),
     "midi_endpt":          ("714E8D", "E3BE90"),
-    "midi_editcurs":       ("D42968", "FF92B2"),
+    "midi_editcurs":       ("AA326B", "E791B8"),
     "midi_itemctl":        ("5A467E", "BECFEF"),
     "midi_ofsn":           ("465EA6", "86C6F2"),
     "midi_ofsnsel":        ("BC295F", "FFCB90"),
@@ -48,7 +51,8 @@ PALETTE = {
 
 # Normal compositing. Preserve key-row shading through a time selection.
 OPACITY = {
-    "midi_griddm2": 1, "midi_griddm3": .66, "midi_griddm1": .27,
+    "playcursor_drawmode": 1,
+    "midi_griddm2": 1, "midi_griddm3": .76, "midi_griddm1": .33,
     "midi_gridhdm": .38, "midi_gridhcdm": .86, "midi_selbg_drawmode": .14,
     "midifont_mode": .90, "midifont_mode_unsel": .85,
 }

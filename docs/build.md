@@ -82,7 +82,17 @@ check_folders.py 核对 themes 目录中日夜主题的折叠控件和图标。c
 
 基础主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 4.9.1 Windows 版
+## 构建 4.9.2 Windows 版
+
+Windows 钢琴窗走带由 MarineCanvas.dll 的 PianoPlay 和 PianoStop 控制。更改播放线色值后同时核对 piano.py、arrange_canvas.cpp 和 piano_cursor.h。运行以下测试检查原生线识别、背景还原、跳转和停止。实机复核时在两种主题下播放、循环回跳、暂停、缩放和切换编辑器，比较 WHEEL 菜单中平滑播放线的开关效果。
+
+播放期间按住钢琴窗底部的横向滑块几秒，再左右拖动、反向、停住并松手。确认播放线在可见范围内持续显示，网格和音符没有残影。随后拖动音符、切换窗口并停止播放，检查原生编辑操作和播放线清理。
+
+```powershell
+g++.exe -std=c++17 -O2 -static tests/piano_cursor.cpp -o build/test_cursor.exe -lcomctl32 -lgdiplus -lgdi32 -luser32 -ldcomp -ld3d11 -ldwmapi
+./build/test_cursor.exe
+python tests/check_wheel.py
+```
 
 安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术和示例素材来源。保留 ZIP 格式。各平台构建只提取需要的资源，打包前会检查是否混入个人配置。
 
@@ -131,7 +141,7 @@ g++.exe -std=c++17 -O2 -static tests/wheel_windows.cpp -o build/testwheelwin.exe
 
 日夜混音台共用 `src/theme/mixer.py`。修改主题后，将 Windows 独立包里的两个 ColorThemes 主题包和 `Profile/Scripts/MarineVSTAGE/assets/ui` 下的 midnight.png、midnight_full.png 按原文件名同步至 `themes/`，供 Mac 和 Native 构建使用。
 
-## 构建 4.9.1 macOS 版
+## 构建 4.9.2 macOS 版
 
 下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
 
@@ -160,8 +170,8 @@ python tests/check_native.py build
 解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
 
 ```powershell
-python tests/check_rim.py build/MARINE_4.9.1_Preview_Standalone_Win64
-Get-FileHash -Algorithm SHA256 .\build\MARINE_4.9.1_Preview_Standalone_Win64.zip
+python tests/check_rim.py build/MARINE_4.9.2_Preview_Standalone_Win64
+Get-FileHash -Algorithm SHA256 .\build\MARINE_4.9.2_Preview_Standalone_Win64.zip
 ```
 
 将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。

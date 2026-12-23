@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.9.1 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.9.2 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -516,6 +516,9 @@ function canvas:init()
   for _,k in ipairs({"Midnight","Dim","Dusk","Glow","NightCaption","RestoreCaption"}) do self.api[k]=package.loadlib(path,k) end
   self.api.Playback=package.loadlib(path,"Playback")
   self.api.PlaybackEnd=package.loadlib(path,"PlaybackEnd")
+  self.api.PianoPlay=package.loadlib(path,"PianoPlay")
+  self.api.PianoStop=package.loadlib(path,"PianoStop")
+  self.pianoSmooth=reaper.GetExtState("MarinePocketStage","pianoSmooth")~="0"
   self.api.FitRow=package.loadlib(path,"FitRow")
   self.api.ReleaseRow=package.loadlib(path,"ReleaseRow")
   self.modulePath=path
@@ -581,6 +584,17 @@ function canvas:update(now,force)
   end
 end
 function canvas:transport()
+  if self.present and self.api.PianoPlay and self.api.PianoStop then
+    local editor=self.pianoSmooth and night.marine and (reaper.GetPlayState()&7)==1
+                 and reaper.MIDIEditor_GetActive and reaper.MIDIEditor_GetActive()
+    if editor and reaper.MIDIEditor_GetMode(editor)==0 then
+      self.api.PianoPlay()
+      self.piano=true
+    elseif self.piano then
+      self.api.PianoStop()
+      self.piano=false
+    end
+  end
   if not self.attached or not self.api.Playback then return end
   local state=reaper.GetPlayState() or 0
   if (state & 5)~=0 and (state & 2)==0 then
@@ -660,6 +674,7 @@ if reaper.atexit then
       reaper.DeleteExtState("MarinePocketStage","canvasLoaded",false)
     end
     if canvas.present then
+      if canvas.api.PianoStop then canvas.api.PianoStop() end
       if canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
       if canvas.api.RestoreCaption then canvas.api.RestoreCaption() end
       canvas.api.RulerOff(); canvas.api.Detach()
@@ -1309,7 +1324,7 @@ local function draw_full(now, dt, key_ch)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
   px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.9.1", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  px("V4.9.2", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1779,7 +1794,7 @@ local function draw_compact(now, dt, key_ch)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
   px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.9.1", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px("V4.9.2", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
   -- FIND ALL keycap (collapsible unified search in the rack area below).
   local entryClick=false
   if work.globalEntryButton then entryClick=work:globalEntryButton(mx,my,clicked,down) or false end
@@ -2108,6 +2123,20 @@ end
 local last_draw = 0
 local t_start = reaper.time_precise()
 local dock_tried = false
+-- Keep the MIDI editor responsive. Only defer passive deck repaints. Input,
+-- transport, sampling history and the native arrange repair run every tick.
+local function backgroundMidi(ch)
+  if not reaper.MIDIEditor_GetActive or ch~=0 or drag_mode or was_down or was_rdown or work.down
+      or work.cargo or work.search or work.audition or work.playingFile or work.compare
+      or work.scope.open or work.activeRack or work.finderOpen or work.preview
+      or (GFX.mouse_cap or 0)~=0 or (GFX.mouse_wheel or 0)~=0 then return false end
+  if (reaper.GetPlayState() & 7)~=1 then return false end
+  local x,y=GFX.mouse_x or -1,GFX.mouse_y or -1
+  if x>=0 and y>=0 and x<GFX.w and y<GFX.h then return false end
+  if (GFX.getchar(65537)&2)~=0 then return false end
+  local editor=reaper.MIDIEditor_GetActive()
+  return editor and (not reaper.MIDIEditor_GetMode or reaper.MIDIEditor_GetMode(editor)==0)
+end
 local function loop()
   if not running then return end
   local now = reaper.time_precise()
@@ -2177,7 +2206,7 @@ local function loop()
   -- when the draw below is throttled. Hiding the deck pauses this work.
   work:sampleIndexTick(now)
   if work.globalSearchTick then work:globalSearchTick(now) end
-  if now - last_draw >= 0.022 then
+  if now - last_draw >= 0.022 and (now-last_draw>=.075 or not backgroundMidi(ch)) then
     local dt = now - last_draw
     if dt > 0.12 then dt = 0.12 end
     last_draw = now

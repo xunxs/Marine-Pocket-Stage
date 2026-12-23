@@ -46,8 +46,16 @@ do
       local menu={table.unpack(labels)}
       menu[mode+1]="!"..menu[mode+1]
       GFX.x,GFX.y=fit:point(x,23)
-      local picked=GFX.showmenu(table.concat(menu,"|"))
-      if picked>=1 and picked<=3 then apply(self,picked-1,true) end
+      local text=table.concat(menu,"|")
+      local piano=self.present and self.api.PianoPlay and self.api.PianoStop
+      if piano then text=text.."||"..(self.pianoSmooth and "!" or "").."钢琴窗平滑播放线" end
+      local picked=GFX.showmenu(text)
+      if picked>=1 and picked<=3 then apply(self,picked-1,true)
+      elseif picked==4 and piano then
+        self.pianoSmooth=not self.pianoSmooth
+        reaper.SetExtState("MarinePocketStage","pianoSmooth",self.pianoSmooth and "1" or "0",true)
+        if self.piano then self.api.PianoStop();self.piano=false end
+      end
     end
     return hot
   end

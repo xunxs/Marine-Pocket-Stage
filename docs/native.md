@@ -1,4 +1,4 @@
-# MARINE 4.9.1 Preview · 安装到正在使用的 REAPER 7
+# MARINE 4.9.2 Preview · 安装到正在使用的 REAPER 7
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 
@@ -28,7 +28,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 Windows x64 包含编排背景、标尺横幅和混音台分栏模块。检查掌机上沿 BG 菜单，开启星空标尺并选择 10% 底图。安装器保留已有的 BG 设置。工程有标记或变速点时，标尺装饰会简化。若 BG 菜单缺失，请检查资源目录的 Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll 是否完整。含非英文字符的路径加载失败时，掌机会调用系统 Windows PowerShell 转换本机文件路径后重试。若仍无法加载，可在纯英文路径下试用 Standalone。
 
-Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。4.9.1 沿用 4.9 的通用扩展，已核对 Intel 和 Apple 芯片两种架构。本轮未在 Mac 版 REAPER 内实测。
+Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。4.9.2 沿用 4.9 的通用扩展，已核对 Intel 和 Apple 芯片两种架构。本轮未在 Mac 版 REAPER 内实测。
 
 若想单独体验预设布局和十轨示例，请另用 Standalone。Update 仅供旧独立版使用，不能单独安装。
 

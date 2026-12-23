@@ -12,7 +12,7 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.9.1_Preview_"
+VERSION = "MARINE_4.9.2_Preview_"
 WIN_DECK = "UserPlugins/reaper_marine_deck.dll"
 MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
 WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
@@ -34,15 +34,16 @@ def windows_modules():
             or any(name not in binary for name in DECK_API + (b"API_MarineDeck_Wheel\0",))):
         raise ValueError("Rebuild the Win64 Pocket Stage action with synchronized audition, IN MIX and ScopeView")
     renderer = (canvas/"MarineCanvas.dll").read_bytes()
-    if not renderer.startswith(b"MZ") or b"DropPaint" not in renderer:
-        raise ValueError("Rebuild the Win64 canvas with sample drop preview")
+    if not renderer.startswith(b"MZ") or any(name not in renderer for name in
+            (b"DropPaint", b"PianoPlay\0", b"PianoStop\0")):
+        raise ValueError("Rebuild the Win64 canvas with drop preview and MIDI playhead support")
     return {"Profile/"+WIN_DECK: binary,
             ART+"arrange/MarineCanvas.dll": renderer,
             **{"Source/"+name: (canvas/name).read_bytes()
                for name in ("deck_action.cpp","deck_action.h","deck_preview.h","deck_compare.h","Build.ps1",
                             "preview_guard.h","preview_source_api.h","deck_scope.h","scope_signal.h","scope_analysis.h",
                             "scope_screen.h","scope_surface.h","scope_font.h","wheel_motion.h","deck_wheel.h",
-                            "arrange_canvas.cpp","deck_row.h","ruler_sky.h","drop_overlay.h")}}
+                            "arrange_canvas.cpp","deck_row.h","ruler_sky.h","drop_overlay.h","piano_cursor.h")}}
 
 
 def mac_canvas():
