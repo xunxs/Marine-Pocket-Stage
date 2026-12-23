@@ -1,6 +1,5 @@
 """Shared pixel sprites & native UI surfaces for MARINE / Pocket Stage 3.1."""
 from pathlib import Path
-from PIL import Image, ImageDraw
 import pxfont
 
 ART = Path(__file__).resolve().parent / 'assets'

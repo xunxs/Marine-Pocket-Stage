@@ -1,0 +1,332 @@
+-- A single fixed Action, invoked synchronously from the extension. The empty
+-- defer suppresses ReaScript's automatic undo point; there is no polling loop.
+local r=reaper
+r.set_action_options(3) -- replace only our own pending empty defer on a burst
+r.defer(function() end)
+if not r.MarineRead_Claim or not r.MarineRead_Reply then return end
+local request=r.MarineRead_Claim()
+if not request or request=="" then return end
+local renderCopy=false
+local reader=(function()
+--@@READ_MODEL@@
+end)()
+
+local function array() return setmetatable({},{__array=true}) end
+local function encode(x)
+  if type(x)=="string" then
+    return '"'..x:gsub('[%z\1-\31\\"]',function(c)
+      return string.format("\\u%04x",string.byte(c))
+    end)..'"'
+  end
+  if type(x)=="number" then
+    if x~=x or math.abs(x)==math.huge then return "null" end
+    return tostring(x)
+  end
+  if type(x)=="boolean" then return tostring(x) end
+  local parts={}
+  if getmetatable(x) then
+    for i,v in ipairs(x) do parts[i]=encode(v) end
+    return "["..table.concat(parts,",").."]"
+  end
+  for k,v in pairs(x) do parts[#parts+1]=encode(k)..":"..encode(v) end
+  return "{"..table.concat(parts,",").."}"
+end
+
+local function requireThat(ok,code)
+  if not ok then error({error=code},0) end
+end
+local function label(s)
+  if not s or s:find("[A-Za-z]:[/\\]") or s:match("^/") or s:match("^\\\\") then
+    return "[hidden]"
+  end
+  return s
+end
+local function db(v)
+  return v>0 and math.floor(2000*math.log(v,10)+.5)/100 or nil
+end
+local function number(t,field)
+  local value=reader.number(t,field)
+  if type(value)~="number" or value~=value or math.abs(value)==math.huge then
+    error({error="READ_UNAVAILABLE",field=field},0)
+  end
+  return value
+end
+
+-- Page identity describes order and membership. It deliberately excludes the
+-- project edit counter. Values are always fresh; no page caches a track handle.
+local function fold(hash,value)
+  for j=1,#value do hash=hash*33+value:byte(j) end
+  return hash*33+255
+end
+local proof,pcm
+local function read()
+  local a={}
+  for part in request:gmatch("%S+") do a[#a+1]=part end
+  local key,ticks,op=a[1],tonumber(a[2]),a[3]
+  local proj=r.EnumProjects(-1,"")
+  local revision="r"..r.GetProjectStateChangeCount(proj)
+  local count=r.CountTracks(proj)
+  local result={project_ref="p_"..key,revision=revision,sampled_at_host_seconds=r.time_precise()}
+  local function unpackName(hex)
+    if not hex or hex=="-" then return nil end
+    requireThat(#hex<=512 and #hex%2==0 and hex:match("^%x+$"),"BAD_QUERY")
+    return (hex:gsub("%x%x",function(pair) return string.char(tonumber(pair,16)) end)):lower()
+  end
+  local function ref(t)
+    local guid=reader.guid(t)
+    requireThat(guid~="","TRACK_CHANGED")
+    return "t_"..key:sub(1,12).."_"..guid:gsub("[{}%-]","")
+  end
+  local function identity(t,want)
+    local row={track_ref=ref(t),name=label(reader.name(t)),number=number(t,"IP_TRACKNUMBER")}
+    local parentRef,parentName=not want or want("parent_ref"),not want or want("parent_name")
+    if parentRef or parentName then
+      local parent=r.GetParentTrack(t)
+      if parent and parentRef then row.parent_ref=ref(parent) end
+      if parent and parentName then row.parent_name=label(reader.name(parent)) end
+    end
+    return row
+  end
+  local function track(t,want)
+    local row=identity(t,want)
+    if want("gain_db") or want("silent_gain") then
+      local vol=number(t,"D_VOL")
+      if want("gain_db") then row.gain_db=db(vol) end
+      if want("silent_gain") then row.silent_gain=vol<=0 end
+    end
+    if want("channels") then row.channels=number(t,"I_NCHAN") end
+    if want("muted") then row.muted=number(t,"B_MUTE")~=0 end
+    if want("solo") then row.solo=number(t,"I_SOLO")~=0 end
+    if want("selected") then row.selected=r.IsTrackSelected(t) end
+    if want("folder") then row.folder=number(t,"I_FOLDERDEPTH")>0 end
+    if want("item_count") then row.item_count=r.CountTrackMediaItems(t) end
+    if want("fx_count") then row.fx_count=r.TrackFX_GetCount(t) end
+    if want("sends") then row.sends=r.GetTrackNumSends(t,0) end
+    if want("receives") then row.receives=r.GetTrackNumSends(t,-1) end
+    return row
+  end
+--@@AUDIO@@
+  if op=="project" then
+    result.pre_fx_available=a[5]=="pcm"
+    local state=r.GetPlayState()
+    local name=r.GetProjectName(proj)
+    result.name=label(name)
+    result.track_count=count
+    result.playing=(state&1)~=0
+    result.paused=(state&2)~=0
+    result.recording=(state&4)~=0
+    result.position_seconds=result.playing and r.GetPlayPosition() or r.GetCursorPosition()
+    local num,den,bpm=r.TimeMap_GetTimeSigAtTime(proj,result.position_seconds)
+    result.time_signature={numerator=num,denominator=den}
+    result.tempo_bpm=bpm
+    result.position_qn=r.TimeMap2_timeToQN(proj,result.position_seconds)
+    result.length_seconds=r.GetProjectLength(proj)
+    result.host_ticks=ticks
+    result.read_only=a[4]~="reviewed"
+    result.reaper_version=r.GetAppVersion()
+    return result
+  end
+
+  local rows=array()
+  result.tracks=rows
+  if op=="tracks" then
+    local first,limit=tonumber(a[4]),tonumber(a[5])
+    requireThat(first and first>=0 and limit and limit>=1 and limit<=256 and a[6],"BAD_QUERY")
+    local needle=unpackName(a[6])
+    local all,fields=not a[8] or a[8]=="-",{}
+    if not all then
+      for f in a[8]:gmatch("[^,]+") do fields[f]=true end
+    end
+    local function want(f) return all or fields[f] end
+    -- Host counters can stay unchanged during script edits. Track order and
+    -- membership of a filtered result must not silently shift between pages.
+    if first>0 or count>limit then
+      local hash=fold(5381,key)
+      for i=0,count-1 do
+        local t=r.GetTrack(proj,i)
+        if not needle or label(reader.name(t)):lower():find(needle,1,true) then
+          hash=fold(hash,i.."|"..ref(t).."|"..number(t,"I_FOLDERDEPTH"))
+          if needle then
+            local parent=r.GetParentTrack(t)
+            if parent then hash=fold(hash,ref(parent)) end
+          end
+        end
+      end
+      local token="t"..string.format("%016x",hash)
+      requireThat((a[7]=="-" and first==0) or a[7]==token,"STALE_CURSOR")
+      result.page_version=token
+    else
+      requireThat(a[7]=="-","STALE_CURSOR")
+    end
+    for i=first,count-1 do
+      local t=r.GetTrack(proj,i)
+      if not needle or label(reader.name(t)):lower():find(needle,1,true) then
+        if #rows==limit then result.next_offset=i;break end
+        rows[#rows+1]=track(t,want)
+      end
+    end
+  else
+    local budget=512
+    local function route(t,cat,i)
+      budget=budget-1
+      requireThat(budget>=0,"RESULT_TOO_LARGE")
+      local function get(field)
+        local v=r.GetTrackSendInfo_Value(t,cat,i,field)
+        requireThat(v~=nil and v==v,"ROUTE_UNAVAILABLE")
+        return v
+      end
+      local other=get(cat==0 and "P_DESTTRACK" or "P_SRCTRACK")
+      requireThat(other and r.ValidatePtr2(proj,other,"MediaTrack*"),"TRACK_CHANGED")
+      local from,n,to,m=reader.channels(get("I_SRCCHAN"),get("I_DSTCHAN"))
+      local side=reader.sendSide(t,cat,i)
+      local mode,level=get("I_SENDMODE"),get("D_VOL")
+      return {peer=identity(other),index=i,source_first=from,source_count=n,
+              destination_first=to,destination_count=m,
+              panel_pair=n>0 and side>=2 and m==2 and reader.pairName(side) or nil,
+              mode=reader.modeName(mode),mode_id=mode,
+              muted=get("B_MUTE")~=0,gain_db=db(level),silent_gain=level<=0,
+              midi_enabled=(get("I_MIDIFLAGS")&31)~=31},level
+    end
+--@@FX@@
+--@@TIMELINE@@
+--@@ENVELOPES@@
+    if op=="preview" or op=="batch" or op=="prepare" or op=="verify" or op=="commit"
+      or op=="begin" or op=="trial" or op=="choose" then
+--@@CHANGES@@
+    end
+    requireThat((op=="routes" or op=="fx" or op=="measure") and a[4],"BAD_QUERY")
+    local wanted,targets={},{}
+    local sourceName=op=="routes" and unpackName(a[6])
+    local destName=op=="routes" and unpackName(a[7])
+    local sources,dests=array(),array()
+    if not sourceName then
+      for id in a[4]:gmatch("[^,]+") do
+        requireThat(not targets[id] and #wanted<((op=="fx" and not a[5]) and 80 or 32),"BAD_TARGETS")
+        wanted[#wanted+1]=id;targets[id]=true
+      end
+      requireThat(#wanted>0,"BAD_TARGETS")
+    end
+    for i=0,count-1 do
+      local tr=r.GetTrack(proj,i)
+      local id=ref(tr)
+      if sourceName or destName then
+        local name=label(reader.name(tr)):lower()
+        if name~="[hidden]" and name==sourceName then
+          requireThat(#sources<32,"TOO_MANY_MATCHES")
+          sources[#sources+1]=identity(tr)
+          wanted[#wanted+1]=id;targets[id]=true
+        end
+        if name~="[hidden]" and name==destName then
+          requireThat(#dests<32,"TOO_MANY_MATCHES")
+          dests[#dests+1]=identity(tr)
+        end
+      end
+      if targets[id] then
+        requireThat(targets[id]==true,"AMBIGUOUS_TRACK")
+        targets[id]=tr
+      end
+    end
+    local function unique(name,items,role)
+      if name and #items~=1 then
+        error({error=#items==0 and "TRACK_NOT_FOUND" or "AMBIGUOUS_TRACK",
+               connection="unknown",role=role,candidates=items,project_ref=result.project_ref,
+               revision=revision},0)
+      end
+    end
+    unique(sourceName,sources,"source")
+    unique(destName,dests,"destination")
+
+
+    -- Explicit paging is scoped to one track and one direction. Never use
+    -- only a partial page to decide whether a destination is connected.
+    local function pageRoutes(t,cat,field)
+      local offset,limit=tonumber(a[9]),tonumber(a[10])
+      requireThat(#wanted==1 and not destName and not sourceName and a[5]==field and
+        offset and offset>=0 and limit and limit>=1 and limit<=512,"BAD_QUERY")
+      local total=r.GetTrackNumSends(t,cat)
+      local hash=fold(5381,ref(t)..field)
+      for i=0,total-1 do
+        local function get(k) return r.GetTrackSendInfo_Value(t,cat,i,k) end
+        local peer=get(cat==0 and "P_DESTTRACK" or "P_SRCTRACK")
+        requireThat(peer and r.ValidatePtr2(proj,peer,"MediaTrack*"),"TRACK_CHANGED")
+        hash=fold(hash,ref(peer).."|"..get("I_SRCCHAN").."|"..get("I_DSTCHAN"))
+      end
+      local token="r"..string.format("%016x",hash)
+      requireThat((offset==0 and a[11]=="-") or a[11]==token,"STALE_CURSOR")
+      result.total=total
+      if offset+limit<total then
+        result.next_offset=offset+limit
+        result.page_version=token
+      end
+      return offset,math.min(total,offset+limit)-1
+    end
+
+    if op=="measure" then
+      requireThat(not a[8] and (a[5]=="pre_fx" or a[5]=="post_fx" or a[5]=="post_fader"),"BAD_QUERY")
+      result.window=window(a[6],a[7])
+      result.window.position=a[5]
+    end
+    local function describe(id)
+      local t=targets[id]
+      requireThat(t~=true,"STALE_TARGET")
+      local row=identity(t)
+      rows[#rows+1]=row
+      if op=="measure" then
+        stem(t,result.window,1,1)
+      elseif op=="routes" then
+        row.main_send=number(t,"B_MAINSEND")>0
+        row.hardware_outputs=r.GetTrackNumSends(t,1)
+        row.channels=number(t,"I_NCHAN")
+        for cat,field in pairs({[0]="sends",[-1]="receives"}) do
+          if a[5]=="both" or a[5]==field then
+            row[field]=array()
+            local first,last=0,r.GetTrackNumSends(t,cat)-1
+            if a[9] then first,last=pageRoutes(t,cat,field) end
+            for i=first,last do row[field][i-first+1]=route(t,cat,i) end
+          end
+        end
+        if destName then
+          local first=tonumber(a[8])
+          requireThat(row.sends and first and first>=1 and first<128,"BAD_QUERY")
+          row.connection="not_connected"
+          row.destination=dests[1]
+          row.destination_pair_first=first
+          for _,s in ipairs(row.sends) do
+            if s.peer.track_ref==dests[1].track_ref and s.destination_first<=first
+                and s.destination_first+s.destination_count>first+1 then
+              row.connection="connected"
+            end
+          end
+        end
+      else
+        describeFx(row,t)
+      end
+    end
+    for _,id in ipairs(wanted) do describe(id) end
+  end
+  requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
+  return result
+end
+
+local ok,data=pcall(read)
+if not ok then data=type(data)=="table" and data or {error="READ_FAILED"} end
+local phase=request:match("^%S+ %S+ (%S+)")
+if phase=="preview" or phase=="batch" or phase=="prepare" then
+  data.preview_only=true
+  data.writes_performed=0
+end
+if data.error and (phase=="preview" or phase=="batch" or phase=="prepare" or phase=="verify" or phase=="commit"
+    or phase=="begin" or phase=="trial" or phase=="choose") then
+  if not data.state then
+    data.state=((phase=="commit" or phase=="choose") and not ok and data.error=="READ_FAILED") and "unknown" or "rejected"
+  end
+  if data.state=="rejected" then data.writes_performed=0 end
+end
+local encoded,value=pcall(encode,data)
+if not encoded then value='{"error":"READ_FAILED"}'
+elseif pcm and not data.error and (phase=="measure" or phase=="begin" or phase=="trial") then
+  value=table.concat(pcm," ").."\n"..value
+elseif proof and data.state=="previewed" then
+  value=proof.."\n"..value.."\n"..data.confirmation_text
+end
+r.MarineRead_Reply(value)

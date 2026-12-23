@@ -1,0 +1,185 @@
+-- Isolated QA only. Never included in a user-facing build.
+local r=reaper
+local root=r.GetResourcePath():gsub("\\","/").."/"
+if not root:match("/build/MCP%-qa%-[^/]+/Profile/$") then return end
+local function log(s)
+  local f=assert(io.open(root.."qa.log","a"));f:write(s.."\n");f:close()
+end
+local function action(id)
+  local n=r.NamedCommandLookup("_MARINE_MCP_"..id)
+  assert(n>0,"missing action "..id)
+  r.Main_OnCommand(n,0)
+end
+local function state()
+  return table.concat({r.GetProjectStateChangeCount(0),r.IsProjectDirty(0),
+    r.Undo_CanUndo2(0) or "-",r.Undo_CanRedo2(0) or "-",r.GetPlayState(),
+    r.GetTrackNumSends(r.GetTrack(0,1),0),r.GetMediaTrackInfo_Value(r.GetTrack(0,4),"I_NCHAN"),
+    r.CountSelectedTracks(0),r.GetCursorPosition(),r.GetHZoomLevel()},"|")
+end
+local function run(cmd)
+  if cmd=="state" then return state()
+  elseif cmd=="bind" then action("READ")
+  elseif cmd=="review" then action("REVIEW")
+  elseif cmd=="auto" then action("AUTO")
+  elseif cmd=="autoState" then return tostring(r.GetToggleCommandState(r.NamedCommandLookup("_MARINE_MCP_AUTO")))
+  elseif cmd=="renderSetup" then
+    local kick,folder,master=r.GetTrack(0,1),r.GetTrack(0,0),r.GetMasterTrack(0)
+    r.SetMediaTrackInfo_Value(master,"B_MUTE",0)
+    r.SetMediaTrackInfo_Value(kick,"D_VOL",.5)
+    r.SetMediaTrackInfo_Value(r.GetTrack(0,3),"B_MUTE",1)
+    for _,t in ipairs({kick,folder,master}) do
+      assert(r.TrackFX_AddByName(t,"JS: utility/volume",false,-1)==0)
+      assert(r.TrackFX_SetParam(t,0,0,t==kick and 6 or -6))
+      r.TrackFX_EndParamEdit(t,0,0)
+    end
+    r.Main_SaveProject(0,false)
+  elseif cmd=="addCC" or cmd=="checkCC" then
+    local take=r.GetActiveTake(r.GetTrackMediaItem(r.GetTrack(0,r.CountTracks(0)-1),0))
+    assert(r.TakeIsMIDI(take))
+    if cmd=="addCC" then
+      assert(r.MIDI_InsertCC(take,false,false,120,176,0,11,83))
+      assert(r.MIDI_InsertTextSysexEvt(take,false,false,240,1,"retain"))
+      r.MIDI_Sort(take)
+      r.Undo_OnStateChangeEx("Fixture CC",4,-1)
+    end
+    local ok,_,_,pos,msg,chan,cc,value=r.MIDI_GetCC(take,0)
+    assert(ok and pos==120 and msg==176 and chan==0 and cc==11 and value==83)
+    local valid,_,_,time,kind,text=r.MIDI_GetTextSysexEvt(take,0)
+    assert(valid and time==240 and kind==1 and text=="retain")
+  elseif cmd=="midi" then
+    assert(r.CreateNewMIDIItemInProj(r.GetTrack(0,6),0,4,false))
+    r.Main_SaveProject(0,false)
+  elseif cmd=="fader" or cmd=="resetFader" then
+    local t=r.GetTrack(0,3)
+    r.SetMediaTrackInfo_Value(t,"D_VOL",cmd=="fader" and .5 or 1)
+    r.TrackFX_SetEnabled(t,1,cmd=="resetFader")
+  elseif cmd=="gainEnvelope" then
+    r.SetOnlyTrackSelected(r.GetTrack(0,1))
+    r.Main_OnCommand(40406,0)
+  elseif cmd=="fraction" then
+    r.SetMediaTrackInfo_Value(r.GetTrack(0,1),"D_VOL",10^(-2.9/20))
+  elseif cmd=="changeSource" then
+    local item=r.GetTrackMediaItem(r.GetTrack(0,1),0)
+    r.SetMediaItemInfo_Value(item,"D_VOL",.5)
+    r.UpdateItemInProject(item)
+  elseif cmd=="fxSetup" then
+    local t=r.GetTrack(0,4)
+    assert(r.TrackFX_AddByName(t,"Container",false,-1)==0)
+    for j,name in ipairs({"ReaComp","ReaEQ"}) do
+      local index=0x2000000+1+2*j
+      assert(r.TrackFX_AddByName(t,name,false,-1000-index)>=0)
+      assert(r.TrackFX_SetNamedConfigParm(t,index,"renamed_name","Lead"))
+    end
+    for i=7,math.min(38,r.CountTracks(0)-1) do assert(r.TrackFX_AddByName(r.GetTrack(0,i),"ReaEQ",false,-1)>=0) end
+    r.Main_SaveProject(0,false)
+  elseif cmd=="nativeRack" then
+    return dofile(root.."../../../tests/fx_rack_native.lua")
+  elseif cmd=="fxManual" or cmd=="fxRestore" then
+    assert(r.TrackFX_SetParamNormalized(r.GetTrack(0,4),0x2000003,0,cmd=="fxManual" and .3 or .5))
+    r.TrackFX_EndParamEdit(r.GetTrack(0,4),0x2000003,0)
+  elseif cmd=="fxParent" then
+    local t=r.GetTrack(0,4)
+    r.TrackFX_SetEnabled(t,0,not r.TrackFX_GetEnabled(t,0))
+  elseif cmd=="fxOffline" or cmd=="fxOnline" then
+    r.TrackFX_SetOffline(r.GetTrack(0,3),1,cmd=="fxOffline")
+  elseif cmd=="fxEnvelope" then
+    assert(r.GetFXEnvelope(r.GetTrack(0,4),0x2000003,0,true))
+  elseif cmd=="fxMove" then
+    local t=r.GetTrack(0,4)
+    r.TrackFX_CopyToTrack(t,0x2000005,t,0x2000003,true)
+  elseif cmd=="fxReplace" then
+    local t=r.GetTrack(0,3)
+    assert(r.TrackFX_Delete(t,1))
+    assert(r.TrackFX_AddByName(t,"ReaComp",false,-1)==1)
+    assert(r.TrackFX_SetNamedConfigParm(t,1,"renamed_name","Lead"))
+  elseif cmd=="undoBatch" then
+    assert((r.Undo_CanUndo2(0) or ""):match("^MARINE MCP"))
+    assert(r.Undo_DoUndo2(0)~=0)
+  elseif cmd=="orch4" then r.SetMediaTrackInfo_Value(r.GetTrack(0,4),"I_NCHAN",4)
+  elseif cmd=="orch2" then r.SetMediaTrackInfo_Value(r.GetTrack(0,4),"I_NCHAN",2)
+  elseif cmd=="rename" then r.GetSetMediaTrackInfo_String(r.GetTrack(0,4),"P_NAME","Manual",true)
+  elseif cmd=="restore" then r.GetSetMediaTrackInfo_String(r.GetTrack(0,4),"P_NAME","Orchestra",true)
+  elseif cmd=="facts" then
+    local t=r.GetTrack(0,4)
+    local _,s=r.GetSetMediaTrackInfo_String(t,"P_NAME","",false)
+    return table.concat({r.CountTracks(0),s,r.GetTrackNumSends(r.GetTrack(0,1),0),
+      math.floor(r.GetMediaTrackInfo_Value(t,"I_NCHAN"))},"|")
+  elseif cmd=="timer" then action("TIMER")
+  elseif cmd=="example" then action("EXAMPLE")
+  elseif cmd=="status" then action("STATUS")
+  elseif cmd=="deck" then
+    local id=r.NamedCommandLookup("_MARINEPOCKETSTAGE")
+    assert(id>0,"missing deck")
+    r.Main_OnCommand(id,0)
+  elseif cmd=="deckstate" then
+    return "running="..r.GetExtState("MarinePocketStage","deckRunning").." hidden="..r.GetExtState("MarinePocketStage","deckHidden")
+  elseif cmd=="select" then r.SetOnlyTrackSelected(r.GetTrack(0,6))
+  elseif cmd=="zoom" then r.adjustZoom(1,0,true,-1)
+  elseif cmd=="level" then r.SetMediaTrackInfo_Value(r.GetTrack(0,6),"D_VOL",.61)
+  elseif cmd=="channels" then r.SetMediaTrackInfo_Value(r.GetTrack(0,3),"I_NCHAN",6)
+  elseif cmd=="send" then r.SetTrackSendInfo_Value(r.GetTrack(0,1),0,0,"I_DSTCHAN",4)
+  elseif cmd=="play" then r.OnPlayButton()
+  elseif cmd=="stop" then r.OnStopButton()
+  elseif cmd=="tab" then r.Main_OnCommand(40859,0)
+  elseif cmd=="back" then r.SelectProjectInstance(r.EnumProjects(0,""))
+  elseif cmd=="save" then r.Main_SaveProject(0,false)
+  elseif cmd=="mark" then r.Undo_OnStateChangeEx("Fixture routing edit",1,-1)
+  elseif cmd=="reorder" then
+    r.SetOnlyTrackSelected(r.GetTrack(0,7))
+    r.ReorderSelectedTracks(0,0)
+  elseif cmd=="load" then r.Main_openProject((root:gsub("Profile/$","lab.rpp")))
+  elseif cmd=="stall" or cmd=="stallExit" then
+    local untilTime=r.time_precise()+.5
+    log("stalling "..cmd)
+    while r.time_precise()<untilTime do end
+    if cmd=="stall" then action("READ") else r.Main_OnCommand(40004,0) end
+  elseif cmd=="empty" then
+    local n=r.AddRemoveReaScript(true,0,root.."Scripts/MarineMCP/Read.lua",true)
+    r.Main_OnCommand(n,0)
+  elseif cmd=="exit" then r.defer(function()r.Main_OnCommand(40004,0)end)
+  else error("bad test request") end
+  return "ok"
+end
+local last=""
+local function tick()
+  local f=io.open(root.."qa.cmd","r")
+  if f then
+    local line=f:read("*l");f:close()
+    if line and line~=last then
+      last=line
+      local ok,s=pcall(run,line:match("^%d+ (.*)"))
+      log(line.." "..(ok and s or "ERR "..tostring(s)))
+    end
+  end
+  r.defer(tick)
+end
+local function start()
+  local _,path=r.EnumProjects(-1,"")
+  if path:gsub("\\","/")~=root:gsub("/Profile/$","/lab.rpp") then
+    r.defer(start);return
+  end
+  if r.CountTracks(0)==0 or r.file_exists(root.."no-fixture") then
+    log("ready "..r.GetAppVersion().." clean")
+    tick()
+    return
+  end
+  if r.CountTracks(0)<7 then
+    r.defer(start);return
+  end
+  -- Two distinct peers for a multi-page stdio query in the QA project only.
+  local woodwinds=r.GetTrack(0,6)
+  assert(r.CreateTrackSend(woodwinds,r.GetTrack(0,0))>=0)
+  assert(r.CreateTrackSend(woodwinds,r.GetTrack(0,1))>=0)
+  local t=r.GetTrack(0,3)
+  local fx=r.TrackFX_AddByName(t,"ReaEQ",false,-1)
+  if fx>=0 then
+    r.TrackFX_SetEnabled(t,fx,false)
+    r.TrackFX_SetNamedConfigParm(t,fx,"renamed_name","Lead")
+    local compressor=r.TrackFX_AddByName(t,"ReaComp",false,-1)
+    if compressor>=0 then r.TrackFX_SetNamedConfigParm(t,compressor,"renamed_name","Lead") end
+  end
+  r.Main_SaveProject(0,false)
+  log("ready "..r.GetAppVersion().." fx="..fx.." id="..r.NamedCommandLookup("_MARINE_MCP_READ"))
+  tick()
+end
+r.defer(start)

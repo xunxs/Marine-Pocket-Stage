@@ -2,7 +2,6 @@
 """Pixel font (5x7) + pixel sprite definitions for MARINE // POCKET STAGE.
 Shared by asset baker and Lua table generator.  Every glyph: rows of '0'/'1'.
 """
-from PIL import Image, ImageDraw
 
 GLYPHS = {
     'A': "01110/10001/10001/11111/10001/10001/10001",
@@ -190,6 +189,7 @@ def lua_table(extra_prefix=""):
 
 
 if __name__ == '__main__':
+    from PIL import Image, ImageDraw
     W, H = 900, 520
     im = Image.new('RGB', (W, H), (246, 236, 231))
     d = ImageDraw.Draw(im)

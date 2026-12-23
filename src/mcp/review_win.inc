@@ -1,0 +1,429 @@
+// UI-thread only. Plans belong to the bound REAPER instance, never to the
+// stdio adapter. There is deliberately no wire verb for approving a write.
+struct Plan {
+    std::string ops, evidence, key, result;
+    ULONGLONG until;
+};
+static bool reviewed=false;
+// A host-only choice for this open project binding. A reconnect can start
+// a new task, but clientProcess and task.owner still guard an existing one.
+// The project-load observer invalidates this binding even on same-path reload.
+static bool autoApprove=false;
+
+static std::map<std::string,Plan> plans;
+static std::map<std::string,std::string> keys;
+static std::string waiting;
+static HWND reviewWindow,approveButton,clockLabel;
+static HANDLE clientProcess;
+#include "render_win.inc"
+#include "review_ui_win.inc"
+struct Round { std::string values,reply,audio; };
+struct Task {
+    ULONG owner=0;
+    unsigned limit=0;
+    bool write=false,active=false;
+    std::vector<Round> rounds;
+};
+static Task task;
+static constexpr int ttl=120;
+static std::string failure(const char *code,const char *state="rejected"){
+    auto s=std::string("{\"error\":\"")+code+"\",\"state\":\""+state+"\"";
+    if(std::string(state)!="unknown")s+=",\"writes_performed\":0";
+    return s+"}";
+}
+static std::string extend(std::string json,const std::string &fields){
+    if(json.size()<2 || json.front()!='{' || json.back()!='}')return failure("INVALID_RESULT","unknown");
+    json.pop_back();return json+","+fields+"}";
+}
+static std::string linked(const std::string &id,const Plan &p){
+    std::string projectField=p.result.find("\"project_ref\":")==std::string::npos ?
+        "\"project_ref\":\"p_"+session+"\"," : "";
+    return extend(p.result,projectField+"\"plan_id\":\""+id+
+                           "\",\"idempotency_key\":\""+p.key+"\"");
+}
+static void dismiss(){
+    HWND w=reviewWindow;
+    reviewWindow=approveButton=clockLabel=nullptr;
+    waiting.clear();
+    task={};audition.stop();audition={};offline.close();
+    if(clientProcess)CloseHandle(clientProcess);
+    clientProcess=nullptr;
+    if(w)DestroyWindow(w);
+}
+static void clearReview(){
+    autoApprove=false;
+    dismiss();plans.clear();keys.clear();reviewed=false;
+}
+static void cancel(const char *code,const char *state){
+    if(!waiting.empty())plans.at(waiting).result=failure(code,state);
+    dismiss();
+}
+static bool stillValid(){
+    if(waiting.empty())return false;
+    if(!current())cancel("PROJECT_CHANGED","cancelled");
+    else if(playState()&4)cancel("RECORDING","cancelled");
+    else if(WaitForSingleObject(clientProcess,0)!=WAIT_TIMEOUT)cancel("CLIENT_DISCONNECTED","cancelled");
+    else if(GetTickCount64()>=plans.at(waiting).until)cancel("PLAN_EXPIRED","expired");
+    return !waiting.empty();
+}
+static void candidate(Plan &p,const std::string &trial,const std::string &values){
+    auto round=task.rounds.size()+1;
+    p.result=extend(trial,"\"round\":"+std::to_string(round));
+    task.rounds.push_back({values,linked(waiting,p),audition.summary});
+    audition.stop();
+    if(!audition.candidate.empty()){
+        auto b=GetDlgItem(reviewWindow,5);
+        SetWindowTextW(b,(L"B  候选 "+std::to_wstring(round)).c_str());
+        EnableWindow(b,TRUE);
+    }
+}
+static void fileDone(Plan &p,std::string result){
+    const std::string state=R"("state":"file_ready")";
+    result.replace(result.find(state),state.size(),R"("state":"exported","files_created":1)");
+    p.result=std::move(result);
+    p.ops.clear();p.evidence.clear();
+    dismiss();
+}
+static void countdown(){
+    if(!stillValid())return;
+    reviewUI.refresh();
+    if(!offline.reply.empty()){
+        auto state=offline.read();
+        if(!state.empty()){
+            if(state=="published"){fileDone(plans.at(waiting),offline.reply);return;}
+            if(state!="ready"){cancel(state.c_str(),"rejected");return;}
+            auto &p=plans.at(waiting);
+            auto result=extend(offline.reply,audition.summary);
+            if(offline.number)candidate(p,result,offline.values);
+            else{
+                p.result=std::move(result);
+                ShowWindow(GetDlgItem(reviewWindow,4),SW_SHOWNOACTIVATE);
+                if(task.limit)ShowWindow(GetDlgItem(reviewWindow,5),SW_SHOWNOACTIVATE);
+                EnableWindow(GetDlgItem(reviewWindow,5),FALSE);
+            }
+            offline.reply.clear();
+        }
+    }
+    auto end=plans.at(waiting).until,now=GetTickCount64();
+    auto n=(end>now ? end-now+999 : 0)/1000;
+    auto suffix=!offline.reply.empty() ? L" 秒   ·   渲染中" : task.active ? L" 秒   ·   "+std::to_wstring(task.rounds.size())+L"/"+std::to_wstring(task.limit)+L" 轮" : L" 秒  ·  超时取消";
+    if(playState()!=0)audition.stop();
+    reviewUI.label(13,L"剩余 "+std::to_wstring(n)+suffix);
+}
+static void executeReviewed();
+static bool showReview(const std::string &id,ULONG caller,const std::string &summary){
+    if(!caller || summary.empty() || summary.size()>64000 || !IsWindow(mainWindow))return false;
+    auto text=wide(summary);
+    if(text.empty())return false;
+    for(size_t i=0;(i=text.find(L'\n',i))!=std::wstring::npos;i+=2)text.replace(i,1,L"\r\n");
+    clientProcess=OpenProcess(SYNCHRONIZE,FALSE,caller);
+    if(!clientProcess)return false;
+    waiting=id;task.owner=caller;
+    bool scoped=plans.at(id).ops.rfind("q,",0)==0;
+    bool output=plans.at(id).ops.rfind("y,",0)==0;
+    if(autoApprove && !scoped && !output){
+        if(stillValid())executeReviewed();
+        return true;
+    }
+    if(infoUI.w)DestroyWindow(infoUI.w);
+    reviewWindow=reviewUI.create(scoped ? L"MARINE  //  MCP   ·   确认本批任务范围" :
+                                         L"MARINE  //  MCP   ·   确认本批工程修改",ReviewUI::Review);
+    if(!reviewWindow)return false;
+    char name[512]{};
+    projectName(bound,name,sizeof(name));
+    std::wstring header=L"本机桥接  PID "+std::to_wstring(caller)+L"     /     工程  "+wide(name);
+    if(!reviewUI.child(L"STATIC",header.c_str(),11,SS_OWNERDRAW))return false;
+    auto edit=reviewUI.child(L"EDIT",text.c_str(),12,
+                             ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|WS_VSCROLL);
+    if(!edit || GetWindowTextLengthW(edit)!=int(text.size()))return false;
+    clockLabel=reviewUI.child(L"STATIC",L"",13);
+    if(scoped){
+        for(int i=0;i<2;i++){
+            auto b=reviewUI.child(L"BUTTON",i ? L"B  当前候选" : L"A  原始",4+i);
+            if(!b)return false;
+            ShowWindow(b,SW_HIDE);
+        }
+    }
+    if(!reviewUI.child(L"BUTTON",L"拒绝",2))return false;
+    std::string headerOp,renderOp;
+    std::istringstream(plans.at(id).ops)>>headerOp>>renderOp;
+    bool share=scoped && renderOp.rfind("r,",0)==0 && renderOp.back()=='1';
+    approveButton=reviewUI.child(L"BUTTON",share ? L"授权并允许发送音频" :
+                        scoped ? L"授权此范围" : output ? L"生成本地文件" : L"应用这批修改",3);
+    if(!approveButton || !clockLabel || !SetTimer(reviewWindow,1,180,nullptr))return false;
+    countdown();
+    if(!reviewWindow || !reviewUI.show(!autoApprove))return false;
+    // A scoped task still needs the existing timer and A/B controls. Keep the
+    // window hidden until the user asks for status. Never bypass Lua checks.
+    if(autoApprove && stillValid())executeReviewed();
+    return true;
+}
+// Called with the dispatch/reentrancy guard held, for both approval modes.
+static void executeReviewed(){
+    auto &p=plans.at(waiting);
+    if(p.ops.rfind("y,",0)==0){
+        auto checked=invokeLua("commit "+p.evidence+" "+p.ops);
+        if(checked.find(R"("state":"file_ready")")==std::string::npos){
+            p.result=checked;dismiss();return;
+        }
+        if(!stillValid())return;
+        if(p.ops.rfind("y,save,",0)==0){
+            if(auto err=saveSibling(p.ops))cancel(err,"rejected");
+            else fileDone(p,std::move(checked));
+        }else{
+            if(!offline.queue(p,0,"",checked)){cancel("RENDERER_UNAVAILABLE","rejected");return;}
+            task.active=true;p.until=GetTickCount64()+600000;
+            ShowWindow(approveButton,SW_HIDE);
+            SetWindowTextW(GetDlgItem(reviewWindow,2),L"终止任务");
+            SetWindowTextW(reviewWindow,L"MARINE  //  MCP   ·   本地文件输出");
+            reviewUI.started();
+        }
+        return;
+    }
+    if(p.ops.rfind("q,",0)==0){
+        unsigned rounds,seconds,write;
+        const bool native=p.ops.find(" r,")!=std::string::npos;
+        if(std::sscanf(p.ops.c_str(),"q,%u,%u,%u,",&rounds,&seconds,&write)!=3 ||
+           (!rounds && !native) || rounds>20 || seconds<5 || seconds>600 || write>1){
+            cancel("BAD_SCOPE","rejected");
+        }else{
+            p.result=invokeLua("begin "+p.evidence+" "+p.ops);
+            if(p.result.find("\"state\":\"authorized\"")==std::string::npos)dismiss();
+            else if(stillValid()){
+                task.limit=rounds;task.write=write;task.active=true;
+                if(native && !offline.queue(p,0,"",p.result)){
+                    cancel("RENDERER_UNAVAILABLE","rejected");
+                    return;
+                }
+                p.until=GetTickCount64()+1000*seconds;
+                ShowWindow(approveButton,SW_HIDE);
+                SetWindowTextW(GetDlgItem(reviewWindow,2),L"终止任务");
+                SetWindowTextW(reviewWindow,write ? L"MARINE  //  MCP   ·   运行中，选定后写入" : L"MARINE  //  MCP   ·   运行中，仅比较");
+                reviewUI.started();
+                if(!audition.baseline.empty()){
+                    ShowWindow(GetDlgItem(reviewWindow,4),SW_SHOWNOACTIVATE);
+                    ShowWindow(GetDlgItem(reviewWindow,5),SW_SHOWNOACTIVATE);
+                    EnableWindow(GetDlgItem(reviewWindow,5),FALSE);
+                }
+                countdown();
+            }
+        }
+        return;
+    }
+    dismiss(); // consume before invoking the fixed Action, including re-entrant messages
+    p.result=invokeLua("commit "+p.evidence+" "+p.ops);
+    if(p.result.find("\"state\":")==std::string::npos)p.result=failure("COMPLETION_UNVERIFIED","unknown");
+    p.ops.clear();p.evidence.clear();
+}
+static bool reviewMessage(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+    if(!w || w!=reviewWindow)return false;
+    if(msg==WM_TIMER){if(!executing)countdown();return true;}
+    if(msg==WM_COMMAND && (LOWORD(wp)==4 || LOWORD(wp)==5)){
+        if(!executing && task.active && stillValid())audition.listen(LOWORD(wp)==5);
+        return true;
+    }
+    if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==2)){
+        if(task.active)cancel("USER_STOPPED","cancelled");
+        else cancel("USER_DECLINED","rejected");
+        return true;
+    }
+    if(msg==WM_COMMAND && LOWORD(wp)==3 && HIWORD(wp)==BN_CLICKED && HWND(lp)==approveButton){
+        if(!executing && !task.active && reviewed && stillValid()){
+            executing=true;
+            executeReviewed();
+            executing=false;
+        }
+        return true;
+    }
+    if(msg==WM_NCDESTROY){reviewWindow=nullptr;cancel("WINDOW_CLOSED","cancelled");}
+    return false;
+}
+// Private successful prepare/verify reply = evidence LF public JSON LF review lines.
+// A no-op, error or already-satisfied request returns plain JSON.
+static bool unpack(std::string &value,std::string &evidence,std::string &summary){
+    auto a=value.find('\n');
+    if(a==std::string::npos)return false;
+    auto b=value.find('\n',a+1);
+    if(!a || b==std::string::npos || b+1>=value.size())return false;
+    evidence=value.substr(0,a);summary=value.substr(b+1);
+    value=value.substr(a+1,b-a-1);
+    return true;
+}
+static bool token(const std::string &s){
+    return !s.empty() && s.size()<=64 && s.find_first_not_of(
+        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")==std::string::npos;
+}
+// No new targets or executable commands are accepted after the local decision.
+// The same review slot, client handle, key, clock and cancellation paths stay live.
+static std::string advance(const std::string &verb,const std::string &args,ULONG caller){
+    if(!reviewed)return failure("READ_ONLY");
+    std::string id,key,values,extra;
+    std::istringstream input(args);
+    unsigned round=0;
+    if(!(input>>id>>key) || !token(id) || !token(key) ||
+       (verb!="stop" && !(input>>round)) ||
+       (verb=="propose" && !(input>>values)) || input>>extra)return failure("BAD_QUERY");
+    auto it=plans.find(id);
+    if(it==plans.end() || it->second.key!=key)return failure("UNKNOWN_REQUEST","unknown");
+    auto &p=it->second;
+    if(id!=waiting || !stillValid())return linked(id,p);
+    if(task.owner!=caller)return failure("WRONG_CLIENT");
+    if(verb=="stop"){
+        cancel("CLIENT_STOPPED","cancelled");
+        return linked(id,p);
+    }
+    if(!task.active || !offline.output.empty())return failure("NOT_AUTHORIZED");
+    if(verb=="propose" && round && round<=task.rounds.size()){
+        auto &prior=task.rounds[round-1];
+        return values==prior.values ? prior.reply : failure("ROUND_CONFLICT");
+    }
+    if(!offline.reply.empty()){
+        if(verb!="propose" || round!=offline.number)return failure("RENDER_PENDING");
+        return values==offline.values ? linked(id,p) : failure("ROUND_CONFLICT");
+    }
+    if(!round){
+        if(verb!="select" || task.limit || task.write || !offline.process)return failure("UNKNOWN_ROUND");
+        p.result=extend(R"({"state":"compared","writes_performed":0,"selected_round":0})",audition.summary);
+        dismiss();
+        return linked(id,p);
+    }
+    bool select=verb=="select";
+    if(select){
+        if(round>task.rounds.size())return failure("UNKNOWN_ROUND");
+        values=task.rounds[round-1].values;
+    }else{
+        if(round>task.limit)return failure("ROUND_LIMIT");
+        if(round!=task.rounds.size()+1)return failure("ROUND_SEQUENCE");
+    }
+    auto trial=invokeLua("trial "+p.evidence+" "+values+" "+p.ops);
+    if(!stillValid())return linked(id,p);
+    if(trial.find("\"state\":\"candidate\"")==std::string::npos){
+        if(trial.find("\"error\":\"SCOPE_EXCEEDED\"")!=std::string::npos ||
+           trial.find("\"error\":\"BAD_VALUES\"")!=std::string::npos)return trial;
+        p.result=trial;
+        dismiss();
+    }else if(!select){
+        if(offline.process){
+            if(!offline.queue(p,round,values,trial))cancel("RENDERER_UNAVAILABLE","rejected");
+        }else candidate(p,trial,values);
+        countdown();
+    }else{
+        bool write=task.write;
+        auto audio=task.rounds[round-1].audio;
+        if(!write && offline.process)trial=extend(trial,audio);
+        dismiss(); // consume before entering the existing transaction
+        if(write){
+            p.result=invokeLua("choose "+p.evidence+" "+values+" "+p.ops);
+            if(p.result.find("\"state\":")==std::string::npos)p.result=failure("COMPLETION_UNVERIFIED","unknown");
+        }else{
+            const std::string candidate=R"("state":"candidate")";
+            trial.replace(trial.find(candidate),candidate.size(),R"("state":"compared")");
+            p.result=std::move(trial);
+        }
+        if(write && !audio.empty())p.result=extend(p.result,audio);
+        p.result=extend(p.result,"\"selected_round\":"+std::to_string(round));
+        p.ops.clear();p.evidence.clear();
+    }
+    return linked(id,p);
+}
+// One second per bounded message. Only the approving bridge process may
+// retrieve baseline or the latest candidate, and only during the task.
+static std::string clip(const std::string &args,ULONG caller){
+    std::istringstream in(args);
+    std::string id,key,extra;
+    unsigned round,part;
+    if(!(in>>id>>key>>round>>part) || in>>extra || part>=4)return failure("BAD_QUERY");
+    if(!reviewed || !stillValid() || !task.active || waiting!=id || task.owner!=caller ||
+       plans.at(id).key!=key || !offline.share)return failure("AUDIO_NOT_AUTHORIZED");
+    if(!offline.reply.empty())return failure("RENDER_PENDING");
+    if(round && round!=task.rounds.size())return failure("ROUND_UNAVAILABLE");
+    auto &s=round ? audition.candidate : audition.baseline;
+    size_t start=part*rate*2;
+    if(start>=s.size())return failure("ROUND_UNAVAILABLE");
+    double peak=1;
+    for(double v:s)peak=std::max(peak,std::abs(v));
+    std::string hex;
+    const char *alphabet="0123456789abcdef";
+    auto end=std::min(s.size(),start+rate*2);
+    hex.reserve(4*(end-start));
+    for(size_t i=start;i<end;i++){
+        auto v=uint16_t(int16_t(std::lround(32767*s[i]/peak)));
+        for(int shift:{4,0,12,8})hex+=alphabet[(v>>shift)&15];
+    }
+    return R"({"project_ref":"p_)"+session+"\","+offline.point()+
+        R"(,"frames":)"+std::to_string(s.size()/2)+R"(,"monitor_gain_db":)"+
+        std::to_string(-20*std::log10(peak))+R"(,"pcm16":")"+hex+"\"}";
+}
+static std::string handle(const std::string &cmd,ULONG caller){
+    auto pos=cmd.find(' ');
+    auto verb=cmd.substr(0,pos);
+    auto args=pos==std::string::npos ? std::string() : cmd.substr(pos+1);
+    if(verb=="project"){
+        auto reply=invokeLua(std::string(reviewed ? "project reviewed" : "project read")+(audioReady ? " pcm" : ""));
+        return autoApprove ? extend(reply,R"("auto_approve":true)") : reply;
+    }
+    if(verb=="clip")return clip(args,caller);
+    if(verb=="measure")return invokeLua(cmd);
+    if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
+    if(verb=="batch"){
+        if(!reviewed)return invokeLua(cmd);
+        std::string summary,evidence;
+        auto res=invokeLua("prepare "+args);
+        if(!unpack(res,evidence,summary))return res;
+        auto now=GetTickCount64();
+        for(auto it=plans.begin();it!=plans.end();){
+            if(it->second.key.empty() && it->second.until<=now)it=plans.erase(it);
+            else ++it;
+        }
+        if(plans.size()-keys.size()>=64)return failure("TOO_MANY_PREVIEWS");
+        auto id="plan_"+nonce();
+        if(id.size()!=37 || plans.count(id))return failure("PLAN_UNAVAILABLE");
+        plans.emplace(id,Plan{args,evidence,"","",now+ttl*1000});
+        auto mode=autoApprove ? "automatic" : "required";
+        return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl));
+    }
+    if(verb=="propose" || verb=="select" || verb=="stop")return advance(verb,args,caller);
+    if(verb!="apply" && verb!="status")return "{\"error\":\"BAD_QUERY\"}";
+    if(!reviewed)return failure("READ_ONLY",verb=="status" ? "unknown" : "rejected");
+    if(!waiting.empty())stillValid();
+    if(verb=="status"){
+        if(!token(args))return failure("BAD_QUERY");
+        auto found=keys.find(args);
+        if(found==keys.end())return failure("UNKNOWN_REQUEST","unknown");
+        return linked(found->second,plans.at(found->second));
+    }
+    auto sep=args.find(' ');
+    auto id=args.substr(0,sep);
+    if(sep==std::string::npos || !token(id))return failure("BAD_QUERY");
+    auto key=args.substr(sep+1);
+    if(!token(key))return failure("BAD_QUERY");
+    auto used=keys.find(key);
+    if(used!=keys.end()){
+        if(used->second!=id)return failure("IDEMPOTENCY_CONFLICT");
+        return linked(id,plans.at(id));
+    }
+    auto it=plans.find(id);
+    if(it==plans.end())return failure("PLAN_NOT_FOUND","expired");
+    Plan &p=it->second;
+    if(!p.key.empty())return failure("PLAN_ALREADY_SUBMITTED");
+    if(!waiting.empty())return failure("BUSY");
+    if(keys.size()>=256)return failure("SESSION_LIMIT");
+    p.key=key;keys.emplace(key,id);
+    if(GetTickCount64()>=p.until)p.result=failure("PLAN_EXPIRED","expired");
+    else{
+        std::string evidence,summary;
+        p.result=invokeLua("verify "+p.evidence+" "+p.ops);
+        if(unpack(p.result,evidence,summary)){
+            if(evidence!=p.evidence)p.result=failure("PLAN_CHANGED");
+            else{
+                p.result="{\"state\":\"awaiting_confirmation\",\"writes_performed\":0}";
+                if(!showReview(id,caller,summary)){
+                    dismiss();
+                    if(p.result.find("awaiting_confirmation")!=std::string::npos)
+                        p.result=failure("CONFIRMATION_UNAVAILABLE");
+                }
+            }
+        }
+    }
+    return linked(id,p);
+}

@@ -16,12 +16,7 @@ local function pref(k,v)
   if v~=nil then r.SetExtState(ns,k,v,true) end
   return r.GetExtState and r.GetExtState(ns,k) or ""
 end
-local function guid(tr) return tr and r.GetTrackGUID and r.GetTrackGUID(tr) or "" end
-local function name(tr)
-  if not tr then return "" end
-  local _,s=r.GetSetMediaTrackInfo_String(tr,"P_NAME","",false)
-  return s~="" and s or ("TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",0)))
-end
+local guid,name=work.readModel.guid,work.readModel.name
 function work:notice(s)
   self.msg=s
   self.untilTime=r.time_precise()+1.8

@@ -81,11 +81,7 @@ function R.persist(s)
   r.MarkProjectDirty(0)
 end
 function R.binding(s,n,k)
-  if not R.live(s,n) or k<0 or k>=r.TrackFX_GetNumParams(s.tr,n.idx) then return end
-  local ok,key=r.TrackFX_GetParamIdent(s.tr,n.idx,k,"")
-  local _,name=r.TrackFX_GetParamName(s.tr,n.idx,k,"")
-  if not ok or key=="" or r.TrackFX_GetParamFromIdent(s.tr,n.idx,key)~=k or not name or name=="" then return end
-  return {id=n.id,key=key,name=name,fx=n.ident,lo=0,hi=1}
+  if R.live(s,n) then return work.readModel.fxBinding(s.tr,n,k) end
 end
 function R.resolve(s,b)
   local n=s.nodes[b.id]
@@ -238,7 +234,7 @@ end
 function R.bypass(s,n)
   if R.live(s,n) and r.GetPlayState()&4==0 then
     r.Undo_BeginBlock2(0)
-    r.TrackFX_SetEnabled(s.tr,n.idx,not r.TrackFX_GetEnabled(s.tr,n.idx))
+    work.writeModel.fxEnabled(s.tr,n.idx,not r.TrackFX_GetEnabled(s.tr,n.idx))
     r.Undo_EndBlock2(0,"MARINE Rack / Bypass",2)
   end
 end

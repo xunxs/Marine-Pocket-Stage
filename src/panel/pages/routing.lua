@@ -2,24 +2,7 @@
 -- addressed by their exact send index, never by destination name: a source
 -- may feed the same destination track more than once. Receives and hardware
 -- outputs stay read-only until their write rules are specified separately.
-local function channelOffset(v)
-  if type(v)~="number" or v~=v or v<0 or v~=floor(v) then return 0 end
-  v=v%1024
-  if v>=2 then return v end
-  return 0
-end
-local function pairName(off) return (off+1).."/"..(off+2) end
-local function sendSide(tr,kind,idx)
-  if not r.GetTrackSendInfo_Value or (kind~=0 and kind~=-1) then return 0 end
-  local ok,d=pcall(r.GetTrackSendInfo_Value,tr,kind,idx,"I_DSTCHAN")
-  if ok then
-    local off=channelOffset(d)
-    if off>=2 then return off end
-  end
-  local ok2,s=pcall(r.GetTrackSendInfo_Value,tr,kind,idx,"I_SRCCHAN")
-  if ok2 then return channelOffset(s) end
-  return 0
-end
+local sendSide,pairName=work.readModel.sendSide,work.readModel.pairName
 
 local function route(self,tr,i,ns,nr)
   local kind=i<ns and 0 or i<ns+nr and -1 or 1
@@ -84,14 +67,7 @@ local VOL_BAR,PAN_BAR=78,56
 local WHEEL_VOL_DB,WHEEL_PAN=0.5,0.05
 
 local function trimmed(v) return (tostring(v or ""):match("^%s*(.-)%s*$")) end
-local function modeName(mode)
-  if mode==0 then return "POST" end
-  if mode==3 then return "PRE" end
-  if mode==1 then return "PRE-FX" end
-  if mode==2 then return "POST-FX" end
-  if mode==8 then return "PRE-RCV" end
-  return "MODE "..tostring(mode)
-end
+local modeName=work.readModel.modeName
 local function dbText(vol)
   if not vol or vol<=0.00001 then return "-INF" end
   return string.format("%+.1f",amp_to_db(vol))

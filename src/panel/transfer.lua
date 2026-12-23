@@ -75,65 +75,11 @@ end
 -- and a sidechain send to channels 3/4 are different routes even when they
 -- share a source and a destination. REAPER stores channel offsets 0-based in
 -- the low 10 bits of I_DSTCHAN / I_SRCCHAN: 0=1/2, 2=3/4, 4=5/6.
-local WRITE_MODES={[2]=true,[3]=true,[4]=true}
-local function guidOf(t) return t and r.GetTrackGUID and r.GetTrackGUID(t) or nil end
-local function channelOffset(v)
-  if type(v)~="number" or v~=v or v<0 or v~=floor(v) then return 0 end
-  v=v%1024
-  if v>=2 then return v end
-  return 0
-end
-local function sendOffset(tr,cat,idx,key)
-  if not r.GetTrackSendInfo_Value then return 0 end
-  local ok,v=pcall(r.GetTrackSendInfo_Value,tr,cat,idx,key)
-  if not ok then return 0 end
-  return channelOffset(v)
-end
-local function pairName(off) return (off+1).."/"..(off+2) end
+local guidOf,pairName=work.readModel.guidOf,work.readModel.pairName
+local sendError=work.readModel.sendError
 
--- Check explicit sends and enabled folder/master paths before adding a send.
-local function sendError(src,dst,opts)
-  if not src or not dst then return "TRACK NOT FOUND" end
-  if src==dst then return "SAME TRACK" end
-  if not r.GetTrackNumSends or not r.GetTrackSendInfo_Value then return "ROUTING WRITE UNAVAILABLE" end
-  opts=opts or {}
-  local dstChan=opts.dstChan or 0
-  local srcChan=opts.srcChan or 0
-  local side=opts.sidechain or dstChan>=2 or srcChan>=2
-  for i=0,r.GetTrackNumSends(src,0)-1 do
-    if r.GetTrackSendInfo_Value(src,0,i,"P_DESTTRACK")==dst and
-       sendOffset(src,0,i,"I_DSTCHAN")==dstChan and sendOffset(src,0,i,"I_SRCCHAN")==srcChan then
-      return side and "SIDECHAIN EXISTS" or "SEND EXISTS"
-    end
-  end
-  local queue,seen={dst},{}
-  while #queue>0 do
-    local t=table.remove(queue)
-    if t==src then return "FEEDBACK BLOCKED" end
-    if t and not seen[t] then
-      seen[t]=true
-      for j=0,r.GetTrackNumSends(t,0)-1 do
-        local d=r.GetTrackSendInfo_Value(t,0,j,"P_DESTTRACK")
-        if d then queue[#queue+1]=d end
-      end
-      if r.GetParentTrack and get_tr_num(t,"B_MAINSEND",0)>0 then
-        local p=r.GetParentTrack(t)
-        if p then queue[#queue+1]=p end
-      end
-    end
-  end
-end
-
--- Creation follows the same recording and automation-write guards as R01.
 function work:routeWriteBlocked(tr)
-  if (r.GetPlayState()&4)~=0 then return "RECORDING" end
-  if r.GetGlobalAutomationOverride then
-    local g=r.GetGlobalAutomationOverride()
-    if WRITE_MODES[g] then return "AUTOMATION WRITE" end
-    if g>=0 then return nil end
-  end
-  if tr and WRITE_MODES[get_tr_num(tr,"I_AUTOMODE",0)] then return "AUTOMATION WRITE" end
-  return nil
+  return work.readModel.routeWriteBlocked(tr)
 end
 
 function work:routeTrackName(base)
@@ -178,10 +124,8 @@ local function planChannels(self,plan)
     if current<2 then current=2 end
   end
   local d=plan.kind=="sidechain" and (plan.dstChan or 2) or 0
-  local required=math.max(current,d+2)
-  if plan.kind=="sidechain" then required=math.max(required,4) end
-  if required%2==1 then required=required+1 end
-  return current,required
+  if plan.kind=="sidechain" then d=math.max(2,d) end
+  return current,work.readModel.requiredChannels(current,d)
 end
 
 function work:routePlanInfo(plan)
@@ -289,20 +233,11 @@ function work:confirmRoutePlan(plan)
   local fail
   local current,required=planChannels(self,plan)
   if plan.newTrack then
-    local oldCount=r.CountTracks(0)
-    if r.InsertTrackAtIndex then
-      r.InsertTrackAtIndex(oldCount,false)
-    else
-      r.InsertTrackInProject(0,oldCount,0)
-    end
-    if r.CountTracks(0)~=oldCount+1 then fail="TRACK CREATE FAILED"
-    else
-      newTr=r.GetTrack(0,oldCount)
-      if not newTr or not self:validTrack(newTr) then fail="TRACK CREATE FAILED" end
-    end
+    newTr=work.writeModel.append(0)
+    if not newTr or not self:validTrack(newTr) then fail="TRACK CREATE FAILED" end
     if not fail then
       local name=plan.name or "FX RETURN"
-      if not r.GetSetMediaTrackInfo_String(newTr,"P_NAME",name,true) then
+      if not work.writeModel.rename(newTr,name) then
         fail="TRACK NAME FAILED"
       elseif tonumber(get_tr_num(newTr,"B_MAINSEND",1))~=1 and r.SetMediaTrackInfo_Value then
         r.SetMediaTrackInfo_Value(newTr,"B_MAINSEND",1)
@@ -313,38 +248,17 @@ function work:confirmRoutePlan(plan)
   if not fail and not plan.newTrack and required>current then
     oldNchan=get_tr_num(dst,"I_NCHAN",2)
     changedChan=true
-    r.SetMediaTrackInfo_Value(dst,"I_NCHAN",required)
-    if floor(tonumber(get_tr_num(dst,"I_NCHAN",2)) or 0)~=required then
-      fail="CHANNEL WRITE FAILED"
-    end
+    if not work.writeModel.channels(dst,required) then fail="CHANNEL WRITE FAILED" end
   end
   if not fail then
-    local before=r.GetTrackNumSends(src,0)
-    local idx=r.CreateTrackSend(src,dst)
-    if type(idx)~="number" or idx<0 or r.GetTrackNumSends(src,0)~=before+1 then
-      fail="SEND FAILED"
-    else
-      createdSend=idx
-      if r.GetTrackSendInfo_Value(src,0,idx,"P_DESTTRACK")~=dst then
-        fail="SEND FAILED"
-      end
-    end
+    createdSend=work.writeModel.addSend(src,dst)
+    if not createdSend then fail="SEND FAILED" end
   end
   if not fail then
     local dstChan=side and (plan.dstChan or 2) or 0
     local srcChan=side and (plan.srcChan or 0) or 0
-    local mode=plan.mode or 0
-    local function set(key,value)
-      if not r.SetTrackSendInfo_Value(src,0,createdSend,key,value) then return false end
-      local v=r.GetTrackSendInfo_Value(src,0,createdSend,key)
-      if type(v)~="number" or v~=floor(v) or floor(v)~=value then return false end
-      return true
-    end
-    if not set("I_SRCCHAN",srcChan) then fail="SEND MAPPING FAILED"
-    elseif not set("I_DSTCHAN",dstChan) then fail="SEND MAPPING FAILED"
-    elseif not set("I_SENDMODE",mode) then fail="SEND MODE FAILED"
-    elseif side and not set("I_MIDIFLAGS",31) then fail="SEND MAPPING FAILED"
-    elseif side and floor(tonumber(get_tr_num(dst,"I_NCHAN",2)) or 0)<(plan.dstChan or 2)+2 then
+    fail=work.writeModel.configure(src,createdSend,srcChan,dstChan,plan.mode or 0,side)
+    if not fail and side and floor(tonumber(get_tr_num(dst,"I_NCHAN",2)) or 0)<dstChan+2 then
       fail="CHANNEL WRITE FAILED"
     end
   end

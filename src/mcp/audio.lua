@@ -1,0 +1,68 @@
+-- The offline worker reopens the frozen snapshot before each render. Compare
+-- live audio state, excluding selection, before accepting another decision.
+local function renderStamp(includeMarkers)
+  local n,d,bpm=r.TimeMap_GetTimeSigAtTime(proj,0)
+  local hash,bytes=fold(5381,string.pack("iid",n,d,bpm)),0
+  for i=0,r.CountTempoTimeSigMarkers(proj)-1 do
+    local ok,time,_,_,tempo,num,den,ramp=r.GetTempoTimeSigMarker(proj,i)
+    requireThat(ok,"SNAPSHOT_UNAVAILABLE")
+    hash=fold(hash,string.pack("ddiiB",time,tempo,num,den,ramp and 1 or 0))
+  end
+  if includeMarkers then
+    for i=0,r.CountProjectMarkers(proj)-1 do
+      local ok,region,start,finish,name,id,color=r.EnumProjectMarkers3(proj,i)
+      requireThat(ok and ok>0,"SNAPSHOT_UNAVAILABLE")
+      hash=fold(fold(hash,string.pack("Bddii",region and 1 or 0,start,finish,id,color)),name)
+    end
+  end
+  for i=-1,count-1 do
+    local t=i<0 and r.GetMasterTrack(proj) or r.GetTrack(proj,i)
+    local ok,chunk=r.GetTrackStateChunk(t,"",false)
+    requireThat(ok and chunk~="","SNAPSHOT_UNAVAILABLE")
+    bytes=bytes+#chunk
+    requireThat(bytes<=8*1024*1024,"SNAPSHOT_TOO_LARGE")
+    chunk=chunk:gsub("\n%s*SEL [^\n]*",""):gsub("\n%s*LASTSEL [^\n]*","")
+    hash=fold(fold(hash,chunk),string.format("%.17g",number(t,"D_VOL")))
+  end
+  return string.format("%016x",hash)
+end
+
+-- Resolve the actual media source inside the same Action as the track lookup.
+-- No file paths, raw samples or native pointers cross the IPC boundary.
+local function window(start,length)
+  start,length=tonumber(start),tonumber(length)
+  requireThat(start and start%1==0 and start>=0 and start<=86400000 and
+    length and length%1==0 and length>=20 and length<=4000,"BAD_WINDOW")
+  requireThat((r.GetPlayState()&4)==0,"RECORDING")
+  pcm={string.format("@pcm %d %d",start,length)}
+  return {start_ms=start,end_ms=start+length,duration_ms=length,position="pre_fx",sample_rate_hz=48000,channels=2}
+end
+local function mediaReason(t,w)
+  if w.position~="pre_fx" then return "POSITION_UNAVAILABLE" end
+  local start,finish=w.start_ms/1000,(w.start_ms+w.duration_ms)/1000
+  local midi,audio=false,false
+  for j=0,r.CountTrackMediaItems(t)-1 do
+    local item=r.GetTrackMediaItem(t,j)
+    local pos=r.GetMediaItemInfo_Value(item,"D_POSITION")
+    if pos<finish and pos+r.GetMediaItemInfo_Value(item,"D_LENGTH")>start
+      and r.GetMediaItemInfo_Value(item,"B_MUTE")==0 then
+      if r.GetMediaItemInfo_Value(item,"B_ALLTAKESPLAY")~=0 then return "MULTIPLE_TAKES" end
+      local take=r.GetActiveTake(item)
+      if take and r.TakeIsMIDI(take) then midi=true
+      elseif take then
+        local source=r.GetMediaItemTake_Source(take)
+        if not source or r.GetMediaSourceNumChannels(source)<1 or
+          r.GetMediaSourceSampleRate(source)<=0 then return "SOURCE_UNAVAILABLE" end
+        audio=true
+      end
+    end
+  end
+  if audio then return end
+  return midi and "MIDI_BEFORE_INSTRUMENT" or "NO_MEDIA_IN_WINDOW"
+end
+local function stem(t,w,before,after)
+  requireThat(#pcm<=4,"BAD_TARGETS")
+  local reason=mediaReason(t,w)
+  pcm[#pcm+1]=string.format("%d %s %.17g %.17g %s",number(t,"IP_TRACKNUMBER"),ref(t),
+                            before,after,reason or "ok")
+end

@@ -12,6 +12,8 @@ def assemble():
     src = (SRC / "panel_src.lua").read_text(encoding="utf-8")
     for tag, file in (
         ("TABLES", "tables_snippet.lua"),
+        ("READ_MODEL", "read_model.lua"),
+        ("WRITE_MODEL", "write_model.lua"),
         ("WORKFLOW", "workflow.lua"),
         ("NAVIGATOR", "navigator.lua"),
         ("SEARCH", "search_field.lua"),
@@ -26,6 +28,7 @@ def assemble():
         ("PROJECT_MEDIA", "project_media.lua"),
         ("SCOPE", "scope.lua"),
         ("WHEEL", "wheel.lua"),
+        ("MCP", "mcp.lua"),
         ("PAGES", "pages.lua"),
         ("REGISTRY", "page_registry.lua"),
         ("STRIP", "sample_strip.lua"),
@@ -40,11 +43,10 @@ def assemble():
         if src.count(slot) != 1:
             raise ValueError(f"Expected one insertion point for {tag}")
         body = (SRC / file).read_text(encoding="utf-8").rstrip()
-        if tag in ("SAMPLE_METADATA", "SAMPLE_SYNC", "SAMPLE_INDEX"):
-            # Keep the standalone parser, tempo model and index modules off the
-            # main chunk's local limit and out of _G; browser modules use
-            # work.sampleMetadata, work.sampleSync and work.sampleIndex.
-            name={"SAMPLE_METADATA": "sampleMetadata", "SAMPLE_SYNC": "sampleSync",
+        if tag in ("READ_MODEL", "WRITE_MODEL", "SAMPLE_METADATA", "SAMPLE_SYNC", "SAMPLE_INDEX"):
+            # Mount shared Lua modules under work without consuming locals
+            # in the main chunk or leaking names into _G.
+            name={"READ_MODEL": "readModel", "WRITE_MODEL": "writeModel", "SAMPLE_METADATA": "sampleMetadata", "SAMPLE_SYNC": "sampleSync",
                   "SAMPLE_INDEX": "sampleIndex"}[tag]
             body = "work." + name + " = (function()\n" + body + "\nend)()"
         src = src.replace(slot, body)

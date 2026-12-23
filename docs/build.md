@@ -6,6 +6,20 @@
 
 在仓库根目录运行 `python build_guide.py` 预览 `build/Guide.html`。六个安装和升级包在打包时都会从 `docs/guide.md` 重新生成单文件图解，无需联网或额外安装依赖。手册支持一至三级标题、段落、普通列表、简单表格、粗体、行内代码和页内链接。截图用单行 `![说明](images/文件名.png)`，图片放在 `docs/images/` 下。改完后运行 `python tests/check_distribution.py <发行目录>`，核对安装包内的图解。
 
+## 构建 MARINE MCP
+
+安装可选的 64 位 Python 3.12 依赖和 MinGW-w64 g++。输入为[已发布的 4.9.2 Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Standalone_Win64.zip)，构建器会核对来源 ZIP 摘要。以下命令在仓库根目录运行。
+
+```powershell
+py -3.12 -m venv build/venv
+$py = '.\build\venv\Scripts\python.exe'
+& $py -m pip install -r requirements-dev.txt -r src/mcp/requirements.txt
+& $py build_mcp.py MARINE_4.9.2_Preview_Standalone_Win64.zip
+& $py tests/check_mcp_release.py build/mcp-release
+```
+
+输出含独立包、扩展包和各自的 SHA-256。两包共用相同的 DLL、Lua 入口与 stdio 适配器。扩展包只带 MCP 说明，独立包另带主题图解。构建不读取已有 REAPER 配置、不注册客户端，通用主题的安装与打包不引入 MCP。另见[使用说明](mcp.md)及[隔离工程回归](mcp-lab.md#复现)。
+
 ## 生成掌机
 
 ```powershell

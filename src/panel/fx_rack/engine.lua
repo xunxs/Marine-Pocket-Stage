@@ -2,7 +2,7 @@
 -- ordinary serial inserts. By default the only mix parameter is REAPER Wet.
 -- MIX+ is an explicit per-container choice (also used by older projects).
 -- Derive it from the actual last FX in each lane, never from panel metadata.
-local R={prefix="MPS Rack - ",branch="MPS Chain - ",file="MarinePocketStage/RackOutput_v1.jsfx"}
+local R=work.readModel.fxSpec
 work.fxRack=R
 R.source=[=[desc:MARINE Rack Output v1
 slider1:0<-60,12,0.1>Level (dB)
@@ -56,11 +56,7 @@ end
 function R.live(s,n)
   return n and R.valid(s) and r.TrackFX_GetFXGUID(s.tr,n.idx)==n.id
 end
-local function get(t,i,k)
-  local ok,v=r.TrackFX_GetNamedConfigParm(t,i,k)
-  if ok then return v end
-  return nil
-end
+local get=work.readModel.fxGet
 R.get=get
 function R.isRack(t,i)
   if not r.TrackFX_GetNamedConfigParm then return false end
@@ -72,46 +68,7 @@ local function set(t,i,k,v)
 end
 function R.read(s)
   assert(R.valid(s),"Track changed")
-  local t=s.tr
-  local root={idx=-1,id="",name="",path="",kids={},base=0x2000000,step=1}
-  s.tree,s.nodes,s.order=root,{},{}
-  local function visit(parent,level)
-    local n=parent==root and r.TrackFX_GetCount(t) or tonumber(get(t,parent.idx,"container_count"))
-    if not n then return end
-    assert(level<48 and n<8192,"FX hierarchy too large")
-    parent.kids={}
-    for j=1,n do
-      local i=parent==root and j-1 or tonumber(get(t,parent.idx,"container_item."..(j-1)))
-      assert(i,"FX hierarchy changed")
-      local id=r.TrackFX_GetFXGUID(t,i)
-      assert(id and id~="" and not s.nodes[id],"FX identity unavailable")
-      local _,title=r.TrackFX_GetFXName(t,i,"")
-      local alias=get(t,i,"renamed_name") or ""
-      local name=alias~="" and alias or title or "FX"
-      local kind=alias:sub(1,#R.prefix)==R.prefix and "rack" or
-                 alias:sub(1,#R.branch)==R.branch and "chain" or "fx"
-      if kind=="rack" then name=name:sub(#R.prefix+1)
-      elseif kind=="chain" then name=name:sub(#R.branch+1)
-      else name=name:gsub("^[%w]+:%s*",""):gsub("%s+%([^()]+%)$","") end
-      local ident=get(t,i,"fx_ident") or ""
-      if ident:gsub("\\","/"):sub(-#R.file)==R.file then kind="trim" end
-      local base=parent.base+j*parent.step
-      local node={idx=i,id=id,pos=j,parent=parent,name=name,kind=kind,title=title or name,ident=ident,
-        path=parent.path=="" and name or parent.path.." / "..name,base=base,step=parent.step*(n+1),
-        parallel=tonumber(get(t,i,"parallel")) or 0}
-      parent.kids[j]=node;s.nodes[id]=node;s.order[#s.order+1]=node
-      visit(node,level+1)
-      if not node.kids and (kind=="rack" or kind=="chain") then node.kind="fx" end
-      if kind=="chain" and node.kids then
-        local last=node.kids[#node.kids]
-        if last and last.kind=="trim" then node.trim=last end
-      end
-    end
-  end
-  visit(root,1)
-  s.version=r.GetProjectStateChangeCount(0)
-  s.nextCheck=r.time_precise()+.35
-  return root
+  return work.readModel.readFx(s)
 end
 function R.at(s,id)
   return assert(id=="" and s.tree or s.nodes[id],"FX changed")

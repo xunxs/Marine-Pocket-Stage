@@ -1,0 +1,184 @@
+// Only an approved, bounded task owns a renderer. The worker never reads a
+// pipe or accepts paths, actions or source code from the client.
+namespace fs=std::filesystem;
+static void (*saveCopy)(void*,const char*,int);
+// File operations get a basename only. Resolve the parent from the current
+// bound tab on the UI thread and publish without replacing existing files.
+static fs::path outputPath(const std::string &ops){
+    auto comma=ops.find(',',2);
+    auto name=ops.substr(comma+1,ops.find(',',comma+1)-comma-1);
+    if(name.empty() || name.size()>64 ||
+        name.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")!=std::string::npos)return {};
+    char path[32768]{};
+    if(project(-1,path,sizeof(path))!=bound || !*path)return {};
+    auto dir=fs::u8path(path).parent_path();
+    if(!dir.is_absolute())return {};
+    if(ops.rfind("y,save,",0)==0)return dir/(name+".rpp");
+    auto media=dir/"Media";
+    fs::create_directory(media);
+    auto attr=GetFileAttributesW(media.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_DIRECTORY) || (attr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
+    return media/(name+".wav");
+}
+static const char *publish(const fs::path &src,const fs::path &dst){
+    if(!MoveFileExW(src.c_str(),dst.c_str(),MOVEFILE_COPY_ALLOWED)){
+        auto err=GetLastError();
+        return err==ERROR_ALREADY_EXISTS || err==ERROR_FILE_EXISTS ? "OUTPUT_EXISTS" : "OUTPUT_FAILED";
+    }
+    return nullptr;
+}
+static const char *saveSibling(const std::string &ops){
+    try{
+        auto dst=outputPath(ops);
+        auto id=nonce();
+        if(!saveCopy || dst.empty() || id.empty())return "OUTPUT_UNAVAILABLE";
+        if(fs::exists(dst))return "OUTPUT_EXISTS";
+        auto tmp=dst.parent_path()/("marine-"+id+".rpp");
+        if(fs::exists(tmp))return "OUTPUT_EXISTS";
+        saveCopy(bound,tmp.u8string().c_str(),0);
+        std::ifstream check(tmp,std::ios::binary);
+        std::string header;
+        std::getline(check,header);
+        check.close();
+        auto err=current() && header.rfind("<REAPER_PROJECT",0)==0 ? publish(tmp,dst) : "SAVE_FAILED";
+        if(err){std::error_code ec;fs::remove(tmp,ec);}
+        return err;
+    }catch(const fs::filesystem_error &){return "OUTPUT_FAILED";}
+}
+struct Offline {
+    fs::path root,output;
+    HANDLE process=nullptr,job=nullptr;
+    unsigned frames=0,start=0,number=0;
+    std::string position,track,reply,values;
+    bool share=false;
+    ULONGLONG deadlineAt=0;
+
+    void close(){
+        if(job)CloseHandle(job); // kill-on-close, including host exit
+        if(process){WaitForSingleObject(process,500);CloseHandle(process);}
+        if(!root.empty()){
+            std::error_code ec;
+            auto parent=fs::canonical(fs::path(entryPath).parent_path(),ec);
+            if(!ec && root.parent_path()==parent && root.filename().wstring().rfind(L"Render-",0)==0 &&
+               fs::canonical(root,ec)==root && !ec)fs::remove_all(root,ec);
+        }
+        *this=Offline{};
+    }
+    bool open(const std::string &ops){
+        if(!saveCopy && ops.rfind("y,tone,",0)!=0)return false;
+        if(ops.rfind("y,",0)==0){
+            output=outputPath(ops);
+            if(output.empty() || fs::exists(output))return false;
+        }else{
+            std::istringstream in(ops);
+            std::string q,spec;
+            in>>q>>spec;
+            unsigned seconds,count,write,ms;
+            if(std::sscanf(q.c_str(),"q,%u,%u,%u,%u,%u",&count,&seconds,&write,&start,&ms)!=5 ||
+               ms<20 || ms>4000 || spec.rfind("r,",0)!=0)return false;
+            auto i=spec.find(',',2),j=spec.rfind(',');
+            if(i>=j)return false;
+            position=spec.substr(2,i-2);track=spec.substr(i+1,j-i-1);
+            share=spec.substr(j+1)=="1";frames=ms*48;
+        }
+        wchar_t modulePath[32768];
+        DWORD len=GetModuleFileNameW(nullptr,modulePath,std::size(modulePath));
+        if(!len || len>=std::size(modulePath))return false;
+        fs::path exe(modulePath);
+        auto dir=fs::canonical(fs::path(entryPath).parent_path());
+        auto id=nonce();
+        auto location=dir/("Render-"+id);
+        PrivateAccess acl;
+        if(id.empty() || !acl.init() || !CreateDirectoryW(location.c_str(),&acl.sa))return false;
+        root=location;
+        fs::create_directory(root/"Scripts");
+        fs::copy_file(dir/"Render.lua",root/"Scripts"/"__startup.lua");
+        // Avoid initializing a second full resource tree. Only the host's
+        // installed stock FX and its local plug-in discovery cache are used.
+        auto profile=fs::u8path(resource());
+        for(auto name:{"reaper-install-rev.txt","reaper-vstplugins64.ini","reaper-jsfx.ini"})
+            if(fs::is_regular_file(profile/name))fs::copy_file(profile/name,root/name);
+        auto effects=exe.parent_path()/"InstallData"/"Effects";
+        if(fs::is_directory(effects))fs::copy(effects,root/"Effects",fs::copy_options::recursive|fs::copy_options::skip_symlinks);
+        auto cfg=root/"reaper.ini",snapshot=root/"snapshot.rpp";
+        std::ofstream ini(cfg);
+        ini<<"[reaper]\nofflineinact=0\nvstpath64="<<(exe.parent_path()/"Plugins"/"FX").u8string()
+           <<"\nvstfullstate=49989\nwnd_state=0\nwnd_x=-5100\nwnd_y=-3300\n"
+             "[audioconfig]\nmode=4\nwaveout_srate=48000\nwaveout_nch_out=2\n";
+        ini.close();
+        if(!ini || !current() || (playState()&4))return false;
+        if(ops.rfind("y,tone,",0)==0){
+            std::ofstream(snapshot)<<"<REAPER_PROJECT 0.1 \"7.86/x64\" 0\n>\n";
+        }else saveCopy(bound,snapshot.u8string().c_str(),0);
+        if(!current() || !fs::is_regular_file(snapshot) || fs::file_size(snapshot)>16*1024*1024)return false;
+        job=CreateJobObjectW(nullptr,nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if(!job || !SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,sizeof(limits)))return false;
+        auto cmd=L"\""+exe.wstring()+L"\" -newinst -nosplash -cfgfile \""+cfg.wstring()+L"\" \""+snapshot.wstring()+L"\"";
+        STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED,nullptr,
+                           root.c_str(),&si,&pi))return false;
+        process=pi.hProcess;
+        bool ok=AssignProcessToJobObject(job,process) && ResumeThread(pi.hThread)!=DWORD(-1);
+        if(!ok)TerminateProcess(process,1);
+        CloseHandle(pi.hThread);
+        return ok;
+    }
+    bool queue(Plan &p,unsigned round,const std::string &v,const std::string &result){
+        try{
+            if(!round && !open(p.ops))return false;
+            number=round;values=v;reply=result;
+            auto prefix=std::to_string(number);
+            std::ofstream request(root/"next.tmp",std::ios::binary);
+            request<<session<<" 0 "<<(!output.empty() ? "commit " : round ? "trial " : "begin ")<<p.evidence<<" ";
+            if(round)request<<values<<" ";
+            request<<p.ops;
+            request.close();
+            if(!request)return false;
+            fs::rename(root/"next.tmp",root/(prefix+".request"));
+            deadlineAt=GetTickCount64()+(output.empty()?30000:600000);
+            p.result=R"({"state":"rendering","writes_performed":0,"round":)"+prefix+"}";
+            return true;
+        }catch(const fs::filesystem_error &){return false;}
+    }
+    std::string point() const{
+        auto fields=R"("position":")"+position+R"(","start_ms":)"+std::to_string(start)+
+            R"(,"duration_ms":)"+std::to_string(frames/48)+R"(,"channels":2,"sample_rate_hz":48000)";
+        if(track!="-")fields+=R"(,"track_ref":")"+track+"\"";
+        return fields;
+    }
+    // Returns an empty string until the atomic handoff or a terminal error.
+    std::string read(){
+        if(WaitForSingleObject(process,0)!=WAIT_TIMEOUT)return "RENDERER_EXITED";
+        if(GetTickCount64()>=deadlineAt)return "RENDER_TIMEOUT";
+        auto path=root/(std::to_string(number)+".ready");
+        std::ifstream file(path,std::ios::binary|std::ios::ate);
+        if(!file)return {};
+        auto size=file.tellg();file.seekg(0);
+        if(size>0 && size<80){
+            std::string code(size_t(size),' ');
+            if(!file.read(code.data(),size))return "INVALID_RENDER";
+            if(!output.empty() && code=="published"){
+                if(const char *err=publish(root/"output.wav",output))return err;
+                return "published";
+            }
+            if(code.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")==std::string::npos)return code;
+        }
+        if(!output.empty())return "INVALID_RENDER";
+        std::vector<float> raw(2*frames);
+        if(size!=std::streamoff(raw.size()*4) || !file.read((char*)raw.data(),size))return "INVALID_RENDER";
+        file.close();
+        std::error_code ec;fs::remove(path,ec);
+        for(auto v:raw)if(!std::isfinite(v) || std::abs(v)>1e12)return "INVALID_SAMPLES";
+        audition.stop();
+        auto &samples=number ? audition.candidate : audition.baseline;
+        samples.assign(raw.begin(),raw.end());
+        audition.summary=R"("audio":{"model":"reaper_offline",)"+point()+
+            R"(,"baseline":{)"+metrics(audition.baseline)+"}";
+        if(number)audition.summary+=R"(,"candidate":{)"+metrics(samples)+"}";
+        audition.summary+="}";
+        return "ready";
+    }
+} offline;

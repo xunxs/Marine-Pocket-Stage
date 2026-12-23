@@ -1,0 +1,171 @@
+-- Per-Action FX lookup. Never cache a host index across requests.
+local trees={}
+local function fxTree(t)
+  if trees[t] then return trees[t] end
+  local s={tr=t,byRef={}}
+  reader.readFx(s,budget)
+  budget=budget-#s.order
+  local prefix=ref(t).."_fx_"
+  for _,n in ipairs(s.order) do
+    n.ref=prefix..n.id:gsub("[{}%-]","")
+    requireThat(not s.byRef[n.ref],"AMBIGUOUS_FX")
+    s.byRef[n.ref]=n
+  end
+  trees[t]=s
+  return s
+end
+local function resolveFx(t,id)
+  local n=fxTree(t).byRef[id]
+  requireThat(n and r.TrackFX_GetFXGUID(t,n.idx)==n.id,"STALE_FX")
+  return n
+end
+
+local function fxInfo(t,n)
+  local enabled=r.TrackFX_GetEnabled(t,n.idx)
+  local offline=r.TrackFX_GetOffline(t,n.idx)
+  local chain=number(t,"I_FXEN")~=0
+  local ancestors=true
+  local p=n.parent
+  while p and p.id~="" do
+    if r.TrackFX_GetOffline(t,p.idx) or not r.TrackFX_GetEnabled(t,p.idx) then ancestors=false end
+    p=p.parent
+  end
+  local original=reader.fxGet(t,n.idx,"fx_name")
+  return {fx_ref=n.ref,parent_fx_ref=n.parent.ref,name=label(n.name),kind=n.kind,
+    plugin_name=original and original~="" and label(original) or nil,
+    alias=n.alias~="" and label(n.alias) or nil,
+    position=n.pos,container=n.kids~=nil,enabled=enabled,bypassed=not enabled,offline=offline,
+    chain_enabled=chain,ancestors_enabled=ancestors,
+    effective_enabled=enabled and not offline and chain and ancestors,
+    param_count=not offline and r.TrackFX_GetNumParams(t,n.idx) or nil}
+end
+
+local function fxAvailable(t,n)
+  local p=n
+  while p and p.id~="" do
+    requireThat(r.TrackFX_GetFXGUID(t,p.idx)==p.id,"STALE_FX")
+    requireThat(not r.TrackFX_GetOffline(t,p.idx),"FX_OFFLINE")
+    p=p.parent
+  end
+  requireThat(n.ident~="" and reader.fxGet(t,n.idx,"fx_ident")==n.ident,"FX_UNAVAILABLE")
+end
+
+local function fxDisplay(t,n,k,v)
+  if not r.TrackFX_FormatParamValueNormalized then return end
+  local ok,text=r.TrackFX_FormatParamValueNormalized(t,n.idx,k,v)
+  if ok and text and text~="" and #text<=256 then return label(text) end
+end
+-- Ask the plug-in about hypothetical values. Never move a live knob to probe it.
+local function numericDisplay(text)
+  if not text then return end
+  local value,unit=text:lower():match("^%s*([+%-]?%d+%.?%d*)%s*(.-)%s*$")
+  if not value then return end
+  local v=tonumber(value)
+  if unit=="khz" then return v*1000,"hz" end
+  if unit=="s" or unit=="sec" then return v*1000,"ms" end
+  if unit==":1" then return v,"ratio" end
+  if unit=="" or unit=="hz" or unit=="ms" or unit=="db" or unit=="%" or unit=="cents" or unit=="8n" then
+    return v,unit
+  end
+end
+local function resolveNumeric(text,format,lo,hi)
+  local goal,unit=numericDisplay(text)
+  requireThat(goal and math.abs(goal)<1e12,"BAD_DISPLAY_VALUE")
+  local function at(x)
+    local v,u=numericDisplay(format(x))
+    requireThat(v and u==unit,"DISPLAY_UNIT_UNAVAILABLE")
+    return v
+  end
+  -- Ignore infinite endpoint labels. The normalized path remains available.
+  if not numericDisplay(format(lo)) then lo=lo+(hi-lo)*1e-7 end
+  if not numericDisplay(format(hi)) then hi=hi-(hi-lo)*1e-7 end
+  local left,right=at(lo),at(hi)
+  local sign=right>left and 1 or -1
+  local last=left
+  for i=1,16 do
+    local v=at(lo+(hi-lo)*i/16)
+    requireThat((v-last)*sign>=0 and left~=right,"DISPLAY_NOT_MONOTONIC")
+    last=v
+  end
+  if (goal-left)*sign<0 or (goal-right)*sign>0 then
+    error({error="DISPLAY_OUT_OF_RANGE",unit=unit,min=math.min(left,right),max=math.max(left,right)},0)
+  end
+  local function boundary(upper)
+    local a,b=lo,hi
+    for _=1,27 do
+      local x=(a+b)/2
+      local diff=(at(x)-goal)*sign
+      if diff<0 or (upper and diff==0) then a=x else b=x end
+    end
+    return (a+b)/2
+  end
+  local x=goal==left and lo or goal==right and hi or (boundary(false)+boundary(true))/2
+  if at(x)~=goal then error({error="DISPLAY_NOT_REPRESENTABLE",nearest=format(x)},0) end
+  return x
+end
+local function parameter(t,n,k)
+  local binding=reader.fxBinding(t,n,k)
+  local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
+  local row={index=k,name=label(name),unit="normalized"}
+  local v=r.TrackFX_GetParamNormalized(t,n.idx,k)
+  if type(v)~="number" or not (v>=0 and v<=1) then
+    row.blocked_reason="PARAM_UNAVAILABLE"
+    return row
+  end
+  row.value_normalized=v
+  row.display=fxDisplay(t,n,k,v)
+  if not row.display then
+    local ok,text=r.TrackFX_GetFormattedParamValue(t,n.idx,k,"")
+    if ok and text and text~="" and #text<=256 then row.display=label(text) end
+  end
+  local _,unit=numericDisplay(row.display)
+  if unit then row.display_unit=unit=="" and "number" or unit end
+  if not binding then
+    row.blocked_reason="PARAM_ID_UNAVAILABLE"
+  else
+    local h=fold(fold(fold(fold(5381,n.ref),n.ident),binding.key),binding.name)
+    row.param_ref="k"..k.."_"..string.format("%016x",h)
+    if k==r.TrackFX_GetParamFromIdent(t,n.idx,":bypass") then row.blocked_reason="USE_FX_BYPASS"
+    elseif k==r.TrackFX_GetParamFromIdent(t,n.idx,":delta") or n.kind=="trim"
+        or (n.kids and k~=r.TrackFX_GetParamFromIdent(t,n.idx,":wet")) then
+      row.blocked_reason="PROTECTED_PARAM"
+    elseif not reader.fxParamSafe(t,n,k) then row.blocked_reason="PARAM_CONTROLLED"
+    end
+    if r.TrackFX_GetParameterStepSizes then
+      local known,step,_,_,toggle=r.TrackFX_GetParameterStepSizes(t,n.idx,k)
+      if known and (toggle or step>0) then
+        row.discrete=true
+        row.blocked_reason=row.blocked_reason or "DISCRETE_PARAM"
+      end
+    end
+  end
+  return row
+end
+
+local function describeFx(row,t)
+  local s=fxTree(t)
+  if not a[5] then
+    row.fx=array()
+    for i,n in ipairs(s.order) do row.fx[i]=fxInfo(t,n) end
+    return
+  end
+  local n=resolveFx(t,a[5])
+  fxAvailable(t,n)
+  local offset,limit=tonumber(a[6]),tonumber(a[7])
+  local total=r.TrackFX_GetNumParams(t,n.idx)
+  requireThat(offset and offset>=0 and offset<=total and limit and limit>=1 and limit<=64
+    and not a[9],"BAD_QUERY")
+  local token="f"..string.format("%016x",fold(fold(fold(5381,n.ref),n.ident),tostring(total)))
+  requireThat((offset==0 and a[8]=="-") or a[8]==token,"STALE_CURSOR")
+  local info=fxInfo(t,n)
+  row.fx=array()
+  row.fx[1]=info
+  info.parameters=array()
+  for k=offset,math.min(total,offset+limit)-1 do
+    info.parameters[#info.parameters+1]=parameter(t,n,k)
+  end
+  requireThat(total==r.TrackFX_GetNumParams(t,n.idx) and r.TrackFX_GetFXGUID(t,n.idx)==n.id,
+              "SNAPSHOT_CHANGED")
+  result.total=total
+  if offset+limit<total then result.next_offset=offset+limit;result.page_version=token end
+end

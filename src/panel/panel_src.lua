@@ -164,9 +164,11 @@ function fit:layout(ww,hh,dock)
     return
   end
   -- Reuse the existing painted elements without stretching the pixel lettering.
-  self:part(0,0,308,28,0,0)
-  self:part(308,0,289+tail,28,308,0,w-637,28)
-  self:part(597+tail,0,329,28,w-329,0)
+  local controls=self.mcp and 398 or 329
+  local title=min(self.mcp and 322 or 308,w-controls)
+  self:part(0,0,title,28,0,0)
+  self:part(title,0,926+tail-controls-title,28,title,0,w-title-controls,28)
+  self:part(926+tail-controls,0,controls,28,w-controls,0)
   local stacked=w<812
   local left=stacked and clamp(122+floor((w-672)*.38),122,148) or max(144,w-706)
   local right=w-270-tail
@@ -981,12 +983,9 @@ local function is_dirty()
   return ok and d == 1
 end
 
-local function get_tr_num(tr, key, def)
-  if not tr or not reaper.GetMediaTrackInfo_Value then return def end
-  local ok, v = pcall(reaper.GetMediaTrackInfo_Value, tr, key)
-  if ok and v ~= nil then return v end
-  return def
-end
+--@@READ_MODEL@@
+--@@WRITE_MODEL@@
+local get_tr_num=work.readModel.number
 
 local function set_tr_num(tr, key, val)
   if not tr or not reaper.SetMediaTrackInfo_Value then return end
@@ -1238,6 +1237,7 @@ end
 -- ============================================================================
 --@@SCOPE@@
 --@@WHEEL@@
+--@@MCP@@
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
 --@@SEARCH@@
@@ -1332,6 +1332,7 @@ local function draw_full(now, dt, key_ch)
   for _, b in ipairs(WINB) do draw_winbtn(b, hot_win == b, down and hot_win == b) end
 
   local rdown = (buttons & 2) == 2
+  if fit.mcp then status=fit:mcp(238,mx,my,clicked,now) or status end
   if canvas:wheelButton(315,mx,my,clicked,right) then status="WHEEL / RIGHT: NATIVE" end
   night:switch(392,mx,my,clicked)
   canvas:control(now, 479, mx, my, clicked, rdown and not was_rdown)
@@ -1793,8 +1794,10 @@ local function draw_compact(now, dt, key_ch)
   spr("heart", 13, 11, 1, RASPBERRY)
   px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
   local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
-  px_sh("MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.9.2", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
+  if not fit.mcp or fit.rectW>=722 then
+    px("V4.9.2", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  end
   -- FIND ALL keycap (collapsible unified search in the rack area below).
   local entryClick=false
   if work.globalEntryButton then entryClick=work:globalEntryButton(mx,my,clicked,down) or false end
@@ -1812,6 +1815,7 @@ local function draw_compact(now, dt, key_ch)
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
+  if fit.mcp then tip=fit:mcp(531+extra,mx,my,clicked,now) or tip end
   if canvas:wheelButton(608+extra,mx,my,clicked,rclicked) then tip="WHEEL / RIGHT: NATIVE" end
   night:switch(685+extra,mx,my,clicked)
   canvas:control(now,762+extra,mx,my,clicked,rclicked)

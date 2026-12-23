@@ -73,7 +73,7 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
-def archive(files, name, out):
+def archive(files, name, out, *, include_guide=True):
     # Reject user settings before opening the destination archive.
     for key, data in files.items():
         path = PurePosixPath(key.lower())
@@ -84,7 +84,7 @@ def archive(files, name, out):
                 line.partition("=")[0].strip().lower() == "langpack"
                 for line in data.decode("utf-8-sig").splitlines()):
             raise ValueError(f"Remove the language override in {key}")
-    if name.endswith(("_Win64", "_macOS")):
+    if include_guide and name.endswith(("_Win64", "_macOS")):
         files = dict(files)
         files["Guide.html"] = guide_html()
         for key in ("使用说明.txt", "Guide.txt"):

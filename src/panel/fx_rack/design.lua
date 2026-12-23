@@ -61,11 +61,7 @@ end
 -- Short-lived snapshots only. Never deserialize a plug-in, duplicate an
 -- instrument or write automation while comparing a chain.
 local function safe(s,n,k)
-  local base="param."..k.."."
-  return not r.GetFXEnvelope(s.tr,n.idx,k,false)
-     and R.get(s.tr,n.idx,base.."mod.active")~="1"
-     and R.get(s.tr,n.idx,base.."plink.active")~="1"
-     and not R.get(s.tr,n.parent.idx,"container_map.get."..n.idx.."."..k)
+  return work.readModel.fxParamSafe(s.tr,n,k)
 end
 local function allowEdit(s)
   local mode=r.GetGlobalAutomationOverride()

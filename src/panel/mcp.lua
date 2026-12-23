@@ -1,0 +1,64 @@
+-- Optional local MCP controls. The host owns permissions and their lifetime.
+do
+  local r=reaper
+  local lookup=r.NamedCommandLookup
+  local auto=lookup and lookup("_MARINE_MCP_AUTO") or 0
+  if auto>0 and r.GetToggleCommandState and GFX.showmenu then
+    local read=lookup("_MARINE_MCP_READ")
+    local review=lookup("_MARINE_MCP_REVIEW")
+    local status=lookup("_MARINE_MCP_STATUS")
+    local example=lookup("_MARINE_MCP_EXAMPLE")
+    local modes={"OFF","READ","ASK","AUTO","LOST"}
+    local function current()
+      local a=r.GetToggleCommandState(auto)
+      if a<0 then return 5 end
+      if a==1 then return 4 end
+      if get_toggle(review) then return 3 end
+      if get_toggle(read) then return 2 end
+      return 1
+    end
+    local function change(old,choice)
+      if choice==5 then r.Main_OnCommand(status,0);return end
+      if choice==6 then r.Main_OnCommand(example,0);return end
+      if choice<1 or choice>4 or choice==old or current()~=old then return end
+      -- ASK and AUTO share a write-capable binding. Changing the tool set
+      -- (read-only vs writes) instead creates a fresh session.
+      if (old==3 or old==4) and choice>=3 then
+        r.Main_OnCommand(auto,0)
+        return
+      end
+      if old~=1 then
+        r.Main_OnCommand(get_toggle(read) and read or review,0)
+        if current()~=1 then return end
+      end
+      if choice>1 then r.Main_OnCommand(({0,read,review,auto})[choice],0) end
+    end
+    function fit:mcp(x,mx,my,click,now)
+      local hot=mx>=x and mx<x+68 and my>=3 and my<24
+      if not self.mcpPoll or now>=self.mcpPoll or (hot and click) then
+        self.mcpMode,self.mcpPoll=current(),now+.25
+      end
+      local mode=self.mcpMode
+      local ink=mode==4 and DEEP or WHITE
+      local accent=mode==4 and YELLOW_L or mode==2 and MINT or mode==3 and PINK or mode==5 and CORAL or LAV
+      local fill=mode==4 and (hot and YELLOW_L or C(247,206,111)) or night.on and night.key or C(86,62,116)
+      local edge=hot and WHITE or accent
+      rect(x+2,5,64,17,edge);rect(x,7,68,13,edge)
+      rect(x+2,6,64,15,fill);rect(x+1,7,66,13,fill)
+      spr(mode==4 and "heart" or "heart_o",x+5,10,1,mode==4 and RASPBERRY or accent)
+      px_c("MCP "..modes[mode],x+39,10,1,ink)
+      if hot and click then
+        local labels={"OFF    断开连接","READ   只读","ASK    逐批确认","AUTO   完全授权（仅本次打开的工程）"}
+        if mode<=4 then labels[mode]="!"..labels[mode] end
+        GFX.x,GFX.y=self:point(x,23)
+        local menu=table.concat(labels,"|").."||连接状态 / 查看当前任务|模拟确认（不写入）"..
+          "||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
+        if mode==4 then menu=menu.."|#切回逐批确认会终止正在执行的自动任务" end
+        if mode==5 then menu=menu.."|#原绑定已失效，请重新选择模式" end
+        change(mode,GFX.showmenu(menu))
+        self.mcpPoll=nil
+      end
+      return hot and (mode==4 and "MCP AUTO / THIS PROJECT" or mode==5 and "MCP / REBIND PROJECT" or "MCP / PROJECT ACCESS")
+    end
+  end
+end

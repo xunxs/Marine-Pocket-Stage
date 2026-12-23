@@ -1,0 +1,257 @@
+"""Real reviewed writes. Only an isolated fixture process and its exact review HWND."""
+import argparse
+from contextlib import asynccontextmanager
+import asyncio
+from pathlib import Path
+import sys
+import time
+
+import win32con
+import win32gui
+import win32process
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from check_mcp import ROOT, host, Bridge, check_popup, compile_host
+
+
+def review(pid):
+    found = []
+
+    def find(hwnd, _):
+        if (win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+                and win32gui.GetClassName(hwnd) == "MarineMCPReadOnlyDispatcher"
+                and "确认本批" in win32gui.GetWindowText(hwnd)):
+            found.append(hwnd)
+
+    win32gui.EnumWindows(find, None)
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
+def scrollable(hwnd):
+    edit = win32gui.GetDlgItem(hwnd, 12)
+    return bool(win32gui.GetWindowLong(edit, win32con.GWL_STYLE) & win32con.WS_VSCROLL)
+
+
+def decide(proc, accept=True, close=False):
+    assert proc.poll() is None
+    hwnd = review(proc.pid)
+    assert hwnd
+    check_popup(hwnd, {2, 3, 6, 11, 12, 13})
+    if close:
+        win32gui.PostMessage(hwnd, 16, 0, 0)
+    else:
+        button = win32gui.GetDlgItem(hwnd, 3 if accept else 2)
+        assert button and win32gui.GetParent(button) == hwnd
+        win32gui.PostMessage(button, 0xF5, 0, 0)  # BM_CLICK, only the test instance
+    until = time.monotonic()+3
+    while time.monotonic()<until and review(proc.pid):
+        time.sleep(.02)
+    assert not review(proc.pid)
+
+
+@asynccontextmanager
+async def reviewed_client(profile):
+    params = StdioServerParameters(command=sys.executable,
+                                   args=[str(ROOT / "src/mcp/server.py"), "--profile", str(profile)])
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+        await client.initialize()
+        tools = (await client.list_tools()).tools
+        assert len(tools) == 11 and [t.name for t in tools if not t.annotations.readOnlyHint] == ["marine_changes_apply"]
+
+        async def call(name, error=None, *, full_reply=False, **args):
+            reply = await client.call_tool("marine_"+name, args)
+            data = reply.structuredContent
+            assert bool(error) == reply.isError, (name, data and data.get("error"), data and data.get("failed_step"), reply.content[0].text[:130])
+            if error and error != "invalid":
+                assert data["error"] == error, data
+            return reply if full_reply else data
+
+        yield call
+
+
+async def exercise(profile, qa, proc, *, expire=False):
+    assert profile.parent.name.startswith("MCP-qa-")
+    qa("review")
+    bridge = Bridge(profile)
+    for raw in ["commit - c,local_x,41", "verify - c,local_x,41", "prepare c,local_x,41", "approve"]:
+        assert bridge.query(raw)["error"] == "BAD_QUERY"
+    async with reviewed_client(profile) as call:
+
+        project = await call("project_get")
+        ref = project["project_ref"]
+        assert project["writes"] and project["confirmation_required"]
+        rows = (await call("tracks_list", project_ref=ref, fields=[]))["tracks"]
+        kick, bass, orch = [rows[i]["track_ref"] for i in (1, 3, 4)]
+        def send(dst, src=kick):
+            return dict(op="routing.add_send", source_ref=src, destination_ref=dst,
+                        source_channels=[1,2], destination_channels=[3,4], allow_channel_expansion=True)
+        create = dict(op="track.create", local_ref="local_bus", name="返回 A")
+        rename = dict(op="track.rename", track_ref=orch, name="弦乐组")
+        ops = [create, rename, send("local_bus"), send(orch)]
+
+        async def plan(items, err=None):
+            return await call("changes_preview", err, project_ref=ref, operations=items)
+
+        async def apply(p, k, err=None):
+            return await call("changes_apply", err, plan_id=p["plan_id"], idempotency_key=k)
+
+        async def status(k, err=None):
+            return await call("changes_status", err, idempotency_key=k)
+
+        before = qa("state")
+        facts = qa("facts")
+        assert (await plan([send(bass)]))["state"] == "already_satisfied"
+        assert (await plan([send("local_bus"), create], "STALE_TARGET"))["writes_performed"] == 0
+        await plan([create, send("local_bus"), send(kick,"local_bus")], "FEEDBACK_BLOCKED")
+        await plan([rename,dict(op="track.delete",track_ref=orch)], "invalid")
+        await plan([dict(rename,name="x\ny")], "BAD_NAME")
+        p = await plan(ops)
+        other = await plan([rename])
+        assert len(p["changes"]) == 6 and not review(proc.pid)
+        await call("changes_apply", "invalid", plan_id=p["plan_id"], idempotency_key="deny", confirmed=True)
+        assert not review(proc.pid)
+        first = await apply(p, "deny")
+        w = review(proc.pid)
+        assert w and first["state"] == "awaiting_confirmation"
+        assert await apply(p,"deny") == await status("deny") == first
+        await apply(p,"new_key","PLAN_ALREADY_SUBMITTED")
+        await apply(other,"deny","IDEMPOTENCY_CONFLICT")
+        await apply(other,"other","BUSY")
+        assert review(proc.pid) == w
+        decide(proc,False)
+        assert (await status("deny","USER_DECLINED"))["state"] == "rejected"
+        await apply(p,"deny","USER_DECLINED")
+        assert not review(proc.pid)
+        assert (await apply(other,"other"))["state"] == "awaiting_confirmation"
+        assert not scrollable(review(proc.pid))
+        decide(proc,close=True)
+        await status("other","USER_DECLINED")
+        assert before == qa("state") and facts == qa("facts")
+        print("No-op, invalid operations, batch cycle, one window, reject, close, key reuse and BUSY OK")
+
+        changed = await plan([send(orch)])
+        qa("orch4")
+        await apply(changed,"before","PLAN_CHANGED")
+        assert not review(proc.pid)
+        qa("orch2")
+        changed = await plan(ops)
+        await apply(changed,"after")
+        qa("rename")
+        decide(proc)
+        await status("after","PLAN_CHANGED")
+        assert qa("facts") == facts.replace("Orchestra","Manual")
+        qa("restore")
+        print("Pre-submit channel expansion and manual edit at approval both preserved")
+
+        p = await plan(ops)
+        qa("select")
+        qa("zoom")
+        qa("mark")
+        assert (await apply(p,"one"))["state"] == "awaiting_confirmation"
+        qa("level")
+        decide(proc)
+        done = await status("one")
+        assert done["state"] == "applied" and done["writes_performed"] == 6, done
+        assert done["undo_label"].startswith("MARINE MCP")
+        assert qa("facts") == f"{len(rows)+1}|弦乐组|3|4"
+        bus = done["local_refs"]["local_bus"]
+        live = await call("routing_get",project_ref=ref,track_refs=[kick],direction="sends")
+        sends = live["tracks"][0]["sends"]
+        assert len(sends)==3 and {s["peer"]["track_ref"] for s in sends} == {bus,bass,orch}
+        assert all(s["source_first"]==1 and s["destination_first"]==3 and s["gain_db"]==0
+                   and not s["midi_enabled"] and s["mode_id"]==0 and not s["muted"] for s in sends)
+        assert await apply(p,"one")==done
+        assert not review(proc.pid)
+        qa("undoBatch")
+        assert qa("facts")==facts, qa("facts")
+        assert await apply(p,"one")==done and not review(proc.pid)
+        print("Create, rename, two 3/4 sends, real GUIDs, 6 verified changes, one undo, retry after undo OK")
+
+        # Inject only into this disposable Action after a preview, then restore it.
+        action = profile / "Scripts/MarineMCP/Read.lua"
+        original = action.read_text("utf8")
+        try:
+            fault = original.replace("local err=writer.configure(", 'error({error="TEST_FAILURE"},0)\n  local err=writer.configure(')
+            assert fault!=original
+            action.write_text(fault,"utf8")
+            p = await plan(ops)
+            await apply(p,"fault")
+            decide(proc)
+            failed = await status("fault","TEST_FAILURE")
+            assert failed["state"]=="rolled_back" and len(failed["restored_steps"])==4, failed
+            assert qa("facts")==facts
+        finally:
+            action.write_text(original,"utf8")
+        print("Injected send failure after creation: reverse compensation, channels and names restored")
+
+        # If new media appeared, do not delete that track to make rollback look complete.
+        try:
+            fault = original.replace("local err=writer.configure(",
+                'r.AddMediaItemToTrack(t)\n  error({error="TEST_MEDIA"},0)\n  local err=writer.configure(')
+            action.write_text(fault, "utf8")
+            p = await plan(ops)
+            await apply(p,"partial")
+            decide(proc)
+            partial = await status("partial","TEST_MEDIA")
+            assert partial["state"]=="partial" and partial["remaining_steps"]==[1], partial
+            assert qa("facts")==f"{len(rows)+1}|Orchestra|1|2"
+            assert await apply(p,"partial","TEST_MEDIA")==partial
+            qa("undoBatch")
+            assert qa("facts")==facts
+        finally:
+            action.write_text(original,"utf8")
+        print("Partial compensation preserves new media and refuses replay")
+
+
+        same = await plan([dict(rename,name="Manual")])
+        qa("rename")
+        assert (await apply(same,"satisfied"))["state"]=="already_satisfied" and not review(proc.pid)
+        qa("restore")
+
+        if expire:
+            deadline = await plan([create])
+            await apply(deadline,"timeout")
+            win = review(proc.pid)
+            assert win
+            await asyncio.sleep(deadline["expires_in_seconds"] + .5)
+            assert not review(proc.pid) and qa("facts")==facts
+            await status("timeout","PLAN_EXPIRED")
+            await apply(deadline,"timeout","PLAN_EXPIRED")
+            assert not review(proc.pid)
+            print("Real TTL, closed review and no late replay OK")
+        renames = [dict(op="track.rename", track_ref=t["track_ref"], name=f"Take {i:02d}")
+                   for i, t in enumerate(rows[:20], 1)]
+        group = await plan(renames)
+        assert len(group["changes"]) == 20
+        await apply(group, "twenty")
+        assert scrollable(review(proc.pid))
+        decide(proc)
+        bulk = await status("twenty")
+        assert bulk["writes_performed"] == 20 and len(bulk["verified"]) == 20
+        assert not review(proc.pid)
+        qa("undoBatch")
+        restored = (await call("tracks_list", project_ref=ref, fields=[]))["tracks"]
+        assert rows == restored
+        print("Twenty real track renames in one confirmation and one undo OK")
+        last = await plan([create])
+        await apply(last,"disconnect")
+        assert review(proc.pid)
+    await asyncio.sleep(.6)
+    assert not review(proc.pid) and qa("facts")==facts
+    assert bridge.query("status disconnect")["error"]=="CLIENT_DISCONNECTED"
+    print("Client exit cancelled pending review without edits")
+    qa("save")
+    qa("exit")
+    assert proc.wait(timeout=8)==0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reaper", type=Path, required=True)
+    parser.add_argument("--dll", type=Path)
+    parser.add_argument("--expire", action="store_true")
+    parser.add_argument("--scan-cache", type=Path)
+    args = parser.parse_args()
+    with host(args.reaper, args.dll or compile_host(), args.scan_cache, size=24) as values:
+        asyncio.run(exercise(*values, expire=args.expire))

@@ -4,7 +4,7 @@
 
 Pocket Stage 停靠在 REAPER 调音台旁。上半区控制播放、循环和当前轨，下半区找轨道、加插件、接路由、挑采样。点各栏标题旁的 **四角图标** 展开一个工具，再点左上角的四角图标回到三栏。
 
-**[下载 4.9.2 预览版](#下载)　·　[图文使用说明](docs/guide.md)　·　[快捷键速查](#快捷键速查)　·　[常见问题](#常见问题)**
+**[下载 4.9.2 主题](#下载)　·　[MARINE MCP 1.0.0 正式版](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0)　·　[图文使用说明](docs/guide.md)　·　[快捷键速查](#快捷键速查)　·　[常见问题](#常见问题)**
 
 ![掌机全景。左上 FIND ALL，下方从左到右是 TRACKS、FX CHAIN 和 ROUTING，RACK 位于中栏第二排](docs/images/guide49/start.png)
 
@@ -27,6 +27,16 @@ Pocket Stage 停靠在 REAPER 调音台旁。上半区控制播放、循环和�
 宽屏截图来自 Windows REAPER 7.86 的隔离测试工程。六页和浮窗用 4.9 脚本与演示数据绘制。图中的路由、采样、收藏和插件用于说明操作，独立版附带十轨示例。
 
 ## 下载
+
+### MARINE MCP 1.0.0 正式版 · Windows x64
+
+让支持 stdio MCP 的客户端查询当前工程、批量编排 MIDI 和音频、接发送、调 FX、编辑包络并在本地导出。掌机顶栏默认 **MCP OFF**。先用 **READ** 查看工程，再用 **ASK** 核对整批修改。**AUTO** 对当前绑定的所有本机客户端开放写入、渲染及短 WAV 读取，重开工程后失效。
+
+**[独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Standalone_Win64.zip)** 自带 4.9.2 主题和单独配置。**[扩展包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_AddOn_Win64.zip)** 适合已有 4.9.2 的用户。[安装、连接和卸载](docs/mcp.md) · [校验文件与版本说明](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0)
+
+使用 MCP 需另装 REAPER 和 64 位 Python，桥接不需要模型密钥。云端客户端可能转发收到的工程数据。短片段试听需要客户端和模型支持音频。普通主题用户可继续使用下方各平台的安装包。
+
+### Pocket Stage 主题 · Windows 和 macOS
 
 **4.9.2**　优化日夜[钢琴窗与量化网格](#钢琴窗与量化网格)。Windows 完整版在按住或拖动底部横向滚动条时也会持续更新播放线。
 
@@ -460,6 +470,8 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 ## 源码与反馈
 
 [开发任务清单](TODO.md) · [接手项目与版本管理](HANDOFF.md)
+
+[MCP 安装与授权](docs/mcp.md) · [接口与实机记录](docs/mcp-lab.md) · [MCP 架构与开发方向](docs/mcp-architecture.md)
 
 [构建与测试](docs/build.md) · [Lua 掌机](src/panel) · [主题生成器](src/theme) · [Windows 背景模块](src/canvas) · [Mac 壁纸扩展](src/macos/MarineCanvas.mm) · [反馈问题](https://github.com/xunxs/Marine-Pocket-Stage/issues)
 

@@ -12,6 +12,8 @@ local function noop() end
 local work={proj=project,searchStop=noop,clearDrop=noop,stopSample=noop,clearTempo=noop,
   scope={close=noop},notice=noop,same=function() return r.EnumProjects(-1,"")==project end,
   validTrack=function(_,tr) return r.ValidatePtr2(project,tr,"MediaTrack*") end}
+work.readModel=assert(loadfile(folder.."../read_model.lua"))()
+work.writeModel=assert(loadfile(folder.."../write_model.lua"))()
 local env=setmetatable({r=r,work=work,min=math.min,max=math.max,floor=math.floor,abs=math.abs,
   clamp=function(v,a,b) return math.max(a,math.min(b,v)) end},{__index=_G})
 for _,name in ipairs({"engine","controls","links","design","presets"}) do
