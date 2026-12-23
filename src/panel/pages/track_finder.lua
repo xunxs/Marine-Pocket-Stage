@@ -1,17 +1,52 @@
-function work:matchTracks(query)
+-- Use the parent's REAPER view state. Never rewrite folder depth, child
+-- heights, track visibility, selection or routing to simulate a collapse.
+function work:folderButton(t,x,cy,hot)
+  local value=get_tr_num(t,"I_FOLDERCOMPACT",0)
+  local over=hot and not self.cargo and self:hit(x-1,cy-8,17,17,
+    value==2 and "EXPAND / RIGHT: SMALL" or value==1 and "FOLD / RIGHT: EXPAND" or "FOLD / RIGHT: SMALL")
+  local ink=over and WHITE or night.on and (value==2 and PINK or MINT) or (value==2 and RASPBERRY or INDIGO_L)
+  if over then rect(x,cy-7,15,15,night.on and INDIGO_L or PINK_D) end
+  if value==1 then
+    rect(x+3,cy-2,9,2,ink);rect(x+3,cy+2,9,2,ink)
+  else
+    for j=0,3 do
+      for _,d in ipairs({3+j,10-j}) do
+        if value==2 then rect(x+5+j,cy-7+d,2,2,ink)
+        else rect(x+d,cy-2+j,2,2,ink) end
+      end
+    end
+  end
+  if not over then return false end
+  if not (self.left or self.right) or not self:same() or not self:validTrack(t)
+      or get_tr_num(t,"I_FOLDERDEPTH",0)<=0 then return true end
+  local target=self.right and (value==1 and 0 or 1) or (value==2 and 0 or 2)
+  set_tr_num(t,"I_FOLDERCOMPACT",target)
+  if get_tr_num(t,"I_FOLDERCOMPACT",0)~=target then self:notice("FOLDER UNAVAILABLE");return true end
+  if r.TrackList_AdjustWindows then r.TrackList_AdjustWindows(false) end
+  if r.UpdateArrange then r.UpdateArrange() end
+  if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE: Set folder view",1,-1) end
   local state=self:pageState("TRACKS")
+  state.matches,state.pick=nil,nil
+  state.narrow=nil
+  self.rackNext=nil
+  return true
+end
+
+function work:matchTracks(state)
   local list={}
-  local needle=query:lower()
+  local needle=state.query:lower()
   local mode=state.trackMode
   local stars={}
   if mode=="FAV" then for _,id in pairs(self.pins) do stars[id]=true end end
-  local depth,root=0,nil
+  local depth,root,folded=0,nil,nil
+  local tree=needle=="" and not mode and not state.folder
+  state.parents={}
   for i=0,r.CountTracks(0)-1 do
     local t=r.GetTrack(0,i)
     if t then
       local delta=get_tr_num(t,"I_FOLDERDEPTH",0)
       if state.folder and not root and r.GetTrackGUID(t)==state.folder then root=depth end
-      if (not state.folder or root) and
+      if not folded and (not state.folder or root) and
          (not mode or mode=="FAV" and stars[r.GetTrackGUID(t)] or
           mode=="SELECTED" and r.IsTrackSelected(t) or
           mode=="FOLDERS" and delta>0 or
@@ -19,21 +54,44 @@ function work:matchTracks(query)
           mode=="ARMED" and get_tr_num(t,"I_RECARM",0)>0 or
           mode=="MUTED" and get_tr_num(t,"B_MUTE",0)>0) and
          (needle=="" or self:trackLabel(t):lower():find(needle,1,true)) then list[#list+1]=i end
+      if tree and delta>0 and not folded then
+        local compact=get_tr_num(t,"I_FOLDERCOMPACT",0)
+        state.parents[i]=compact
+        if compact==2 then folded=depth end
+      end
       depth=depth+delta
+      if folded and depth<=folded then folded=nil end
       if root and depth<=root then break end
     end
   end
   return list
 end
 
-function work:trackRows()
+function work:trackRows(narrow)
   local state=self:pageState("TRACKS")
+  -- A narrow dock cannot display or clear filters from the wide browser.
+  if narrow then
+    state.narrow=state.narrow or {query=""}
+    state=state.narrow
+  end
   local n=r.CountTracks(0)
-  if state.query=="" and not state.trackMode and not state.folder then return n end
+  -- Native TCP clicks can change only the view. Poll visible parents, not
+  -- every child of a large orchestral template, between project revisions.
+  local now=r.time_precise()
+  if state.matches and state.parents and now>=(state.checkAt or 0) then
+    state.checkAt=now+.2
+    for i,v in pairs(state.parents) do
+      if get_tr_num(r.GetTrack(0,i),"I_FOLDERCOMPACT",0)~=v then
+        state.matches,state.pick=nil,nil
+        break
+      end
+    end
+  end
   if not state.matches or state.queryCount~=n or state.version~=self.index then
-    state.matches=self:matchTracks(state.query)
+    state.matches=self:matchTracks(state)
     state.queryCount,state.version=n,self.index
   end
+  if #state.matches==n and state.query=="" and not state.trackMode and not state.folder then return n end
   return #state.matches,state.matches
 end
 
@@ -227,11 +285,8 @@ local function controls(self,tool,query)
 end
 
 local function draw(self,state,c)
-  local count,matches
-  if c.wide then
-    count,matches=self:trackRows()
-    c.query=state.query
-  else count=r.CountTracks(0) end
+  local count,matches=self:trackRows(not c.wide)
+  if c.wide then c.query=state.query end
   if c.changed then
     local tr,offsets,rows=c.tr,self.offsets,c.rows
     local i=tr and floor(get_tr_num(tr,"IP_TRACKNUMBER",1)) or 1
@@ -260,13 +315,11 @@ local function draw(self,state,c)
     local active=t==c.tr or (c.wide and r.IsTrackSelected and r.IsTrackSelected(t))
     local picked=c.wide and state.pick==i+1
     local tip=c.wide and "DRAG NUMBER: SEND / SHIFT: RANGE" or "SELECT TRACK"
-    local indent,group
-    if c.wide then
-      indent=min(4,r.GetTrackDepth and r.GetTrackDepth(t) or 0)*8
-      if get_tr_num(t,"I_FOLDERDEPTH",0)>0 then label="> "..label;group=real end
-    end
+    local indent=min(4,r.GetTrackDepth and r.GetTrackDepth(t) or 0)*8
+    local group=get_tr_num(t,"I_FOLDERDEPTH",0)>0 and real or nil
     local hot,cy=c:row(i,tip,active or picked,group,t)
-    local start=c:label(cy,string.format("%02d",real+1),label,color,db(get_tr_num(t,"D_VOL",1)),indent)
+    local start=c:label(cy,string.format("%02d",real+1),label,color,db(get_tr_num(t,"D_VOL",1)),indent+(group and 18 or 0))
+    if group and self:folderButton(t,start-18,cy+3,hot) and (self.left or self.right) then return end
     if hot and self.left and self:same() then ui.hit(self,"TRACKS",t,label,c.wide,start) end
   end
 end

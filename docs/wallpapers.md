@@ -1,6 +1,6 @@
-# MARINE // POCKET STAGE 4.9 · 壁纸包
+# MARINE // POCKET STAGE 4.9.1 · 壁纸包
 
-这里是 5 张原始尺寸的图片。可直接用作桌面壁纸。需要让图片出现在 REAPER 的轨道后面时，请先安装对应系统的 MARINE 4.9。Native、Standalone 和 Update 都已包含这 5 张图，正常安装后不用再复制。
+这里是 5 张原始尺寸的图片。可直接用作桌面壁纸。需要让图片出现在 REAPER 的轨道后面时，请先安装对应系统的 MARINE 4.9.1。Native、Standalone 和 Update 都已包含这 5 张图，正常安装后不用再复制。
 
 | 文件 | 画面 |
 | --- | --- |

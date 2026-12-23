@@ -158,10 +158,218 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert h.source==0 and not work.scope.open
     print("OK",size,"scope controls and lifetime")
 
+def exercise_track_meter(script):
+    extra = r"""
+local other={tr=54}
+local function selected() return H.other and other or TR_OBJ end
+function r.GetSelectedTrack() if not H.empty then return selected() end end
+function r.GetMediaTrackInfo_Value(t,k) return k=="IP_TRACKNUMBER" and (t==other and 54 or 1) or 0 end
+function r.CountTrackMediaItems(t) return H.items end
+function r.Track_GetPeakInfo(t,ch)
+  if t.master then return .85 end
+  assert(t==selected())
+  return ch==0 and H.left or H.right
+end
+local samples=r.GetAudioAccessorSamples
+function r.GetAudioAccessorSamples(...)
+  local rv=samples(...)
+  return H.silentBuffer and 1 or rv
+end
+local line=gfx.line
+function gfx.line(x,y,xx,yy,...)
+  if x>=274 and xx<634 and y>=373 and y<416 and yy>=373 and yy<416 then
+    H.lines=H.lines+1
+  end
+  return line(x,y,xx,yy,...)
+end
+H.lines=0
+"""
+    with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA + MOCK + extra):
+        p = gfx.PanelPreview(str(script), scale=1, auto_dock=False)
+    h = p.H
+    def frame(want, **state):
+        h.labels=p.rt.table()
+        h.lines=0
+        p.set_state(**state)
+        p.step(.05)
+        assert not h.err, h.err
+        assert h.labels[want], (want, list(h.labels))
+        assert not h.labels["NO AUDIO"]
+
+    # An active master must not light a silent track. A folder with no
+    # items needs no accessor, including with only one channel active.
+    frame("NO SIGNAL", ps=1, pos=1, left=0, right=0, items=0)
+    blank=p.snap()
+    upper,lower=(630,390),(630,398)
+    frame("SCOPE TR 1", right=.5)
+    frame("SCOPE TR 1", right=.25)
+    assert h.lines and not h.reads and not h.labels["SCOPE TR 1  PEAK"]
+    assert not h.labels["-12.0 DB"] and not h.labels["NO SIGNAL"]
+    # Stereo bars and the extra dB label are available on explicit selection.
+    h.choice=4
+    frame("SCOPE TR 1  PEAK", right=.5,mx=355,my=389,cap=2)
+    frame("SCOPE TR 1  PEAK", cap=0)
+    assert h.labels["-6.0 DB"] and not h.reads
+    image=p.snap()
+    assert image.getpixel(lower)!=blank.getpixel(lower) and image.getpixel(upper)==blank.getpixel(upper)
+    frame("NO SIGNAL", other=True, right=0)
+    frame("SCOPE TR 54  PEAK", left=.25, items=1)
+    assert h.labels["-12.0 DB"] and not h.reads
+    image=p.snap()
+    assert image.getpixel(upper)!=blank.getpixel(upper) and image.getpixel(lower)==blank.getpixel(lower)
+    h.choice=1
+    frame("SCOPE TR 54", silentBuffer=True,cap=2)
+    frame("SCOPE TR 54", cap=0)
+    assert h.reads and 0<h.lines<40 and not h.labels["NO SIGNAL"]
+    frame("SCOPE TR 54", acc_amp=.6)
+    assert h.lines>=359 and not h.labels["SCOPE TR 54  PRE"]
+    frame("NO SIGNAL", acc_amp=0, left=0)
+    frame("SCOPE TR 54", left=.4)
+    frame("NO SIGNAL", pos=10, left=0)
+    frame("SCOPE TR 54", right=.3)
+    frame("IDLE", ps=2)
+    frame("NO SIGNAL", ps=1, right=0)
+    frame("SCOPE TR 54", right=.5)
+    frame("NO SIGNAL", project=2, right=0)
+    frame("SELECT TRACK", empty=True)
+    frame("SCOPE TR 54", empty=False, right=.5)
+    p.click(624,363)
+    assert h.work.scope.open and h.source==1
+    p.click(624,363)
+    assert not h.work.scope.open
+    frame("SCOPE TR 54")
+    frame("SCOPE TR 54", right=0)
+    assert h.lines and not h.labels["NO SIGNAL"]
+    p.run(40,dt=.05)
+    frame("NO SIGNAL")
+    h.exit()
+    print("OK selected-track stereo peaks, PRE, silence and projection return")
+
+def exercise_mini_views(script, size, modes=True):
+    extra = r"""
+H.scale,H.fft,H.stereo=1,0,0
+function r.CountTrackMediaItems() return H.bus and 0 or 1 end
+local normal=r.GetAudioAccessorSamples
+function r.GetAudioAccessorSamples(a,sr,ch,pos,n,buf)
+  if ch==1 then return normal(a,sr,ch,pos,n,buf) end
+  assert(ch==2 and sr==44100 and n==2048)
+  H.stereo=H.stereo+1
+  for i=0,n-1 do
+    local v=H.acc_amp*math.cos(2*math.pi*i*64/n)
+    buf[2*i+1],buf[2*i+2]=v,v*H.scale
+  end
+  return 1
+end
+function r.new_array(size)
+  local buf={}
+  function buf.convolve(win)
+    assert(win[1]==0 and win[2049]==1 and win[2050]==0)
+    for i=1,size,2 do
+      buf[i],buf[i+1]=buf[i]*win[i],buf[i+1]*win[i]
+    end
+  end
+  -- Stand in for the host transform with a mirrored peak. The view must
+  -- consider the negative-frequency half of the packed stereo transform.
+  function buf.fft(n,ordered)
+    assert(n==size/2 and ordered and buf[1]==0)
+    H.fft=H.fft+1
+    local peak=buf[n+1]*n/2
+    for i=1,size do buf[i]=0 end
+    buf[2*(n-64)+1]=peak
+  end
+  return buf
+end
+"""
+    if modes:
+        extra+="reaper.MarineDeck_ScopeView=reaper.MarineDeck_Scope\n"
+    with patch.object(gfx,"MOCK_LUA",gfx.MOCK_LUA+MOCK+extra):
+        p=gfx.PanelPreview(str(script),scale=1,dock_size=size,auto_dock=False)
+    h=p.H
+    p.set_state(ps=1,acc_amp=.5,pos=1,pkL=.4,pkR=.2)
+    p.step(.05)
+    fit=h.fit
+    if size:
+        x,y=229+int((fit.meter-21)*.65)+7,192
+        edge=229+fit.meter-21-13
+    else:
+        x,y,edge=274,356,624
+    def step(cap=0, u=x+11,v=y+26):
+        h.labels=p.rt.table()
+        mx,my=fit.point(fit,u,v)
+        p.set_state(mx=mx,my=my,cap=cap)
+        p.step(.05)
+        assert not h.err, h.err
+    def select(index):
+        h.choice=index
+        step(2)
+        step()
+        assert not h.work.scope.open and "FFT" in h.menu and "PEAK" in h.menu
+    def project(u=edge,v=y+7):
+        step(1,u,v)
+        step(0,u,v)
+    def shown(view):
+        return any(view in s and "TR 7" in s for s in h.labels)
+
+    select(2)
+    assert shown("FFT") and h.fft>0
+    if not size: assert h.labels["1378 HZ"]
+    select(0)  # dismissed
+    assert shown("FFT")
+    before=h.stereo
+    project(x+7,y+30)
+    assert h.source==1 and h.mode>>6==(1 if modes else 0) and h.stereo==before
+    project()
+    assert shown("FFT")
+    project((x+edge)//2,y+30)
+    assert not h.work.scope.ms and h.ms==20
+    project()
+    h.bus=True
+    before=h.stereo
+    step()
+    assert shown("PEAK") and h.stereo==before
+    h.bus=False
+    step()
+    assert shown("FFT")
+    before=h.fft
+    select(3)
+    assert shown("VEC") and h.labels["+1.00"]
+    for scale,reading in [(-1,"-1.00"),(0,"--")]:
+        h.scale=scale
+        step()
+        assert h.labels[reading]
+    project(edge,y+30)
+    assert h.mode>>6==(2 if modes else 0) and not h.work.scope.hold
+    project()
+    assert shown("VEC") and h.fft==before
+    h.acc_amp=0
+    step()
+    assert shown("PEAK")
+    h.acc_amp=.5
+    before=h.stereo,h.reads
+    select(4)
+    assert shown("PEAK")
+    select(5)
+    assert shown("VU") and (h.stereo,h.reads)==before
+    h.bus=True
+    step()
+    assert shown("VU") and (h.stereo,h.reads)==before
+    h.bus=False
+    select(1)
+    assert h.labels["SCOPE TR 7" if not size or size[0]>=926 else "TR 7"]
+    assert not shown("PRE") and not shown("PEAK") and h.reads>before[1]
+    h.exit()
+    print("OK mini views, stereo, fallback and projection",size,modes)
+
 with TemporaryDirectory() as tmp:
     entry="last_draw = reaper.time_precise()\nloop()"
     script=Path(tmp) / build_panel.SCRIPT
-    script.write_text(build_panel.assemble().replace(entry,"_G.H.work,_G.H.fit=work,fit\n"+entry),encoding="utf-8")
+    source=build_panel.assemble().replace(entry,"_G.H.work,_G.H.fit=work,fit\n"+entry)
+    px="local function px(s, x, y, d, c, a)"
+    script.write_text(source.replace(px,px+"\n  if _G.H.labels then _G.H.labels[s]=true end"),encoding="utf-8")
+    exercise_track_meter(script)
+    for size in [None,(672,260),(926,260),(1920,260)]:
+        exercise_mini_views(script,size)
+    exercise_mini_views(script,None,modes=False)
     for size,ratio in [(None,1),((926,260),1),((720,410),1),((2560,1582),2)]:
         exercise(script,size,ratio)
 

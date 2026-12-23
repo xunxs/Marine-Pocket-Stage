@@ -1,6 +1,6 @@
 # 接手 MARINE // Pocket Stage
 
-4.9 预览版对应标签 `v4.9-preview`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
+4.9.1 预览版对应标签 `v4.9.1-preview`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
 
 先看 [TODO](TODO.md) 的验收记录。复制下面一段给接手的模型，把首行的任务编号换成待处理的一项。
 

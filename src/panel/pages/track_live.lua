@@ -353,8 +353,15 @@ local function draw(self,s,c)
       rect(x+10,y+6,4,rh-12,e.color or accent())
       label(self,string.format("%02d",e.index+1),x+20,y,44,rh,16,soft(),0,true)
       local start=x+64+min(e.depth,4)*7
+      if e.folder then
+        if self:folderButton(e.tr,start,cy,hot) and (self.left or self.right) then
+          s.nextSample,s.pick=nil,nil
+          return
+        end
+        start=start+18
+      end
       local overload=(e.hOverload or 0)>0
-      local name=(isHist and overload and "OVL " or "")..(e.folder and "> " or "")..e.name
+      local name=(isHist and overload and "OVL " or "")..e.name
       local fading=s.mode=="LIVE" and not live and not selected
       label(self,name,start,y,meterX-roleW-12-start,rh,sz,
         (isHist and overload) and accent() or (fading and soft() or primary()),0,selected)

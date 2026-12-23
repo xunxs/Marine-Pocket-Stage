@@ -598,11 +598,22 @@ function activity.update(self,s,c)
   s.needle=s.query:lower()
   local live,clips=0,0
   local history=s.mode=="HIST"
+  -- Only the unfiltered ALL list is a tree. Keep monitoring every track
+  -- under a folded bus, including hidden sources that clip or start playing.
+  local tree=s.mode=="ALL" and not s.hold and s.query=="" and not s.role and not s.trackMode and not s.folder
+  local folded
   for _,e in ipairs(s.tracks) do
     sample(e,now,threshold)
     if now-e.last<=.35 then live=live+1 end
     if e.clip then clips=clips+1 end
-    if not s.hold and not history then e.match=qualifies(s,e,stars,now) end
+    if not s.hold and not history then
+      if folded and e.depth<=folded then folded=nil end
+      local hidden=folded~=nil
+      if e.hidden~=nil and hidden~=e.hidden then s.reset,s.pick=true,nil end
+      e.hidden=hidden
+      e.match=not hidden and qualifies(s,e,stars,now)
+      if tree and not hidden and e.folder and get_tr_num(e.tr,"I_FOLDERCOMPACT",0)==2 then folded=e.depth end
+    end
   end
   s.live,s.clips=live,clips
   if s.hold then return end

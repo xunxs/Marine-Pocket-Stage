@@ -912,11 +912,96 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert rc.role == "RETURN" and rc.hOverload == 1 and abs(rc.hPos - 10.6) < 1e-6
     print("OK", platform, "T02 overload records: L/R peaks, 10 Hz observed precision, merge, roles, wrap/drag, reorder/delete/PIN, seek without play, CLR PK isolation")
 
+def exercise_folders(script, ratio):
+    mock = MOCK + """
+H.tr[2].I_FOLDERDEPTH=1
+H.tr[4].I_FOLDERDEPTH=-2
+function r.GetTrackDepth(t)
+  local i=t.IP_TRACKNUMBER
+  return i==2 and 1 or (i==3 or i==4) and 2 or 0
+end
+function r.SetMediaTrackInfo_Value(t,k,v)
+  assert(k=="I_FOLDERCOMPACT" and t.I_FOLDERDEPTH==1 and not t.removed)
+  t[k]=v;H.writes=H.writes+1
+end
+r.SetOnlyTrackSelected(H.tr[5])
+""" + f"""
+function reaper.GetOS() return "{'macOS-arm64' if ratio == 2 else 'Other'}" end
+local init=gfx.init
+function gfx.init(...) init(...);gfx.ext_retina={ratio} end
+"""
+    with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA + mock):
+        p = gfx.PanelPreview(str(script), scale=1, dock_size=(1280*ratio,791*ratio), auto_dock=False)
+    h = p.H
+    work, fit, t = h.work, h.fit, h.tr
+
+    def step(x=0, y=0, cap=0, dt=.10):
+        a,b = fit.point(fit,x,y)
+        p.set_state(mx=a,my=b,cap=cap)
+        p.step(dt)
+        assert not h.err, h.err
+
+    def click(x,y,cap=1):
+        step(x,y,cap)
+        assert not work.cargo and h.sel.id == "T5"
+        step(x,y)
+        assert h.sel.id == "T5"
+
+    step()
+    step()
+    assert fit.ratio == ratio
+    state = work.pageStates.TRACKS
+    click(64,340)  # Nested parent, both levels end on track 4.
+    assert t[2].I_FOLDERCOMPACT == 2 and state.matches[3] == 4
+    click(56,319)
+    assert t[1].I_FOLDERCOMPACT == 2 and len(state.matches) == 157 and state.matches[2] == 4
+    # Shift from track 5 to the parent must skip the three folded tracks.
+    step(104,319,9)
+    step()
+    assert h.selections.T1 and h.selections.T5
+    assert not any(h.selections["T"+str(i)] for i in (2,3,4))
+    step(30,319,1)
+    assert work.cargo.kind == "SEND" and work.cargo.src.id == "T1"
+    step(30,319)
+    work.chooseTrack(work,t[5],False)
+    assert not work.cargo and h.writes == 2
+    work.setQuery(work,"Vox")
+    step()
+    assert len(state.matches) == 2 and state.matches[1] == 2
+    n,order = work.trackRows(work,True)
+    assert n == 157 and order[2] == 4
+    work.setQuery(work,"")
+    step()
+    # Changes from native TCP may not increment the project version.
+    t[1].I_FOLDERCOMPACT = 0
+    step(dt=.45)
+    assert len(state.matches) == 158 and t[2].I_FOLDERCOMPACT == 2
+    click(64,340,2)
+    assert t[2].I_FOLDERCOMPACT == 1 and len(state.matches) == 160
+    click(64,340,2)
+    assert t[2].I_FOLDERCOMPACT == 0 and h.writes == 4
+    click(56,319)
+    click(34,273)
+    s = work.pageStates.TRACK_FINDER
+    assert s.mode == "LIVE" and [s.rows[i].id for i in (1,2)] == ["T2","T4"]
+    s.mode,s.reset = "ALL",True
+    step(dt=.3)
+    assert len(s.rows) == 157 and s.rows[2].id == "T5"
+    x = min(370,max(250,int(fit.rectW*.265))) + 71
+    click(x,343)
+    assert len(s.rows) == 160 and t[1].I_FOLDERCOMPACT == 0
+    click(x,343)
+    assert len(s.rows) == 157 and t[1].I_FOLDERCOMPACT == 2 and h.writes == 7
+    assert t[4].I_FOLDERDEPTH == -2 and h.version == 0
+    print("OK",ratio,"nested folders, native refresh, search, narrow dock, LIVE and ALL")
+
+
 with TemporaryDirectory() as tmp:
     entry = "last_draw = reaper.time_precise()\nloop()"
     script = Path(tmp) / build_panel.SCRIPT
     script.write_text(build_panel.assemble().replace(entry, "_G.H.work,_G.H.fit=work,fit\n"+entry), encoding="utf-8")
     for ratio in (1,2):
+        exercise_folders(script, ratio)
         exercise(script, ratio)
         off_line = exercise_history_off(script, ratio) if ratio == 1 else ""
         if ratio == 1:

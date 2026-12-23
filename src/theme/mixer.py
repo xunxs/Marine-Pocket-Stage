@@ -63,6 +63,35 @@ def meter_images(night):
     return assets
 
 
+def folder_buttons(night):
+    """Native three-frame buttons, with separate open, small and closed glyphs."""
+    face, edge, ink = (("#303A5C", "#7184B9", "#A8EFEC") if night
+                       else ("#F8F4FF", "#927AC5", "#58417F"))
+    for state in ("off", "small", "tiny"):
+        strip = Image.new("RGBA", (54, 18))
+        draw = ImageDraw.Draw(strip)
+        for frame in range(3):
+            x = 18 * frame
+            y = int(frame == 2)
+            fill = (face if state != "tiny" else ("#583451" if night else "#FFE2ED"),
+                    "#B6F5E7", "#FFACC9")[frame]
+            color = ("#403051" if frame else
+                     ("#FFACC9" if night else "#A22B64") if state == "tiny" else ink)
+            draw.rounded_rectangle((x, 0, x+17, 17), 3, fill, edge)
+            draw.line((x+3, 1, x+14, 1), "#FFFFFF" if not night or frame else "#555E85")
+            if state == "small":
+                for row in (6, 10):
+                    draw.rectangle((x+5, row+y, x+12, row+1+y), fill=color)
+            else:
+                for j in range(4):
+                    for dx in (4+j, 11-j):
+                        a,b = (6+j, dx) if state == "tiny" else (dx, 6+j)
+                        draw.rectangle((x+a, b+y, x+a+1, b+y+1), fill=color)
+        yield "track_fcomp_"+state+".png", strip
+        if state != "small":
+            yield "mcp_fcomp_"+state+".png", strip
+
+
 def layout(raw):
     text = raw.decode("utf8")
     # A real channel divider follows the host's meter count, including mono
@@ -109,6 +138,23 @@ set {prefix}.custom.railCap marineRack{{0}}>0 [5 marineCapY{{0}} {width-10} 8] [
         text, count = re.subn(pattern, r"set \1 [\2 marineY{0} \3 marineRun{0}]", text)
         if count != 2:
             raise ValueError(f"Unexpected {prefix} fader geometry")
+    # Only parents spend header space on the folder control. Preserve the
+    # track name's right edge, the record button and all normal track layouts.
+    for anchor, controls in (
+        ("front tcp.label", """
+set tcp.foldercomp folderstate>0 h<24 [0] [5 3 18 18 0 0 0 0] [0]
+set tcp.recarm folderstate>0 w<72 [0] [26 4 20 20 0 0 0 0] .
+set tcp.mute folderstate>0 w<182 [0] . .
+set tcp.solo folderstate>0 w<182 [0] . .
+set tcp.fx folderstate>0 w<120 [0] . .
+set tcp.label folderstate>0 w<82 [0] w<120 [50 5 224 20 0 0 1 0] w<182 [50 5 196 20 0 0 1 0] [50 5 152 20 0 0 1 0] .
+front tcp.foldercomp"""),
+        ("set mcp.size [84 320]", """
+set mcp.folder folderstate>0 [7 86 18 18 0 0 0 0] [0]"""),
+    ):
+        if text.count(anchor) != 1:
+            raise ValueError(f"Unexpected folder layout anchor: {anchor}")
+        text = text.replace(anchor, anchor + controls)
     return text.encode("utf8")
 
 
@@ -175,7 +221,7 @@ def apply(theme, night):
                     data = data.rstrip() + b"\n" + key + b"=" + str(dark if night else light).encode() + b"\n"
             dst.writestr(entry, layout(data) if entry.filename == config else data)
         assets = {key+".png": image for key, image in elements(night)}
-        for name, image in {**assets, **meters}.items():
+        for name, image in {**assets, **meters, **dict(folder_buttons(night))}.items():
             path = config.rsplit("/", 1)[0] + "/" + name
             buf = io.BytesIO()
             image.save(buf, format="PNG")
