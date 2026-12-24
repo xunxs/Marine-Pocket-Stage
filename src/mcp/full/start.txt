@@ -1,5 +1,5 @@
 MARINE // POCKET STAGE    ·    FULL   /   Windows x64
-主题 5.0.0    +    MARINE MCP 1.1.0    ·    空白工作区
+主题 5.0.1    +    MARINE MCP 1.1.0    ·    空白工作区
 
 01   打开舞台
 先安装 REAPER 7 x64。把整个 ZIP 解压到新的可写目录，例如 D:\Marine。

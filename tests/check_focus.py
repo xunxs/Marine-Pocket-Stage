@@ -310,6 +310,60 @@ end
         assert all(a[5]>=38 for a in work.rackText.values() if a[1] in labels and a[10]=="tab")
         return centers
 
+    # On a 1366 x 768 desktop, opening the portrait window before or after
+    # Samples must produce the same layout. The dock has its own fold state.
+    p.rt.execute("""
+        function reaper.DockGetPosition(i) return i==2 and 1 or 0 end
+        function reaper.my_getViewport() return 0,0,1366,728 end
+        function reaper.GetMousePosition() return 125,300 end
+    """)
+    p.auto_dock,p.force_dock,p.dockstate=True,False,513
+    p.dock_size=(1580,790)
+    p.resize(*p.dock_size)
+    step()
+
+    def portrait():
+        click(*fit.point(fit,fit.bw//2-84,12))
+
+    def wing():
+        click(*fit.point(fit,fit.bw//2,12))
+
+    portrait()
+    assert (p.win_w,p.win_h)==(560,632) and fit.focused
+    keys=check_tabs()
+    for name in ("TRACKS","ROUTING","FX RACK","SAMPLES"):
+        tap(name)
+        assert fit.focused and check_tabs()==keys
+    assert work.sampleStack
+    shot("short-samples")
+    portrait()
+    assert not fit.focused and not fit.sideTabs and work.fileOpen
+    portrait()
+    assert fit.focused and work.sampleStack and check_tabs()==keys
+    wing()
+    tap("FX RACK")
+    p.resize(560,635)
+    step()
+    assert not fit.focused
+    portrait()
+    assert not fit.focused
+    wing()
+    portrait()
+    esc()
+    assert not fit.focused
+    portrait()
+    assert fit.focused
+    wing()
+    for height,focused in ((804,False),(632,True),(510,True),(480,True),(1050,False)):
+        p.resize(560,height)
+        step()
+        assert bool(fit.focused)==focused
+        tap("SAMPLES")
+        assert work.sampleStack and fit.sideTabs
+        tap("FX RACK")
+    p.dockstate,p.force_dock,p.auto_dock=1,True,False
+    print("OK: four portrait pages, both opening orders, manual override, resize and dock restore")
+
     for width,height in ((576,2015),(380,830),(580,1050)):
         p.resize(width,height)
         step()

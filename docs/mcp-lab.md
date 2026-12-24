@@ -418,7 +418,7 @@ $py = '.\build\venv\Scripts\python.exe'
 & $py -m pip install -r requirements-dev.txt -r src/mcp/requirements.txt
 & $py src/mcp/build_lab.py --reaper $exe
 & $py src/mcp/build_lab.py --reaper $exe --audio-demo
-$deck = 'build\release\MARINE_5.0.0_Theme_Win64.zip'
+$deck = 'build\release\MARINE_5.0.1_Theme_Win64.zip'
 & $py src/mcp/build_lab.py --reaper $exe --audio-demo --deck $deck
 & $py tests/check_mcp_deck.py
 & $py tests/check_mcp_access.py --reaper $exe --deck $deck
@@ -436,7 +436,7 @@ $deck = 'build\release\MARINE_5.0.0_Theme_Win64.zip'
 & $py tests/check_mcp_model.py
 & $py tests/check_mcp_writes.py --reaper $exe --expire
 & $py build_panel.py
-& $py tests/check_mcp.py --reaper $exe --extended --deck 'build\release\MARINE_5.0.0_Theme_Win64.zip'
+& $py tests/check_mcp.py --reaper $exe --extended --deck 'build\release\MARINE_5.0.1_Theme_Win64.zip'
 ```
 
 `--deck` 只使用本地独立版包的掌机资源和扩展，面板 Lua 从本工作树源码组装。交互实验包使用本地启动脚本打开掌机，QA 实例只使用测试入口。省略它可只测无掌机路径。新配置在 REAPER 7.86 x64 下将 VST 搜索路径限定到该实例的 `Plugins/FX`，默认不复制缓存。其他宿主版本请复核搜索路径。可选 `--scan-cache` 仅用于复用旧测试配置的五个插件扫描和设备缓存文件。测试用的 [启动脚本](../tests/mcp_fixture.lua) 只在新建的 `MCP-qa-*` 合成工程里增删测试状态，模拟项目编辑和退出。用户实验目录不包含此脚本。

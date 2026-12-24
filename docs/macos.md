@@ -1,4 +1,4 @@
-# MARINE // POCKET STAGE 5.0.0 · macOS
+# MARINE // POCKET STAGE 5.0.1 · macOS
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 
@@ -24,7 +24,7 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 ## 启动
 
-1. 将 MARINE_5.0.0_Theme_macOS.zip 解压到个人目录内可写的固定位置。
+1. 将 MARINE_5.0.1_Theme_macOS.zip 解压到个人目录内可写的固定位置。
 2. 安装 REAPER.app。双击 Start.command 进入空白工作区。使用时请保留启动终端。
 3. 等待插件扫描和掌机加载，在偏好设置中选择音频设备。直接从“应用程序”启动 REAPER 仍使用原配置。
 

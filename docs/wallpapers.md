@@ -1,4 +1,4 @@
-# MARINE // POCKET STAGE 5.0.0 · 壁纸
+# MARINE // POCKET STAGE 5.0.1 · 壁纸
 
 主题包和全家桶已含 5 张原尺寸壁纸。图片在 `Profile/Scripts/MarineVSTAGE/assets/arrange`，无需单独下载。
 

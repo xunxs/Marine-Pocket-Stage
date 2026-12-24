@@ -2,14 +2,14 @@
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python，推荐 3.12。无需给 MARINE 提供模型密钥。
 
-- [全家桶 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Full_Win64.zip) 已含 5.0.0 日夜主题、掌机和 MCP。完整解压到新目录，双击 `Start.cmd` 进入独立空白工作区。没有示例工程或歌曲。
-- [MCP 扩展 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_MCP_1.1.0_AddOn_Win64.zip) 适合在日常 REAPER 里接入或更新 MCP。请按下方 AddOn 步骤安装。无需掌机也可用动作列表管理授权。
+- [全家桶 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_5.0.1_Full_Win64.zip) 已含 5.0.1 日夜主题、掌机和 MCP。完整解压到新目录，双击 `Start.cmd` 进入独立空白工作区。没有示例工程或歌曲。
+- [MCP 扩展 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_MCP_1.1.0_AddOn_Win64.zip) 适合在日常 REAPER 里接入或更新 MCP。请按下方 AddOn 步骤安装。无需掌机也可用动作列表管理授权。
 
-[操作与限制](mcp-primitives.md) · [SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/SHA256SUMS.txt)
+[操作与限制](mcp-primitives.md) · [SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/SHA256SUMS.txt)
 
 ## 已安装用户更新
 
-这次更新保留 MCP 1.1.0 版本号。已装好 1.1.0 且能正常连接的用户，下载上面的 MCP 扩展即可。
+Pocket Stage 5.0.1 保留 MCP 1.1.0。已装掌机 5.0.0 且完成上次 MCP 更新的用户，退出 REAPER 并备份后只需替换下表中的掌机脚本。仅使用最新版 MCP 的用户无需更新。若旧版服务还没有 `fx.writable_enum`，请按以下步骤更新。
 
 1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
 2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
@@ -18,7 +18,7 @@
    | --- | --- |
    | `UserPlugins` | `reaper_marine_read.dll` |
    | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py`、`probe.py` |
-   | `Scripts\MarineVSTAGE` | 已装 5.0.0 掌机的用户可同时替换 `MARINE_VSTAGE_Panel.lua`，获得可拖动的采样浏览器 |
+   | `Scripts\MarineVSTAGE` | 已装 5.0.0 掌机的用户可替换 `MARINE_VSTAGE_Panel.lua`，获得竖排浮窗和小窗专注布局 |
 
 3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.writable_enum`。遇到版本不一致时先核对上表，尤其是 DLL 和两份 Lua。已正常连接的用户无需重新安装依赖。
 
@@ -38,7 +38,7 @@
 
 1. 在目标 REAPER 的 Options 菜单选择 Show REAPER resource path，记下打开的资源目录。独立版使用自己的 `Profile`。保存工作并退出这个实例。
 2. 备份原有的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。如果已安装其他 MCP 试用版，把旧的 `Scripts\MarineMCP` 和 `UserPlugins\reaper_marine_read.dll` 也移到备份目录。
-3. 复制包内 `Profile\UserPlugins\reaper_marine_read.dll` 到目标的 `UserPlugins`，复制整个 `Profile\Scripts\MarineMCP` 到目标的 `Scripts`。使用掌机请先升级到 5.0.0，再替换同路径的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`，保留原有 assets。不要覆盖整个资源目录。
+3. 复制包内 `Profile\UserPlugins\reaper_marine_read.dll` 到目标的 `UserPlugins`，复制整个 `Profile\Scripts\MarineMCP` 到目标的 `Scripts`。已有 5.0.0 掌机时替换同路径的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`，保留原有 assets。更早的掌机请先用主题包升级。不要覆盖整个资源目录。
 4. 在**目标资源目录**内双击 `Scripts\MarineMCP\Setup_MCP.cmd`，完成后重启该实例。扩展不改键位。未装掌机时，在动作列表搜索 `MARINE MCP`，运行 `Bind current project read-only / disconnect` 或 `Bind current project for reviewed changes / disconnect`。再执行一次可断开。
 
 ## 第一次连接

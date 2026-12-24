@@ -1,6 +1,6 @@
 # MARINE // POCKET STAGE
 
-**Pocket Stage 5.0.0 · MARINE MCP 1.1.0**　｜　REAPER 7 · DJMAX RESPECT V 非官方同人主题
+**Pocket Stage 5.0.1 · MARINE MCP 1.1.0**　｜　REAPER 7 · DJMAX RESPECT V 非官方同人主题
 
 把调音台旁的小掌机展开成一整页工作区。挑采样、搭效果链、接路由时，点顶栏中间的双翼就能腾出空间。双翼再点一次，播放控制和电平表就回来了。
 
@@ -8,15 +8,15 @@
 
 | 你想怎么用 | 只下载这一份 | 解压后第一步 |
 | --- | --- | --- |
-| **第一次用，想一起体验主题、掌机和 AI** | **[全家桶 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Full_Win64.zip)** | 双击 `Start.cmd` 进入独立的空白工作区 |
-| 只用日夜主题和掌机 | **[Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Theme_Win64.zip)** · **[macOS](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Theme_macOS.zip)** | 在日常 REAPER 里运行 `Install.lua`。只想单独试用就双击 `Start.cmd` 或 `Start.command` |
-| 已有自己的工作区，只想接入或更新 AI | **[MCP 扩展 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_MCP_1.1.0_AddOn_Win64.zip)** | 按[扩展安装说明](docs/mcp.md#addon-安装)合并指定文件，再运行 `Setup_MCP.cmd` |
+| **第一次用，想一起体验主题、掌机和 AI** | **[全家桶 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_5.0.1_Full_Win64.zip)** | 双击 `Start.cmd` 进入独立的空白工作区 |
+| 只用日夜主题和掌机 | **[Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_5.0.1_Theme_Win64.zip)** · **[macOS](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_5.0.1_Theme_macOS.zip)** | 在日常 REAPER 里运行 `Install.lua`。只想单独试用就双击 `Start.cmd` 或 `Start.command` |
+| 已有自己的工作区，只想接入或更新 AI | **[MCP 扩展 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_MCP_1.1.0_AddOn_Win64.zip)** | 按[扩展安装说明](docs/mcp.md#addon-安装)合并指定文件，再运行 `Setup_MCP.cmd` |
 
 **先安装 [REAPER 7](https://www.reaper.fm/download.php)，再完整解压 ZIP。** 每种方式都保留你的日常键位。全家桶已含主题和 MCP，无需叠装。所有包都不带示例工程或歌曲。Mac 支持 Apple 芯片和 Intel，MCP 目前仅支持 Windows x64。
 
-[启动与升级](#启动与升级)　·　[图文说明](docs/guide.md)　·　[连接 AI](docs/mcp.md)　·　[快捷键](#快捷键速查)　·　[常见问题](#常见问题)　·　[SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/SHA256SUMS.txt)
+[启动与升级](#启动与升级)　·　[图文说明](docs/guide.md)　·　[连接 AI](docs/mcp.md)　·　[快捷键](#快捷键速查)　·　[常见问题](#常见问题)　·　[SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/SHA256SUMS.txt)
 
-**已安装 MCP 1.1.0？** 下载一次 MCP 扩展，按[更新清单](docs/mcp.md#已安装用户更新)同步替换扩展 DLL 和配套脚本。原有连接配置和 Python 环境可以保留。
+**已装掌机 5.0.0？** [只更新一个掌机脚本](docs/upgrade.md#从-500-更新掌机)即可。MCP 保持 1.1.0，已装上次完整更新的用户可以沿用现有服务和连接配置。
 
 **全家桶接入 AI**　首次联网运行 `Setup_MCP.cmd`（推荐 64 位 Python 3.12），在掌机选择 **MCP OFF → READ**。把解压路径和下面这句话发给本地 agent。
 
@@ -25,6 +25,11 @@
 只用主题无需 Python。需要修改工程时切换到 **ASK**，重连后先预览再确认。云端客户端可能转发工程信息，连接前请确认授权范围。
 
 ## 这次更新
+
+- **竖排浮窗**　点顶栏双翼左边的小窗图标打开，再点原位粉色小窗回到原停靠区。侧栏太窄时，直接点窄栏中央的像素拉手。
+- **小窗专注**　四个页面共用一整行大标签。竖窗高度不足时自动收起上半部，点双翼手动展开后切页仍保持展开。返回停靠区时恢复之前的布局。
+
+## 工作区功能
 
 - **掌机**　TRACKS、FX RACK、ROUTING、SAMPLES 共用全宽工作区。插件库与机架按相同位置逐层返回，拖动时显示轨道落点。
 - **采样**　拖动三点手柄调整列表和试听区大小。侧边窄窗会把试听区移到底部，横排和竖排分别记忆尺寸。按 ↑ / ↓ 逐个试听。

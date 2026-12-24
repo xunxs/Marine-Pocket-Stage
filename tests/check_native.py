@@ -118,4 +118,4 @@ def test(pack, osname):
 if __name__ == "__main__":
     base=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build"
     for osname in ("Win64","macOS-arm64","OSX64"):
-        test(base/("MARINE_5.0.0_Theme_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)
+        test(base/("MARINE_5.0.1_Theme_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)

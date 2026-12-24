@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.0.0 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.0.1)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -110,7 +110,7 @@ function fit:arrange(ww,hh,dock,ratio)
     -- Split the ribbon at the gap after the wings. Both rows keep their
     -- original controls and share the same hit map as the rest of the deck.
     local w=floor(ww/ratio+.5)
-    local h=clamp(floor(w/18),24,32)
+    local h=self:ribbonRow(w)
     local shift=2*h-self.parts[1][8]
     for i=2,#self.parts do self.parts[i][6]=self.parts[i][6]+shift end
     local rack=self.parts[#self.parts]
@@ -125,9 +125,10 @@ function fit:arrange(ww,hh,dock,ratio)
     local tabs=self.sideTabs
     tabs[6]=rack[6]
     rack[6],rack[8]=rack[6]+tabs[4],rack[8]-tabs[4]
-    -- Leave the sampler its minimum canvas when this row just takes it
-    -- below the stack threshold. The physical height is still rack[8].
+    -- Keep the minimum stacked canvas when the tabs push it just below
+    -- threshold. In focus mode allow up to 20% vertical compression.
     local canStack=(rack[8]+tabs[4])*max(480,tabs[3])>=self.stackMin*tabs[3]
+        or (self.focused and rack[8]>=self.stackMin*.8)
     self.rackH=min(self.rackH,canStack and max(self.stackMin,rack[8]) or rack[8])
     rack[4]=self.rackH
     table.insert(self.parts,#self.parts,tabs)
@@ -1382,7 +1383,7 @@ function fit:foldKey(cx,y,mx,my,click,down)
   end
   if hot then
     work.hover=lit and "RESTORE DECK" or "FOCUS WORKSPACE"
-    if click then self.wantFocus=not lit end
+    if click then self:setFocus(not lit) end
   end
 end
 
@@ -1459,7 +1460,7 @@ local function draw_full(now, dt, key_ch)
   if not fit.singlePage or not (fit.mcp and canvas.wheelTheme) then
     px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
     if not fit.singlePage or not (fit.mcp or canvas.wheelTheme) then
-      px("V5.0.0", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+      px("V5.0.1", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
     end
   end
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
@@ -1988,7 +1989,7 @@ local function draw_compact(now, dt, key_ch)
     local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
     px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
     if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
-      px("V5.0.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+      px("V5.0.1", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
     end
   end
   -- FIND ALL keycap (collapsible unified search in the rack area below).
@@ -2394,7 +2395,7 @@ local function loop()
   elseif ch==27 and work.compare then work:cancelMix();ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 and work:leaveLibrary() then ch=0
-  elseif ch==27 and fit.focused then fit.wantFocus=false;ch=0
+  elseif ch==27 and fit.focused then fit:setFocus(false);ch=0
   elseif ch==27 then
     closeDeck((GFX.mouse_cap & 8)~=0)
     if running then reaper.defer(loop) end
@@ -2425,16 +2426,17 @@ local function loop()
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
       canvas.lastDock=dock
-      if fit.wantFocus~=fit.focused then
-        fit.focused,fit.ww=fit.wantFocus,nil
+      local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
+      local moved=fit.pendingDock
+      local requested=fit:windowFocus(dock,ww,hh,ratio,now)
+      if requested~=fit.focused then
+        fit.focused,fit.ww=requested,nil
         work.rackNext=nil
         work.scope:close();work:clearTouchTip();work:wet()
       end
-      if (dock & 1)~=0 then fit.returnDock,fit.returnSide=nil,nil end
       local canDock=fit.returnDock~=nil or (dock & 1)~=0
       if fit.canDock~=canDock then fit.canDock,fit.ww=canDock,nil end
       local compact = fit.focused or canDock or ww/hh>=1.95
-      local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
         work:endTrackListen()
         work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
@@ -2449,15 +2451,11 @@ local function loop()
         work.rackNext=nil
       end
       fit:arrange(ww,hh,compact,ratio)
-      local pending=fit.keepBrowser
-      if pending and (ww~=pending.w or hh~=pending.h or now>=pending.untilTime) then
-        fit.keepBrowser=nil
-        local room=fit.sideTabs and fit.rackH or fit.parts[#fit.parts][8]/ratio
-        if work.fileOpen and not fit.focused and (fit.rackH<105 or
-            (ww/ratio<720 and room<fit.stackMin)) then
-          fit.wantFocus=true
-          return
-        end
+      -- Keep the browser accessible when moving to a transport-only docker.
+      if moved and not fit.pendingDock and work.fileOpen and not work.finderOpen and
+          not fit.focused and fit.rackH<105 then
+        fit:setFocus(true)
+        return
       end
       work:sync(now,compact)
       if work.parkedRack then work:resumeRack() end

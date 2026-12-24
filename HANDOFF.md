@@ -1,6 +1,6 @@
 # 接手 MARINE // Pocket Stage
 
-5.0.0 正式版对应标签 `v5.0.0`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
+5.0.1 正式版对应标签 `v5.0.1`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
 
 Windows 独立扩展 MARINE MCP 1.1.0 与主题同页发布。见[安装与权限](docs/mcp.md)、[接口与回归记录](docs/mcp-lab.md)、[开发方向](docs/mcp-architecture.md)及[打包](docs/build.md#构建-marine-mcp)。基础主题不依赖 MCP。
 

@@ -5,8 +5,8 @@ set -euo pipefail
 probe="$PWD/tests/macos_probe.lua"
 sandbox=$(mktemp -d "$RUNNER_TEMP/Marine.XXXXXX")
 mkdir -p "$sandbox/音乐 & Stage"
-ditto -x -k build/MARINE_5.0.0_Theme_macOS.zip "$sandbox/音乐 & Stage"
-cd "$sandbox/音乐 & Stage/MARINE_5.0.0_Theme_macOS"
+ditto -x -k build/MARINE_5.0.1_Theme_macOS.zip "$sandbox/音乐 & Stage"
+cd "$sandbox/音乐 & Stage/MARINE_5.0.1_Theme_macOS"
 shasum -a 256 -c SHA256SUMS.txt
 test ! -e Profile/LangPack
 test ! -e Profile/reaper-kb.ini

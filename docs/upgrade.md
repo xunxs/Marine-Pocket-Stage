@@ -1,6 +1,12 @@
-# 升级到 Pocket Stage 5.0.0 和 MARINE MCP 1.1.0
+# 升级到 Pocket Stage 5.0.1 和 MARINE MCP 1.1.0
 
 保存工程，确认工程和录音已在安装目录之外。先在 REAPER 的 Options 菜单选择 Show REAPER resource path，记下实际资源目录。退出 REAPER 后备份整个资源目录。保留旧安装包和旧配置，直到确认新版本可用。
+
+## 从 5.0.0 更新掌机
+
+如果已装 Pocket Stage 5.0.0，退出 REAPER 并备份后，从任一新版包的 `Profile/Scripts/MarineVSTAGE` 取出 `MARINE_VSTAGE_Panel.lua`，只替换资源目录下 `Scripts/MarineVSTAGE` 中的同名文件。全家桶和独立版的资源目录就是各自的 `Profile`。保留原素材、键位和工程。重开掌机，点顶栏双翼左边的小窗图标试用竖排布局。
+
+已完成上次 MCP 1.1.0 更新的用户无需重装服务。更早的 MCP 安装可参照[更新清单](mcp.md#已安装用户更新)核对。
 
 ## 日常 REAPER
 

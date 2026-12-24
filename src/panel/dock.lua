@@ -43,12 +43,10 @@ do
     if not where then return end
     if where=="toggle" and self.returnDock then where=self.returnDock end
     self.dockTried=true
-    -- gfx.dock can report the destination ID one paint before its dimensions.
-    self.keepBrowser=work.fileOpen and not work.finderOpen and
-      {w=GFX.w,h=GFX.h,untilTime=r.time_precise()+.25}
     if type(where)=="number" then
+      -- The destination ID may change one paint before its dimensions.
+      self.pendingDock={w=GFX.w,h=GFX.h,untilTime=r.time_precise()+.25}
       GFX.dock(where)
-      self.returnDock,self.floatBox=nil,nil
     else
       local l,t,bx,by=0,0,1280,900
       local x,y=0,0
@@ -60,6 +58,8 @@ do
       local xx,yy=left and l+16 or bx-w-16,(by+t-h)//2
       if (dock&1)~=0 then
         self.returnDock=dock
+        self.homeView={manual=self.wantFocus,auto=self.autoFocus}
+        self.autoFocus=nil
         GFX.dock(0)
       end
       GFX.init("",w,h,0,xx,yy)
@@ -68,6 +68,42 @@ do
     canvas.lastDock=GFX.dock(-1)
     self.returnSide=self.returnDock and side(self.returnDock)
     self.ww,work.rackNext=nil,nil
+  end
+
+  -- The four pages share a tab row. Decide from the space an unfolded deck
+  -- would leave, never from the active page or the current folded height.
+  function fit:ribbonRow(w)
+    return clamp(floor(w/18),24,32)
+  end
+
+  function fit:windowFocus(dock,ww,hh,ratio,now)
+    local attached=(dock&1)~=0
+    if attached and self.returnDock then
+      self.wantFocus,self.autoFocus=self.homeView.manual,self.homeView.auto
+      self.returnDock,self.returnSide,self.homeView,self.floatBox=nil,nil,nil,nil
+    end
+    local pending=self.pendingDock
+    if pending and ww==pending.w and hh==pending.h and now<pending.untilTime then
+      return self.focused
+    end
+    self.pendingDock=nil
+    local w,h=floor(ww/ratio+.5),floor(hh/ratio+.5)
+    local short=false
+    if self.singlePage and (attached or self.floatBox) and w>=340 and w<720 and
+        h>=480 and h*1.2>=w then
+      local scale=w/max(672,w)
+      local room=h-floor(260*scale+.5)+floor(28*scale+.5)-2*self:ribbonRow(w)
+      short=room*max(480,w)<self.stackMin*w
+    end
+    -- nil outside the small size range, false after an explicit unfold.
+    if not short then self.autoFocus=nil
+    elseif self.autoFocus==nil then self.autoFocus=true end
+    return self.wantFocus or self.autoFocus or false
+  end
+
+  function fit:setFocus(on)
+    self.wantFocus=on
+    if self.autoFocus~=nil then self.autoFocus=false end
   end
 
   -- Miniature stage with the destination pane lit, plus a separate menu notch.
