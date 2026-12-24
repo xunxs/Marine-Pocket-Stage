@@ -12,9 +12,15 @@
 这次更新保留 MCP 1.1.0 版本号。已装好 1.1.0 且能正常连接的用户，下载上面的 MCP 扩展即可。
 
 1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
-2. 在正在使用的 REAPER 资源目录下备份 `Scripts\MarineMCP` 中的 `server.py` 和 `probe.py`。独立版和全家桶的资源目录为 `Profile`。
-3. 从扩展包的 `Profile\Scripts\MarineMCP` 只复制这两个同名文件到原位置。保留环境和客户端配置，无需重新安装依赖。
-4. 重启 REAPER，选择 READ，重新加载 MCP 工具列表。`marine_project_get` 的参数中出现 `full` 即为更新成功。依赖旧回执字段的客户端在请求顶层加 `"full":true`。
+2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
+
+   | 资源目录下的位置 | 更新内容 |
+   | --- | --- |
+   | `UserPlugins` | `reaper_marine_read.dll` |
+   | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py`、`probe.py` |
+   | `Scripts\MarineVSTAGE` | 已装 5.0.0 掌机的用户可同时替换 `MARINE_VSTAGE_Panel.lua`，获得可拖动的采样浏览器 |
+
+3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.writable_enum`。遇到版本不一致时先核对上表，尤其是 DLL 和两份 Lua。已正常连接的用户无需重新安装依赖。
 
 ## Full 快速连接
 
@@ -69,7 +75,7 @@
 
 `track.set_gain.delta_db` 会加到当前推子位置。渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续参数显示值无法反求时从 `marine_fx_list` 读取 `value_normalized` 再提交。
 
-若 `features` 含 `fx.writable_enum`，参数页中标有 `writable_enum:true` 的档位可直接用 `value_display` 指定。给 `marine_fx_list` 传 `fx_ref` 和 `full:true` 可查看选项。该实验能力需要配套的 Lua 入口和 Python 服务。
+参数页中标有 `writable_enum:true` 的档位可直接用 `value_display` 指定。给 `marine_fx_list` 传 `fx_ref` 和 `full:true` 可查看选项。遇到 `SESSION_LIMIT` 时先保存需要的回执，再切到 OFF，重新绑定同一工程并选择 ASK。重连后重新查询工程和对象引用，仅预览未完成的工作。
 
 ## 排查与卸载
 
@@ -80,4 +86,4 @@
 
 **开始前**　先在 REAPER 中保存工程，再使用文件类操作。Master FX 不开放写入。可以使用普通 Mix Bus 轨集中处理，添加发送后检查源轨直通，防止声音叠加。比较推子调整请用 `post_fader` 或 `master`。同轨 `post_fx` 位于推子前。
 
-[工具与限制](https://github.com/xunxs/Marine-Pocket-Stage/blob/v5.0.0/docs/mcp-lab.md) · [问题反馈](https://github.com/xunxs/Marine-Pocket-Stage/issues)
+[工具与限制](https://github.com/xunxs/Marine-Pocket-Stage/blob/main/docs/mcp-lab.md) · [问题反馈](https://github.com/xunxs/Marine-Pocket-Stage/issues)
