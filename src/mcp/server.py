@@ -673,6 +673,9 @@ def _connection(track):
 
 
 ERROR_NEXT_STEPS = {
+    "SESSION_LIMIT": "This REAPER binding has used all 256 idempotency keys. Save needed receipts, then ask the user "
+                     "to switch MCP OFF and rebind the same project in ASK. Restart the MCP server, refresh project "
+                     "and object refs with marine_project_get and the relevant lists, then preview only remaining work.",
     "ENUM_VALUE_UNKNOWN": "Retry fx.set_param with value_display set to one of options. Match the whole name, ignoring ASCII case.",
     "ENUM_DISPLAY_REQUIRED": "Replace value_normalized or range_normalized with value_display set to one of options.",
     "ENUM_UNAVAILABLE": "The plug-in did not expose a reliable list of distinct options. Set this parameter in REAPER.",

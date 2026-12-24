@@ -91,6 +91,12 @@ def check_receipts():
     assert invoke(host, "marine_changes_status", args) == host.data
     hinted = _error_next_step({"error": "OUTPUT_EXISTS"})
     assert "new stem" in hinted["next_step"]
+    for full in (False, True):
+        host.data = dict(error="SESSION_LIMIT", state="rejected", writes_performed=0)
+        result = _error_next_step(invoke(host, "marine_changes_apply", dict(
+            plan_id="plan_" + "0"*32, idempotency_key="overflow", full=full)))
+        assert result["state"] == "rejected" and result["writes_performed"] == 0
+        assert all(s in result["next_step"] for s in ("256", "OFF", "ASK", "marine_project_get", "preview"))
     hinted = _error_next_step({"error": "DISPLAY_UNIT_UNAVAILABLE"})
     assert "value_normalized" in hinted["next_step"]
     hinted = _error_next_step({"error": "BAD_DISPLAY_VALUE"})
