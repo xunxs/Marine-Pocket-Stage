@@ -83,14 +83,16 @@ end
 local sections={"TRACK FINDER","FX RACK","ROUTING","SAMPLES"}
 local names={"TRACKS","FX RACK","ROUTING","SAMPLES"}
 local function singleNav(self,current)
-  local w=focus.toolLeft()-22
+  local w=(current=="SAMPLES" and self.sampleNavEnd or focus.toolLeft())-22
   local start=13
   local edges={.229,.486,.743,1}
   for i,id in ipairs(sections) do
     local x=start
     start=13+floor(w*edges[i])
     local selected=current==id
-    if focus.flat(self,x,263,start-x-1,29,names[i],"SHOW "..names[i],"tab",selected,false,w<274 and 12 or 15,i)==1 and not selected then
+    local k=focus.flat(self,x,263,start-x-1,29,names[i],"SHOW "..names[i],"tab",selected,
+      false,w<274 and 12 or 15,i,w>=326 and "icons")
+    if k==1 and not selected then
       switchTool(self,current,id)
       return
     end
@@ -104,7 +106,8 @@ function focus.backKey(self,x,parent)
 end
 local function toolNav(self,current)
   if self.singlePage then return singleNav(self,current) end
-  local bw=min(105,(focus.toolLeft()-36)//3)
+  local pane=current=="SAMPLES" and self.sampleNavEnd or focus.toolLeft()
+  local bw=min(105,(pane-36)//3)
   for i,name in ipairs(tabs) do
     local x=16+(i-1)*(bw+4)
     local active=name==current
@@ -457,7 +460,7 @@ function work:rack(tr,now)
   local gs=self.pageStates and self.pageStates.GLOBAL_SEARCH
   local gsr=nil
   if gs and gs.open then gsr=((r.GetPlayState()&4)~=0) and true or false end
-  if not over and not self.scrollGrab and not self.cargo and not self.rackOver and self.rackGsRec==gsr and
+  if not over and not self.scrollGrab and not self.sampleSplit and not self.cargo and not self.rackOver and self.rackGsRec==gsr and
      self.rackNext and now<self.rackNext and
      self.rackTrack==tr and self.rackProject==self.proj and self.rackDark==night.on and
      self.rackWidth==width and self.rackHeight==height then return end
@@ -520,7 +523,15 @@ function work:rack(tr,now)
   local cols=(wide or width>=880 and not self.singlePage) and 3 or 2
   local edge=cols==3 and {10,floor(.30*width),floor(.68*width),width-4}
                          or {10,floor(.53*width),width-4}
-  if expanded then edge[3]=self.singlePage and focus.toolLeft() or clamp(floor(width*.265),258,390) end
+  -- Only the visible sampler owns a splitter. Restore the shared viewport
+  -- before another page (including FIND ALL) uses the same dock.
+  local viewport=fit.parts[#fit.parts]
+  if wide and self.singlePage then viewport[3],viewport[4]=width,height end
+  self.sampleStack,self.sampleWrap=nil,nil
+  if expanded and not (gs and gs.open or finder or addDrag) then
+    edge[3],width,height=focus.sampleLayout(self,viewport,width,height)
+    edge[4]=width-4
+  else self.sampleSplit=nil end
   if fxWide then edge[2],edge[3]=catalog and focus.toolLeft() or 10,width-4 end
   if finder then edge[1],edge[2]=focus.toolLeft(),width-4 end
   if routeWide then edge[2],edge[3]=focus.toolLeft(),width-4 end
@@ -584,6 +595,7 @@ function work:rack(tr,now)
     if not expanded then column(2,library and "LIBRARY" or "CHAIN") else current="SAMPLES" end
     column(3,files and "SAMPLES" or "ROUTING")
   end
+  if current=="SAMPLES" then focus.sampleGrip(self,line) end
   if current and not (self.cargo and self.cargo.moved) then
     toolNav(self,current)
   end

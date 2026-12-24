@@ -964,7 +964,7 @@ local running      = true
 local view_mode    = "debut"
 local was_down     = false
 local was_rdown    = false
-local drag_mode    = nil   -- nil | "seek" | "vol" | "pan" | "f_seek"
+local drag_mode    = nil   -- nil | "seek" | "vol" | "pan" | "f_seek" | "sample_split"
 local last_click_t = 0
 local last_click_id= nil
 local vuL, vuR     = -99, -99   -- smoothed dB!
@@ -989,7 +989,7 @@ local function closeDeck(stop)
   if canvas.cleanup then canvas.cleanup() end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
-  work.cargo,work.scrollGrab=nil,nil
+  work.cargo,work.scrollGrab,work.sampleSplit=nil,nil,nil
   fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","1",false) end
   GFX.quit()
@@ -1764,6 +1764,7 @@ local function draw_compact(now, dt, key_ch)
   local rclicked = rdown and not was_rdown
   local wheel = GFX.mouse_wheel or 0
   if wheel ~= 0 then GFX.mouse_wheel = 0 end
+  if work.sampleSplit then rclicked,wheel=false,0 end
   was_down, was_rdown = down, rdown
   local rack=work.activeRack
   if rack then
@@ -2345,6 +2346,9 @@ local function loop()
   elseif ch~=0 and work.globalSearchKey and work:globalSearchKey(ch,chcp) then
     -- Expanded FIND ALL owns the keyboard; Esc returns to the previous page.
     ch=0
+  elseif ch==27 and work.sampleSplit then
+    work.sampleSplit,drag_mode,fit.drag,work.rackNext=nil,nil,nil,nil
+    ch=0
   elseif ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
@@ -2394,6 +2398,7 @@ local function loop()
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
         work:endTrackListen()
         work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
+        work.sampleSplit,work.rackNext=nil,nil
       end
       local editor=work.activeRack~=nil and compact
       if fit.editor~=editor then fit.editor,fit.ww=editor,nil end

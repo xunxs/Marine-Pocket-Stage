@@ -30,6 +30,137 @@ end
 """
 
 
+def check_splitter(p, step, tap, shot):
+    h, work, fit = p.H, p.H.work, p.H.fit
+    p.rt.execute("""
+        local save=reaper.SetExtState
+        H.saves=0
+        function reaper.SetExtState(ns,key,v,persist)
+          if key:match("^samplePane") then
+            assert(persist and ns=="MarinePocketStage4")
+            H.saves=H.saves+1
+          end
+          save(ns,key,v,persist)
+        end
+        function gfx.setcursor(id) H.cursor=id end
+    """)
+
+    def grip():
+        vp=fit.parts[len(fit.parts)]
+        if work.sampleStack:
+            return fit.point(fit,vp[3]//2,260+vp[4]-work.sampleStack-3)
+        return fit.point(fit,work.sampleLeft-3,260+(vp[4]-8)//2)
+
+    def drag(dx,dy,cancel=False):
+        x,y=grip()
+        saves=h.saves
+        step(x,y,1)
+        assert work.sampleSplit and not work.cargo
+        assert h.cursor==(32645 if work.sampleStack else 32644)
+        step(x+dx,y+dy,1)
+        assert h.saves==saves
+        if cancel:
+            step(x+dx,y+dy,1,27)
+        step(x+dx,y+dy)
+        step()
+        assert not work.sampleSplit and not work.cargo
+
+    def reset():
+        x,y=grip()
+        step(x,y,2)
+        step(x,y)
+
+    def check_header():
+        search=next(a for a in work.rackText.values() if a[1]=="Find samples...")
+        assert search[4]>120
+        more=next(a for a in work.rackText.values() if a[1]=="...")
+        keep=next(a for a in work.rackText.values() if a[1]=="+ KEEP")
+        assert more[3]!=keep[3] or more[2]+more[4]<keep[2]
+
+    before=work.sampleLeft
+    starts,sample=h.starts,work.sample.path
+    drag(0,0)
+    assert h.saves==0 and work.sampleLeft==before
+    drag(-60,0,True)
+    assert h.saves==0 and work.sampleLeft==before and fit.focused
+    drag(190,0)
+    wide=work.sampleLeft
+    assert wide>before and h.saves==1 and int(h.prefs.samplePaneWidth)==wide
+    check_header()
+    shot("split-wide")
+    p.resize(812,510)
+    step()
+    assert fit.rackW-work.sampleLeft-10>=550 and work.sampleWrap
+    assert work.sampleTop==356 and work.sampleLeft<wide
+    check_header()
+    shot("split-medium")
+    p.resize(380,800)
+    step()
+    initial=work.sampleStack
+    assert initial and work.sampleLeft==10 and work.waveY>work.sampleTop
+    check_header()
+    shot("split-side")
+    drag(0,-112)
+    side=work.sampleStack
+    assert side>initial and h.saves==2 and int(h.prefs.samplePaneHeight)==side
+    assert h.starts==starts and work.sample.path==sample and not h.itemCount
+    assert work.waveY>work.sampleTop+work.sampleH*work.sampleRows
+    shot("split-tall")
+    # Drag past the limit, then cancel without changing either saved size.
+    drag(0,-900,True)
+    assert work.sampleStack==side and h.saves==2
+    # Both pages and temporary overlays must get the correct coordinate map.
+    step(key=ord("/"))
+    assert work.pageStates.GLOBAL_SEARCH.open and not work.sampleStack
+    assert fit.parts[len(fit.parts)][3]==fit.rackW
+    step(key=27)
+    step(key=27)
+    step()
+    assert work.sampleStack==side
+    tap("TRACKS")
+    assert work.finderOpen and fit.parts[len(fit.parts)][3]==fit.rackW
+    tap("SAMPLES")
+    assert work.sampleStack==side
+    tap("Find samples...")
+    assert work.search
+    step(key=27)
+    assert not work.search
+    tap("Kick0001.wav")
+    vp=fit.parts[len(fit.parts)]
+    x,y=fit.point(fit,vp[3]//2,work.waveY+work.waveHeight//2)
+    step(x,y,1)
+    step(x,y)
+    assert abs(h.cue-250)<5
+    tap("BASKET 0")
+    tap("...")
+    assert work.pageStates.BASKET.open and work.sampleTools
+    assert work.sampleTop+work.sampleH*work.sampleRows<work.waveY
+    shot("split-tools")
+    tap("...")
+    tap("BASKET 0")
+    # The grip cannot intercept a file being dragged onto the track list.
+    step(*fit.point(fit,work.sampleLeft+100,work.sampleTop+work.sampleH*2+8),1)
+    step(*grip(),1)
+    assert work.cargo and not work.sampleSplit
+    target=fit.point(fit,55,260+vp[4]-side+12)
+    step(*target,1)
+    assert work.dropRow and work.dropRow.IP_TRACKNUMBER==1
+    step(*target,1,27)
+    step()
+    assert not work.cargo and not h.itemCount
+    reset()
+    assert work.sampleStack==initial and not h.prefs.samplePaneHeight
+    p.resize(1580,790)
+    step()
+    assert work.sampleLeft==wide and not work.sampleStack
+    reset()
+    assert work.sampleLeft==before and not h.prefs.samplePaneWidth
+    assert not h.writes and not h.itemCount
+    tap("Kick0002.wav")
+    assert work.playingFile and fit.focused
+    print("OK: Samples splitter, side dock, persistence, reset, cancel, waveform and drop targets")
+
+
 def exercise(root, preview=None):
     script = root / build_panel.SCRIPT
     code = build_panel.assemble()
@@ -191,6 +322,7 @@ end
         for fraction in (.25,.75):
             click(*fit.point(fit,left+span*fraction,top+wh//2))
             assert abs(h.cue-500*fraction)<5, (width,height,h.cue)
+    check_splitter(p,step,tap,shot)
     esc()
     assert fit.focused and not work.playingFile
     click(*fit.point(fit,22,13))

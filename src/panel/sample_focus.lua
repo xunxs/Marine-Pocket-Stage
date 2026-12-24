@@ -190,7 +190,7 @@ local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style)
   if nav then
     focus.cap(x,y+1,w-1,h-2,active and PINK or nil,pressed,hot)
     fg=active and DEEP or primary()
-    if focus.toolLeft()>=348 then
+    if style=="icons" then
       navIcon(icon,x+6,y+h//2-5+(pressed and 1 or 0),active and DEEP or night.on and ICE or INDIGO)
       x,w=x+20,w-26
     else x,w=x+2,w-5 end
@@ -439,13 +439,94 @@ local function standby(cx,cy)
   rect(cx-5,cy-2,2,2,PINK_LL)
 end
 
+-- The browser fits the existing dock. In a tall side dock give the tree
+-- the full width, with the same audition controls below it. The blit, text
+-- pass and hit tests all consume this viewport in logical pixels.
+local panePrefs={}
+function focus.sampleLayout(self,p,width,height)
+  local points=floor(p[7]/fit.ratio+.5)
+  local narrow=max(480,points)
+  local tall=min(height,floor(p[8]*narrow/p[7]+.5))
+  local stack=self.singlePage and points<720 and tall>=454
+  local key,base,lo,hi,pos
+  if stack then
+    width,height=narrow,tall
+    p[3],p[4]=width,height
+    key,base,lo,hi,pos="samplePaneHeight",190,164,min(436,height-266),260+height-3-self.y
+  else
+    key="samplePaneWidth"
+    base=self.singlePage and focus.toolLeft() or clamp(floor(width*.265),258,390)
+    -- Short docks need both filter groups on the same line.
+    local listMin=self.singlePage and height>=245 and 550 or 640
+    lo,hi,pos=self.singlePage and 250 or 258,min(640,width-listMin-10),self.x+3
+  end
+  -- A temporary clamp when docking in a smaller area never replaces the
+  -- preferred size. Store a preference only once on a deliberate release.
+  if panePrefs[key]==nil then panePrefs[key]=tonumber(r.GetExtState(ns,key)) or false end
+  local size=clamp(floor(panePrefs[key] or base),lo,hi)
+  local d=self.sampleSplit
+  if d and (d.key~=key or self.down and drag_mode~="sample_split") then
+    self.sampleSplit,d=nil,nil
+  end
+  local cross=stack and self.x or self.y-260
+  local hot=not self.cargo and not drag_mode and abs(pos-size)<=5
+    and cross>=10 and cross<(stack and width-10 or height-8)
+  if hot and self.right then
+    panePrefs[key],size=false,clamp(base,lo,hi)
+    r.SetExtState(ns,key,"",true)
+  elseif hot and self.left then
+    d={key=key,start=pos,base=size}
+    self.sampleSplit,drag_mode=d,"sample_split"
+  end
+  if d then
+    size=clamp(floor(d.base+pos-d.start+.5),lo,hi)
+    if not self.down then
+      if size~=d.base then
+        panePrefs[key]=size
+        r.SetExtState(ns,key,tostring(size),true)
+      end
+      self.sampleSplit=nil
+    end
+  end
+  if d or hot then
+    self.left,self.right,self.wheel=false,false,0
+    if GFX.setcursor then GFX.setcursor(stack and 32645 or 32644) end
+  end
+  self.sampleGripHot=d~=nil or hot
+  self.sampleStack=stack and size or nil
+  self.sampleWrap=stack or width-size-10<640
+  self.sampleNavEnd=stack and min(370,floor(width*.57)) or size
+  return stack and 10 or size,width,stack and height-size or height
+end
+
+function focus.sampleGrip(self,line)
+  if self.cargo then return end
+  local hot=self.sampleGripHot
+  if hot then self.hover="DRAG TO RESIZE / RIGHT RESET" end
+  local p=fit.parts[#fit.parts]
+  local stack=self.sampleStack
+  local edge=stack and (260+p[4]-stack-3) or self.sampleLeft-3
+  local center=stack and p[3]//2 or 260+(p[4]-8)//2
+  local ink=self.sampleSplit and accent() or (night.on and MINT or INDIGO)
+  local function stroke(a,b,w,h,c,alpha)
+    if stack then rect(center+b,edge+a,h,w,c,alpha)
+    else rect(edge+a,center+b,w,h,c,alpha) end
+  end
+  local span=(stack and p[3] or p[4]-8)//2-10
+  if hot then stroke(-1,-span,2,span*2,ink,.55) end
+  stroke(-2,-23,4,46,hot and ink or line,.8)
+  for i=-1,1 do stroke(-1,i*6-1,2,2,hot and DEEP or ink,1) end
+end
+
 local function monitor(self,width,height,line)
   local x,y,w,h=10,260,width-16,height-8
+  local inset=self.sampleStack and 4 or 36
+  if self.sampleStack then y,w,h=y+height,fit.parts[#fit.parts][3]-20,self.sampleStack-8 end
   focus.pane(x,y,w,h,true)
   local c=accent()
   if self.cargo and self.cargo.kind=="SAMPLE" and
     (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
-    destinations(self,x+5,y+34,w-10,h-38)
+    destinations(self,x+5,y+inset-2,w-10,h-inset-2)
     return
   end
   self.dropAt=nil
@@ -482,7 +563,7 @@ local function monitor(self,width,height,line)
   local start,sw=x+7,w-14
   local p=fit.parts[#fit.parts]
   local waveMax=max(34,floor(sw*.56*p[7]*p[4]/(p[3]*p[8])+.5))
-  local syncH=(view and h>=180) and 52 or 0
+  local syncH=(view and (self.sampleStack or h>=180)) and 52 or 0
   local bottom=y+h-5
   local mm=m and m.match
   local report,reportH
@@ -492,7 +573,7 @@ local function monitor(self,width,height,line)
   end
   if reportH then bottom=bottom-reportH end
   local tags=h>=290 and not self.scan and self.directory and not mm
-  local maxBottom=y+64+waveMax+28
+  local maxBottom=y+inset+28+waveMax+28
   if tags then
     -- Reserve the sync row even before auditioning the first file. Choosing
     -- a sample must not rearrange the bank underneath the pointer.
@@ -520,7 +601,7 @@ local function monitor(self,width,height,line)
       label(self,row[1],x+12,ry+(i-1)*14,w-24,14,11,row[2],0,true)
     end
   end
-  local top=y+36
+  local top=y+inset
   if bottom-top>=87 then
     if s then
       if sampleStar(self,s,x+5,top,26,soft()) and self.starSamples then return true end
@@ -665,38 +746,43 @@ local function matchReadout(m)
 end
 -- The shelf and the list use the same origin, including drag hit testing.
 function focus.shelfY(self,height)
-  return (height>=188 and (self.compare or self.sampleTools)) and 359 or 326
+  local top=self.sampleStack and 386 or self.sampleWrap and 356 or 326
+  return top+(height>=188 and (self.compare or self.sampleTools) and 33 or 0)
 end
-local function compareBar(self,x,w)
+local function compareBar(self,x,w,y)
   local m=self.compare
   local u=x+6
   local function key(bw,name,tip,on,off)
-    local k=flat(self,u,327,bw,26,name,tip,"switch",on,off,14)
+    local k=flat(self,u,y,bw,26,name,tip,"switch",on,off,14)
     u=u+bw+4
     return k
   end
   local mm=m.match
-  if key(72,"MATCH","MATCH CANDIDATE LEVEL",mm and mm.on and mm.available)==1 then self:toggleMatch();return true end
-  if key(43,"A","ORIGINAL ITEM",not m.token)==1 then self:originalMix();return true end
-  local b=key(43,"B","LAST CANDIDATE / RIGHT: FOLDER",m.token,not m.candidate)
+  if key(w<560 and 58 or 72,"MATCH","MATCH CANDIDATE LEVEL",mm and mm.on and mm.available)==1 then self:toggleMatch();return true end
+  if key(w<560 and 32 or 43,"A","ORIGINAL ITEM",not m.token)==1 then self:originalMix();return true end
+  local b=key(w<560 and 32 or 43,"B","LAST CANDIDATE / RIGHT: FOLDER",m.token,not m.candidate)
   if b==1 then self:auditionMix(m.candidate);return true end
   if b==2 then self:returnSampleFolder(m.candidate);return true end
   local text,color=matchReadout(m)
-  if text then label(self,text,u,327,78,26,13,color,.5,true) end
-  u=u+80
+  local meter=w<560 and 55 or 80
+  if text then label(self,text,u,y,meter-2,26,13,color,.5,true) end
+  u=u+meter
   local name,tip,status,kind=self:compareModeInfo(m)
-  local k=key(88,name,tip,m.mode~="keep")
+  local k=key(w<560 and 62 or 88,name,tip,m.mode~="keep")
   if k then self:cycleCompareMode(k==2 and -1 or 1);return true end
-  label(self,status,u,327,x+w-u-186,26,13,kind=="bad" and accent() or soft(),0,true)
-  if button(self,x+w-177,327,88,26,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token,15)==1 then
+  local sx,sy,sw=u,y,x+w-u-186
+  if self.sampleStack then sx,sy,sw=x+268,y-32,w-276 end
+  label(self,status,sx,sy,sw,26,13,kind=="bad" and accent() or soft(),0,true)
+  if button(self,x+w-177,y,88,26,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token,15)==1 then
     self:applyMix();return true
   end
-  if flat(self,x+w-86,327,80,26,"CANCEL","RESTORE ORIGINAL / ESC","ghost")==1 then self:cancelMix();return true end
+  if flat(self,x+w-86,y,80,26,"CANCEL","RESTORE ORIGINAL / ESC","ghost")==1 then self:cancelMix();return true end
 end
-local function tools(self,x,w)
+local function tools(self,x,w,y)
   local u=x+6
   local function item(bw,text,tip,on)
-    local k=flat(self,u,327,bw,26,text,tip,"tab",on,false,14)
+    if w<490 then bw=bw-4 end
+    local k=flat(self,u,y,bw,26,text,tip,"tab",on,false,14)
     u=u+bw+6
     return k
   end
@@ -718,16 +804,16 @@ local function tools(self,x,w)
   if item(84,"REFRESH","REFRESH CURRENT LIBRARY")==1 then self:fileAction("pick",true);return true end
 end
 
-local function breadcrumbs(self,x,space,dir)
+local function breadcrumbs(self,x,space,dir,y)
   local home=self.libraryHome
-  local k=flat(self,x,265,108,26,"LIBRARIES","BROWSE ALL LIBRARIES / RIGHT: REFRESH","tab",home,false,14,"folder")
+  local k=flat(self,x,y,108,26,"LIBRARIES","BROWSE ALL LIBRARIES / RIGHT: REFRESH","tab",home,false,14,"folder")
   if k then self:fileAction(k==2 and "pick" or "libraries",k==2);return true end
-  if flat(self,x+111,265,31,26,"+","REGISTER A SAMPLE FOLDER","switch",false,false,21)==1 then
+  if flat(self,x+111,y,31,26,"+","REGISTER A SAMPLE FOLDER","switch",false,false,21)==1 then
     self:openLibrary();return true
   end
   if not dir or home and not self.returnSearch then return end
   local back=self.returnSearch
-  if flat(self,x+146,265,back and 51 or 27,26,back and "BACK" or "UP","BACK TO RESULTS OR PARENT","ghost",false,false,13,not back and "up")==1 then
+  if flat(self,x+146,y,back and 51 or 27,26,back and "BACK" or "UP","BACK TO RESULTS OR PARENT","ghost",false,false,13,not back and "up")==1 then
     self:fileAction("up");return true
   end
   local first=not self.fileDeep and self.fileRows[self.offsets[3]+1]
@@ -753,10 +839,10 @@ local function breadcrumbs(self,x,space,dir)
     local last=i==count
     local title=(i==count-visible+1 and i>1 and "... / " or "")..v.name
     if last and self.rootClosed and not self.fileDeep then title="+ "..title end
-    local hot=not self.cargo and self:hit(u,265,bw-2,26,v.path.." / RIGHT: CHOOSE PATH")
-    if hot then rect(u,265,bw-2,26,soft(),.13) end
-    label(self,title,u+3,265,bw-(last and 6 or 15),26,15,last and primary() or soft(),0,last)
-    if not last then label(self,"/",u+bw-11,265,11,26,15,soft()) end
+    local hot=not self.cargo and self:hit(u,y,bw-2,26,v.path.." / RIGHT: CHOOSE PATH")
+    if hot then rect(u,y,bw-2,26,soft(),.13) end
+    label(self,title,u+3,y,bw-(last and 6 or 15),26,15,last and primary() or soft(),0,last)
+    if not last then label(self,"/",u+bw-11,y,11,26,15,soft()) end
     if hot and self.right then self:fileAction("path");return true end
     if hot and self.left then
       if not last or parent and self.fileDeep then self:fileFolder(v.path)
@@ -772,29 +858,35 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   if monitor(self,x,height,line) then return true end
   local dir=self.directory
   local locked=not dir or self.scan~=nil
+  local stack=self.sampleStack
   local tight=w<830
+  local pathY=stack and 295 or 265
+  local rowY=stack and 325 or 295
+  local mixY=self.sampleWrap and rowY+30 or rowY
   local tall=height>=188
   local m=self.compare
   local tray=focus.shelfY(self,height)
   rect(x+2,262,w-4,31,stripe)
   focus.marquee(x+2,w-4)
   rect(x+4,tray-3,w-8,1,line)
-  if tray==359 then
-    rect(x+4,323,w-8,1,line)
+  if tall and (m or self.sampleTools) then
+    rect(x+4,tray-36,w-8,1,line)
     if m then
-      if compareBar(self,x,w) then return true end
-    elseif tools(self,x,w) then return true end
+      if compareBar(self,x,w,tray-32) then return true end
+    elseif tools(self,x,w,tray-32) then return true end
   end
   local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory or self:metaFilterActive()
   local edge=x+w-6-focus.compactSpace
-  local search=min(floor(w*.4),edge-x-(tight and 416 or 515))
-  local sx=edge-search
+  local below=self.sampleWrap and not stack
+  local search=min(floor(w*.4),edge-x-(below and 270 or tight and 416 or 515))
+  local sx=stack and self.sampleNavEnd or edge-search
+  search=edge-sx
   -- The page controls sit by the range counter, outside the search editor.
-  self.samplePageEdge=sx-4
+  self.samplePageEdge,self.samplePageY=(self.sampleWrap and edge or sx)-4,below and mixY or pathY
   local statusW=tight and 82 or 113
   self.sampleStatusW=statusW
-  local room=sx-x-76-statusW
-  if breadcrumbs(self,x+5,room-7,dir) then return true end
+  local room=below and sx-x or self.samplePageEdge-x-72-statusW
+  if breadcrumbs(self,x+5,room-7,dir,pathY) then return true end
   local sw=search-(clear and 32 or 0)
   local k=focus.searchField(self,"samples",self.fileQuery,self.libraryHome and "Search all libraries..." or "Find samples...",sx,sw,"SEARCH / SHIFT: DIALOG",locked)
   if k then
@@ -814,7 +906,8 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   local u=x+5
   local function tab(bw,text,tip,on,icon,off)
     if fit.rectW<926 and icon then icon=nil end
-    local key=flat(self,u,295,bw,26,text,tip,"tab",on,off,tight and 12 or 14,icon)
+    if self.sampleWrap then bw=bw+12 end
+    local key=flat(self,u,rowY,bw,26,text,tip,"tab",on,off,tight and 12 or 14,icon)
     u=u+bw+2
     return key
   end
@@ -830,10 +923,10 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   if k then self:fileAction("category",k==2);return true end
   k=tab(tight and 41 or 60,self.fileKind or self.fileType or "TYPE","LOOP / ONE SHOT / FORMAT / RIGHT RESET",self.fileKind or self.fileType,not tight and "pick" or nil,locked)
   if k then self:fileAction("type",k==2);return true end
-  rect(u+4,299,1,18,line)
-  u=u+10
+  if self.sampleWrap then u=x+5 else rect(u+4,299,1,18,line);u=u+10 end
   local function toggle(bw,name,tip,on)
-    local k=flat(self,u,295,bw,26,name,tip,"switch",on,false,tight and 12 or 14)
+    if self.sampleWrap then bw=bw+10 end
+    local k=flat(self,u,mixY,bw,26,name,tip,"switch",on,false,tight and 12 or 14)
     u=u+bw+3
     return k
   end
@@ -850,13 +943,13 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
      meta(tight and 37 or 51,key,"key",self.metaKey) or
      meta(tight and 43 or 59,bars,"bars",self.metaBars) then return true end
   if tall and not m then
-    k=flat(self,u,295,32,26,"...","MORE / MEDIA, TEXT SIZE, UNKNOWN TAGS, REFRESH","tab",self.sampleTools or self.metaUnknown==false,false,18)
+    k=flat(self,u,mixY,32,26,"...","MORE / MEDIA, TEXT SIZE, UNKNOWN TAGS, REFRESH","tab",self.sampleTools or self.metaUnknown==false,false,18)
     if k then self.sampleTools=not self.sampleTools;self.rackNext=nil;return true end
   end
   if not tall then return end
   -- Preserve one stable pair of basket targets in every audition mode.
   local start=x+w-(tight and 173 or 206)
-  if start-u>206 then
+  if not self.sampleWrap and start-u>206 then
     local selected=self:selectedAudioName()
     if selected then label(self,"A   /   "..selected,u+40,295,start-u-48,26,14,soft()) end
   end
@@ -864,7 +957,7 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   local function basket(bw,name,tip,style,off)
     local keep=name=="+ KEEP"
     if tight then bw=keep and 68 or 95 end
-    local k=button(self,u,295,bw,26,name,tip,keep and not off and "mint" or style,off,tight and 13 or 15)
+    local k=button(self,u,rowY,bw,26,name,tip,keep and not off and "mint" or style,off,tight and 13 or 15)
     u=u+bw+4
     return k==1
   end
@@ -873,8 +966,8 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
 end
 function focus.pages(self,edge,at,last,rows,n)
   edge=self.samplePageEdge
-  if flat(self,edge-68,265,29,26,"<","PREVIOUS ROWS","ghost",false,at==0,18)==1 then return -1 end
-  if flat(self,edge-35,265,29,26,">","NEXT ROWS","ghost",false,at==last,18)==1 then return 1 end
+  if flat(self,edge-68,self.samplePageY,29,26,"<","PREVIOUS ROWS","ghost",false,at==0,18)==1 then return -1 end
+  if flat(self,edge-35,self.samplePageY,29,26,">","NEXT ROWS","ghost",false,at==last,18)==1 then return 1 end
   return 0
 end
 function focus.range(self,edge,at,rows,n)
@@ -882,7 +975,7 @@ function focus.range(self,edge,at,rows,n)
   local badge=self:sampleIndexBadge(n)
   local txt=badge or (self.searchBusy and "SCAN  "..n or n==0 and "0 / 0" or (at+1).."-"..min(at+rows,n).." / "..n)
   local bw=self.sampleStatusW
-  label(self,txt,self.samplePageEdge-72-bw,265,bw,26,13,soft(),1)
+  label(self,txt,self.samplePageEdge-72-bw,self.samplePageY,bw,26,13,soft(),1)
 end
 function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
   local n=#self.fileRows
@@ -909,6 +1002,7 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
   end
   local right=x+w-(n>rows and 16 or 0)
   local metaW=min(118,max(92,floor(w*.17)))
+  local infoWidth=self.sampleWrap and 10 or 153
   for i=at+1,min(n,at+rows) do
     local row=self.fileRows[i]
     local y=top+(i-at-1)*rh
@@ -916,7 +1010,7 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     local active=self.sample and row.path==self.sample.path
     local playing=self.playingFile==row.path or self.compare and self.compare.token and self:sameSample(self.compare.candidate,row)
     local indent=self.fileDeep and 0 or min(8,row.depth or 0)*14
-    local metaX=not row.dir and (right-153-metaW-4) or nil
+    local metaX=not row.dir and (right-infoWidth-metaW-4) or nil
     local overMeta=metaX and self.x>=metaX and self.x<metaX+metaW and self.y>=y and self.y<y+rh
     local tip=row.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or overMeta and "CLICK: EDIT TAGS / RIGHT: CLEAR OR UNDO" or
       self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: PLAY / DRAG: INSERT"
@@ -960,9 +1054,11 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
       for j,v in ipairs(playing and {5,11,16,8,12} or {4,8,12,6,4}) do
         rect(bx+22+j*2,cy-v//2,1,v,playing and accent() or audio)
       end
-      local cut=right-153
-      label(self,row.category or "OTHER",cut,y,70,rh,14,active and c or audio,.5,true,"lcd")
-      label(self,row.kind or row.type,right-80,y,67,rh,14,soft(),1,true,"lcd")
+      local cut=right-infoWidth
+      if not self.sampleWrap then
+        label(self,row.category or "OTHER",cut,y,70,rh,14,active and c or audio,.5,true,"lcd")
+        label(self,row.kind or row.type,right-80,y,67,rh,14,soft(),1,true,"lcd")
+      end
       if metaX then
         local meta=self:metaFor(row.path,row)
         local manual=meta.manual and (meta.manual.bpm or meta.manual.key or meta.manual.bars)
@@ -970,6 +1066,8 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
         local tag=self:metaTagText(row.path,row)
         if not tag:match("^[%?%s]+$") or overMeta then
           label(self,tag,metaX,y,metaW,rh,12,metaColor,.5,manual and true or nil)
+        elseif self.sampleWrap then
+          label(self,row.category or row.type,metaX,y,metaW,rh,14,audio,.5,true,"lcd")
         end
         cut=metaX-4
       end

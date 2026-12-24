@@ -23,7 +23,7 @@ local function draw(self,_,c)
   end
   rows=max(1,min(64,floor(available/(expanded and focus.sizes[self.sampleSize]+(available<90 and 8 or 10) or 21))))
   rowH=min(expanded and 38 or 32,floor(available/rows))
-  if self.keepSample and self.sample then
+  if self.sample and (self.keepSample or expanded and self.sampleRows and rows<self.sampleRows) then
     for i=offsets[k]+1,min(full,offsets[k]+(self.sampleRows or 0)) do
       if self.fileRows[i].path==self.sample.path then offsets[k]=max(offsets[k],i-rows);break end
     end

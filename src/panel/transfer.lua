@@ -470,7 +470,7 @@ function work:dropFrame()
     local from,to=d.basketSlot,d.basketTarget
     local line=from==to and "BASKET   SAME SLOT / RELEASE CANCEL" or
       string.format("BASKET   SWAP SLOT %d <> SLOT %d",from,to or from)
-    local w=fit.rackW
+    local w=fit.parts[#fit.parts][3]
     rect(10,260,w-20,25,MINT)
     self:text(line.."    /    "..d.label,19,269,w-38,DEEP)
     return
@@ -529,7 +529,7 @@ function work:dropFrame()
       end
     end
   end
-  local w=fit.rackW
+  local w=fit.parts[#fit.parts][3]
   rect(10,260,w-20,25,tr and MINT or PINK_LL)
   self:text(line.."    /    "..d.label,19,269,w-38,DEEP)
 end
