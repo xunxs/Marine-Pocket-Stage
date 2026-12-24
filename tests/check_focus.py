@@ -161,6 +161,69 @@ def check_splitter(p, step, tap, shot):
     print("OK: Samples splitter, side dock, persistence, reset, cancel, waveform and drop targets")
 
 
+def check_dock(p, step, click, shot):
+    h, work, fit = p.H, p.H.work, p.H.fit
+    # Exercise actual hit regions, including a fresh 59 px REAPER side dock.
+    p.rt.execute("""
+        function reaper.DockGetPosition(i) return i==2 and 1 or 0 end
+        function reaper.my_getViewport() return -1600,0,0,900 end
+        function reaper.GetMousePosition() return -1500,300 end
+        function gfx.showmenu(s) H.menu=s;return H.choice end
+    """)
+    p.auto_dock,p.force_dock,p.dockstate=True,False,513
+    p.dock_size=(59,830)
+    selected=work.sample.path
+    p.resize(*p.dock_size)
+    step()
+    assert fit.rackH==0 and not work.playingFile
+    shot("side-rail")
+    click(25,414)
+    assert p.dockstate==0 and fit.returnDock==513 and work.sampleStack
+    assert p.win_w==560 and p.win_h==804 and fit.floatBox[3]==-1584
+    assert work.sample.path==selected
+    shot("side-window")
+
+    def key(menu=False):
+        x,y=fit.point(fit,fit.bw//2-(60 if menu else 84),12)
+        assert 0<x<p.win_w and 0<y<32
+        return x,y
+
+    click(*key())
+    assert p.dockstate==513 and fit.returnDock is None
+    p.resize(580,1050)
+    step()
+    assert work.sampleStack and work.fileOpen
+    click(*fit.point(fit,fit.bw//2,12))
+    assert not fit.focused and work.sampleStack
+    shot("side-attached")
+    h.choice=0
+    click(*key(True))
+    assert "停靠到底部" in h.menu and "停靠到右侧" not in h.menu
+    assert p.dockstate==513 and not fit.returnDock
+    h.choice=4
+    # On Windows the dock ID can change one paint before the client resizes.
+    p.dock_size=(580,1050)
+    x,y=key(True)
+    step(x,y,1)
+    step(x,y)
+    assert not fit.focused
+    p.resize(1352,348)
+    step()
+    step()
+    assert fit.focused and fit.rackH>=105
+    assert p.dockstate&1 and p.dockstate!=513 and not work.sampleStack
+    assert work.fileOpen and work.sample.path==selected
+    for width in (926,994,1000,1580):
+        p.resize(width,790)
+        step()
+        b=work.globalEntryBox
+        assert b.x+b.w<=fit.bw//2-101
+    p.dock_size=(1580,790)
+    p.dockstate,p.force_dock,p.auto_dock=1,True,False
+    assert not h.writes and not h.itemCount
+    print("OK: 59px rail, portrait, original dock, menu cancel, move, selection and title spacing")
+
+
 def exercise(root, preview=None):
     script = root / build_panel.SCRIPT
     code = build_panel.assemble()
@@ -322,6 +385,8 @@ end
         for fraction in (.25,.75):
             click(*fit.point(fit,left+span*fraction,top+wh//2))
             assert abs(h.cue-500*fraction)<5, (width,height,h.cue)
+    check_dock(p,step,click,shot)
+    tap("Kick0001.wav")
     check_splitter(p,step,tap,shot)
     esc()
     assert fit.focused and not work.playingFile

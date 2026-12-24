@@ -40,6 +40,7 @@ def assemble():
         ("FX_GROUPS", "fx_groups.lua"),
         ("TRACK_ACTIVITY", "track_activity.lua"),
         ("GLOBAL_SEARCH", "global_search.lua"),
+        ("DOCK", "dock.lua"),
         ("TEMPO", "tempo.lua"),
     ):
         slot = "--@@" + tag + "@@"

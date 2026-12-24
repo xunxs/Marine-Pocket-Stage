@@ -106,6 +106,18 @@ function fit:arrange(ww,hh,dock,ratio)
   -- Breakpoints are in points. Convert just the destination rectangles back
   -- to backing pixels so clicks, menu origins and blits share one map.
   self:layout(max(1,floor(ww/ratio+.5)),max(1,floor(hh/ratio+.5)),dock)
+  if self.canDock and self.singlePage and ww/ratio<720 and self.rackH>=260 then
+    -- Split the ribbon at the gap after the wings. Both rows keep their
+    -- original controls and share the same hit map as the rest of the deck.
+    local w=floor(ww/ratio+.5)
+    local h=clamp(floor(w/18),24,32)
+    local shift=2*h-self.parts[1][8]
+    for i=2,#self.parts do self.parts[i][6]=self.parts[i][6]+shift end
+    local rack=self.parts[#self.parts]
+    rack[8]=max(1,rack[8]-shift)
+    self.parts[1]={0,0,513,28,0,0,w,h}
+    table.insert(self.parts,2,{519,0,407,28,0,h,w,h})
+  end
   if ratio~=1 then
     for _,p in ipairs(self.parts) do
       for j=5,8 do p[j]=floor(p[j]*ratio+.5) end
@@ -132,6 +144,7 @@ function fit:layout(ww,hh,dock)
   self.middle=tail>0 and 0 or floor(self.extra*.55+.5)
   self.side=self.extra-self.middle
   local sw,sh=dock and (926+self.extra) or W,dock and 260 or H
+  self.shortTitle=self.canDock and self.singlePage and sw<1000
   -- The second section lives on the same source surface as the controls.
   -- Keep the same aspect ratio above it, including for Retina hit testing.
   local spare=dock and floor(hh*w/ww+.5)-h or 0
@@ -986,6 +999,7 @@ local function closeDeck(stop)
   canvas.hidden = true
   work:searchStop()
   work:clearTouchTip()
+  fit:dockTip(nil)
   if canvas.cleanup then canvas.cleanup() end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
@@ -998,7 +1012,9 @@ end
 
 function canvas:reopen()
   if onMac then GFX.ext_retina=1 end
-  GFX.init("MARINE // POCKET STAGE", W, H, self.lastDock or 513)
+  local size=fit.returnDock and fit.floatBox
+  if size then GFX.init("MARINE // POCKET STAGE",size[1],size[2],0,size[3],size[4])
+  else GFX.init("MARINE // POCKET STAGE", W, H, self.lastDock or 513) end
   GFX.dest=-1
   for slot,path in pairs(imageFiles) do
     if not GFX.getimgdim or (GFX.getimgdim(slot) or 0)<=0 then loadimg(slot,path) end
@@ -1312,6 +1328,7 @@ end
 --@@PAGES@@
 --@@TOUCHED@@
 --@@TEMPO@@
+--@@DOCK@@
 
 -- A single latch in the stage ribbon. This is session UI, never a project
 -- setting, a window resize, or a request to hide the script itself.
@@ -1950,7 +1967,7 @@ local function draw_compact(now, dt, key_ch)
     px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
     local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
     px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-    if not fit.mcp or fit.rectW>=722 then
+    if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
       px("V5.0.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
     end
   end
@@ -1964,6 +1981,7 @@ local function draw_compact(now, dt, key_ch)
     end
   end
   fit:foldKey(cw//2,0,mx,my,clicked,down)
+  tip=fit:dockKey(cw//2,mx,my,clicked,rclicked) or tip
   if close_zone then
     draw_winbtn(CCLOSE_BTN, hot_win == CCLOSE_BTN, down and hot_win == CCLOSE_BTN)
   else
@@ -2286,7 +2304,6 @@ end
 -- ============================================================================
 local last_draw = 0
 local t_start = reaper.time_precise()
-local dock_tried = false
 -- Keep the MIDI editor responsive. Only defer passive deck repaints. Input,
 -- transport, sampling history and the native arrange repair run every tick.
 local function backgroundMidi(ch)
@@ -2363,8 +2380,8 @@ local function loop()
     if running then reaper.defer(loop) end
     return
   end
-  if not dock_tried and now - t_start >= 0.45 then
-    dock_tried = true
+  if not fit.dockTried and now - t_start >= 0.45 then
+    fit.dockTried = true
     if GFX.dock then
       local ok, st = pcall(GFX.dock, -1)
       if ok and st and ((st & 1) == 0) then pcall(GFX.dock, 1 + (2 << 8)) end
@@ -2393,16 +2410,29 @@ local function loop()
         work.rackNext=nil
         work.scope:close();work:clearTouchTip();work:wet()
       end
-      local compact = fit.focused or (dock & 1)~=0 or ww/hh>=1.95
+      if (dock & 1)~=0 then fit.returnDock,fit.returnSide=nil,nil end
+      local canDock=fit.returnDock~=nil or (dock & 1)~=0
+      if fit.canDock~=canDock then fit.canDock,fit.ww=canDock,nil end
+      local compact = fit.focused or canDock or ww/hh>=1.95
       local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
         work:endTrackListen()
         work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
         work.sampleSplit,work.rackNext=nil,nil
       end
+      if fit:rail(ww,hh,ratio,dock) then return end
       local editor=work.activeRack~=nil and compact
       if fit.editor~=editor then fit.editor,fit.ww=editor,nil end
       fit:arrange(ww,hh,compact,ratio)
+      local pending=fit.keepBrowser
+      if pending and (ww~=pending.w or hh~=pending.h or now>=pending.untilTime) then
+        fit.keepBrowser=nil
+        if work.fileOpen and not fit.focused and (fit.rackH<105 or
+            (ww/ratio<720 and fit.parts[#fit.parts][8]/ratio<454)) then
+          fit.wantFocus=true
+          return
+        end
+      end
       work:sync(now,compact)
       if work.parkedRack then work:resumeRack() end
       local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
@@ -2425,6 +2455,7 @@ local function loop()
         if compact and fit.rackH>=105 and fit.rackW>=926 then work:drawRackText() end
         if compact then work:drawHintDetail(now) end
         work:dispatch()
+        if fit.dockRequest then fit:moveDeck(dock) end
       end
     end)
     if running and not canvas.hidden then GFX.dest=-1 end
