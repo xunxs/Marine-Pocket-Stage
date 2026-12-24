@@ -23,7 +23,9 @@ CURSOR = {"type": "string", "pattern": "^[trfi][0-9a-f]{16}_[0-9]{1,9}_[0-9a-f]{
 FX = {"type": "string", "pattern": "^t_[a-f0-9]{12}_[a-fA-F0-9]{32}_fx_[a-fA-F0-9]{32}$"}
 PARAM = {"type": "string", "pattern": "^k[0-9]{1,9}_[0-9a-f]{16}$"}
 NORMAL = {"type": "number", "minimum": 0, "maximum": 1}
-DELTA = {"type": "number", "minimum": -12, "maximum": 6}
+DELTA = {"type": "number", "minimum": -12, "maximum": 6,
+         "description": "dB added to the track's CURRENT fader position, not an absolute target. "
+                        "Use target minus the current value when an absolute result is intended."}
 START = {"type": "integer", "minimum": 0, "maximum": 86400000}
 LENGTH = {"type": "integer", "minimum": 20, "maximum": 4000}
 ROUND = {"type": "integer", "minimum": 1, "maximum": 20}
@@ -161,7 +163,8 @@ OPERATIONS = {
     "fx.set_param": operation({"fx_ref": ref("fx"), "param_ref": PARAM}, {
         "value_normalized": NORMAL, "range_normalized": array(NORMAL, 2, 2),
         "value_display": {"type": "string", "minLength": 1, "maxLength": 40,
-                          "description": "Exact display, e.g. -12 dB. Requires monotonic numeric formatting."}},
+                          "description": "Exact display, e.g. -12 dB or 2.0 :1. If the host cannot resolve "
+                                       "the display unit, read marine_fx_list and retry with value_normalized."}},
         oneOf=exclusive("value_normalized", "range_normalized", "value_display")),
     "item.insert_audio": operation({"track_ref": ref("target"), "start_ms": ref("ms"),
         "file": {"type": "string", "pattern": r"^[a-zA-Z0-9_-]{1,80}\.wav$",
@@ -263,10 +266,12 @@ TOOLS = [
          "Run initialize (empty project), tempo.write, save_copy and render separately. "
          "Batch 1-8 media.synthesize only, unique stems. Check exported audio.sample_peak_dbfs/rms_dbfs and warnings. "
          "Master FX cannot be edited. Save the project first for files. Sibling RPP or Media/<stem>.wav (48 kHz stereo), no overwrite. "
+         "If a file already exists, choose a new stem and preview again; MARINE never overwrites output. "
          "Delete while stopped in same-operation batches. One undo. Review contents; partial requires inspection. "
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
          "For track.set_gain measure that track post_fader or master. post_fx taps BEFORE its fader. "
-         "Gain dB relative to initial fader. Ranges need scope. Only apply_selected writes fixed edits. "
+         "track.set_gain delta_db is added to the current fader, so use target minus current for an absolute target. "
+         "Ranges need scope. Only apply_selected writes fixed edits. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. WAV only with explicit recipient=mcp_client. For listening use operations=[], "
          "max_rounds=0, compare_only. Finish with select_round=0.", {
@@ -283,6 +288,7 @@ REVIEW_TOOLS = [
          }, ["plan_id", "idempotency_key", "round"]),
     tool("marine_changes_apply", "Submit within 600s of preview. ASK has its own 120s deadline. Keep this client, plan and key. "
          "Poll marine_changes_status for awaiting_confirmation, running (including plug-in loading) or rendering. "
+         "When a rendering response includes retry_after_ms, wait at least that long before polling again. "
          "File plans finish as exported. For authorized or candidate, pass just one of proposal (rounds from 1, "
          "values in range order), select_round or stop. Stop early with select_round when the target is met. Only REAPER users can enable auto-approval.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
@@ -293,6 +299,7 @@ REVIEW_TOOLS = [
          **{"if": {"required": ["full"]}, "else": {"maxProperties": 3}}),
     tool("marine_changes_status", "Read the status of the original request in this project binding. "
          "Use full=true with the same key for details, including local_refs. "
+         "When state is rendering, wait at least retry_after_ms before polling again. "
          "not_found means no matching key in this binding. Never replay unknown or partially completed work.", {
              "idempotency_key": KEY
          }, ["idempotency_key"]),
@@ -663,6 +670,25 @@ def _connection(track):
             "destination_pair_first": first, "sends": sends}
 
 
+ERROR_NEXT_STEPS = {
+    "SAVE_PROJECT_FIRST": "Save the project in REAPER once, then check marine_project_get.saved before previewing again.",
+    "POST_FX_EXCLUDES_FADER": "Use post_fader for this track, or master without track_ref.",
+    "OUTPUT_EXISTS": "Choose a new stem and preview again. MARINE never overwrites an existing file.",
+    "DISPLAY_UNIT_UNAVAILABLE": "Read marine_fx_list for this parameter's value_normalized and display, then retry fx.set_param with value_normalized.",
+    "DISPLAY_NOT_MONOTONIC": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
+    "DISPLAY_NOT_REPRESENTABLE": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
+    "DISPLAY_OUT_OF_RANGE": "Read marine_fx_list for the parameter range, then retry with a value_normalized inside that range.",
+}
+
+
+def _error_next_step(data):
+    if isinstance(data, dict):
+        hint = ERROR_NEXT_STEPS.get(data.get("error"))
+        if hint:
+            data["next_step"] = hint
+    return data
+
+
 def invoke(bridge, name, args):
     # Output selection never enters the host protocol, evidence or idempotency key.
     args = args.copy()
@@ -670,6 +696,11 @@ def invoke(bridge, name, args):
     if not full and name == "marine_tracks_list":
         args.setdefault("fields", [])
     data = _request(bridge, name, args, full)
+    if (name in ("marine_changes_apply", "marine_changes_status") and
+            isinstance(data, dict) and data.get("state") == "rendering"):
+        # Give clients a useful back-off without adding a polling policy to the
+        # host protocol. The host remains authoritative for the final state.
+        data.setdefault("retry_after_ms", 2000)
     return data if full else _brief(data, name, args)
 
 
@@ -718,11 +749,7 @@ async def run(profile):
                 error.update(state="rejected", writes_performed=0)
             return error
         data = invoke(bridge, name, args)
-        if isinstance(data, dict) and data.get("error") == "SAVE_PROJECT_FIRST":
-            data["next_step"] = "Save the project in REAPER once, then check marine_project_get.saved before previewing again."
-        if isinstance(data, dict) and data.get("error") == "POST_FX_EXCLUDES_FADER":
-            data["next_step"] = "Use post_fader for this track, or master without track_ref."
-        return data
+        return _error_next_step(data)
 
     @server.call_tool(validate_input=False)
     async def call(name, arguments):

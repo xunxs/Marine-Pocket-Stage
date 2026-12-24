@@ -108,6 +108,7 @@ local function numericDisplay(text)
   local value,unit=text:lower():match("^%s*([+%-]?%d+%.?%d*)%s*(.-)%s*$")
   if not value then return end
   local v=tonumber(value)
+  unit=unit:gsub("%s+","")
   if unit=="khz" then return v*1000,"hz" end
   if unit=="s" or unit=="sec" then return v*1000,"ms" end
   if unit==":1" then return v,"ratio" end
@@ -123,10 +124,24 @@ local function resolveNumeric(text,format,lo,hi)
     requireThat(v and u==unit,"DISPLAY_UNIT_UNAVAILABLE")
     return v
   end
-  -- Ignore infinite endpoint labels. The normalized path remains available.
-  if not numericDisplay(format(lo)) then lo=lo+(hi-lo)*1e-7 end
-  if not numericDisplay(format(hi)) then hi=hi-(hi-lo)*1e-7 end
-  local left,right=at(lo),at(hi)
+  -- Plug-ins commonly show -inf/+inf at the exact endpoints. Walk inward
+  -- until the host gives us a numeric display instead of guessing a fixed
+  -- epsilon that may still land on the same sentinel label.
+  local function finiteEndpoint(edge,other)
+    local v,u=numericDisplay(format(edge))
+    if v and u==unit then return edge,v,u end
+    local span=other-edge
+    for i=0,32 do
+      local x=edge+span*2^(i-32)
+      v,u=numericDisplay(format(x))
+      if v and u==unit then return x,v,u end
+    end
+  end
+  local loValue,loDisplay,loUnit=finiteEndpoint(lo,hi)
+  local hiValue,hiDisplay,hiUnit=finiteEndpoint(hi,lo)
+  requireThat(loValue and hiValue and loUnit==unit and hiUnit==unit,"DISPLAY_UNIT_UNAVAILABLE")
+  lo,hi=loValue,hiValue
+  local left,right=loDisplay,hiDisplay
   local sign=right>left and 1 or -1
   local last=left
   for i=1,16 do

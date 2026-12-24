@@ -67,6 +67,8 @@
 
 本次更新默认精简回执，所有工具可加 `"full":true` 读取原字段。浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。写入后用原 `idempotency_key` 调用 `marine_changes_status` 取详情，切勿为了查看结果重复提交。
 
+`track.set_gain.delta_db` 会加到当前推子位置。渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。显示值无法反求时从 `marine_fx_list` 读取 `value_normalized` 再提交。
+
 ## 排查与卸载
 
 - 找不到 Python 时安装 64 位 Python 3.12 并启用 Python Launcher。设置失败时检查写权限、路径长度和软件包下载连接。移动目录后请重新创建该目录内的 .venv，再运行 Setup 并更新客户端路径。

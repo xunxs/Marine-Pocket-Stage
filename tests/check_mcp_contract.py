@@ -7,7 +7,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/mcp"))
-from server import catalog_for, invoke
+from server import catalog_for, invoke, _error_next_step
 
 project = "p_" + "a"*32
 track = "t_" + "b"*12 + "_" + "A"*32
@@ -84,8 +84,15 @@ def check_receipts():
     assert "write_steps" not in short and "changes" not in short
     assert invoke(host, "marine_changes_status", dict(args, full=True)) == host.data
     assert host.last == "status check" and host.data["changes"] == [1]
+    host.data = dict(state="rendering", writes_performed=0, round=1)
+    rendering = invoke(host, "marine_changes_status", args)
+    assert rendering["retry_after_ms"] == 2000
     host.data.update(error="PARTIAL_WRITE", state="unknown")
     assert invoke(host, "marine_changes_status", args) == host.data
+    hinted = _error_next_step({"error": "OUTPUT_EXISTS"})
+    assert "new stem" in hinted["next_step"]
+    hinted = _error_next_step({"error": "DISPLAY_UNIT_UNAVAILABLE"})
+    assert "value_normalized" in hinted["next_step"]
 
 
 def check():
@@ -141,6 +148,12 @@ def check():
     assert not validator.is_valid(request("envelope.clear", **dict(lane,lane="fx",fx_ref=fx,param_ref="k1_"+"b"*16)))
     assert not validator.is_valid(request("fx.set_param", **examples["fx.set_param"], value_display="12 dB"))
     assert not validator.is_valid(request("track.set_gain", track_ref=track, delta_db=0, delta_db_range=[-3, 3]))
+    gain_description = schemas["marine_changes_preview"]["properties"]["operations"]["items"]["anyOf"]
+    gain_schema = next(v for v in gain_description if v["properties"]["op"]["const"] == "track.set_gain")
+    assert "CURRENT fader" in gain_schema["properties"]["delta_db"]["description"]
+    fx_schema = next(v for v in gain_description if v["properties"]["op"]["const"] == "fx.set_param")
+    assert "value_normalized" in fx_schema["properties"]["value_display"]["description"]
+    assert "retry_after_ms" in next(t for t in tools if t.name == "marine_changes_status").description
     assert not Draft202012Validator(schemas["marine_fx_list"]).is_valid(dict(
         project_ref=project, track_refs=[track], limit=1))
     assert not validator.is_valid(dict(project_ref=project, operations=[None]))
