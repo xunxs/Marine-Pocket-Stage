@@ -674,6 +674,7 @@ ERROR_NEXT_STEPS = {
     "SAVE_PROJECT_FIRST": "Save the project in REAPER once, then check marine_project_get.saved before previewing again.",
     "POST_FX_EXCLUDES_FADER": "Use post_fader for this track, or master without track_ref.",
     "OUTPUT_EXISTS": "Choose a new stem and preview again. MARINE never overwrites an existing file.",
+    "BAD_DISPLAY_VALUE": "Use a numeric display with a supported unit such as -12 dB, 2 kHz or 18 ms, or retry fx.set_param with value_normalized.",
     "DISPLAY_UNIT_UNAVAILABLE": "Read marine_fx_list for this parameter's value_normalized and display, then retry fx.set_param with value_normalized.",
     "DISPLAY_NOT_MONOTONIC": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
     "DISPLAY_NOT_REPRESENTABLE": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",

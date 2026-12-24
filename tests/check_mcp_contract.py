@@ -93,6 +93,8 @@ def check_receipts():
     assert "new stem" in hinted["next_step"]
     hinted = _error_next_step({"error": "DISPLAY_UNIT_UNAVAILABLE"})
     assert "value_normalized" in hinted["next_step"]
+    hinted = _error_next_step({"error": "BAD_DISPLAY_VALUE"})
+    assert "supported unit" in hinted["next_step"]
 
 
 def check():
