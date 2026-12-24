@@ -150,16 +150,16 @@ local function inspectRender(native)
 end
 if native then inspectRender(native) end
 local function add(kind,item,detail,step)
-  step.kind=kind
+  step.kind,step.operation=kind,result.operation_index
   steps[#steps+1]=step
   changes[#changes+1]=item
   notes[#notes+1]=detail
 end
-local function existingMatches(src,dst,idx,from,to,volume)
+local function existingMatches(src,dst,idx,from,to,volume,mode,midi)
   local item,level=route(src,0,idx)
   return item.peer.track_ref==ref(dst) and item.source_first==from and item.destination_first==to
-    and item.source_count==2 and item.destination_count==2 and not item.muted and item.mode_id==0
-    and not item.midi_enabled and math.abs(level-(volume or 1))<=1e-9,item
+    and item.source_count==2 and item.destination_count==2 and not item.muted and item.mode_id==(mode or 0)
+    and item.midi_enabled==(midi or false) and (not midi or r.GetTrackSendInfo_Value(src,0,idx,"I_MIDIFLAGS")==0) and math.abs(level-(volume or 1))<=1e-9,item
 end
 -- A stable FX reference binds the owning track and the exact plug-in GUID.
 -- Numeric indices are only used inside this synchronous Action.
@@ -375,6 +375,7 @@ local function planEnvelope(spec)
 end
 --@@PROJECT@@
 --@@INSERT@@
+--@@REMOVE@@
 local creates,gains=0,0
 local newTracks,folders={},false
 for k=first,#a do
@@ -391,10 +392,15 @@ for k=first,#a do
   end
   local nid,nname=spec:match("^n,([%w_]+),(%x+)$")
   local sid,did,f,d,expand=spec:match("^s,([%w_]+),([%w_]+),(%d+),(%d+),([01])$")
-  local sendDb=0
+  local sendDb,mode,midi=0,0,false
   if not sid and spec:sub(1,2)=="s," then
     local bits
     sid,did,f,d,expand,bits=spec:match("^s,([%w_]+),([%w_]+),(%d+),(%d+),([01]),(%x+)$")
+    if not sid then
+      sid,did,f,d,expand,bits,mode,midi=spec:match("^s,([%w_]+),([%w_]+),(%d+),(%d+),([01]),(%x+),([013]),([01])$")
+      mode,midi=tonumber(mode),midi=="1"
+    end
+    check(sid,"BAD_QUERY")
     sendDb=unpackValue(bits)
     check(sendDb>=-60 and sendDb<=0,"INVALID_GAIN")
   end
@@ -404,9 +410,11 @@ for k=first,#a do
   local gid,gain=spec:match("^g,([%w_]+),([%x,]+)$")
   if native then check(gid or fid or uid or bid or nid,"UNSUPPORTED_RENDER_OPERATION")
   elseif scope and scope.render then check(nid or (gid and gains<4),"RENDER_REQUIRES_GAINS") end
-  if spec:match("^y,") then
+  if spec:match("^d,") then
+    planRemoval(spec)
+  elseif spec:match("^y,") then
     filePlan(spec)
-  elseif spec:match("^[jz],") then
+  elseif spec:match("^[jzt],") then
     projectStep(spec)
   elseif spec:match("^a,") then
     planEnvelope(spec)
@@ -417,6 +425,9 @@ for k=first,#a do
     check(not scope,"UNSUPPORTED_SCOPE_OPERATION")
     planInsert(spec)
   elseif gid then
+    if native and native.position=="post_fx" and native.track_ref==gid then
+      return reject("POST_FX_EXCLUDES_FADER")
+    end
     gains=gains+1
     planGain(i,gid,bounded(i,gain,"delta_db",-12,6))
   elseif bid then
@@ -464,6 +475,30 @@ for k=first,#a do
         "改名 "..caption(o).." → "..encode(name),{dst=o,before=o.name,name=name})
       o.name,o.display=name,name
     end
+  elseif spec:match("^h,") then
+    check(not scope,"UNSUPPORTED_SCOPE_OPERATION")
+    local id,on=spec:match("^h,([%w_]+),([01])$")
+    check(id,"BAD_QUERY")
+    local src=target(id)
+    check(not src.mainEdit,"DUPLICATE_OPERATION")
+    src.mainEdit=true
+    local before=src.new and 1 or number(src.t,"B_MAINSEND")
+    local after=tonumber(on)
+    depend(before)
+    if before==after then skipped[#skipped+1]=i
+    else
+      local parent=not src.new and r.GetParentTrack(src.t)
+      if parent and after==1 then
+        check(not reader.feedbackPath(src.t,parent,number,graph),"FEEDBACK_BLOCKED")
+        graph.edges[src.t]=graph.edges[src.t] or {}
+        table.insert(graph.edges[src.t],parent)
+      end
+      result.unchanged[1]="hardware_outputs"
+      add("main",{op="routing.set_main_send",track_ref=id,parent_ref=src.row.parent_ref,
+          before=before==1,enabled=after==1},
+          caption(src)..(after==1 and " 开启" or " 关闭")..(parent and "直达父轨" or "直达 Master")..
+          (after==0 and "（保留显式发送，可能静音）" or ""),{dst=src,before=before,after=after})
+    end
   elseif sid then
     check(sid~=did,"SAME_TRACK")
     local src,dst=target(sid),target(did)
@@ -494,7 +529,7 @@ for k=first,#a do
       if not matches then return reject((reason:gsub(" ","_"))) end
       result.match_count=matches
       if matches>1 then return reject("AMBIGUOUS_SEND") end
-      local ok,item=existingMatches(src.t,dst.t,detail,from,to,10^(sendDb/20))
+      local ok,item=existingMatches(src.t,dst.t,detail,from,to,10^(sendDb/20),mode,midi)
       result.existing=item
       if not ok or required>before then return reject("SEND_CONFLICT") end
       skipped[#skipped+1]=i
@@ -510,11 +545,12 @@ for k=first,#a do
       edges[#edges+1]=dst.t
       graph.edges[src.t]=edges
       local send={source_ref=sid,add_audio_send_to=did,from=array(),to=array(),
-                  position="post_fader_post_pan",gain_db=sendDb,send_midi=false}
+                  position=sendPositions[mode],gain_db=sendDb,send_midi=midi}
       send.from[1],send.from[2],send.to[1],send.to[2]=from,from+1,to,to+1
-      add("send",send,string.format("发送 %s %s → %s %s，推子和声像后，%g dB，仅音频",
-        caption(src),reader.pairName(from-1),caption(dst),reader.pairName(to-1),sendDb),
-        {src=src,dst=dst,from=from,to=to,volume=10^(sendDb/20)})
+      add("send",send,string.format("发送 %s %s → %s %s，%s，%g dB，%s",
+        caption(src),reader.pairName(from-1),caption(dst),reader.pairName(to-1),
+        ({[0]="推子和声像后",[1]="FX 前",[3]="FX 后、推子前"})[mode],sendDb,midi and "音频及全部 MIDI" or "仅音频"),
+        {src=src,dst=dst,from=from,to=to,volume=10^(sendDb/20),mode=mode,midi=midi})
     end
   else return reject("BAD_QUERY") end
 end

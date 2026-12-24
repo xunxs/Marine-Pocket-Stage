@@ -243,13 +243,42 @@ function R.close(s)
   R.endDrag(s);work.activeRack=nil;work.rackNext=nil;work.rackText=nil
   work:searchStop()
 end
+
+-- Leaving the FX tab, resizing or visiting Find All suspends only the view.
+-- Never leave a monitor, learn arm or parameter gesture running off-screen.
+function work:parkRack()
+  local s=self.activeRack
+  if not s then return end
+  R.close(s)
+  s.learn,s.viewGrab,s.input=nil,nil,nil
+  if self.singlePage and R.valid(s) then self.parkedRack=s end
+end
+function work:resumeRack()
+  local s=self.parkedRack
+  local fx,gs=self.pageStates.FX_BROWSER,self.pageStates.GLOBAL_SEARCH
+  if not s or not fx or not fx.open or self.fileOpen or self.finderOpen or self.catalogOpen
+     or gs and gs.open or fit.rackH<105 then return end
+  self.parkedRack=nil
+  if self:target()==s.tr and R.valid(s) and self:fxFind(s.tr,s.root) then
+    s.version=nil -- re-read by GUID before handling any input
+    self.activeRack=s
+    self.rackNext=nil
+  end
+end
+function R.parent(s)
+  return (s.pick or s.rid~=s.root) and "RACK" or "CHAIN"
+end
 function R.back(s)
   if s.monitor then R.unlisten(s)
-  elseif s.pick then s.pick=nil;work:searchStop()
-  elseif s.learn then s.learn=nil
   elseif s.drag then R.endDrag(s)
-  elseif s.mode=="macro" then s.mode=s.lastMode or "mix"
+  elseif s.learn then s.learn=nil
+  elseif s.pick then s.pick=nil;work:searchStop()
   elseif s.rid~=s.root and s.nodes[s.rid] then R.focus(s,s.rid)
-  elseif s.mode=="map" then s.mode="mix"
-  else R.close(s) end
+  else
+    if work.singlePage and R.valid(s) then
+      local chain=work:pageState("CHAIN")
+      chain.returnTo=s.root
+    end
+    R.close(s)
+  end
 end

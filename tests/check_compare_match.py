@@ -250,7 +250,7 @@ def exercise(script):
     def button(name):
         refresh()
         for s, x, y, w, hh, sz in texts():
-            if s == name and 320 <= y <= 360 and sz == 0:
+            if s == name and 295 <= y <= 353 and sz >= 12:
                 click(x + w / 2, y + hh / 2)
                 refresh()
                 return

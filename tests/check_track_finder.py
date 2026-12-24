@@ -28,7 +28,7 @@ function r.EnumProjects() return H.project end
 function r.CountTracks() return #H.tr end
 function r.GetTrack(_,i) return H.tr[i+1] end
 function r.GetTrackGUID(t) return t.id end
-function r.GetExtState(_,k) return H.prefs[k] or "" end
+function r.GetExtState(_,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
 function r.SetExtState(_,k,v) H.prefs[k]=v end
 function r.DeleteExtState(_,k) H.prefs[k]=nil end
 function r.GetProjExtState(_,ns,k)
@@ -115,7 +115,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     step()
     step()
     assert h.reads == 0 and fit.ratio == ratio
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     assert work.finderOpen and s.mode == "LIVE"
     width = fit.rectW
@@ -196,7 +196,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert names() == ["T4"]
     typein(x, 278, "#90")
     assert h.sel.IP_TRACKNUMBER == 90 and s.offsets[1] > 0
-    click(width-185, 277)  # RESET
+    click(width-266, 277)  # RESET
     assert s.offsets[1] == 0 and not h.writes
     # Ordinary solo states are temporary. Solo safe and subsequent manual
     # changes must survive early release, escape, resize and tab switches.
@@ -254,12 +254,12 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     restored()
     assert not work.finderOpen
     step()
-    click(34,273)
-    click(28,273)
+    click(int(fit.rectW * .30) - 38, 273)
+    click(fit.rectW - 50, 273)
     reads=h.reads
     step(dt=1)
     assert not work.finderOpen and h.reads==reads
-    click(34,273)
+    click(int(fit.rectW * .30) - 38, 273)
     click(45,313)
     start()
     h.exit()
@@ -316,12 +316,12 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     step()
 
     # Enable 5 s capture from the wide finder header; the button cycles 5/15/30/off.
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     assert work.finderOpen and s.mode == "LIVE"
     width = fit.rectW
     xf = min(370, max(250, int(width*.265)))
-    hist_btn_x, hist_btn_y = xf + (width - 4 - xf - 6) - 372 + 12 + 33, 277
+    hist_btn_x, hist_btn_y = xf + (width - 4 - xf - 6) - 372 - 81 + 12 + 33, 277
     click(hist_btn_x, hist_btn_y)
     st = stats()
     assert st["enabled"] and st["window"] == 5 and st["count"] == 0
@@ -329,7 +329,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     # HIST mode before any capture is empty and keeps the finder usable.
     click(60, 405)
     assert s.mode == "HIST" and len(s.rows) == 0
-    click(28, 273)
+    click(fit.rectW - 50, 273)
     assert not work.finderOpen and work.trackHistoryStats()["window"] == 5
 
     # Capture with the big view closed; only 5 s window events are stored.
@@ -354,7 +354,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert after["reads"] == frozen["reads"] and after["polls"] == frozen["polls"]
 
     # Opening the finder after stopping still shows the captured window in order.
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     click(60, 405)  # HIST
     assert s.mode == "HIST" and names() == ["T7", "T2", "T4"], names()
     assert all(s.rows[i].hAge >= 0 for i in range(1, 4))
@@ -407,7 +407,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     st = stats()
     assert not st["enabled"] and st["window"] == 0 and st["count"] == 0 and h.prefs["trackHistory"] == "0"
     # Disabled: close the finder, then no capture even while playing.
-    click(28, 273)
+    click(fit.rectW - 50, 273)
     assert not work.finderOpen
     h.ps = 1
     t[1].l, t[2].r, t[4].l, t[7].l = .5, .5, .5, .5
@@ -416,9 +416,9 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert h.reads == reads and stats()["polls"] == polls and stats()["count"] == 0
 
     # Overhead on: measure a 2 s simulated playback with the finder closed.
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     click(hist_btn_x, hist_btn_y)  # off -> 5
-    click(28, 273)
+    click(fit.rectW - 50, 273)
     h.ps = 1
     t[1].l, t[3].l = 0, 0
     before = stats()
@@ -444,7 +444,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     run(.3)
     b = stats()
     assert b["project"] != old_project and b["count"] > 0
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     click(60, 405)
     assert s.mode == "HIST" and names() == ["T2", "T4", "T7"], names()
@@ -455,12 +455,12 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert not work.finderOpen
     step()
     # Back on project A history is isolated and empty for this window.
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     click(60, 405)
     assert s.mode == "HIST" and len(s.rows) == 0, names()
     assert work.trackHistoryStats()["window"] == 5
-    click(28, 273)
+    click(fit.rectW - 50, 273)
 
     # A stale event ages out of the selected 5 s window while playback runs.
     t[2].r, t[4].l, t[7].l = 0, 0, 0
@@ -482,7 +482,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert stats()["count"] > 0
     h.ps = 0
     step()
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     click(60, 405)
     assert len(s.rows) > 0
     click(185, 405)
@@ -604,11 +604,11 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     fx = min(370, max(250, int(width*.265)))
     fw = width - 4 - fx - 6
     right = fx + fw - 22
-    hist_x = fx + fw - 372 + 12 + 33
+    hist_x = fx + fw - 372 - 81 + 12 + 33
     name_x, time_x, y_header = fx + 110, right - 184, 307
 
     # ---- Enable 5 s history; precision and sampling rate are explicit ----
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     assert work.finderOpen and s.mode == "LIVE"
     click(hist_x, 277)
@@ -623,7 +623,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     texts = [rt[i][1] for i in range(1, len(rt)+1)]
     assert any("OBSERVED PEAK" in str(x) and "10 HZ" in str(x) and "NOT TRUE PEAK" in str(x)
                for x in texts), texts
-    click(28, 273)  # close finder: capture still runs in the background
+    click(fit.rectW - 50, 273)  # close finder: capture still runs in the background
     assert not work.finderOpen
 
     # ---- Project A: L/R peaks, sustained overload merge, role classification ----
@@ -689,7 +689,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert abs(t1s[0].startPos - 10.8) < 1e-6 and abs(t1s[0].peakL - 1.05) < 1e-6
 
     # ---- HIST rows show observed L/R, merged overload summary, roles, time ----
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     click(60, 405)
     assert s.mode == "HIST" and names()[:3] == ["T1", "T3", "T2"], names()
     r2, i2 = find("T2")
@@ -832,7 +832,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert len(segs("B", "T8")) == 1 and abs(segs("B", "T8")[0].peakL - 1.05) < 1e-6
     assert len(segs("B", "T10")) == 1 and abs(segs("B", "T10")[0].peakL - 1.06) < 1e-6
 
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     click(60, 405)
     assert s.mode == "HIST" and names()[:3] == ["T9", "T10", "T8"], names()
@@ -900,7 +900,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert st["project"] == "A" and st["overloads"] == 4
     assert len(overloads("B")) == 0 and len(overloads("A")) == 4
     assert st["count"] == 0  # T01 window history is still per-project and starts fresh
-    click(34, 273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     click(60, 405)
     assert s.mode == "HIST" and names() == ["T1", "T3", "T2"], names()
@@ -981,7 +981,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     click(64,340,2)
     assert t[2].I_FOLDERCOMPACT == 0 and h.writes == 4
     click(56,319)
-    click(34,273)
+    click(int(fit.rectW * .30) - 38, 273)
     s = work.pageStates.TRACK_FINDER
     assert s.mode == "LIVE" and [s.rows[i].id for i in (1,2)] == ["T2","T4"]
     s.mode,s.reset = "ALL",True

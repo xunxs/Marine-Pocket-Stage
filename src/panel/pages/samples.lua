@@ -14,7 +14,7 @@ local function draw(self,_,c)
   local top,available,rows,rowH
   top=expanded and 326 or 331
   if expanded and height>=188 then
-    top=top+33+(self:pageState("BASKET").open and focus.shelfHeight(height) or 0)
+    top=focus.shelfY(self,height)+(self:pageState("BASKET").open and focus.shelfHeight(height) or 0)
   end
   available=height-(top-260)-10
   if not expanded and available>=66 and self.directory and (self.fileDeep or self.hasAudio) then
@@ -85,7 +85,7 @@ local function draw(self,_,c)
     local value=object.dir and (object.reading and "..." or object.open and tostring(#object.children) or "")
       or object.category~="OTHER" and object.category or object.type
     local color=object.dir and c.accent or c.accents[2]
-    local tip=object.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: AUDITION / DRAG: INSERT"
+    local tip=object.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: PLAY / DRAG: INSERT"
     if not object.dir then tip=tip.."  ·  "..self:metaTagText(object.path,object) end
     local hot,cy,y=c:row(i,tip,active,nil,nil,object.dir)
     if indent>0 then rect(x+11+indent-8,y,1,rowH,line) end

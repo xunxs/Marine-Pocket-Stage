@@ -13,6 +13,7 @@ SIZE=27
 STEPS=100
 SPAN=135
 SCALE=6
+DPI_SIZES={100:SIZE,150:41,200:54}
 ICE='#6EB8F2'
 LEMON='#F8CE22'
 BERRY='#F38DAE'
@@ -64,7 +65,7 @@ def shell(style,night=False):
             dot(d,(13.5,13.8),8.45,'#2B324B' if night else '#FCF8FC')
     return im
 
-def frame(pos,style='C',night=False):
+def frame(pos,style='C',night=False,size=SIZE):
     assert -STEPS<=pos<=STEPS and style in KINDS
     im=shell(style,night).copy()
     d=ImageDraw.Draw(im)
@@ -79,24 +80,30 @@ def frame(pos,style='C',night=False):
         if pos:
             arc(d,0,degrees,ink)
         dot(d,point(degrees,6),1.78,ink)
-    out=im.resize((SIZE,SIZE),Image.Resampling.BOX)
+    out=im.resize((size,size),Image.Resampling.BOX)
     if style=='C' and not pos:
-        pxfont.draw_sprite(ImageDraw.Draw(out),'heart',10,11,1,ImageColor.getrgb(BERRY))
+        # Draw at the same relative position at every DPI. The source sprite
+        # is pixel art, so nearest-neighbor keeps the heart stable when the
+        # host switches between 100%, 150%, and 200% assets.
+        scale=size/SIZE
+        pxfont.draw_sprite(ImageDraw.Draw(out),'heart',round(10*scale),round(11*scale),max(1,round(scale)),ImageColor.getrgb(BERRY))
     return out
 
-def stack(style,night=False):
-    im=Image.new('RGBA',(SIZE,(2*STEPS+1)*SIZE))
+def stack(style,night=False,size=SIZE):
+    im=Image.new('RGBA',(size,(2*STEPS+1)*size))
     for k in range(-STEPS,STEPS+1):
-        im.paste(frame(k,style,night),(0,(k+STEPS)*SIZE))
+        im.paste(frame(k,style,night,size),(0,(k+STEPS)*size))
     return im
 
 def save_all(folder):
-    for style in KINDS:
-        target=Path(folder) if style=='C' else Path(folder)/('Pan'+style)
-        target.mkdir(exist_ok=True)
-        strip=stack(style)
-        for panel in ('tcp','mcp'):
-            strip.save(target/(panel+'_pan_knob_stack.png'),optimize=True)
+    for dpi,size in DPI_SIZES.items():
+        root=Path(folder) if dpi==100 else Path(folder)/str(dpi)
+        for style in KINDS:
+            target=root if style=='C' else root/('Pan'+style)
+            target.mkdir(parents=True,exist_ok=True)
+            strip=stack(style,size=size)
+            for panel in ('tcp','mcp'):
+                strip.save(target/(panel+'_pan_knob_stack.png'),optimize=True)
 
 def layouts():
     result=[]

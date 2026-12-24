@@ -101,7 +101,7 @@ function work:rememberSample(path)
 end
 function work:sampleMenu(recent,quick)
   self:sampleHistory()
-  local dir=self.directory
+  local dir=self.directory~="" and self.directory or nil
   local list=recent and self.recent or self.sampleFav
   local inList=find(list,dir)
   local choices={}

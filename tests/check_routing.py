@@ -118,7 +118,7 @@ function r.Undo_OnStateChangeEx2(p,desc,which,flags)
 end
 function r.EnumProjects() return H.project end
 function r.GetProjectStateChangeCount() return H.version end
-function r.GetExtState(_,k) return H.prefs[k] or "" end
+function r.GetExtState(_,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
 function r.SetExtState(_,k,v) H.prefs[k]=v end
 function r.DeleteExtState(_,k) H.prefs[k]=nil end
 function r.GetProjExtState() return 1,"" end
@@ -215,13 +215,12 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert fit.rackH >= 105 and fit.rectW >= 926
 
     W = fit.rectW
-    colx = math.floor(W * .68)
-    open_x, open_y = colx + 155, 273
+    open_x, open_y = W - 40, 273
     # The compact header must keep its search and clear targets intact.
     click(open_x, open_y)
     wide = state("ROUTING_WIDE")
     assert wide.open
-    click(33, 276)
+    click(W - 50, 276)
     assert not wide.open
     click(open_x, open_y)
     assert wide.open

@@ -1,5 +1,5 @@
--- MARINE 4.9.2 Preview • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 4.9.2"
+-- MARINE 5.0.0 • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 5.0.0"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -92,7 +92,7 @@ local function install()
   if r.GetPlayState() ~= 0 or r.GetExtState(ns, "deckRunning") == "1" then
     error("请先停止播放或录音，并退出掌机再运行 Install.lua。4.5 及以上版本若已隐藏，请先唤回，再按住 Shift 点击掌机画面右上角的 ×。", 0)
   end
-  local src = assert(debug.getinfo(1,"S").source:match("^@(.*)[/\\]")) .. "/REAPER/"
+  local src = assert(debug.getinfo(1,"S").source:match("^@(.*)[/\\]")) .. "/Profile/"
   local root = r.GetResourcePath() .. "/"
   local tasks = {}
   local function queue(path, data)
@@ -143,6 +143,13 @@ local function install()
     end
     local id = r.AddRemoveReaScript(true, 0, root .. panel, true)
     if not id or id <= 0 then error("无法注册掌机动作。", 0) end
+    if not r.MarineDeck_Scope and r.ReverseNamedCommandLookup then
+      -- WALTER needs a registered command before the new theme opens.
+      local toggle=r.AddRemoveReaScript(true,0,root.."Scripts/MarineVSTAGE/MARINE_Toggle.lua",true)
+      if toggle and toggle>0 and r.ReverseNamedCommandLookup(toggle)=="RS2e825edbb413618c46bd0558c524ef427eb99411" then
+        r.SetExtState(ns,"firstSessionKey","1",false)
+      end
+    end
     return id
   end)
   if not ok then
@@ -163,6 +170,11 @@ local function install()
 
   local theme = root .. "ColorThemes/MarinePocketStage_Night.ReaperThemeZip"
   r.OpenColorThemeFile(theme)
+  if r.GetExtState(ns,"firstSessionKey")=="1" and r.ThemeLayout_GetParameter and
+      r.ThemeLayout_GetParameter(0)=="marineDeckVisible" then
+    r.ThemeLayout_SetParameter(0,2,false)
+    r.ThemeLayout_RefreshAll()
+  end
   for k,v in pairs({deckArt="3", canvasArt="1", canvasLevel="2", moonlight="2", skyRuler="1", glassSweep="1"}) do
     if r.GetExtState(ns, k) == "" then r.SetExtState(ns, k, v, true) end
   end
@@ -171,7 +183,7 @@ local function install()
   local function verify()
     if r.time_precise() - start < 0.8 then return r.defer(verify) end
     local key = mac and "⌘ + Shift + P" or "Ctrl + Shift + P"
-    local notes = {"已安装昼夜主题和掌机文件。", "保存工作并重启一次 REAPER 后，按 " .. key ..
+    local notes = {"已安装昼夜主题和掌机文件。点击走带栏右侧的翼心掌机图标即可展开或收起。", "保存工作并重启一次 REAPER 后，按 " .. key ..
         " 显示或隐藏掌机。原键位优先，可在动作列表搜索 MARINE: Show/hide。隐藏掌机仍保留壁纸。"}
     if not (r.GetLastColorThemeFile() or ""):lower():match("marinepocketstage_night%.reaperthemezip$") then
       notes[#notes+1] = "请在主题菜单选择 MarinePocketStage_Night。"

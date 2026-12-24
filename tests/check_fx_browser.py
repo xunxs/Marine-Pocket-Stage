@@ -24,7 +24,7 @@ H.fx={
 }
 for i=1,32 do H.fx[#H.fx+1]={"VST: Number "..i.." (Test)","test"..i} end
 function reaper.GetResourcePath() return H.root end
-function reaper.GetExtState(ns,k) return H.prefs[k] or "" end
+function reaper.GetExtState(ns,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
 function reaper.SetExtState(ns,k,v) H.prefs[k]=v end
 function reaper.DeleteExtState(ns,k) H.prefs[k]=nil end
 function reaper.EnumInstalledFX(i)
@@ -98,10 +98,25 @@ with TemporaryDirectory() as tmp:
     def expand():
         click(left + 118, 272)
         assert work.catalogOpen
-        click(left + 228, 272)
+        click(int(width * .68) - 38, 272)
         state = work.pageStates.FX_BROWSER
         assert state.open and len(state.results) == len(h.fx)
         return state
+
+    # The three WIDE entries use one navigation row. Opening FX CHAIN
+    # must not scan the library, create a rack, or insert any effects.
+    click(int(width * .68) - 38, 272)
+    fx = work.pageStates.FX_BROWSER
+    assert fx.open and not work.catalogOpen and not work.activeRack
+    click(206, 277)  # SAMPLES
+    assert work.fileOpen and work.sampleWide and not fx.open
+    click(42, 277)  # ROUTING
+    routing = work.pageStates.ROUTING_WIDE
+    assert routing.open and not work.fileOpen and not work.sampleWide
+    click(122, 277)  # FX RACK
+    assert fx.open and not routing.open and not work.catalogOpen
+    click(width - 50, 277)  # COMPACT
+    assert not fx.open and not work.activeRack and not h.reads and not len(h.adds)
 
     s = expand()
     assert h.reads == len(h.fx) + 1
@@ -109,11 +124,11 @@ with TemporaryDirectory() as tmp:
         "REVERB", "METER", "OTHER", "EQ", "DYNAMICS", "INST", "DELAY"]
     assert s.results[1].display == "Star Delay"
     assert len(h.adds) == 0 and not h.prefs.fxGroups
-    click(width - 30, 277)
+    click(width - 111, 277)
     assert s.offsets[2] > 0 and work.offsets[2] == 0
-    click(width - 62, 277)
+    click(width - 143, 277)
     assert s.offsets[2] == 0
-    click(width - 105, 277)
+    click(width - 186, 277)
     assert s.size == 4
     click(x + 140, 338)
     first = s.results[1].label
@@ -134,18 +149,31 @@ with TemporaryDirectory() as tmp:
     assert s.group == 1 and len(s.names) == 1  # cancel deletion
     click(38, 367)
     assert not s.group
-    typein(x + 55, 277, "maker star")
+    typein(x + 142, 277, "maker star")
     assert len(s.results) == 2
     click(x + 46, 307, 3)
     assert s.format == "VST3" and len(s.results) == 1
     click(x + 159, 307, 2)
     assert s.maker == "Maker"
-    click(x + 55, 277, right=True)
+    # Switching subviews or tools keeps the expanded filters and scroll state.
+    click(x + 46, 277)  # CHAIN
+    assert not work.catalogOpen and s.open and not work.activeRack
+    click(x + 64, 310)  # ADD FX › opens the library
+    assert work.catalogOpen and s.open and len(s.results) == 1
+    click(206, 277)
+    assert work.sampleWide and not s.open
+    click(42, 277)
+    assert routing.open and work.catalogOpen
+    click(122, 277)
+    assert s.open and not routing.open and work.catalogOpen
+    assert s.maker == "Maker" and s.query == "maker star" and len(s.results) == 1
+    assert not len(h.adds) and h.reads == len(h.fx) + 1
+    click(x + 142, 277, right=True)
     assert not s.query and len(s.results) == 2
-    click(width - 270, 277)
+    click(width - 351, 277)
     assert not s.format and not s.maker and len(s.results) == len(h.fx)
     assert h.reads == len(h.fx) + 1
-    click(width - 195, 277)
+    click(width - 276, 277)
     assert h.reads == 2 * (len(h.fx) + 1)
     click(x + 340, 307, 3)
     assert h.sel.IP_TRACKNUMBER == 2
@@ -165,32 +193,32 @@ with TemporaryDirectory() as tmp:
     assert len(h.adds) == 2 and h.adds[2].track == 1 and h.sel.IP_TRACKNUMBER == 2
     click(x - 45, 307)
     assert s.mode == "RECENT" and len(s.results) == 1 and s.results[1].label == first
-    click(28, 273)
+    click(width - 50, 273)
     assert not s.open and work.catalogOpen and work.fxQuery == ""
     # Compact Library uses the same multi-word rules as the expanded browser.
     star_au, star_vst3 = "AU: Maker: Star Delay", "VST3: Star Light (Maker)"
     zh_fx = "VST3: 人声延迟 (深海)"
     reads = h.reads
-    typein(left + 256, 272, "maker star")
+    typein(int(width * .68) - 151, 272, "maker star")
     assert work.fxQuery == "maker star" and len(work.fxResults) == 2
     assert {work.fxResults[1], work.fxResults[2]} == {star_au, star_vst3}
     click(left + 48, 295, 3)
     assert work.format == "VST3" and len(work.fxResults) == 1 and work.fxResults[1] == star_vst3
     click(left + 48, 295, right=True)
     assert not work.format and len(work.fxResults) == 2
-    typein(left + 256, 272, "  Star   MAKER ")
+    typein(int(width * .68) - 151, 272, "  Star   MAKER ")
     assert len(work.fxResults) == 2
-    typein(left + 256, 272, "人声")
+    typein(int(width * .68) - 151, 272, "人声")
     assert len(work.fxResults) == 1 and work.fxResults[1] == zh_fx
-    typein(left + 256, 272, "延迟 深海")
+    typein(int(width * .68) - 151, 272, "延迟 深海")
     assert len(work.fxResults) == 1 and work.fxResults[1] == zh_fx
-    typein(left + 256, 272, "延迟 不存在")
+    typein(int(width * .68) - 151, 272, "延迟 不存在")
     assert len(work.fxResults) == 0
-    click(left + 278, 272)
+    click(int(width * .68) - 125, 272)
     assert work.fxQuery == "" and len(work.fxResults) == len(h.fx)
-    typein(left + 256, 272, "   ")
+    typein(int(width * .68) - 151, 272, "   ")
     assert work.fxQuery == "" and len(work.fxResults) == len(h.fx)
-    typein(left + 256, 272, "maker star")
+    typein(int(width * .68) - 151, 272, "maker star")
     click(left + 230, 295)
     assert work.starOnly and len(work.fxResults) == 1 and work.fxResults[1] == first
     click(left + 230, 295)
@@ -199,7 +227,7 @@ with TemporaryDirectory() as tmp:
     click(left + 118, 272, right=True)
     assert h.reads == reads + len(h.fx) + 1
     assert work.fxQuery == "maker star" and len(work.fxResults) == 2
-    click(left + 278, 272)
+    click(int(width * .68) - 125, 272)
     assert work.fxQuery == "" and len(work.fxResults) == len(h.fx) and h.reads == reads + len(h.fx) + 1
     h.project, work.fxCollections = "B", None
     step()
@@ -235,32 +263,32 @@ with TemporaryDirectory() as tmp:
     # Expanded browser shares word order, Chinese, clear, favorites and refresh.
     click(38, 367)
     assert not s.group
-    typein(x + 55, 277, "star maker")
+    typein(x + 142, 277, "star maker")
     assert s.query == "star maker" and len(s.results) == 2
     assert {s.results[1].label, s.results[2].label} == {star_au, star_vst3}
-    typein(x + 55, 277, "  STAR   maker ")
+    typein(x + 142, 277, "  STAR   maker ")
     assert len(s.results) == 2
-    typein(x + 55, 277, "人声")
+    typein(x + 142, 277, "人声")
     assert len(s.results) == 1 and s.results[1].label == zh_fx
-    typein(x + 55, 277, "延迟 深海")
+    typein(x + 142, 277, "延迟 深海")
     assert len(s.results) == 1 and s.results[1].label == zh_fx
-    typein(x + 55, 277, "maker star 深海")
+    typein(x + 142, 277, "maker star 深海")
     assert len(s.results) == 0
-    click(width - 270, 277)
+    click(width - 351, 277)
     assert s.query == "" and not s.format and not s.maker and len(s.results) == len(h.fx)
-    typein(x + 55, 277, "   ")
+    typein(x + 142, 277, "   ")
     assert len(s.results) == len(h.fx)
-    click(width - 270, 277)
-    typein(x + 55, 277, "maker star")
+    click(width - 351, 277)
+    typein(x + 142, 277, "maker star")
     assert len(s.results) == 2
     click(x // 2, 306)
     assert s.mode == "FAV" and len(s.results) == 1 and s.results[1].label == first
     click(45, 306)
     assert s.mode == "ALL" and len(s.results) == 2
     reads = h.reads
-    click(width - 195, 277)
+    click(width - 276, 277)
     assert h.reads == reads + len(h.fx) + 1
     assert s.query == "maker star" and len(s.results) == 2
-    click(width - 270, 277)
+    click(width - 351, 277)
     assert s.query == "" and len(s.results) == len(h.fx) and h.reads == reads + len(h.fx) + 1
     print("OK: FX browser, metadata, filters, groups, persistence, recording guard, drag and track target")

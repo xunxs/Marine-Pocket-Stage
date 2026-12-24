@@ -219,5 +219,5 @@ return {
   pairName=pairName, sendOffset=sendOffset, sendSide=sendSide,
   modeName=modeName, channels=channels, fxSpec=R, fxGet=get, readFx=readFx,
   fxBinding=fxBinding, fxParamSafe=fxParamSafe,
-  sendError=sendError, routeWriteBlocked=routeWriteBlocked, requiredChannels=requiredChannels
+  feedbackPath=feedbackPath,sendError=sendError, routeWriteBlocked=routeWriteBlocked, requiredChannels=requiredChannels
 }

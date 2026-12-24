@@ -42,6 +42,65 @@ function work:text(s,x,y,w,c,center)
     GFX.x,GFX.y=x,y-3;GFX.drawstr(s)
   else px(s,x,y,1,c) end
 end
+-- Use both lines of the folded ribbon for paired gestures. Only overflow
+-- needs a delayed detail, drawn inside the existing surface after scaling.
+function work:deckHint(s,x,y,w,ink,now)
+  local prev=self.hintDetail
+  self.hintDetail=nil
+  if not s then return end
+  local short=s
+  if size(s)>w then
+    local a,b=s:match("^(.-) / (.+)$")
+    if a and size(a)<=w then
+      if fit.focused and size(b)<=w then
+        self:text(a,x,5,w,ink)
+        return self:text(b,x,16,w,ink)
+      end
+      if size(a.."...")<=w then short=a.."..." end
+    end
+    local mx,my=GFX.mouse_x,GFX.mouse_y
+    if mx>=0 and my>=0 and mx<fit.ww and my<fit.hh and not drag_mode and not self.cargo and (GFX.mouse_cap&3)==0 then
+      if prev and prev.s==s and abs(mx-prev.x)+abs(my-prev.y)<=4 then self.hintDetail=prev
+      else self.hintDetail={s=s,x=mx,y=my,show=now+.4} end
+    end
+  end
+  self:text(short,x,y,w,ink)
+end
+function work:drawHintDetail(now)
+  local t=self.hintDetail
+  if not t or now<t.show or self.touchTip or self.cargo or self.search then return end
+  local font=clamp(floor(fit.ww/105),14*fit.ratio,20*fit.ratio)
+  GFX.setfont(12,onMac and "PingFang SC" or "Microsoft YaHei UI",font)
+  -- Measure once per stationary hover, including after a resize.
+  if t.width~=fit.ww or t.font~=font then
+    local limit=max(1,fit.ww-34)
+    t.width,t.font,t.lines=fit.ww,font,{t.s}
+    t.w,t.h=GFX.measurestr(t.s)
+    if t.w>limit then
+      local line=""
+      t.lines,t.w={},0
+      for word in t.s:gmatch("%S+") do
+        local nextLine=line=="" and word or line.." "..word
+        if line~="" and GFX.measurestr(nextLine)>limit then t.lines[#t.lines+1]=line;line=word
+        else line=nextLine end
+        t.w=max(t.w,(GFX.measurestr(line)))
+      end
+      t.lines[#t.lines+1]=line
+    end
+  end
+  local bw,bh=t.w+22,#t.lines*t.h+10
+  local x=clamp(t.x+12,6,fit.ww-bw-6)
+  local y=t.y+font+9
+  if y+bh>fit.hh-5 then y=max(4,t.y-bh-12) end
+  rect(x,y,bw,bh,night.on and LCDBG or INDIGO,.98)
+  frame(x,y,bw,bh,PERI,.7,1)
+  rect(x+1,y+1,3,bh-2,MINT)
+  GFX.set(1,1,1,1)
+  for i,line in ipairs(t.lines) do
+    GFX.x,GFX.y=x+12,y+5+(i-1)*t.h
+    GFX.drawstr(line)
+  end
+end
 function work:input(x,y,l,b,d,shift,wheel)
   self.x,self.y,self.left,self.right,self.down,self.shift,self.wheel=x,y,l,b,d,shift,wheel
   -- Drop targets belong to this frame's pointer position only. The pending
@@ -162,6 +221,7 @@ end
 --@@REGISTRY@@
 local focus={sizes={15,18,21,24}}
 --@@STRIP@@
+--@@CRYSTAL@@
 --@@FOCUS@@
 --@@RACK@@
 --@@FX_GROUPS@@
@@ -169,4 +229,7 @@ local focus={sizes={15,18,21,24}}
 --@@GLOBAL_SEARCH@@
 --@@FX_RACK@@
 --@@PAGE_MODULES@@
+-- Host extensions with additional tool columns keep their registered slots.
+work.singlePage=#ui.tools==1 and r.GetExtState("MarinePocketStage4","rackLayout")~="columns"
+fit.singlePage=work.singlePage
 end)()

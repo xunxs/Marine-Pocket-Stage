@@ -1,5 +1,6 @@
 """One stdio process binds to exactly one enabled local REAPER session."""
 import ctypes
+from contextlib import closing, suppress
 from ctypes import wintypes
 import json
 import re
@@ -15,6 +16,7 @@ import win32pipe
 
 MAX_REQUEST = 16384
 MIDI_REQUEST = 256 * 1024
+MAX_REPLY = 512 * 1024
 
 
 class Bridge:
@@ -76,26 +78,33 @@ class Bridge:
                 raise OSError()
             win32pipe.SetNamedPipeHandleState(handle, win32pipe.PIPE_READMODE_MESSAGE, None, None)
 
+            # These three operations never overlap. Drain any cancelled I/O
+            # before the event is reused or released, including on wait errors.
             def transfer(fn, data):
+                win32event.ResetEvent(event)
                 op = pywintypes.OVERLAPPED()
-                op.hEvent = win32event.CreateEvent(None, True, False, None)
+                op.hEvent = event
                 status, buf = fn(handle, data, op)
-                if status == 997 and win32event.WaitForSingleObject(op.hEvent, 3200) != 0:
-                    win32file.CancelIo(handle)
+                if status == 997:  # ERROR_IO_PENDING
                     try:
-                        win32file.GetOverlappedResult(handle, op, True)
-                    except pywintypes.error:
-                        pass
-                    raise TimeoutError()
+                        if win32event.WaitForSingleObject(event, 3200) != win32event.WAIT_OBJECT_0:
+                            raise TimeoutError()
+                    except BaseException:
+                        with suppress(pywintypes.error):
+                            win32file.CancelIo(handle)
+                        with suppress(pywintypes.error):  # may report ERROR_OPERATION_ABORTED
+                            win32file.GetOverlappedResult(handle, op, True)
+                        raise
                 size = win32file.GetOverlappedResult(handle, op, True)
                 if fn is win32file.ReadFile:
                     return bytes(buf[:size])
                 if size != len(data):
                     raise OSError()
 
-            transfer(win32file.WriteFile, message)
-            reply = transfer(win32file.ReadFile, 512 * 1024)
-            transfer(win32file.WriteFile, b".")
-            return reply
+            with closing(win32event.CreateEvent(None, True, False, None)) as event:
+                transfer(win32file.WriteFile, message)
+                reply = transfer(win32file.ReadFile, MAX_REPLY)
+                transfer(win32file.WriteFile, b".")
+                return reply
         finally:
             handle.Close()

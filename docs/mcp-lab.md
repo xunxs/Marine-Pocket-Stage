@@ -1,8 +1,8 @@
 # MARINE MCP · 接口与验证记录
 
-普通用户请先看 [MCP 1.0.0 安装与权限](mcp.md)。本文面向开发者，记录 Windows 独立测试环境、接口示例和分阶段验证结果。涉及七轨样例、自动测试、开发机命令和历次限制的段落仅适用于对应的测试版本。
+普通用户请先看 [MCP 1.1.0 安装与权限](mcp.md)。本文面向开发者，记录 Windows 独立测试环境、接口示例和分阶段验证结果。涉及七轨样例、自动测试、开发机命令和历次限制的段落仅适用于对应的测试版本。
 
-[时间线编辑](#在已绑定工程中编排素材) · [区间包络](#区间包络) · [本地文件输出](#本地文件输出) · [FX](#阶段-4-的批量操作与-fx) · [音频与范围授权](#阶段-5-的测量候选与授权) · [架构](mcp-architecture.md)
+[1.1.0 接入、插件、速度与 MIDI](mcp-primitives.md) · [时间线编辑](#在已绑定工程中编排素材) · [区间包络](#区间包络) · [本地文件输出](#本地文件输出) · [FX](#阶段-4-的批量操作与-fx) · [音频与范围授权](#阶段-5-的测量候选与授权) · [架构](mcp-architecture.md)
 
 ## 先试只读查询
 
@@ -50,11 +50,11 @@
 | `marine_project_get` | 无参数。返回当前会话的工程引用、宿主版本、权限、能力、轨道总数、播放录音状态、工程时长、当前位置（秒与四分音符）、该位置的速度和拍号与宿主取样时刻 |
 | `marine_tracks_list` | 必填 `project_ref`。可用 `name_contains` 做字面子串过滤，`fields` 指定需要的属性，`item_count` 可核对每轨片段数。传 `[]` 只返回引用、轨名和轨号，跳过音量等可选属性的读取。默认 64 条，最多 256 条。带上原条件，将 `next_cursor` 作为下一页的 `cursor` |
 | `marine_routing_get` | 可按精确轨名 `track_name` 直接查询，也可给出 `project_ref` 和 `track_refs`。方向为 `sends`、`receives` 或默认的 `both`。返回对端、父轨、发送位置、声道起点与宽度、增益、静音、MIDI 开关和主发送状态 |
-| `marine_fx_list` | 给出 `project_ref` 和 `track_refs`。按先序列出普通轨道 FX、实例及父容器引用、容器内位置和启用状态。`name` 沿用掌机显示名，另列可取得的用户别名 `alias` 和插件原名 `plugin_name`。也可传 `fx_ref` 分页读取单个实例的参数。不返回输入 FX、插件路径或声音 |
+| `marine_fx_list` | 给出 `project_ref` 和 `track_refs`。按先序列出普通轨道 FX、实例及父容器引用、容器内位置和启用状态。`name` 沿用掌机显示名，另列可取得的用户别名 `alias` 和插件原名 `plugin_name`。也可传 `fx_ref` 分页读取单个实例的参数。实验版还可传 `installed` 查询已扫描的 VST/VST3。不返回输入 FX、插件路径或声音 |
 | `marine_audio_measure` | 读取指定轨道的 FX 前片段，返回采样峰值、RMS 和左右声道相关性。需要工程与轨道引用、信号位置和时间范围 |
-| `marine_timeline_get` | `view` 默认 `items`，可传 `track_ref` 过滤。`markers` 同时列出标记和区域。`notes` 需传 `item_ref`。每页最多 128 项，按原条件传回 `next_cursor` |
+| `marine_timeline_get` | `view` 默认 `items`，可传 `track_ref` 过滤。`markers` 同时列出标记和区域。`notes` 和 `cc` 需传 `item_ref`。`tempo` 读取工程的速度与拍号图。每页最多 128 项，按原条件传回 `next_cursor` |
 | `marine_envelope_get` | 指定轨道音量、声像或 FX 参数，读取时间段内的基础包络点、实际单位、曲线和写保护原因。每页最多 256 点 |
-| `marine_changes_preview` | 使用当前工程和目标引用，预览工程初始化、区域、轨道、片段、发送、FX、推子、包络、本地文件及任务范围。返回差异、潜在回路或已满足的状态 |
+| `marine_changes_preview` | 使用当前工程和目标引用，预览工程初始化、速度图、区域、轨道、片段、发送、FX（含旁通）、推子、包络、本地文件及任务范围。返回差异、潜在回路或已满足的状态 |
 
 只查一条直接发送时可以先调用 `marine_routing_get`，无需先遍历工程。
 
@@ -70,7 +70,7 @@
 - `connected` 表示至少一条直连音频发送覆盖目标两个声道。声道从 1 开始，单声道和关闭音频的 MIDI 发送不会误报为双声道。发送即使已静音仍算建立，须单独看 `muted` 和 `silent_gain`。接通不代表压缩器已接收信号。
 - `not_connected` 表示已定位两端，查不到覆盖该声道对的单条直连。没有推断文件夹回路、两路单声道组合或 FX 引脚。
 - 遇到重名、缺失和过期引用时按 `unknown` 处理。检查错误码与候选，再按 `track_ref` 查询。重名目标可通过对端引用逐条比对。匹配忽略 ASCII 大小写，中文按原文匹配。名称一律视为数据。
-- 路由查询最多 32 条轨道，FX 查询最多 80 条轨道，每次合计最多 512 条路由或 FX。普通请求上限 16 KiB，含 MIDI 音符的批次上限 256 KiB，回包上限 512 KiB。过大时拆分请求。硬件输出仅返回数量。轨号和 FX 同级位置从 1 开始，发送索引从 0 开始且可能变化。
+- 路由查询最多 32 条轨道，FX 查询最多 80 条轨道，每次合计最多 512 条路由或 FX。普通请求上限 16 KiB，含 MIDI 音符或 CC 的批次上限 256 KiB，回包上限 512 KiB。过大时拆分请求。硬件输出仅返回数量。轨号和 FX 同级位置从 1 开始，发送索引从 0 开始且可能变化。
 - 大量路由可按单轨、单方向翻页。传 `project_ref`、只含一个引用的 `track_refs`、`direction`（`sends` 或 `receives`）和 `limit`（1 至 512），后续带上 `cursor`。不混用目标过滤，避免拿一页数据断言没有连接。单轨 FX 超过上限时暂不支持翻页。
 - 轨道游标跟踪匹配结果的引用、位置和文件夹关系。路由游标跟踪有序的对端和声道映射。推子或全局计数单独变化不会让游标失效。属性在每页读取时取样，不保证多页属于同一时刻。
 - `READ_UNAVAILABLE` 的 `field` 标明未取得的轨道属性，不能将其当成静音、零增益或默认声道数。
@@ -95,7 +95,7 @@
 }
 ```
 
-以下规则适用于每一条立体声发送。两端声道对均从奇数开始，范围为 1/2 到 127/128。源轨必须已有相应声道。发送位置固定为推子和声像后，MIDI 关闭。`gain_db` 默认为 0，允许 -60 到 0 dB。已有同映射但电平不同的发送仍返回 `SEND_CONFLICT`。目标声道不足时，默认返回 `CHANNEL_EXPANSION_REQUIRED`。传 `allow_channel_expansion: true` 只允许把扩展列入差异。主输出与 FX 保持原样。
+以下规则适用于每一条立体声发送。两端声道对均从奇数开始，范围为 1/2 到 127/128。源轨必须已有相应声道。默认发送位置为推子和声像后，MIDI 关闭。1.1.0 还支持[切换发送位置、开启 MIDI 与管理直通](mcp-primitives.md)。`gain_db` 默认为 0，允许 -60 到 0 dB。已有同映射但电平不同的发送仍返回 `SEND_CONFLICT`。目标声道不足时，默认返回 `CHANNEL_EXPANSION_REQUIRED`。传 `allow_channel_expansion: true` 只允许把扩展列入差异。主输出与 FX 保持原样。
 
 | 返回状态 | 如何解读 |
 | --- | --- |
@@ -113,7 +113,7 @@
 
 掌机可以收起或退出。运行 **Show binding status / pending review** 可找回原窗口。没有确认请求时显示连接状态。**Show simulated confirmation** 仅供界面测试，真实请求待处理时不会另外弹出模拟窗。
 
-混合批次可提交 1 至 32 个操作，纯改名最多 80 个，含会话凭据的普通请求上限 16 KiB，含 MIDI 音符的批次上限 256 KiB。名字最长 128 个字符且 UTF-8 不超过 256 字节，禁止空白名称、控制字符、换行及会被路径遮蔽的内容。以下为 `marine_changes_preview` 的输入示意，替换尖括号里的引用后调用。
+混合批次可提交 1 至 32 个操作，纯改名最多 80 个，含会话凭据的普通请求上限 16 KiB，含 MIDI 音符或 CC 的批次上限 256 KiB。名字最长 128 个字符且 UTF-8 不超过 256 字节，禁止空白名称、控制字符、换行及会被路径遮蔽的内容。以下为 `marine_changes_preview` 的输入示意，替换尖括号里的引用后调用。
 
 ```json
 {
@@ -139,11 +139,11 @@
 
 | 调用 | 宿主行为 |
 | --- | --- |
-| `marine_changes_preview` | 不写工程，不弹窗。允许申请写入的绑定在有实际差异时返回 `plan_id` 和 120 秒有效期。无差异直接返回 `already_satisfied` |
+| `marine_changes_preview` | 不写工程，不弹窗。允许申请写入的绑定在有实际差异时返回 `plan_id` 和 600 秒有效期。提交后 ASK 审核另计 120 秒。无差异直接返回 `already_satisfied` |
 | `marine_changes_apply` | 首次提交接收 `plan_id` 和 `idempotency_key`。键用 1 至 64 位字母、数字、下划线或短横线。逐批模式下每批只展示一个确认窗，完全授权模式可直接返回执行结果。返回 `awaiting_confirmation` 时尚未写入 |
 | `marine_changes_status` | 用原 `idempotency_key` 查询。批准后宿主自行执行，客户端无需再次提交。成功返回 `applied`、`verified`、`local_refs`、实际修订，宿主生成撤销记录时附 `undo_label` |
 
-**确认与重试。** 确认只在 REAPER 内完成。窗口关闭、拒绝、过期、客户端进程退出、检测到工程切换或录音均阻止待确认批次执行。相同键和计划复用结果，同键换计划或同计划换键均被拒绝。其他请求遇到在途确认返回 `BUSY`，不占键。最多保留 64 份未提交预览和每次绑定 256 份已受理记录。重试不延长有效期。断开宿主绑定后清空内存记录。超时先查状态，遇到 `unknown` 先核实工程，避免重放。
+**确认与重试。** 确认只在 REAPER 内完成。窗口关闭、拒绝、过期、客户端进程退出、检测到工程切换或录音均阻止待确认批次执行。相同键和计划复用结果，同键换计划或同计划换键均被拒绝。其他请求遇到在途确认返回 `BUSY`，不占键。最多保留 64 份未提交预览和每次绑定 256 份已受理记录。重试不延长有效期。断开宿主绑定后清空内存记录。超时先查状态，`not_found` 表示当前绑定查无记录。遇到 `unknown` 先核实工程，避免重放。
 
 **两次复核。** 首次应用前及用户批准后，按 GUID、当前名称、层级、相关声道和路由重新计算差异。选轨、缩放、无关推子和单独的版本变化不会触发额外确认。目标全部已满足时不写入。部分完成或发生冲突时停止，返回 `PLAN_CHANGED` 或具体错误。只有重新预览才能提交变化后的方案。
 
@@ -151,7 +151,7 @@
 
 ## 在已绑定工程中编排素材
 
-复用 `marine_changes_preview`、`marine_changes_apply` 和 `marine_changes_status`。客户端仍使用原来的项目引用、预览计划和幂等键。编排只接收确定的操作，试听和参数迭代在后续的任务范围内完成。每批最多 32 项。含 MIDI 音符的批次最多 256 KiB，其余最多 16 KiB。
+复用 `marine_changes_preview`、`marine_changes_apply` 和 `marine_changes_status`。客户端仍使用原来的项目引用、预览计划和幂等键。编排只接收确定的操作，试听和参数迭代在后续的任务范围内完成。每批最多 32 项。含 MIDI 音符或 CC 的批次最多 256 KiB，其余最多 16 KiB。
 
 - `build_lab.py --empty --reaper <exe>` 创建新的独立配置、空白 `lab.rpp` 和 `Media` 目录。可加 `--deck`。该目录的 `probe.ps1` 只查询工程和前五个片段。空白工作区启用 WaveOut 播放，未启用输入。不会替换当前工程，也不会自动绑定。
 - `project.initialize` 须单独预览。仅允许停止且没有轨道、标记、区域或速度变更的空工程。设置 `tempo_bpm`（20 到 400）、`numerator` 和 `denominator`（默认 4/4）。`region.add` 接收 `name`、`start_ms`、`end_ms` 和可选的 `color_rgb`，可批量标注结构。
@@ -159,7 +159,7 @@
 - `track.create` 可以传六位十六进制 `color_rgb`。配置 `parent_local_ref` 时，在同一个纯建轨批次中先建父轨，子树连续排列。宿主计算并闭合文件夹层级，回读实际父轨。不能借此重排工程原有轨道。
 - `item.insert_audio` 用 `start_ms` 定位。先将可信的单声道或立体声 WAV 放在已保存工程旁的 `Media` 目录中。文件名限 1 到 80 个英文字母、数字、下划线或短横线加 `.wav`。不接受路径。临写时核对文件位置、大小、格式、时长和首尾数据摘要。该检查无法发现只发生在大文件中段的等长替换。预览和执行期间请保持素材不变。
 - `item.insert_midi` 的 `start_tick` 从工程起点算，`notes[].tick` 从片段起点算。每四分音符 960 tick，单片段长度上限 100000000 tick，整批最多 8192 个音符。写入通道 1，逐音核验音高、起止和力度。禁止越界或同音高重叠。两类片段遇到已有片段或同批片段时间冲突会返回 `ITEM_OVERLAP`。
-- `fx.add` 追加 REAPER 自带的 ReaEQ、ReaComp、ReaLimit、ReaDelay、ReaVerbate、ReaSynth 或 ReaGate。检查实际插件路径、实例 GUID 和在线状态。返回的 `fx_ref` 可用于 `marine_fx_list`，再用 `fx.set_param` 调节。确认对话框会列出轨道、插件或片段摘要。
+- 1.1.0 可用 [已扫描插件引用](mcp-primitives.md) 加载 VST 或 VST3。原有 `fx.add` 仍可用短名追加 REAPER 自带的 ReaEQ、ReaComp、ReaLimit、ReaDelay、ReaVerbate、ReaSynth 或 ReaGate。检查实际插件路径、实例 GUID 和在线状态。返回的 `fx_ref` 可用于 `marine_fx_list`，再用 `fx.set_param` 调节。确认对话框会列出轨道、插件或片段摘要。
 - 先从 `marine_timeline_get` 取 `item_ref` 和 `item_version`。用 `item.edit` 修改 `name`、`muted`、`gain_db`（−96 到 +12 dB）、`start_ms` 或从右边裁短 `length_ms`。执行后复用回读的新版本。锁定、分组、多 take 或已变更的片段会被拒绝。
 - `item.replace_midi` 用同一对引用和 `notes` 替换片段内的**全部音符**，新音符只写通道 1，保留 CC、文本等非音符事件。多通道原谱请先确认意图。共享池、循环、外部 MIDI、偏移或变速源不开放此操作。
 - 所有工程编辑共用预览、临写核验、回读、逆序补偿与一次撤销。MCP 不接收任意文件路径、脚本或动作编号。
@@ -214,7 +214,7 @@
 
 ## 本地文件输出
 
-每个文件操作单独预览、确认和提交。用 `stem` 指定 1 至 64 个英文字母、数字、短横线或下划线，不含扩展名。要求当前工程已保存。只生成新文件，同名返回 `OUTPUT_EXISTS`。工程标签不切换。文件不进工程撤销栈。
+副本和导出各自单独预览、确认和提交。一次可合成 1 至 8 个不同名的采样。用 `stem` 指定 1 至 64 个英文字母、数字、短横线或下划线，不含扩展名。要求当前工程已保存。只生成新文件，同名返回 `OUTPUT_EXISTS`。工程标签不切换。文件不进工程撤销栈。
 
 | 操作 | 参数和结果 |
 | --- | --- |
@@ -222,9 +222,9 @@
 | `project.render` | 默认从零点导出完整母带到 `Media/<stem>.wav`。可传 `start_ms` 和 `duration_ms`（20 至 1800000），或传 `position` 为 `post_fx` 或 `post_fader` 并指定 `track_ref`。未指定时长时到工程末端，不自动追加混响尾音 |
 | `media.synthesize` | 在 `Media/<stem>.wav` 生成 20 至 4000 毫秒的短音色。传 `duration_ms` 和 1 至 8 层 `layers`，每层指定 `wave`（`sine`、`triangle`、`saw`、`square` 或 `noise`）和 `hz`（噪声为低通截止频率）。可设 `end_hz`、`sweep_ms`、`attack_ms`、`decay_ms`、`gain_db` 和 `pan`。随后以文件名调用 `item.insert_audio` |
 
-WAV 为 48 kHz 立体声浮点 32 位。渲染复用独立 REAPER 副本，保持客户端连接，状态为 `rendering` 时轮询原幂等键，可用 `stop: true` 取消。成功时应见 `state: "exported"`、`files_created: 1`、`writes_performed: 0` 和 `changes[0].file`。整曲留在本地，短片段试听仍遵守原有的 `scope.render.recipient` 授权。
+WAV 为 48 kHz 立体声浮点 32 位。渲染复用独立 REAPER 副本，保持客户端连接，状态为 `rendering` 时轮询原幂等键，可用 `stop: true` 取消。成功时应见 `state: "exported"`、`files_created` 等于输出数量、`writes_performed: 0` 和 `changes[0].file`。整曲留在本地，短片段试听仍遵守原有的 `scope.render.recipient` 授权。
 
-[编排回归](../tests/check_mcp_arrange.py)覆盖 8192 个音符批量写入与替换、片段修改和旧引用保护。[包络回归](../tests/check_mcp_envelopes.py)覆盖三条包络一起写入、局部与整段清除、边界、旧预览和第三步失败时的恢复。[文件回归](../tests/check_mcp_output.py)从空白工程验证生成素材、保存副本、导出、拒绝、取消与同名保护。
+[编排回归](../tests/check_mcp_arrange.py)覆盖 8192 个音符批量写入与替换、片段修改和旧引用保护。[包络回归](../tests/check_mcp_envelopes.py)覆盖三条包络一起写入、局部与整段清除、边界、旧预览和第三步失败时的恢复。[文件回归](../tests/check_mcp_output.py)从空白工程验证批量生成、保存副本、导出电平、拒绝、取消与同名保护。另见[1.1.0 的总线、清理和回执验证](mcp-primitives.md#本地验证)。
 
 ## 阶段 4 的批量操作与 FX
 
@@ -258,7 +258,7 @@ WAV 为 48 kHz 立体声浮点 32 位。渲染复用独立 REAPER 副本，保�
 - `fx.set_param` 可用 `value_normalized`（0 到 1），也可用 `value_display`，例如 `"-6 dB"`、`"2 kHz"`、`"18 ms"`。由宿主查询插件格式化结果并反求，预览期间不移动旋钮。单位不匹配、格式无法解析、检测到非单调或目标无法显示时拒绝。`display` 和预览的 `display_before`、`display_after` 来自插件或宿主提供的格式化接口。格式化不可用时不猜测单位或曲线。样例中 ReaComp 的 0.4 显示为 `-1.9 dB`，其他参数不可套用这个换算。
 - `param_ref` 绑定 FX 与参数身份。下标从 0 起，仅供展示。遇到 `blocked_reason` 时先查原因。已有包络、参数链接、调制或容器映射的目标，不能可靠往返定位的参数，以及已标明的离散参数不开放通用参数写入。旁通单独用 `fx.set_bypass`。不提供 Delta、内部混音控制或任意插件状态写入。
 - 确认前和临写前都重新检查引用、原值、层级和相关开关。实例离线、同名替换、位置变化或用户手动调整会阻止旧方案覆盖新状态。全部目标已满足时直接结束。回读归一化值误差超过 `0.000001` 时尝试逆序恢复，不把插件取整误报为成功。
-- 一批纯改名最多 80 项，其他批次最多 32 项。普通请求仍受 16 KiB 限制，含 MIDI 音符的批次最多 256 KiB，超出返回错误，宿主不会擅自拆成多次审批。参数分页与预检使用请求内的 FX 树，不新增逐插件后台扫描。
+- 一批纯改名最多 80 项，其他批次最多 32 项。普通请求仍受 16 KiB 限制，含 MIDI 音符或 CC 的批次最多 256 KiB，超出返回错误，宿主不会擅自拆成多次审批。参数分页与预检使用请求内的 FX 树，不新增逐插件后台扫描。
 
 ## 阶段 5 的测量、候选与授权
 
@@ -354,7 +354,7 @@ result = await run_listen_adjust(
 | --- | --- |
 | `measured` | `sample_peak_dbfs` 取最大绝对采样值，`rms_dbfs` 按整个窗口内左右两路全部样本计算。`lr_correlation` 是归一化左右声道内积，分母为零时为 null。未计算真峰值或 LUFS |
 | `silent` | 有效读取到的全零信号，分贝值为 null |
-| `unavailable` | 如纯 MIDI、窗口内无媒体、全部 take 同时播放、无可读信号或请求 `post_fx`、`post_fader`。查看 `reason` |
+| `unavailable` | 如纯 MIDI、窗口内无媒体、全部 take 同时播放、无可读信号。听取处理后的声音请用 `scope.render`。查看 `reason` |
 | `read_error` | 读取出错、超时、非有限样本或读取时信号源发生变化。与 `unavailable` 一样，`valid` 为 false，不能据此推断静音或调高推子 |
 
 ### 一份授权，多轮候选
@@ -380,7 +380,7 @@ result = await run_listen_adjust(
 - `track.set_gain` 接收固定 `delta_db` 或区间 `delta_db_range`，相对最初推子值，允许 −12 至 +6 dB。初始增益须大于零，许可区间的最高线性增益不超过 4。已有音量包络的启用状态、点和自动化项都会检查。
 - `fx.set_param` 可把固定 `value_normalized` 换成 `range_normalized`，边界在 0 到 1 之间。继续使用阶段 4 的引用、控制保护与回读。范围必须从小到大。固定改名等操作可以同批列入。
 - 试调时 `scope` 至少含一个可调字段。省略 `render` 时只验证候选改动。未指定位置的干声比较限 1 至 4 条轨道的推子，可附固定改名。原生分轨和母带渲染可试调推子及已有 FX 参数，可附固定的改名与 FX 旁通。暂不允许渲染任务增轨、创建发送或改变拓扑。
-- 试调的 `max_rounds` 为 1 至 20，只听原生基线时为 0。`duration_seconds` 为 5 至 600。预览有效期仍为 120 秒。任务时限从获准开始计算。宿主绑定计划、申请进程和幂等键，禁止在后续轮次增加目标、扩大范围或变更交付方式。
+- 试调的 `max_rounds` 为 1 至 20，只听原生基线时为 0。`duration_seconds` 为 5 至 600。预览有效期为 600 秒。任务时限从获准开始计算。宿主绑定计划、申请进程和幂等键，禁止在后续轮次增加目标、扩大范围或变更交付方式。
 
 | 调用 | 宿主行为 |
 | --- | --- |
@@ -411,7 +411,7 @@ $py = '.\build\venv\Scripts\python.exe'
 & $py -m pip install -r requirements-dev.txt -r src/mcp/requirements.txt
 & $py src/mcp/build_lab.py --reaper $exe
 & $py src/mcp/build_lab.py --reaper $exe --audio-demo
-$deck = '..\..\dist\4.9.2-preview\MARINE_4.9.2_Preview_Standalone_Win64.zip'
+$deck = 'build\release\MARINE_5.0.0_Theme_Win64.zip'
 & $py src/mcp/build_lab.py --reaper $exe --audio-demo --deck $deck
 & $py tests/check_mcp_deck.py
 & $py tests/check_mcp_access.py --reaper $exe --deck $deck
@@ -427,7 +427,7 @@ $deck = '..\..\dist\4.9.2-preview\MARINE_4.9.2_Preview_Standalone_Win64.zip'
 & $py tests/check_mcp_model.py
 & $py tests/check_mcp_writes.py --reaper $exe --expire
 & $py build_panel.py
-& $py tests/check_mcp.py --reaper $exe --extended --deck '..\..\dist\4.9.2-preview\MARINE_4.9.2_Preview_Standalone_Win64.zip'
+& $py tests/check_mcp.py --reaper $exe --extended --deck 'build\release\MARINE_5.0.0_Theme_Win64.zip'
 ```
 
 `--deck` 只使用本地独立版包的掌机资源和扩展，面板 Lua 从本工作树源码组装。交互实验包使用本地启动脚本打开掌机，QA 实例只使用测试入口。省略它可只测无掌机路径。新配置在 REAPER 7.86 x64 下将 VST 搜索路径限定到该实例的 `Plugins/FX`，默认不复制缓存。其他宿主版本请复核搜索路径。可选 `--scan-cache` 仅用于复用旧测试配置的五个插件扫描和设备缓存文件。测试用的 [启动脚本](../tests/mcp_fixture.lua) 只在新建的 `MCP-qa-*` 合成工程里增删测试状态，模拟项目编辑和退出。用户实验目录不包含此脚本。
@@ -462,7 +462,7 @@ REAPER 7.86 x64，MCP Python SDK 1.30.0，协商协议 2025-11-25。使用已有
 
 [受控写入测试](../tests/check_mcp_writes.py) 仅对独立测试实例的确认窗模拟点击。在 10 轨和 24 轨工程中，批量新建一条轨、改名一条轨、配置两条 3/4 发送及两次扩声道，回读六项变化。24 轨工程还验证了 20 条轨道改名只确认一次，一次撤销恢复全部原名。REAPER 会因增加目标而重排发送，下标必须按对端和声道再次定位。一次撤销恢复初始轨数、轨名、声道和发送数，重试不会重复执行。
 
-测试还覆盖只读入口拒写、批内闭环、目标已满足、申请前改变声道、等待时改名、并发竞争、拒绝、关闭、断连和状态重查。10 轨工程另测了 120 秒真实到期和迟到重试。故障注入分别验证完整补偿和保留新媒体的部分补偿。仅在 Windows REAPER 7.86 x64 合成工程中验证。未接入真实制作工程或 macOS。阶段 5 的音频分析和辅助混音另有独立回归，不纳入这组阶段 3 写入测试。
+测试还覆盖只读入口拒写、批内闭环、目标已满足、申请前改变声道、等待时改名、并发竞争、拒绝、关闭、断连和状态重查。10 轨工程另测了 120 秒真实审核到期及预览后 126 秒提交。故障注入分别验证完整补偿和保留新媒体的部分补偿。仅在 Windows REAPER 7.86 x64 合成工程中验证。未接入真实制作工程或 macOS。阶段 5 的音频分析和辅助混音另有独立回归，不纳入这组阶段 3 写入测试。
 
 ## 阶段 4 验证
 

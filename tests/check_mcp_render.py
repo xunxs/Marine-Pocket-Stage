@@ -101,6 +101,11 @@ async def exercise(profile, qa, proc):
             return result
 
         # 0.25 sine -> JS +6 (x2) -> fader 0.5 -> folder JS -6 -> master JS -6.
+        denied=await call("changes_preview", "POST_FX_EXCLUDES_FADER", project_ref=project,
+            operations=[dict(op="track.set_gain",track_ref=kick,delta_db_range=[-2,2])],
+            scope=dict(max_rounds=2,duration_seconds=120,delivery="compare_only",
+                render=dict(position="post_fx",track_ref=kick,start_ms=0,duration_ms=500)))
+        assert denied["writes_performed"]==0 and "post_fader" in denied["next_step"]
         for key,pos,track,amp in [("pre","post_fx",kick,.5), ("post","post_fader",kick,.25),
                                   ("bus","post_fader",bus,.125)]:
             args,hwnd,baseline = await start(key,pos,track,share=key!="post")
@@ -111,6 +116,14 @@ async def exercise(profile, qa, proc):
                 await listen(args,0,amp)
             await finish(args,hwnd,0)
         print("track FX, track fader, bus FX, bounded WAV and local-only policy OK")
+        args,hwnd,base = await start("target","post_fader",kick,ops=[gain],share=False)
+        await call("changes_apply",**args,proposal=dict(round=1,values=[3]))
+        trial = await ready(args,"candidate")
+        delta = trial["audio"]["candidate"]["rms_dbfs"]-base["rms_dbfs"]
+        assert abs(delta-3)<.001, trial
+        await finish(args,hwnd,1)
+        assert qa("state")==before
+        print("Post-fader RMS delta",delta,"target met, stopped at round 1/2")
         args,hwnd,base = await start("master","master",ops=[gain])
         heard = await listen(args,0,.0625)
         assert abs(base["sample_peak_dbfs"]-heard)<.005

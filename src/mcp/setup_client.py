@@ -11,6 +11,19 @@ PROFILE = HERE.parents[1]
 PYTHON = HERE / ".venv/Scripts/python.exe"
 
 
+def launch(profile, python, server):
+    return {"command": str(python), "args": ["-E", "-s", "-X", "utf8", str(server), "--profile", str(profile)]}
+
+
+def write_configs(folder, name, entry):
+    # Fragments only. Never locate or modify any agent's own settings.
+    data = json.dumps({"mcpServers": {name: entry}}, indent=2, ensure_ascii=False)
+    (folder / "client.json").write_text(data + "\n", encoding="utf8")
+    lines = [f"[mcp_servers.{name}]"] + [
+        f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in entry.items()]
+    (folder / "client.toml").write_text("\n".join(lines) + "\n", encoding="utf8")
+
+
 def main():
     if sys.platform != "win32" or struct.calcsize("P") != 8 or sys.version_info[:2] < (3, 11):
         sys.exit("Install 64-bit Python (tested with 3.12) and retry.")
@@ -26,12 +39,10 @@ def main():
     subprocess.run([PYTHON, "-I", "-m", "pip", "install", "--disable-pip-version-check",
                     "--only-binary=:all:", "-r", HERE / "requirements.txt"], check=True)
     subprocess.run([PYTHON, "-I", "-m", "pip", "check"], check=True)
-    args = ["-E", "-s", "-X", "utf8", str(HERE / "server.py"), "--profile", str(PROFILE)]
-    subprocess.run([PYTHON, *args, "--help"], check=True, stdout=subprocess.DEVNULL)
-    config = {"mcpServers": {"marine": {"command": str(PYTHON), "args": args}}}
-    filename = HERE / "client.json"
-    filename.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf8")
-    print(f"\nReady. Merge the marine entry into your MCP client.\n{filename}")
+    entry = launch(PROFILE, PYTHON, HERE / "server.py")
+    subprocess.run([PYTHON, *entry["args"], "--help"], check=True, stdout=subprocess.DEVNULL)
+    write_configs(HERE, "marine", entry)
+    print(f"\nReady. Use the marine entry from client.json or client.toml in {HERE}")
     print("No client settings were changed. Select READ or ASK in REAPER before connecting.")
 
 

@@ -28,7 +28,11 @@ def check_guards():
         out = Path(folder)
         for key, data in (
             ("Profile/LangPack/custom.txt", b"sample"),
-            ("Demo/Test.ReaperLangPack", b"sample"),
+            ("Main/Test.ReaperLangPack", b"sample"),
+            ("Demo/Test.txt", b"sample"),
+            ("project.rpp", b"sample"),
+            ("draft.wav", b"sample"),
+            ("client.json", b"credentials"),
             ("Profile.ini", b"[reaper]\r\n LangPack =test\r\n"),
             ("REAPER/reaper-kb.ini", b"KEY"),
             ("Profile/user.ReaperKeyMap", b"KEY"),
@@ -68,42 +72,43 @@ def check_files(out):
     guide = guide_html()
     assert b'src="data:image/png;base64,' in guide and b'<!--guide-->' not in guide
     for platform in ("Win64", "macOS"):
-        for kind in ("Standalone", "Native", "Update"):
-            path = out / f"{VERSION}{kind}_{platform}.zip"
-            with ZipFile(path) as z:
-                assert z.read(path.stem + "/Guide.html") == guide
-                for filename in ("Guide.txt", "使用说明.txt"):
-                    member = path.stem + "/" + filename
-                    if member in z.namelist():
-                        assert b"](images/" not in z.read(member)
-                for name in z.namelist():
-                    p = PurePosixPath(name.lower())
-                    assert "langpack" not in p.parts and p.name != "reaper-kb.ini", name
-                    assert p.suffix not in (".reaperlangpack", ".reaperkeymap"), name
-                    if p.suffix == ".ini":
-                        assert b"langpack" not in z.read(name).lower(), name
-                if kind == "Standalone":
-                    assert b"MarinePocketStage_Night" in z.read(path.stem + "/Profile.ini")
-                base = path.stem + ("/REAPER/" if kind == "Native" else "/Profile/")
-                deck = base + BASE.removeprefix("Profile/") + SCRIPT
-                assert z.read(deck) == (DST / SCRIPT).read_bytes()
-                if platform == "macOS":
-                    assert z.read(base + MAC_CANVAS) == mac_canvas()
-                else:
-                    assert z.read(base + WIN_DECK) == (ROOT / "src/canvas/reaper_marine_deck.dll").read_bytes()
-                for theme in ("MarinePocketStage", "MarinePocketStage_Night"):
-                    filename = theme + ".ReaperThemeZip"
-                    assert z.read(base + "ColorThemes/" + filename) == (ROOT / "themes" / filename).read_bytes()
-                if platform == "Win64":
-                    dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
-                    assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
-                    for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "piano_cursor.h", "deck_preview.h",
-                                 "deck_compare.h", "preview_guard.h", "preview_source_api.h",
-                                 "deck_scope.h", "scope_surface.h", "scope_screen.h", "scope_signal.h", "scope_analysis.h", "scope_font.h",
-                                 "deck_wheel.h", "wheel_motion.h"):
-                        assert z.read(path.stem + "/Source/" + name) == (ROOT / "src/canvas" / name).read_bytes()
-            print("PASS", path.name)
-
+        path = out / f"{VERSION}Theme_{platform}.zip"
+        with ZipFile(path) as z:
+            assert z.read(path.stem + "/Guide.html") == guide
+            assert path.stem + "/Install.lua" in z.namelist()
+            assert not any("/Demo/" in k or "MarineMCP/" in k or "reaper_marine_read" in k for k in z.namelist())
+            launcher = "Start.cmd" if platform == "Win64" else "Start.command"
+            assert b"demo" not in z.read(path.stem+"/"+launcher).lower()
+            for filename in ("Guide.txt", "使用说明.txt"):
+                member = path.stem + "/" + filename
+                if member in z.namelist():
+                    assert b"](images/" not in z.read(member)
+            for name in z.namelist():
+                p = PurePosixPath(name.lower())
+                assert "langpack" not in p.parts and p.name != "reaper-kb.ini", name
+                assert p.suffix not in (".reaperlangpack", ".reaperkeymap"), name
+                if p.suffix == ".ini":
+                    assert b"langpack" not in z.read(name).lower(), name
+            assert b"MarinePocketStage_Night" in z.read(path.stem + "/Profile.ini")
+            base = path.stem + "/Profile/"
+            deck = base + BASE.removeprefix("Profile/") + SCRIPT
+            assert z.read(deck) == (DST / SCRIPT).read_bytes()
+            if platform == "macOS":
+                assert z.read(base + MAC_CANVAS) == mac_canvas()
+            else:
+                assert z.read(base + WIN_DECK) == (ROOT / "src/canvas/reaper_marine_deck.dll").read_bytes()
+            for theme in ("MarinePocketStage", "MarinePocketStage_Night"):
+                filename = theme + ".ReaperThemeZip"
+                assert z.read(base + "ColorThemes/" + filename) == (ROOT / "themes" / filename).read_bytes()
+            if platform == "Win64":
+                dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
+                assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()
+                for name in ("arrange_canvas.cpp", "ruler_sky.h", "drop_overlay.h", "piano_cursor.h", "deck_preview.h",
+                             "deck_compare.h", "preview_guard.h", "preview_source_api.h",
+                             "deck_scope.h", "scope_surface.h", "scope_screen.h", "scope_signal.h", "scope_analysis.h", "scope_font.h",
+                             "deck_wheel.h", "wheel_motion.h"):
+                    assert z.read(path.stem + "/Source/" + name) == (ROOT / "src/canvas" / name).read_bytes()
+        print("PASS", path.name)
 
 if __name__ == "__main__":
     check_guards()

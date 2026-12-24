@@ -1,4 +1,4 @@
-MARINE // POCKET STAGE 4.9.2     MIDNIGHT STAGE     预览版
+MARINE // POCKET STAGE 5.0.0     MIDNIGHT STAGE
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 
@@ -9,7 +9,7 @@ MARINE // POCKET STAGE 4.9.2     MIDNIGHT STAGE     预览版
 
 Windows x64
 请先安装 REAPER 7 x64，完整解压到新的可写文件夹。避免与旧版合并。
-双击 Start.cmd 打开十轨示例。日常工作双击 Studio.cmd，示例请另存后再编辑。
+双击 Start.cmd 启动独立的空白工作区。将自己的工程和录音保存在解压目录之外。
 启动器调用本机 REAPER 创建独立配置。包内没有 REAPER 程序、许可证或个人工程。
 ## 收起掌机，留住壁纸
 

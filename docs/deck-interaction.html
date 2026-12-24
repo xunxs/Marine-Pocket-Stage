@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MARINE // Pocket Stage · 掌机交互图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101422;color:#f0f2ff;font:15px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif;--mint:#93efd8;--pink:#ffa0b7;--iris:#c3bafa;--line:#414c70;--soft:#acb7d5}main{max-width:1340px;margin:auto;padding:32px 4vw 48px}header,.row,.path,.legend{display:flex;align-items:center;gap:12px}header{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:24px}b,small{font:600 13px/1.4 Consolas,monospace;letter-spacing:.06em}b{color:var(--pink)}small,p,aside{color:var(--soft)}h1{margin:6px 0;font-size:clamp(22px,3vw,32px)}h2{margin:0;font-size:18px}p{margin:6px 0}button{cursor:pointer;font:inherit;color:inherit;border:1px solid var(--line);background:#242c45;border-radius:6px;padding:10px 16px;font-weight:600}button:hover{background:#323d61}button:focus-visible{outline:3px solid #ffd791;outline-offset:3px}button[aria-pressed=true]{color:#181f32;background:var(--mint);border-color:transparent}.legend{font-size:13px;gap:20px;flex-wrap:wrap}.legend span:before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;margin-right:7px;transform:rotate(45deg)}.pink{color:var(--pink)}.mint{color:var(--mint)}.iris{color:var(--iris)}.row{flex-wrap:wrap}.map{margin:24px 0;background:#1a2035;border:1px solid var(--line);border-radius:10px;overflow:hidden}.map>div{padding:18px 22px}.map .top{background:linear-gradient(105deg,#253e5e,#403766 65%,#663954);display:flex;align-items:center;gap:16px;flex-wrap:wrap}.top small{color:#efe6ff}.top span{margin-left:auto;font-size:14px}.top strong{letter-spacing:.04em}.route{display:grid;grid-template-columns:164px 1fr;gap:18px;align-items:center;border-bottom:1px solid #323c59}.route:last-child{border:none}.route>button{text-align:left;background:transparent;border:0;padding:6px}.route>button[aria-pressed=true]{color:var(--pink)}.route>button:hover{background:#303858}.route b{display:block;color:inherit;font-size:12px}.path{align-items:stretch;gap:20px}.path button{position:relative;flex:1;min-width:0;padding:9px 3px;font-size:14px;line-height:1.5}.path button:not(:last-child):after{position:absolute;top:50%;right:-19px;transform:translateY(-50%);content:"→";color:#92a1ca}.path button.done{border-color:#54887e;color:#a9dccc}.path button em{display:block;font:600 11px/1.55 Consolas;color:var(--iris)}.path button[aria-pressed=true] em{color:#284950}.path button.write:not([aria-pressed=true]){border-bottom:2px solid var(--iris)}.route.on{background:#202840}#detail{display:grid;grid-template-columns:1.4fr 1fr;border-left:4px solid var(--mint);padding-left:20px;gap:30px}#detail small{display:block;margin-bottom:7px}#detail h2{font-size:22px}#detail p{color:#d3dcf2}#controls{display:flex;gap:8px;margin:18px 0 0}#controls button{padding:7px 18px;font-size:14px}#next{background:var(--mint);color:#151e2b;border:0}button:disabled{opacity:.4;cursor:default}aside{padding-top:20px;border-top:1px solid var(--line);margin-top:22px;font-size:14px}.brand{font-size:16px;letter-spacing:.09em}.brand i{font-style:normal;color:var(--pink)}@media(max-width:920px){.route{grid-template-columns:1fr;gap:6px}.route>button{display:flex;align-items:center;gap:15px}.map>div{padding:12px}.path{gap:16px}.path button:not(:last-child):after{right:-16px}.path button{font-size:13px}}@media(max-width:620px){.path{display:grid;grid-template-columns:1fr 1fr;gap:6px}.path button:after{display:none}#detail{grid-template-columns:1fr;gap:12px}.top span{margin-left:0}.legend{gap:12px}header small{display:none}.path button em:before{content:attr(data-n)" · "}}
+</style>
+<main>
+<header><strong class="brand"><i>♥</i> MARINE <i>//</i> POCKET STAGE</strong><small>INTERACTION MAP &nbsp; / &nbsp; DECK</small></header>
+<h1>从想做的事，到下一次点击</h1>
+<p>每行是一条常用路径。点任意步骤，查看这一刻的视觉焦点、操作结果和退路。</p>
+<div id="map" class="map"><div class="top"><small>常驻导航</small><strong>TRACKS　 FX RACK　 ROUTING　 SAMPLES</strong><span>全宽单页 · 拖动时显示目标轨</span></div></div>
+<section id="detail" aria-live="polite"><div><small class="mint" id="where"></small><h2 id="title"></h2><p id="effect"></p></div><div><small class="pink">退出与保护</small><p id="escape"></p></div></section>
+<div id="controls"><button id="prev">上一步</button><button id="next">下一步 →</button><button id="restart">从头走一遍</button></div>
+<aside><div class="legend"><span class="pink">当前路径</span><span class="mint">正在演练的步骤</span><span class="iris">下沿标记会写入的动作</span></div><p>仅作交互推演，不连接 REAPER。掌机用薄荷色下划线标记当前页，粉色标记当前选择。拖文件或插件名时左侧临时显示轨道，按 Esc 即可取消。</p></aside>
+</main>
+<script>
+const journeys=[
+["给空轨加 EQ","FX RACK",[
+["选中目标轨","TRACKS","先看要处理哪一轨","在 TRACKS 点主唱，再点 FX RACK。已选轨时直接核对 TARGET。","锁定时先检查 PIN，避免加到上一轨。"],
+["浏览插件","ADD FX ›","从空链中央打开插件库","点信号路径上的 ADD FX › 进入插件库，先核对目标轨。","浏览不会改动工程。点四个标签右侧的 ‹ CHAIN 返回。"],
+["搜索 ReaEQ","FIND","在插件库看清目标轨和搜索结果","输入 ReaEQ，按插件格式、厂商核对，再看 TO 后面的轨名。","清空搜索可恢复列表。输入时 Esc 先退出编辑。"],
+["加入目标轨","+ ADD","只在匹配的插件行上执行","在 ReaEQ 行点 + ADD。一次只添加一个实例。","添加有独立撤销。点插件名只选择，不会重复插入。",1],
+["查看效果链","CHAIN","回到原轨看新增效果","点 < CHAIN 返回，再点效果器名称打开插件窗口。","点 ON 切旁通，拖左侧把手调整顺序。"]]],
+["把 EQ 和压缩编组","FX RACK",[
+["查看当前链","FX RACK","先看当前轨的真实顺序","点 FX RACK 查看效果链。若还在插件库，点 < CHAIN 返回。","打开 FX RACK 页不会新建容器。"],
+["选相邻两行","SELECT","选择动作和插件开窗分开","点首尾两行的 SELECT，或按住 Shift 点击首尾名称。高亮范围和 GROUP 数量同步变化。","点 CLEAR 清空。切轨清除旧选择。"],
+["合成机架","GROUP 2","先看见数量，再决定是否编组","只对选中的相邻串联效果器建组，成功后进入机架编辑器。","复杂并联与不安全的接线由已有校验拦住。",1],
+["返回原链","‹ CHAIN","返回后机架会短暂亮起","点标签右侧的 ‹ CHAIN 回到当前效果链。在子机架里，同一位置的 ‹ RACK 返回上一级。","返回保留机架。要撤销编组，用 REAPER 撤销。"]]],
+["复用效果链","PRESETS",[
+["保存整条链","SAVE CHAIN","保存当前轨的完整效果链","效果链里点 SAVE CHAIN 并命名本机预设。","空轨不能保存。取消命名不会写入。",1],
+["换到目标轨","TARGET","核对目标轨名称","改选需要套用预设的轨道，检查是否锁定或多选。","只切换目标，不会自动套用。"],
+["选已存链","CHAIN PRESETS","整链预设和机架预设分开","直接进入已存链列表。点候选项查看目标、缺失插件和原链数量。","返回 CHAIN 保留当前效果链。"],
+["确认应用","APPLY","明确追加或替换","追加保留原链，替换前再次确认。","取消预览零写入，应用结果可整批撤销。",1]]],
+["给 Bass 接侧链","ROUTING",[
+["选 Kick","TRACKS","先从发声的源轨开始","点 Kick，再点 ROUTING。","没有目标轨时，需要先有第二条轨道。"],
+["预览侧链","SIDECHAIN","发送和效果返回并排显示","点 SIDECHAIN 进入路由预览。没有现成发送也可以开始。","点 FX RETURN 则是另一种操作。预览不写入。"],
+["核对声道","TARGET","Kick 1/2 → Bass 3/4","确认源轨、接收轨、声道和主输出，目标不对就点 TARGET 修改。","Esc、取消或离开路由页都放弃预览。"],
+["建立发送","CONFIRM","确认后才创建发送","保留主输出。按需把接收轨扩为四声道。","撤销可以还原本次发送。压缩器检测输入仍需自行设置。",1]]],
+["挑一颗鼓采样","SAMPLES",[
+["打开采样库","SAMPLES","给波形和列表腾出空间","点 SAMPLES，再点掌机顶栏正中的双翼箭头进入专注模式。在 LIBRARIES 旁点 + 注册文件夹。","再点原位的箭头恢复掌机。单纯浏览不会把采样加入工程。"],
+["跨库试听","LIBRARIES","从多个库找到同一类声音","回到 LIBRARIES，点 KICK 再输入包名。单击文件试听，点波形定位。右击结果可进目录，点 BACK 返回。","Esc 停止普通试听，切到其他工具时也会停止。"],
+["留下候选","+ KEEP","保存候选，不动编排","点 + KEEP 放进工程采样篮。BASKET 与它相邻，打开后可切换试听。","只保存候选引用。不会移动原文件。",1],
+["拖入编排","DROP","落点先看轨名和时间","按住文件名拖动，左侧波形临时换成轨道。松在轨道上插入编辑光标处，拖到编排区可指定时间。","松手前按 Esc 取消，轨道列表自动收回。",1]]]
+];
+const el=id=>document.getElementById(id);let active=0,step=1;
+journeys.forEach(([title,group,nodes],i)=>{
+ const line=document.createElement('div');line.className='route';
+ const head=document.createElement('button');head.innerHTML='<b>0'+(i+1)+' / '+group+'</b>'+title;head.onclick=()=>show(i,0);
+ const path=document.createElement('div');path.className='path';
+ nodes.forEach(([name,txt,,,back,writes],j)=>{const btn=document.createElement('button');btn.innerHTML='<em data-n="'+(j+1)+'">'+txt+'</em>'+name;btn.onclick=()=>show(i,j);if(writes)btn.classList.add('write');path.append(btn)});
+ line.append(head,path);el('map').append(line)
+});
+function show(i,j){
+ active=i;step=j;const nodes=journeys[i][2],item=nodes[j];
+ document.querySelectorAll('.route').forEach((line,a)=>{line.classList.toggle('on',a===i);line.firstChild.setAttribute('aria-pressed',a===i);line.querySelectorAll('.path button').forEach((b,k)=>{b.setAttribute('aria-pressed',a===i&&k===j);b.classList.toggle('done',a===i&&k<j)})});
+ el('where').textContent=journeys[i][0]+'　/　'+(j+1)+' of '+nodes.length+'　·　'+item[1];
+ el('title').textContent=item[2];el('effect').textContent=item[3];el('escape').textContent=item[4];el('prev').disabled=!j;
+ el('next').textContent=j===nodes.length-1?'下一条路径 →':'下一步 →'
+}
+el('prev').onclick=()=>show(active,Math.max(0,step-1));el('restart').onclick=()=>show(active,0);
+el('next').onclick=()=>step===journeys[active][2].length-1?show((active+1)%journeys.length,0):show(active,step+1);
+show(active,step)
+</script></html>

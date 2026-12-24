@@ -111,6 +111,11 @@ local function read()
     local state=r.GetPlayState()
     local name=r.GetProjectName(proj)
     result.name=label(name)
+    local _,file=r.EnumProjects(-1,"")
+    result.saved=file~=nil and file~=""
+    result.features=array()
+    for i,v in ipairs({"fx.installed","tempo.write","midi.cc","midi.transpose",
+        "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels"}) do result.features[i]=v end
     result.track_count=count
     result.playing=(state&1)~=0
     result.paused=(state&2)~=0
@@ -167,6 +172,7 @@ local function read()
     end
   else
     local budget=512
+    local sendPositions={[0]="post_fader_post_pan",[1]="pre_fx",[3]="post_fx"}
     local function route(t,cat,i)
       budget=budget-1
       requireThat(budget>=0,"RESULT_TOO_LARGE")
@@ -183,11 +189,12 @@ local function read()
       return {peer=identity(other),index=i,source_first=from,source_count=n,
               destination_first=to,destination_count=m,
               panel_pair=n>0 and side>=2 and m==2 and reader.pairName(side) or nil,
-              mode=reader.modeName(mode),mode_id=mode,
+              mode=reader.modeName(mode),mode_id=mode,position=sendPositions[mode],
               muted=get("B_MUTE")~=0,gain_db=db(level),silent_gain=level<=0,
               midi_enabled=(get("I_MIDIFLAGS")&31)~=31},level
     end
 --@@FX@@
+--@@TEMPO@@
 --@@TIMELINE@@
 --@@ENVELOPES@@
     if op=="preview" or op=="batch" or op=="prepare" or op=="verify" or op=="commit"

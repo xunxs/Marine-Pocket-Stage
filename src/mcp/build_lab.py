@@ -79,9 +79,9 @@ def fixture(extra=0, audio=False):
 def assemble_action():
     source = (HERE / "read.lua").read_text("utf8")
     for tag, path in (("READ_MODEL", "../panel/read_model.lua"), ("FX", "fx.lua"),
-                      ("AUDIO", "audio.lua"), ("TIMELINE", "timeline.lua"), ("ENVELOPES", "envelopes.lua"),
+                      ("AUDIO", "audio.lua"), ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("ENVELOPES", "envelopes.lua"),
                       ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),
-                      ("INSERT", "insert.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):
+                      ("INSERT", "insert.lua"), ("REMOVE", "remove.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):
         marker = "--@@" + tag + "@@"
         assert source.count(marker) == 1
         source = source.replace(marker, (HERE / path).read_text("utf8"))
@@ -173,9 +173,11 @@ def make_lab(exe, dll, scan_cache=None, fx_sample=None, audio=False, deck=None, 
         ini.write_text(ini.read_text("utf8").replace("[audioconfig]", prefs + "[audioconfig]"), "utf8")
     if fx_sample:
         shutil.copyfile(fx_sample, profile.parent / "lab.rpp")
-    params = {"command": sys.executable, "args": [str(HERE / "server.py"), "--profile", str(profile)]}
-    (profile.parent / "client.json").write_text(
-        json.dumps({"mcpServers": {"marine_lab": params}}, indent=2, ensure_ascii=False), "utf8")
+    if __package__:
+        from .setup_client import launch, write_configs
+    else:
+        from setup_client import launch, write_configs
+    write_configs(profile.parent, "marine_lab", launch(profile, sys.executable, HERE / "server.py"))
 
     def ps_quote(value):
         return "'" + str(value).replace("'", "''") + "'"

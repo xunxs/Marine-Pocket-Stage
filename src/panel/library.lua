@@ -133,7 +133,8 @@ local function rowMetatable(root,sep,snap)
   return {__index=function(row,k)
     local i=rawget(row,"_i")
     if not i then return nil end
-    if k=="name" then return snap.name[i]
+    if k=="root" then return root
+    elseif k=="name" then return snap.name[i]
     elseif k=="rel" then return snap.rel[i]
     elseif k=="type" then return snap.type[i]
     elseif k=="dir" then return snap.type[i]=="DIR"
@@ -176,13 +177,29 @@ function work:sampleIndexMeta(name,dir,rel)
   if ok and type(m)=="table" then return m end
 end
 
-function work:sampleIndexReset(root)
+function work:sampleIndexReset(root,reuse)
   local old=self.sampleIdx
-  if old and old.idx then pcall(old.idx.cancel,old.idx) end
+  if old then
+    self:sampleIndexDropResult()
+    -- No suspended file handles. Keep a complete in-memory snapshot, but
+    -- discard a partial build/load so a later visit can start it cleanly.
+    if old.idx.build or old.idx.loadOp then
+      local v=self:libraryFor(old.root)
+      if v and v.index==old then v.index=nil end
+    end
+    old.idx:cancel()
+  end
   self.sampleIdx=nil
   self.searchBusy=false
   local mod=self.sampleIndex
   if not root or root=="" or type(mod)~="table" or type(mod.new)~="function" then return nil end
+  local library=self:libraryFor(root)
+  if library and library.path~=root then library=nil end
+  if library and reuse and library.index then
+    self.sampleIdx=library.index
+    return self.sampleIdx
+  end
+  if library and library.index then library.index.idx:cancel() end
   local st={root=root,mod=mod,phase="cold",cacheState="none",cachePath=nil}
   local idx=mod.new(root,{
     list=mod.reaperLister(r),
@@ -193,6 +210,7 @@ function work:sampleIndexReset(root)
   local dir=indexCacheDir()
   if dir then st.cachePath=dir..mod.cacheName(root) else st.cacheState="unavailable" end
   self.sampleIdx=st
+  if library then library.index=st;st.registered=true end
   if st.cachePath then
     local ok,err=idx:loadStart(st.cachePath)
     if ok then
@@ -217,6 +235,9 @@ function work:sampleIndexReset(root)
 end
 
 function work:sampleIndexClose()
+  for _,v in ipairs(self.libraries or {}) do
+    if v.index and v.index~=self.sampleIdx then v.index.idx:cancel() end
+  end
   local st=self.sampleIdx
   if st and st.idx then pcall(st.idx.cancel,st.idx) end
   self.searchBusy=false
@@ -235,6 +256,7 @@ function work:sampleIndexDropResult()
 end
 
 function work:sampleIndexStop()
+  self.allSearch=nil
   local st=self.sampleIdx
   self.searchBusy=false
   if not st then return end
@@ -259,8 +281,8 @@ function work:sampleIndexRunQuery()
   local filter={text=self.fileQuery or "",type=self.fileType,category=self.fileCategory,kind=self.fileKind}
   local q=idx:query(filter)
   local snap=idx.rows
-  local rows={}
-  local res={q=q,gen=idx.generation,snap=snap,meta=metaOn and true or false,prefix=prefix,
+  local rows=self.allSearch and self.fileRows or {}
+  local res={base=self.allSearch and self.allSearch.offset or 0,q=q,gen=idx.generation,snap=snap,meta=metaOn and true or false,prefix=prefix,
              rows=rows,emitted=0,candPos=0,qdone=q.complete==true,candTotal=q.hits or 0,
              complete=false,view=resultView(root,idx.sep,snap)}
   st.result=res
@@ -376,7 +398,7 @@ function work:sampleIndexReady(st,how)
       self:notice("INDEX LIMIT / "..string.upper(tostring(st.reason or "ROWS")))
     end
   end
-  if self.fileDeep and not self.starSamples then self:sampleIndexRunQuery() end
+  if self.fileDeep and not self.starSamples and (not self.libraryHome or self.allSearch) then self:sampleIndexRunQuery() end
 end
 
 function work:sampleIndexCacheFailed(st,code)
@@ -406,14 +428,23 @@ end
 -- budget. Runs from the main loop so a hidden SAMPLES page still finishes,
 -- and the work pauses while the deck itself is hidden.
 function work:sampleIndexTick(now)
+  local job=self.allSearch
+  if job and not job.current then self:libraryAdvance();return end
+  if not job and self.libraryProbe then self:libraryAdvance() end
   local st=self.sampleIdx
   if not st then return end
   local idx=st.idx
   local clock=r.time_precise
   now=now or clock()
-  if st.settle then
+  if st.settle and not (job and (idx.saveOp or idx.verifyOp)) then
     st.settle=false
-    if st.result and st.result.complete then self.searchBusy=false end
+    if st.result and st.result.complete then
+      if job then
+        self:sampleIndexDropResult()
+        job.current=nil
+        self.rackNext=nil
+      else self.searchBusy=false end
+    end
   end
   local deadline=now+INDEX_BUDGET
   local function left()
@@ -504,7 +535,7 @@ function work:sampleIndexTick(now)
     local limit=min(total,emitted+INDEX_EMIT)
     while emitted<limit do
       emitted=emitted+1
-      rows[emitted]=res.view(cands[emitted])
+      rows[res.base+emitted]=res.view(cands[emitted])
       if (emitted&255)==0 and over() then break end
     end
     res.emitted=emitted
@@ -530,6 +561,10 @@ function work:sampleIndexStatus()
 end
 
 function work:sampleIndexBadge(count)
+  if self.libraryHome then
+    if self.allSearch then return "SCAN "..min(#self.libraries,self.allSearch.next).."/"..#self.libraries end
+    return nil
+  end
   local st=self.sampleIdx
   if not st then return nil end
   local idx=st.idx
@@ -599,6 +634,7 @@ end
 
 function work:toggleFolder(row,index)
   if self.fileDeep or self.scan then return end
+  if row and row.library then self:libraryPick(row);return end
   if not row then
     self.rootClosed=not self.rootClosed
     if self.rootClosed then
@@ -648,6 +684,10 @@ function work:fileFilter(s,keepPlaying)
         if matches(self,row) then self.fileRows[#self.fileRows+1]=row end
       end
     end
+  elseif deep and self.libraryHome then
+    self:sampleIndexStop()
+    self.libraryProbe=nil
+    self.allSearch,self.searchBusy={next=1,offset=0},true
   elseif deep then
     self:sampleIndexBegin()
   else
@@ -677,31 +717,30 @@ function work:openLibrary()
     ok,path=r.GetUserInputs("MARINE  /  SAMPLES",1,"采样库目录路径,extrawidth=260,separator="..string.char(31),start)
   end
   if not ok or not path or path=="" or not self:same() then return end
-  local oldRoot=self.libraryRoot
-  self.libraryRoot,self.rootIndex=folder(path),nil
-  if oldRoot~=self.libraryRoot then
-    self.metaCache={}
-    self:sampleIndexReset(self.libraryRoot)
-  end
-  r.SetExtState(ns,"sampleRoot",self.libraryRoot,true)
-  self:fileFolder(self.libraryRoot)
+  local v=self:addLibrary(path)
+  if not v then return end
+  if self.libraryHome then self:libraryHomeView()
+  else self:libraryPick(v) end
 end
 function work:fileFolder(dir,refresh,reveal)
   dir=folder(dir)
   if not dir then return self:openLibrary() end
   self:stopSample(true)
+  self.libraryHome,self.libraryProbe,self.allSearch=nil,nil,nil
   local oldRoot=self.libraryRoot
+  local v=self:libraryFor(dir)
+  if v and dir:sub(1,#v.path)==v.path then self.libraryRoot=v.path end
   if not self.libraryRoot or dir:sub(1,#self.libraryRoot)~=self.libraryRoot then
     self.libraryRoot,self.rootIndex=dir,nil
   end
   local rootChanged=oldRoot~=self.libraryRoot
   if rootChanged then
     self.metaCache={}
-    self:sampleIndexReset(self.libraryRoot)
+    self:sampleIndexReset(self.libraryRoot,true)
   end
   if refresh then
     self.rootIndex=nil
-    if not rootChanged then self:sampleIndexRequestRefresh() end
+    self:sampleIndexRequestRefresh()
   end
   if not refresh then
     self.fileType,self.fileCategory,self.fileKind,self.fileQuery=nil,nil,nil,""
@@ -718,26 +757,26 @@ function work:fileFolder(dir,refresh,reveal)
 end
 function work:restoreLibrary()
   local dir=r.GetExtState(ns,"sampleRoot")
-  if not self.directory and dir and dir~="" then self:fileFolder(dir) end
+  if self.directory then return end
+  local list=self:libraryList()
+  if #list>1 or list[1] and list[1].disabled then self:libraryHomeView()
+  elseif list[1] then
+    self:libraryPick(list[1])
+    if list[1].offline then self:libraryHomeView() end
+  elseif dir and dir~="" then self:fileFolder(dir) end
 end
--- Arrow keys only belong to Samples while the pointer is over its rows.
--- Search editing uses the same stepping while the pointer sits on the field.
-function work:stepSampleDir(dir)
+-- The full page and search field follow the selection. Only the legacy
+-- three-column browser supplies a hovered row as the initial position.
+function work:stepSampleDir(dir,start)
   local rows,at=self.fileRows,self.offsets[3]
-  if not rows or #rows==0 then return end
+  if self.cargo or not rows or #rows==0 then return end
   local rowsN=max(1,self.sampleRows or 1)
-  local target
-  for i=at+1,min(#rows,at+rowsN) do
+  local last=min(#rows,at+rowsN)
+  local target=start or (dir<0 and last or at+1)
+  for i=at+1,last do
     if self.sample and self.sample.path==rows[i].path then target=i+dir;break end
   end
-  if not target then target=at+1 end
-  if rows[target] and rows[target].dir then
-    while rows[target] and rows[target].dir do target=target+dir end
-  end
-  if self.sample and rows[target] and rows[target].path==self.sample.path then
-    target=target+dir
-    while rows[target] and rows[target].dir do target=target+dir end
-  end
+  while rows[target] and rows[target].dir do target=target+dir end
   if rows[target] then
     self.offsets[3]=clamp(at,max(0,target-rowsN),target-1)
     self:listen(rows[target],0)
@@ -748,18 +787,7 @@ function work:stepSample(key,x,y)
   if not self.fileOpen or not self.rackWide or not self.sampleLeft or self.cargo or
      x<self.sampleLeft or x>=self.sampleRight or y<self.sampleTop or
      y>=self.sampleTop+self.sampleRows*self.sampleH then return false end
-  local rows,at=self.fileRows,self.offsets[3]
-  local dir=key==30064 and -1 or 1
-  local target=at+floor((y-self.sampleTop)/self.sampleH)+1
-  for i=at+1,min(#rows,at+self.sampleRows) do
-    if self.sample and self.sample.path==rows[i].path then target=i+dir;break end
-  end
-  while rows[target] and rows[target].dir do target=target+dir end
-  if rows[target] then
-    self.offsets[3]=clamp(at,max(0,target-self.sampleRows),target-1)
-    self:listen(rows[target],0)
-    self.rackNext=nil
-  end
+  self:stepSampleDir(key==30064 and -1 or 1,self.offsets[3]+floor((y-self.sampleTop)/self.sampleH)+1)
   return true
 end
 function work:scanFiles()
@@ -806,7 +834,7 @@ end
 function work:revealSample(row)
   local dir=row.path:match("^(.*[/\\])")
   if not dir then return end
-  local old={directory=self.directory,files=self.files,tree=self.tree,fileRows=self.fileRows,
+  local old={libraryHome=self.libraryHome,directory=self.directory,files=self.files,tree=self.tree,fileRows=self.fileRows,
     branchQueue=self.branchQueue,rootClosed=self.rootClosed,rootScroll=self.rootScroll,
     starSamples=self.starSamples,starReturn=self.starReturn,libraryRoot=self.libraryRoot,rootIndex=self.rootIndex,
     fileCategory=self.fileCategory,fileType=self.fileType,fileKind=self.fileKind,fileWords=self.fileWords,
@@ -817,7 +845,9 @@ function work:revealSample(row)
 end
 function work:fileAction(cmd,right)
   if cmd=="pick" then
-    if right and self.directory then self:fileFolder(self.directory,true) else self:openLibrary() end
+    if right and self.libraryHome then self:libraryHomeView()
+    elseif right and self.directory then self:fileFolder(self.directory,true) else self:openLibrary() end
+  elseif cmd=="libraries" then self:libraryHomeView()
   elseif cmd=="root" then self:fileFolder(self.libraryRoot)
   elseif cmd=="up" then
     if self.returnSearch then
@@ -825,6 +855,7 @@ function work:fileAction(cmd,right)
       self:stopSample(true)
       self.scan,self.returnSearch,self.fileReveal=nil,nil,nil
       local prevRoot=self.libraryRoot
+      self.libraryHome=old.libraryHome
       self.directory,self.tree,self.files,self.fileRows=old.directory,old.tree,old.files,old.fileRows
       self.branchQueue,self.rootClosed,self.rootScroll=old.branchQueue,old.rootClosed,old.rootScroll
       self.starSamples,self.starReturn,self.libraryRoot,self.rootIndex=old.starSamples,old.starReturn,old.libraryRoot,old.rootIndex
@@ -835,9 +866,12 @@ function work:fileAction(cmd,right)
       self:metaRestore(old.meta)
       if self.libraryRoot~=prevRoot then
         self.metaCache={}
-        self:sampleIndexReset(self.libraryRoot)
+        self:sampleIndexReset(self.libraryRoot,true)
       end
-      if old.starSamples then self:fileFilter(old.fileQuery);self.offsets[3]=old.offset end
+      if old.libraryHome and old.searchBusy then self:fileFilter(old.fileQuery);self.restoreOffset=old.offset
+      elseif old.starSamples then self:fileFilter(old.fileQuery);self.offsets[3]=old.offset end
+    elseif self.libraryHome then self:libraryHomeView()
+    elseif self.directory==self.libraryRoot then self:libraryHomeView()
     elseif self.directory~=self.libraryRoot then
       local dir=parent(self.directory)
       if dir then self:fileFolder(dir,false,self.directory) end

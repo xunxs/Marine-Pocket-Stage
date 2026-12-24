@@ -99,12 +99,13 @@ async def exercise(profile, qa, proc, *, expire=False):
         async def status(k, err=None):
             return await call("changes_status", err, idempotency_key=k)
 
+        assert (await status("never_used","UNKNOWN_REQUEST"))["state"]=="not_found"
         before = qa("state")
         facts = qa("facts")
         assert (await plan([send(bass)]))["state"] == "already_satisfied"
         assert (await plan([send("local_bus"), create], "STALE_TARGET"))["writes_performed"] == 0
         await plan([create, send("local_bus"), send(kick,"local_bus")], "FEEDBACK_BLOCKED")
-        await plan([rename,dict(op="track.delete",track_ref=orch)], "invalid")
+        await plan([rename,dict(op="track.delete",track_ref=orch)], "SEPARATE_DELETE_BATCH")
         await plan([dict(rename,name="x\ny")], "BAD_NAME")
         p = await plan(ops)
         other = await plan([rename])
@@ -145,6 +146,7 @@ async def exercise(profile, qa, proc, *, expire=False):
         print("Pre-submit channel expansion and manual edit at approval both preserved")
 
         p = await plan(ops)
+        assert p["expires_in_seconds"]==600 and p["review_seconds"]==120
         qa("select")
         qa("zoom")
         qa("mark")
@@ -152,7 +154,7 @@ async def exercise(profile, qa, proc, *, expire=False):
         qa("level")
         decide(proc)
         done = await status("one")
-        assert done["state"] == "applied" and done["writes_performed"] == 6, done
+        assert done["state"] == "applied" and done["writes_performed"] == 4 and done["write_steps"] == 6, done
         assert done["undo_label"].startswith("MARINE MCP")
         assert qa("facts") == f"{len(rows)+1}|弦乐组|3|4"
         bus = done["local_refs"]["local_bus"]
@@ -210,16 +212,22 @@ async def exercise(profile, qa, proc, *, expire=False):
         qa("restore")
 
         if expire:
+            unsubmitted = await plan([rename])
             deadline = await plan([create])
             await apply(deadline,"timeout")
             win = review(proc.pid)
             assert win
-            await asyncio.sleep(deadline["expires_in_seconds"] + .5)
+            await asyncio.sleep(deadline["review_seconds"] + .5)
             assert not review(proc.pid) and qa("facts")==facts
             await status("timeout","PLAN_EXPIRED")
             await apply(deadline,"timeout","PLAN_EXPIRED")
             assert not review(proc.pid)
-            print("Real TTL, closed review and no late replay OK")
+            await asyncio.sleep(6)
+            late = await apply(unsubmitted,"slowAgent")
+            assert late["state"] == "awaiting_confirmation"
+            decide(proc,False)
+            await status("slowAgent","USER_DECLINED")
+            print("120 s pending review expired; 126 s old unsubmitted plan accepted")
         renames = [dict(op="track.rename", track_ref=t["track_ref"], name=f"Take {i:02d}")
                    for i, t in enumerate(rows[:20], 1)]
         group = await plan(renames)

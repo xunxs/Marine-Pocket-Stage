@@ -71,6 +71,7 @@ function reaper.GetTrack() return TR_OBJ end
 function reaper.Track_GetPeakInfo(tr, ch) if ch == 0 then return H.pkL else return H.pkR end end
 function reaper.GetSetMediaTrackInfo_String(tr, k, s, b) return true, H.tname end
 function reaper.Main_OnCommand(c, f) H.clicks[#H.clicks+1] = c end
+function reaper.GetExtState() return "" end
 function reaper.GetProjectLength() return H.projlen end
 function reaper.CountTracks() return 1 end
 function reaper.CreateTrackAudioAccessor(tr) return "ACC" end

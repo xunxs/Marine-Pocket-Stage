@@ -239,7 +239,7 @@ local function key(self,state,ch)
   -- Inline search and tempo editing own the whole keyboard while active.
   if self.search or self.edit then return false end
   if not state.open or not self.sampleWide or not self.fileOpen or
-    not self.rackWide or fit.rackH<188 or fit.rectW<926 or self.cargo or (GFX.mouse_cap&60)~=0 then return false end
+    not self.rackWide or fit.rackH<188 or fit.rackW<926 or self.cargo or (GFX.mouse_cap&60)~=0 then return false end
   if state.version~=self.index then refresh(self,state) end
   local i=ch-48
   local row=state.slots[i]
@@ -252,7 +252,7 @@ end
 local function slotAt(self,state,px,py)
   local g=state.geom
   if not g or not state.open then return nil end
-  local y=359
+  local y=g.y
   for i=1,6 do
     local bx,bw=cell(g.x+6,g.w-9,i,6)
     if px>=bx and px<bx+bw and py>=y and py<y+g.h-5 then return i end
@@ -260,8 +260,8 @@ local function slotAt(self,state,px,py)
 end
 local function shelf(self,state,x,w,h,line,stripe)
   local label,accent,primary,soft=focus.label,focus.accent,focus.primary,focus.soft
-  state.geom={x=x,w=w,h=h}
-  local y=359
+  local y=focus.shelfY(self,fit.rackH)
+  state.geom={x=x,w=w,h=h,y=y}
   local off=offlineFor(self,state,false)
   local cargo=self.cargo
   local dragging=cargo and cargo.kind=="SAMPLE" and cargo.basketSlot and cargo.moved

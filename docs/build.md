@@ -1,24 +1,28 @@
 # 构建与测试
 
-在仓库根目录执行以下命令。示例环境为 Windows x64、Python 3.13 和 MinGW-w64。构建只写入工作目录，不会自动安装到 REAPER。测试不需要打开 REAPER。
+在仓库根目录执行以下命令。示例环境为 Windows x64、Python 3.13 和 MinGW-w64。构建只写入工作目录，不会自动安装到 REAPER。包校验和接口检查无需打开 REAPER。实机回归另启隔离实例。
 
 ## 离线图解
 
-在仓库根目录运行 `python build_guide.py` 预览 `build/Guide.html`。六个安装和升级包在打包时都会从 `docs/guide.md` 重新生成单文件图解，无需联网或额外安装依赖。手册支持一至三级标题、段落、普通列表、简单表格、粗体、行内代码和页内链接。截图用单行 `![说明](images/文件名.png)`，图片放在 `docs/images/` 下。改完后运行 `python tests/check_distribution.py <发行目录>`，核对安装包内的图解。
+在仓库根目录运行 `python build_guide.py` 预览 `build/Guide.html`。主题包和全家桶在打包时都会从 `docs/guide.md` 重新生成单文件图解，无需联网或额外安装依赖。手册支持一至三级标题、段落、普通列表、简单表格、粗体、行内代码和页内链接。截图用单行 `![说明](images/文件名.png)`，图片放在 `docs/images/` 下。改完后运行 `python tests/check_distribution.py <发行目录>`，核对安装包内的图解。
 
 ## 构建 MARINE MCP
 
-安装可选的 64 位 Python 3.12 依赖和 MinGW-w64 g++。输入为[已发布的 4.9.2 Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Standalone_Win64.zip)，构建器会核对来源 ZIP 摘要。以下命令在仓库根目录运行。
+Windows 安装 64 位 Python 3.12、MinGW-w64、Visual Studio 2022 的 x64 C++ 工具和 Windows SDK。美术输入在 `src/theme/assets/pocket-art.zip`，构建时检查固定摘要。日夜主题和两张界面图从 `themes/` 直接读取。无需下载往期发行包。
 
 ```powershell
 py -3.12 -m venv build/venv
 $py = '.\build\venv\Scripts\python.exe'
 & $py -m pip install -r requirements-dev.txt -r src/mcp/requirements.txt
-& $py build_mcp.py MARINE_4.9.2_Preview_Standalone_Win64.zip
-& $py tests/check_mcp_release.py build/mcp-release
+.\src\canvas\Build.ps1
+& $py tests/check_mcp_contract.py
+& $py tests/check_mcp_model.py
+& $py tests/check_mcp_bridge.py
+& $py build_release.py --platform Win64
+& $py tests/check_mcp_release.py build/release
 ```
 
-输出含独立包、扩展包和各自的 SHA-256。两包共用相同的 DLL、Lua 入口与 stdio 适配器。扩展包只带 MCP 说明，独立包另带主题图解。构建不读取已有 REAPER 配置、不注册客户端，通用主题的安装与打包不引入 MCP。另见[使用说明](mcp.md)及[隔离工程回归](mcp-lab.md#复现)。
+同一次构建在 `build/release` 输出 Theme、Full 和 MCP AddOn。Full 复用 Theme 的独立配置及 AddOn 的服务和扩展。Full 的启动目录含接入说明，原生安装入口仅在 Theme 中提供。参见[使用说明](mcp.md)及[隔离工程回归](mcp-lab.md#复现)。
 
 ## 生成掌机
 
@@ -96,7 +100,7 @@ check_folders.py 核对 themes 目录中日夜主题的折叠控件和图标。c
 
 基础主题输出到 `build/theme/MarinePocketStage.ReaperThemeZip`。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。
 
-## 构建 4.9.2 Windows 版
+## 构建 Windows 版
 
 Windows 钢琴窗走带由 MarineCanvas.dll 的 PianoPlay 和 PianoStop 控制。更改播放线色值后同时核对 piano.py、arrange_canvas.cpp 和 piano_cursor.h。运行以下测试检查原生线识别、背景还原、跳转和停止。实机复核时在两种主题下播放、循环回跳、暂停、缩放和切换编辑器，比较 WHEEL 菜单中平滑播放线的开关效果。
 
@@ -108,11 +112,9 @@ g++.exe -std=c++17 -O2 -static tests/piano_cursor.cpp -o build/test_cursor.exe -
 python tests/check_wheel.py
 ```
 
-安装支持 C++17 的 64 位 MinGW-w64 工具链。下载 [4.0 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.0-preview/MARINE_4.0_Preview_Standalone_Win64.zip) 作为已校验的日版美术和示例素材来源。保留 ZIP 格式。各平台构建只提取需要的资源，打包前会检查是否混入个人配置。
-
 ```powershell
 .\src\canvas\Build.ps1
-python build_windows.py MARINE_4.0_Preview_Standalone_Win64.zip
+python build_release.py --platform Win64
 ```
 
 Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Studio 2022 的 x64 C++ 生成工具和 Windows SDK，脚本会用 MSVC 生成 reaper_marine_deck.dll，以兼容 REAPER 的 PCM_source 接口。仅重编试听和快捷键扩展可加 `-DeckOnly`。Mac 壁纸扩展使用同一份 deck_action.h。试听源接口节选自 Cockos 的公开 REAPER SDK，声明和许可见 preview_source_api.h。
@@ -123,7 +125,7 @@ Build.ps1 通过 MinGW-w64 生成 MarineCanvas.dll。请同时安装 Visual Stud
 
 实机回归可用 4 秒、120 BPM 的 440 Hz 断续音，每拍一次，共八拍。在 150 BPM 工程核对原速每拍 500 ms，同步每拍 400 ms，保调约 440 Hz，关闭保调约 550 Hz。另查 IN MIX 取消后恢复原始源，落地时长分别为 4 秒和 3.2 秒。用实际输出核对，界面读数可能与声音不一致。
 
-用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。该测试同时核对 MATCH 的 FX 前源电平测量窗口（同源相差 12 dB、静音、短瞬态和窗口截断）以及只作用于临时试听的候选补偿（限幅、不写入、恢复与异常退出后清除），并核对 M03 的对齐映射 `MarineDeck_CompareAlign`（保留原偏移的透传、瞬态偏移的源时间映射、SYNC 倍率下的有效长度与限幅、无音高变速接口时的拒绝及 Trial 专属、不序列化）。`check_compare_match.py` 用模拟宿主覆盖比较栏的 MATCH 开关、补偿读数、FX 前后区分、非线性效果和目标变化后的清理，以及旧版扩展缺少测量接口时的回退。`check_compare_apply.py` 覆盖 M03 的 KEEP/TRANS/SYNC 选择与状态显示、前导静音瞬态对齐与钳位、候选短于偏移、120→150 的 ×1.25 / 3.2 秒有效长度与保调、淡入淡出与锁定、MATCH 不写增益、APPLY 与撤销恢复 A、临时循环在取消/页签/换工程/退出及录音后的恢复，以及自动化写入和拉伸标记的拒绝。仅构建 Windows 完整安装包时，可为 `build_native.py` 添加 `--platform Win64`。
+用同一条命令将三处 `preview_guard` 改为 `compare_source`，运行 `build/compare_source.exe` 可测试 IN MIX 的 A/B 切换、项目保存、过期请求、开始录音或渲染、异常退出和删除片段。该测试同时核对 MATCH 的 FX 前源电平测量窗口（同源相差 12 dB、静音、短瞬态和窗口截断）以及只作用于临时试听的候选补偿（限幅、不写入、恢复与异常退出后清除），并核对 M03 的对齐映射 `MarineDeck_CompareAlign`（保留原偏移的透传、瞬态偏移的源时间映射、SYNC 倍率下的有效长度与限幅、无音高变速接口时的拒绝及 Trial 专属、不序列化）。`check_compare_match.py` 用模拟宿主覆盖比较栏的 MATCH 开关、补偿读数、FX 前后区分、非线性效果和目标变化后的清理，以及旧版扩展缺少测量接口时的回退。`check_compare_apply.py` 覆盖 M03 的 KEEP/TRANS/SYNC 选择与状态显示、前导静音瞬态对齐与钳位、候选短于偏移、120→150 的 ×1.25 / 3.2 秒有效长度与保调、淡入淡出与锁定、MATCH 不写增益、APPLY 与撤销恢复 A、临时循环在取消/页签/换工程/退出及录音后的恢复，以及自动化写入和拉伸标记的拒绝。
 
 投影示波器与掌机动作一起编译。音频回调的接口定义参见 [REAPER SDK](https://github.com/justinfrankel/reaper-sdk/blob/main/sdk/reaper_plugin.h)，许可见 `preview_source_api.h`。OUT 只在投影请求时注册输出回调。回调写入固定容量的立体声缓冲，主线程处理触发、绘制和窗口跟随。PRE 使用独立的轨道音频读取器。扩展通过 MarineDeck_ScopeView 声明多视图支持，旧扩展仍可运行 SCOPE。FFT 和 VEC 在主线程复用一次双声道打包变换，使用 Hann 窗，44.1/48 kHz 时为 4096 点。只在当前视图需要新数据时计算，定格后使用已保存的双声道片段。运行以下测试核对波形、布局、鼠标穿透和掌机控制。
 
@@ -153,39 +155,28 @@ g++.exe -std=c++17 -O2 -static tests/wheel_windows.cpp -o build/testwheelwin.exe
 
 运行 `python tests/check_items.py` 检查两套主题的片段选中底色、波形、内外标签和两种分辨率的片段音量旋钮。在 REAPER 中用同一轨的相邻片段比较默认音量、衰减和增益，再压低轨道高度检查短切片多选。Windows 版另需拖动底部水平滚动条，检查上方横幅是否稳定、刻度是否跟随。加入标记、区域和时间选区后重复一次。
 
-日夜混音台共用 `src/theme/mixer.py`。修改主题后，将 Windows 独立包里的两个 ColorThemes 主题包和 `Profile/Scripts/MarineVSTAGE/assets/ui` 下的 midnight.png、midnight_full.png 按原文件名同步至 `themes/`，供 Mac 和 Native 构建使用。
+日夜混音台共用 `src/theme/mixer.py`。修改主题后，将经过检查的两份主题和 midnight.png、midnight_full.png 同步到 `themes/`。两平台的主题包和全家桶共用这些文件。
 
-## 构建 4.9.2 macOS 版
+## 构建 macOS 版
 
-下载 [4.1 Preview Windows 独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip) 作为已校验的完整美术输入。使用原始发行 ZIP，本地重新打包的压缩包可能具有不同摘要。
+在装有 Xcode Command Line Tools 的 Mac 上运行以下命令。脚本生成含 arm64、x86_64 的临时签名扩展，检查两个架构。
 
 ```sh
 bash src/macos/build_canvas.sh
-python3 build_macos.py MARINE_4.1_Preview_Standalone_Win64.zip
+python3 build_release.py --platform macOS
 ```
 
-请用装有 Xcode Command Line Tools 的 Mac 编译双架构扩展，或从匹配提交的 macOS 工作流下载成功任务的通用扩展产物，例如 canvas-macos-15-intel。将 reaper_marine_canvas.dylib 放入 build 目录后，打包只需 Python 标准库。两款 Mac ZIP 的输出位于 build 目录，保留 Unix 启动权限，排除 Windows DLL 和批处理脚本。GitHub Actions 的 macOS 测试默认验证 Cocoa 壁纸绘制、点击穿透、签名、打包、解压、启动参数与配置复用。额外的宿主测试需要在分派时确认接受 REAPER 的许可协议。
-
-## 构建 Native 安装包
-
-使用上面的 4.1 Windows 原始发行 ZIP 、编译好的 Mac 扩展和 Win64 掌机动作模块。构建器从已校验的包中读取素材，使用本次编译的 Windows 背景和试听模块，加入仓库中的日夜主题、夜场底板和掌机脚本。生成的安装清单包含主题、掌机、启动图、轨道图标和对应系统的壁纸模块。运行 `Install.lua` 时可以选择将掌机启动逻辑合并到已有脚本。
-
-```sh
-python build_native.py MARINE_4.1_Preview_Standalone_Win64.zip
-python tests/check_native.py build
-```
-
-模拟测试在临时目录执行 ZIP 内的安装器，检查素材完整性、取消、回退、已有启动脚本和重复安装。实际窗口绘制需在 REAPER 内验证。
+Mac 工作流默认检查 Cocoa 绘制、点击穿透、签名、启动参数与配置复用。可选的宿主测试需在分派时确认接受 REAPER 的许可协议。
 
 ## 验证发行文件
 
-两平台的独立版、升级包和 Native 都构建完成后，运行 `python tests/check_distribution.py build`，检查六个安装包中是否混入外部资源或个人键位。Native 测试还会验证用户已有配置保持原样。
-
-解压一个独立版，把其中包含 Profile 的目录传给屏幕测试，验证播放、暂停与停止时边框保持静止，马林动画仍会换帧。
+将相同源码的 Mac 构建产物 `reaper_marine_canvas.dylib` 放到 Windows 的 `build/` 目录，准备好 Windows 原生模块。在仓库根目录使用已安装上述依赖的 Python 执行以下命令。
 
 ```powershell
-python tests/check_rim.py build/MARINE_4.9.2_Preview_Standalone_Win64
-Get-FileHash -Algorithm SHA256 .\build\MARINE_4.9.2_Preview_Standalone_Win64.zip
+python build_release.py
+python tests/check_native.py build/release
+python tests/check_distribution.py build/release
+python tests/check_mcp_release.py build/release
 ```
 
-将文件摘要与发行页同名 .sha256 文件对照。每个 ZIP 内还包含 SHA256SUMS.txt，供核对首次解压的文件。
+公开附件仅选 `build/release/SHA256SUMS.txt` 和其中列出的四个 ZIP。单独生成的 .sha256 供本地检查。Full 和 AddOn 不包含任何本机客户端配置、个人密钥或示例工程。

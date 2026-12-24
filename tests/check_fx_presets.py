@@ -117,7 +117,7 @@ function H.undo()
   return false
 end
 function reaper.GetResourcePath() return H.root or "." end
-function reaper.GetExtState(ns,k) return H.prefs[k] or "" end
+function reaper.GetExtState(ns,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
 function reaper.SetExtState(ns,k,v) H.prefs[k]=v end
 function reaper.DeleteExtState(ns,k) H.prefs[k]=nil end
 function reaper.EnumInstalledFX(i)
@@ -360,8 +360,8 @@ def run():
         width, height = fit.rectW, fit.rackH
         e2, e3 = int(.30 * width), int(.68 * width)
         cx, cw = e2, e3 - e2 - 6
-        # SAVE button in the CHAIN header: right of the track name, before range text.
-        save_x = cx + cw - 9 - 79 - 38 - 2 + 19
+        # SAVE sits directly after the create/group action.
+        save_x = cx + 84 + (104 + 4 + 49 if cw >= 405 else 74 + 4 + 26)
         save_y = 295
         base_orders, base_guids = orders(), guids()
 
@@ -784,7 +784,7 @@ def run():
         click(tab_x + 116, 272)                  # FX LIBRARY tab
         assert work.catalogOpen
         settle(2)
-        click(cx + 229, 273)                     # expand
+        click(cx + cw - 32, 273)                     # expand
         s = work.pageState(work, "FX_BROWSER")
         assert s.open
         settle(1)
@@ -815,7 +815,7 @@ def run():
         h.ps = 0
         settle(1)
         # SAVE TARGET saves the current target track's chain.
-        click(width - 171 + 48, 277, text="Drum Chain")
+        click(width - 171 - 81 + 48, 277, text="Drum Chain")
         assert work.msg == "CHAIN SAVED  1 FX"
         names = list(work.fxChainLib["names"].values())
         assert names == ["Lead Chain", "Ghost Chain", "Only Ghost", "Drum Chain"], names

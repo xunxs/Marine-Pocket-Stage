@@ -5,6 +5,11 @@ import zipfile
 
 from PIL import Image, ImageDraw, ImageColor
 
+if __package__:
+    from . import envelope_keys
+else:
+    import envelope_keys
+
 
 def meter_palette(night):
     # Dim cells, divider, mint, cream, champagne and the native clip lamp.
@@ -63,8 +68,36 @@ def meter_images(night):
     return assets
 
 
+def folder_badge(night):
+    """The mixer's passive parent marker uses a different asset from its collapse key."""
+    rim, tab, face, sheen, lip, mark = (
+        ("#998ECB", "#ECA0BF", "#50517D", "#7979AB", "#383956", "#FAF8FF") if night else
+        ("#9075B4", "#F9A0BD", "#E5DAFA", "#FFF9FF", "#CFBFE9", "#735291"))
+    icon = Image.new("RGBA", (36, 36))
+    d = ImageDraw.Draw(icon)
+    d.polygon([(2,8), (5,5), (14,5), (18,9), (30,9), (33,12),
+               (33,28), (30,31), (5,31), (2,28)], rim)
+    d.polygon([(4,9), (6,7), (13,7), (17,11), (29,11), (31,13),
+               (31,15), (4,15)], tab)
+    d.rectangle((6,11,27,12),sheen)
+    d.rectangle((4,13,31,14),rim)
+    d.polygon([(4,15), (31,15), (31,27), (29,29), (6,29), (4,27)],face)
+    d.rectangle((4,15,31,16),sheen)
+    d.line((6,28,29,28),lip,width=2)
+    # Marine's single wing, with separated feather tips pointing down-left.
+    d.polygon([(27, 16), (27, 19), (24, 23), (19, 27), (20, 22),
+               (12, 27), (16, 22), (6, 25), (13, 20), (8, 20), (15, 17)], mark)
+    # REAPER scales the root strip even at 150%. Repeat the 2x marker
+    # without suggesting a press when the mixer collapse option is off.
+    strip = Image.new("RGBA", (108, 36))
+    for x in (0, 36, 72):
+        strip.paste(icon, (x, 0))
+    return strip
+
+
 def folder_buttons(night):
-    """Native three-frame buttons, with separate open, small and closed glyphs."""
+    """Parent marker (action 41154 off) and native collapse keys."""
+    yield "mcp_folder_on.png", folder_badge(night)
     face, edge, ink = (("#303A5C", "#7184B9", "#A8EFEC") if night
                        else ("#F8F4FF", "#927AC5", "#58417F"))
     for state in ("off", "small", "tiny"):
@@ -199,13 +232,15 @@ def elements(night):
 def apply(theme, night):
     out = io.BytesIO()
     meters = meter_images(night)
+    controls = {**dict(folder_buttons(night)), **dict(envelope_keys.assets(night))}
     with zipfile.ZipFile(io.BytesIO(theme)) as src, zipfile.ZipFile(out, "w") as dst:
         config, = (p for p in src.namelist() if p.endswith("/rtconfig.txt"))
+        root = config.rsplit("/", 1)[0] + "/"
         for entry in src.infolist():
             data = src.read(entry)
             basename = entry.filename.rsplit("/", 1)[-1]
-            if basename in meters:
-                continue  # Rebuild all meter assets together, including the RMS fallback.
+            if basename in meters or entry.filename.removeprefix(root) in controls:
+                continue  # Regenerate the native controls once per theme.
             if entry.filename.endswith(".ReaperTheme"):
                 # The source ZIP can still contain the original 4.0 palette.
                 for key, rgb in meter_colors(night).items():
@@ -221,8 +256,8 @@ def apply(theme, night):
                     data = data.rstrip() + b"\n" + key + b"=" + str(dark if night else light).encode() + b"\n"
             dst.writestr(entry, layout(data) if entry.filename == config else data)
         assets = {key+".png": image for key, image in elements(night)}
-        for name, image in {**assets, **meters, **dict(folder_buttons(night))}.items():
-            path = config.rsplit("/", 1)[0] + "/" + name
+        for name, image in {**assets, **meters, **controls}.items():
+            path = root + name
             buf = io.BytesIO()
             image.save(buf, format="PNG")
             dst.writestr(zipfile.ZipInfo(path, (2026,12,21,0,0,0)), buf.getvalue(), zipfile.ZIP_DEFLATED)

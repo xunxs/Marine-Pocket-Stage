@@ -1,7 +1,21 @@
 -- Work only on the bound tab. No tab changes, save dialogs or client paths.
 local function projectStep(spec)
   check(not scope,"UNSUPPORTED_SCOPE_OPERATION")
-  if spec:sub(1,2)=="j," then
+  if spec:sub(1,2)=="t," then
+    local version,data=spec:match("^t,(%x+),(%x+)$")
+    check(version and #a==first,"TEMPO_REQUIRES_OWN_BATCH")
+    check(r.GetPlayState()==0,"STOP_TRANSPORT")
+    local step=tempoIO.prepare(version,data)
+    depend(version)
+    if #step.edits==0 then skipped[#skipped+1]=1;return end
+    local detail={"修改速度图，后续素材将按工程时基跟随。960 tick / 四分音符"}
+    for _,change in ipairs(step.edits) do
+      local p=change.after
+      local meter=p.numerator and (" · "..p.numerator.."/"..p.denominator) or ""
+      detail[#detail+1]=string.format("%d tick · %.8g BPM%s",p.tick,p.tempo_bpm,meter)
+    end
+    add("tempo",{op="tempo.write",tempo_version=version,points=step.edits},table.concat(detail,"\n"),step)
+  elseif spec:sub(1,2)=="j," then
     local bits,num,den=spec:match("^j,(%x+),(%d+),(%d+)$")
     local bpm=unpackValue(bits)
     num,den=tonumber(num),tonumber(den)
@@ -63,11 +77,18 @@ end
 -- exclusive, local and owned by the same reviewed host slot as offline A/B.
 local exporting
 local function filePlan(spec)
-  check(#a==first and not scope and not proposing,"STANDALONE_OUTPUT_REQUIRED")
+  check(not scope and not proposing,"STANDALONE_OUTPUT_REQUIRED")
+  if #a~=first then
+    check(#a-first<8,"BAD_BATCH_SIZE")
+    for j=first,#a do check(a[j]:match("^y,tone,"),"STANDALONE_OUTPUT_REQUIRED") end
+  end
   local kind,stem,rest=spec:match("^y,(%a+),([%w_%-]+)(.*)$")
   check(kind and #stem<=64 and not (" CON PRN AUX NUL "):find(" "..stem:upper().." ",1,true)
     and not stem:upper():match("^COM%d$") and not stem:upper():match("^LPT%d$"),"INVALID_OUTPUT_NAME")
   local file=kind=="save" and stem..".rpp" or "Media/"..stem..".wav"
+  local key="output:"..file:lower()
+  check(not seen[key],"DUPLICATE_OUTPUT")
+  seen[key]=true
   if not renderCopy then
     local _,path=r.EnumProjects(-1,"")
     local root=path:match("^(.*[/\\])[^/\\]+$")
@@ -105,7 +126,7 @@ local function filePlan(spec)
   else check(false,"BAD_QUERY") end
   if kind~="save" then
     row.sample_rate_hz,row.channels,row.recipient=48000,2,"local"
-    result.window=row
+    if #a==first then result.window=row end
   end
   add("file",row,detail.." → "..file.." · 仅本地新文件，不覆盖",{})
 end

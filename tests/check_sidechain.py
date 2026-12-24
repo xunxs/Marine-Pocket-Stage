@@ -422,8 +422,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert fit.rackH >= 105 and fit.rectW >= 926
 
     W = fit.rectW
-    colx = math.floor(W * .68)
-    open_x, open_y = colx + 155, 273
+    open_x, open_y = min(370, max(250, int(W*.265))) * .58, 273
     click(open_x, open_y)
     s = work.pageState(work, "ROUTING_WIDE")
     assert s.open
@@ -435,18 +434,18 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     side_w = cx - 16
     side_h = fit.rackH - 8
     side_bw = (side_w - 16 - 6) // 2
-    side_top = 356 + (110 if side_h >= 206 else 0)
+    side_top = 356
     btn_y = side_top + 8 + 15
     sidechain_x = 18 + side_bw // 2
     return_x = 18 + side_bw + 6 + side_bw // 2
-    plan_x, plan_y, plan_w = cx + 8, 328, cw - 20
+    plan_x, plan_y, plan_w = cx + 8, 295, cw - 20
     row_x, row_w = plan_x + 10, plan_w - 20
 
     def row_xy(i):
-        return row_x + 200, plan_y + 40 + i * 33 + 15
+        return row_x + 200, plan_y + 34 + i * 33 + 15
 
-    confirm_xy = (plan_x + 12 + 75, plan_y + 222 + 15)
-    cancel_xy = (plan_x + 170 + 55, plan_y + 222 + 15)
+    confirm_xy = (plan_x + 12 + 75, plan_y + 211 + 15)
+    cancel_xy = (plan_x + 170 + 55, plan_y + 211 + 15)
 
     # ---- A. Sidechain preview, manual source/target/mapping, cancel/Esc ----
     fresh()
@@ -505,6 +504,17 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     step(sidechain_x, btn_y, 0, ch=27)
     assert s.plan is None and work.msg == "CANCELLED" and not h.quit and s.open
     assert len(h.log) == 0 and h.undo == u
+
+    # The active tab leaves the preview alone. Switching tools discards
+    # a pending preview, even if we immediately come back.
+    click(sidechain_x, btn_y)
+    click(open_x, 277)
+    assert s.open and s.plan
+    click(cx*.35, 277)
+    assert work.pageStates.FX_BROWSER.open and not s.open and s.plan is None
+    click(open_x, 277)
+    assert s.open and s.plan is None and not work.pageStates.FX_BROWSER.open
+    assert len(h.log) == 0 and h.undo == u and len(h.tr) == trn
 
     # ---- B. Confirm sidechain: 1/2 main kept, explicit 3/4, one undo ----
     fresh()

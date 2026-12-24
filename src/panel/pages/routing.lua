@@ -309,50 +309,62 @@ end
 local function sidebarWide(self,s,c)
   local x,y,w,h=10,260,c.x-16,c.height-8
   if w<30 or h<24 then return false end
-  rect(x,y,w,h,c.line)
-  rect(x+1,y+1,w-2,h-2,c.paper)
-  rect(x+2,y+2,w-4,30,c.stripe)
-  if focus.expandButton(self,x+7,y+4,true) then closeWide(self,s);return true end
-  for i,v in ipairs({8,16,12,6}) do rect(x+44+i*4,y+24-v,2,v,i==2 and accent() or soft()) end
-  px("ROUTING",x+69,y+10,2,primary())
+  focus.pane(x,y,w,h,true)
   local tr=c.tr
   local top=y+40
   if tr then
+    local details=h>=138 or s.plan
+    local src=get_track_color_rgb(tr) or PINK
+    focus.inlay(x+7,top-3,w-14,details and 56 or 28)
+    rect(x+12,top+4,4,17,src)
     label(self,string.format("%02d   %s",floor(get_tr_num(tr,"IP_TRACKNUMBER",0)),self:trackLabel(tr)),
-      x+8,top,w-16,26,16,primary(),0,true)
+      x+22,top,w-34,26,17,primary(),0,true)
     top=top+28
-    label(self,string.format("%d SEND / %d RECEIVE / %d HW",c.ns or 0,c.nr or 0,c.nh or 0),
-      x+8,top,w-16,22,14,soft(),0,true)
-    top=top+28
+    if details then
+      -- Trace the source into three indicators. Only connected ports light.
+      local segment=(w-18)//3
+      local counts={c.ns or 0,c.nr or 0,c.nh or 0}
+      rect(x+13,top-7,1,12,c.line)
+      rect(x+13,top+4,2*segment+1,1,c.line)
+      for i,name in ipairs({"SEND","RECEIVE","HW"}) do
+        local u=x+13+(i-1)*segment
+        local lit=counts[i]>0
+        local lamp=lit and (i==1 and (night.on and MINT or TEAL) or i==2 and accent() or INDIGO_L) or c.line
+        rect(u,top+4,1,9,c.line)
+        rect(u-2,top+10,5,5,lamp)
+        label(self,counts[i].." "..name,u+7,top+3,segment-10,20,14,lit and primary() or soft(),0,true,"lcd")
+      end
+      top=top+28
+    end
   else
     label(self,"SELECT A TRACK",x+8,top,w-16,26,16,soft(),.5)
     top=top+28
   end
-  if h>=206 then
-    rect(x+8,top,w-16,1,c.line)
-    top=top+10
-    local lines={"CLICK TRACK NAME: JUMP","DRAG / WHEEL: SEND VOLUME AND PAN",
-      "CLICK: MUTE / SEND MODE","RIGHT CLICK BAR: RESET","RECEIVE AND HW: VIEW ONLY"}
-    for i,line in ipairs(lines) do
-      label(self,line,x+8,top+(i-1)*20,w-16,20,14,soft())
+  if tr and not s.plan then
+    local by=top+(h>=138 and 6 or 0)
+    local bh=min(32,y+h-by-3)
+    local bw=(w-22)//2
+    if bh>=24 then
+      if button(self,x+8,by,bw,bh,"SIDECHAIN","PREVIEW SIDECHAIN SEND","mint",false,15)==1 then
+        ui.hit(self,"ROUTING_WIDE","newSidechain");return true
+      end
+      if button(self,x+14+bw,by,bw,bh,"FX RETURN","PREVIEW FX RETURN TRACK","indigo",false,15)==1 then
+        ui.hit(self,"ROUTING_WIDE","newReturn");return true
+      end
+      top=by+43
     end
-    top=top+#lines*20
-  end
-  if tr then
-    local gap=6
-    local by=top+8
-    local bw=floor((w-16-gap)/2)
-    if bw>40 and h+260-by>=44 then
-      if button(self,x+8,by,bw,30,"SIDECHAIN","PREVIEW AND CREATE SIDECHAIN SEND","rose")==1 then
-        ui.hit(self,"ROUTING_WIDE","newSidechain")
-        return true
-      end
-      if button(self,x+8+bw+gap,by,bw,30,"FX RETURN","PREVIEW AND CREATE FX RETURN TRACK","mint")==1 then
-        ui.hit(self,"ROUTING_WIDE","newReturn")
-        return true
-      end
-      if h+260-by>=66 then
-        label(self,"PREVIEW FIRST / ESC CANCEL",x+8,by+33,w-16,18,13,soft(),.5,true)
+    if y+h-top>=34 then
+      rect(x+8,top,w-16,1,c.line)
+      spr("spark",x+12,top+14,1,night.on and night.gold or RASPBERRY)
+      label(self,"Preview before applying",x+26,top+7,w-34,21,15,soft())
+    end
+    if y+h-top>=120 then
+      local gap=min(31,(y+h-top-39)//3)
+      for i,pair in ipairs({{"Track name","JUMP"},{"Drag or wheel","ADJUST"},{"Right-click bar","RESET"}}) do
+        local by=top+34+(i-1)*gap
+        label(self,pair[1],x+12,by,w-104,gap,15,soft())
+        rect(x+w-88,by+gap//2,12,1,c.line)
+        label(self,pair[2],x+w-74,by,61,gap,14,primary(),1,true,"lcd")
       end
     end
   end
@@ -363,6 +375,7 @@ local function headerWide(c,self)
   local s=c.state
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
+  focus.marquee(x+2,w-4)
   local search=w-300
   local k=focus.searchField(self,"routing_wide",s.query,"Find routes...",x+6,search,"SEARCH ROUTES")
   if k then
@@ -375,7 +388,7 @@ local function headerWide(c,self)
     return true
   end
   local u=x+search+11
-  if button(self,u,265,62,25,"RESET","CLEAR SEARCH AND FILTERS")==1 then
+  if focus.flat(self,u,265,62,25,"RESET","CLEAR SEARCH AND FILTERS","ghost")==1 then
     s.query,s.kind,s.mode="",nil,nil
     s.index=nil
     s.offsets[2]=0
@@ -386,7 +399,7 @@ local function headerWide(c,self)
   u=x+6
   local bw=min(94,floor((w-20)*.28))
   local routeName=s.kind=="TO" and "SEND" or s.kind=="IN" and "RECEIVE" or s.kind=="HW" and "HARDWARE"
-  k=button(self,u,295,bw,25,routeName or "ROUTES","FILTER ROUTES / RIGHT RESET",routeName and "rose" or "light")
+  k=focus.flat(self,u,295,bw,25,routeName or "ROUTES","FILTER ROUTES / RIGHT RESET","tab",routeName,false,14,"pick")
   if k then
     if k==2 then s.kind=nil
     else
@@ -399,7 +412,7 @@ local function headerWide(c,self)
   end
   u=u+bw+5
   local stateName=s.mode=="ACTIVE" and "ACTIVE" or s.mode=="MUTED" and "MUTED"
-  k=button(self,u,295,84,25,stateName or "STATE","FILTER STATUS / RIGHT RESET",stateName and "rose" or "light")
+  k=focus.flat(self,u,295,84,25,stateName or "STATE","FILTER STATUS / RIGHT RESET","tab",stateName,false,14,"pick")
   if k then
     if k==2 then s.mode=nil
     else
@@ -410,9 +423,10 @@ local function headerWide(c,self)
     s.index=nil;s.offsets[2]=0;self.rackNext=nil
     return true
   end
-  if w>=560 then
-    label(self,string.format("%d SEND  /  %d RECEIVE  /  %d HW",c.ns or 0,c.nr or 0,c.nh or 0),
-      u+90,295,w-(u-x)-104,25,14,soft(),1,true)
+  if w>=560 and c.ns>0 and c.total>0 and (not s.kind or s.kind=="TO") then
+    local pan,vol=controls(x+w-(c.total>c.rows and 16 or 0))
+    label(self,"PAN",pan,295,PAN_BAR,25,14,soft(),.5,true,"lcd")
+    label(self,"LEVEL",vol,295,VOL_BAR,25,14,soft(),.5,true,"lcd")
   end
 end
 
@@ -420,7 +434,7 @@ end
 -- A plan never writes during preview. Source and target start from the
 -- current track and can be changed from the preview rows; channels default to
 -- an explicit sidechain pair of 3/4 while the target main path stays 1/2.
-local PLAN_Y,PLAN_ROW_H,PLAN_ROW_STEP=328,30,33
+local PLAN_Y=295
 
 local function trackChoices(self,current)
   local labels,tracks={},{}
@@ -512,19 +526,28 @@ local function drawPlan(self,s,c)
   local err=self:routePlanCheck(plan)
   local x,w=c.x+8,c.w-20
   local y=PLAN_Y
-  rect(x,y,w,262,c.line)
-  rect(x+1,y+1,w-2,260,c.paper)
+  local available=c.height-47
+  if available<198 then
+    label(self,"Raise the dock to review",x+6,y,w-155,32,16,soft())
+    if focus.flat(self,x+w-138,y,130,32,"CANCEL","CLOSE PREVIEW","switch")==1 then ui.hit(self,"ROUTING_WIDE","planCancel") end
+    return
+  end
+  local stride=min(33,(available-118)//4)
+  local rowH=stride-2
+  local height=118+stride*4
+  rect(x,y,w,height,c.line)
+  rect(x+1,y+1,w-2,height-2,c.paper)
   rect(x+2,y+2,w-4,30,c.stripe)
   local title=info.sidechain and "PREVIEW  /  CREATE SIDECHAIN" or
     (plan.kind=="return" and "PREVIEW  /  CREATE FX RETURN" or "PREVIEW  /  CREATE SEND")
   label(self,title,x+12,y+2,w-24,30,16,primary(),0,true)
   local rowX,rowW=x+10,w-20
-  local ry0=y+40
+  local ry0=y+34
   local function row(i,titleText,value,action,tip)
-    local ry=ry0+i*PLAN_ROW_STEP
-    local k=button(self,rowX,ry,rowW,PLAN_ROW_H,"",action and tip or nil,"light")
-    label(self,titleText,rowX+10,ry,84,PLAN_ROW_H,14,soft(),0,true)
-    label(self,value or "",rowX+96,ry,rowW-106,PLAN_ROW_H,16,action and primary() or soft(),0,true)
+    local ry=ry0+i*stride
+    local k=action and focus.flat(self,rowX,ry,rowW,rowH,"",tip,"switch")
+    label(self,titleText,rowX+10,ry,84,rowH,14,soft(),0,true)
+    label(self,value or "",rowX+96,ry,rowW-106,rowH,16,action and primary() or soft(),0,true)
     if k==1 and action then
       ui.hit(self,"ROUTING_WIDE","planPick",action)
       return true
@@ -539,7 +562,7 @@ local function drawPlan(self,s,c)
   if row(2,"MAPPING",info.routeText,info.sidechain and "chan" or nil,
       info.sidechain and "CLICK: CHOOSE SIDECHAIN CHANNELS" or nil) then return end
   if row(3,"ADD",info.addText,nil,nil) then return end
-  local sy=ry0+4*PLAN_ROW_STEP
+  local sy=ry0+4*stride
   if err then
     label(self,"BLOCKED: "..err,rowX+4,sy,rowW-8,22,15,CORAL,0,true)
   else
@@ -547,23 +570,22 @@ local function drawPlan(self,s,c)
       night.on and MINT or INDIGO,0,true)
   end
   label(self,info.pluginHint,rowX+4,sy+22,rowW-8,18,13,soft(),0,true)
-  local by=y+222
-  if button(self,x+12,by,150,30,"CONFIRM","WRITE TRACK / CHANNELS / SEND AS ONE UNDO","rose")==1 then
+  local by=sy+45
+  if button(self,x+12,by,150,30,"CONFIRM",err or "WRITE TRACK / CHANNELS / SEND AS ONE UNDO",err and "light" or "rose",false,16)==1 then
     ui.hit(self,"ROUTING_WIDE","planConfirm")
     return
   end
-  if button(self,x+170,by,110,30,"CANCEL","CLOSE PREVIEW WITHOUT WRITING","light")==1 then
+  if focus.flat(self,x+170,by,110,30,"CANCEL","CLOSE PREVIEW WITHOUT WRITING","ghost")==1 then
     ui.hit(self,"ROUTING_WIDE","planCancel")
     return
   end
-  label(self,"ESC: CANCEL   /   CLICK A ROW TO CHANGE",x+290,by,w-300,30,13,soft(),1,true)
+  label(self,"CLICK A ROW TO CHANGE",x+290,by,w-300,30,13,soft(),1,true)
 end
 
 local function wideHit(self,s,action,value,right)
   if action=="open" then
     self:stopSample()
     s.open=true
-    self.catalogOpen=false
     if self:searchEditing("routing_wide") then self:searchStop() end
     self.rackNext=nil
     return
@@ -687,6 +709,7 @@ local function drawWide(self,s,c)
   end)
   c.total=n
   if sidebarWide(self,s,c) then return end
+  if s.plan then drawPlan(self,s,c);return end
   c.top,c.available=326,c.height-76
   c.rows=clamp(c.available//38,1,60)
   c.rowH=min(42,c.available//c.rows)
@@ -713,7 +736,6 @@ local function drawWide(self,s,c)
   local ok=c:begin(n)
   if suppress then self.wheel=wheel end
   if not ok then return end
-  if s.plan then drawPlan(self,s,c);return end
   if n==0 then
     local msg=not tr and "SELECT A TRACK" or total==0 and "NO SENDS OR RECEIVES" or "NO MATCHES"
     label(self,msg,c.x+8,c.top,c.w-16,c.available,17,soft(),.5)
@@ -737,14 +759,14 @@ local function drawWide(self,s,c)
     local nameHot=dest and nameW>12 and self:hit(nameX,y,nameW,rh,
       self.lock and "UNPIN TO SWITCH" or "GO TO CONNECTED TRACK")
     if nameHot then
-      rect(c.x+3,y,right-c.x-2,rh-1,night.on and night.key or PINK_LL)
+      rect(c.x+3,y,right-c.x-2,rh-1,night.on and night.key or PINK_LL,.58)
     elseif i%2==0 then
       rect(c.x+3,y,right-c.x-2,rh-1,c.stripe)
     end
     rect(c.x+7,cy-5,3,11,color)
     label(self,tag,c.x+14,y,26,rh,0,kind==0 and (night.on and MINT or INDIGO) or
       kind==-1 and (night.on and PINK or RASPBERRY) or c.accent)
-    label(self,labelStr,nameX,y,nameW,rh,16,dest and primary() or soft())
+    label(self,labelStr,nameX,y,nameW,rh,18,dest and primary() or soft())
     if nameHot and self.left and self:same() and not busy then
       ui.hit(self,"ROUTING_WIDE","jump",dest)
       return
@@ -753,13 +775,13 @@ local function drawWide(self,s,c)
       local vol=r.GetTrackSendInfo_Value(tr,0,idx,"D_VOL") or 1
       local pan=r.GetTrackSendInfo_Value(tr,0,idx,"D_PAN") or 0
       local mode=r.GetTrackSendInfo_Value(tr,0,idx,"I_SENDMODE") or 0
-      local k=button(self,muteX,by,MUTE_W,bh,"MUTE","MUTE / UNMUTE SEND",mute and "rose" or "light")
+      local k=focus.flat(self,muteX,by,MUTE_W,bh,"MUTE","MUTE / UNMUTE SEND","pad",mute,false,13)
       if k==1 and not busy then
         ui.hit(self,"ROUTING_WIDE","mute",{tr=tr,idx=idx,dest=dest,mute=mute})
         return
       end
-      k=button(self,modeX,by,MODE_W,bh,modeName(mode),
-        "CLICK: POST / PRE FADER / RIGHT: CHOOSE MODE",mode==0 and "light" or "indigo")
+      k=focus.flat(self,modeX,by,MODE_W,bh,modeName(mode),
+        "CLICK: POST / PRE FADER / RIGHT: CHOOSE MODE","tab",mode~=0,false,13)
       if not busy and k==1 then
         ui.hit(self,"ROUTING_WIDE","mode",{tr=tr,idx=idx,dest=dest,mode=mode})
         return
@@ -769,17 +791,11 @@ local function drawWide(self,s,c)
       end
       local nVol=fader_vol_to_norm(vol)
       local hotVol=self:hit(volX,y+2,VOL_BAR,rh-4,"SEND VOLUME / DRAG OR WHEEL / RIGHT: 0 DB")
-      rect(volX,cy-3,VOL_BAR,6,night.on and night.edge or BORDER_LAV)
-      local fill=floor(nVol*VOL_BAR+.5)
-      if fill>0 then rect(volX,cy-3,fill,6,night.on and MINT or INDIGO) end
-      rect(volX+clamp(fill-2,0,VOL_BAR-4),cy-6,4,12,hotVol and accent() or primary())
+      focus.rail(volX,cy,VOL_BAR,floor(nVol*VOL_BAR+.5),PINK,hotVol)
       label(self,dbText(vol),volX+VOL_BAR+4,y,VOL_W-VOL_BAR-4,rh,14,primary(),1,true)
       local nPan=(clamp(pan,-1,1)+1)/2
       local hotPan=self:hit(panX,y+2,PAN_BAR,rh-4,"SEND PAN / DRAG OR WHEEL / RIGHT: CENTER")
-      rect(panX,cy-3,PAN_BAR,6,night.on and night.edge or BORDER_LAV)
-      local pfill=floor(nPan*PAN_BAR+.5)
-      rect(panX+pfill-1,cy-5,2,10,primary())
-      rect(panX+PAN_BAR//2,cy-4,1,8,soft(),.6)
+      focus.rail(panX,cy,PAN_BAR,floor(nPan*PAN_BAR+.5),night.on and PERI or INDIGO,hotPan,true)
       label(self,panText(pan),panX+PAN_BAR+2,y,PAN_W-PAN_BAR-2,rh,14,primary(),1,true)
       if not busy and hotVol then
         if self.right then

@@ -278,15 +278,15 @@ def exercise(script):
     def all_text():
         return [row[0] for row in texts()]
 
-    def find_text(name, y0=320, y1=360, sz=0, refresh_first=True):
+    def find_text(name, y0=295, y1=353, sz=None, refresh_first=True):
         if refresh_first:
             refresh()
         for s, x, y, w, hh, siz in texts():
-            if s == name and y0 <= y <= y1 and (sz is None or siz == sz):
+            if s == name and (name not in ("A", "B") or y >= 325) and y0 <= y <= y1 and (sz is None or siz == sz):
                 return x, y, w, hh
         raise AssertionError((name, y0, y1, sz, texts()))
 
-    def click_text(name, y0=320, y1=360, sz=0, right=False):
+    def click_text(name, y0=295, y1=353, sz=None, right=False):
         x, y, w, hh = find_text(name, y0, y1, sz)
         click(x + w / 2, y + hh / 2, right=right)
         refresh()
@@ -380,7 +380,7 @@ def exercise(script):
         a = width * (i - 1) // 6
         bx = x + 6 + a
         bw = width * i // 6 - a - 3
-        return bx, 359, bw, hh - 5
+        return bx, ev("H.work:pageState('BASKET').geom.y"), bw, hh - 5
 
     def slot_xy(i):
         bx, y, bw, bh = slot_rect(i)

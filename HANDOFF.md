@@ -1,8 +1,8 @@
 # 接手 MARINE // Pocket Stage
 
-4.9.2 预览版对应标签 `v4.9.2-preview`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
+5.0.0 正式版对应标签 `v5.0.0`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
 
-Windows 独立扩展 MARINE MCP 1.0.0 对应标签 `mcp-v1.0.0`。见[安装与权限](docs/mcp.md)、[接口与回归记录](docs/mcp-lab.md)、[开发方向](docs/mcp-architecture.md)及[打包](docs/build.md#构建-marine-mcp)。主题与扩展分开发版，基础主题不依赖 MCP。
+Windows 独立扩展 MARINE MCP 1.1.0 与主题同页发布。见[安装与权限](docs/mcp.md)、[接口与回归记录](docs/mcp-lab.md)、[开发方向](docs/mcp-architecture.md)及[打包](docs/build.md#构建-marine-mcp)。基础主题不依赖 MCP。
 
 先看 [TODO](TODO.md) 的验收记录。复制下面一段给接手的模型，把首行的任务编号换成待处理的一项。
 

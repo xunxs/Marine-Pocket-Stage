@@ -47,6 +47,8 @@ static const char *saveSibling(const std::string &ops){
 }
 struct Offline {
     fs::path root,output;
+    std::vector<fs::path> tones;
+    unsigned published=0;
     HANDLE process=nullptr,job=nullptr;
     unsigned frames=0,start=0,number=0;
     std::string position,track,reply,values;
@@ -67,8 +69,15 @@ struct Offline {
     bool open(const std::string &ops){
         if(!saveCopy && ops.rfind("y,tone,",0)!=0)return false;
         if(ops.rfind("y,",0)==0){
-            output=outputPath(ops);
-            if(output.empty() || fs::exists(output))return false;
+            std::istringstream input(ops);
+            std::string spec;
+            while(input>>spec){
+                auto path=outputPath(spec);
+                if(path.empty() || fs::exists(path))return false;
+                if(spec.rfind("y,tone,",0)==0)tones.push_back(path);
+                if(output.empty())output=path;
+            }
+            if(output.empty() || tones.size()>8)return false;
         }else{
             std::istringstream in(ops);
             std::string q,spec;
@@ -160,7 +169,27 @@ struct Offline {
         if(size>0 && size<80){
             std::string code(size_t(size),' ');
             if(!file.read(code.data(),size))return "INVALID_RENDER";
-            if(!output.empty() && code=="published"){
+            if(!tones.empty() && code=="published"){
+                for(const auto &path:tones){
+                    auto src=root/("output"+std::to_string(published+1)+".wav");
+                    if(const char *err=publish(src,path))return err;
+                    ++published;
+                }
+                return "published";
+            }
+            if(!output.empty() && tones.empty() && size==22 && code.compare(0,6,"levels")==0){
+                double peak,rms;
+                std::memcpy(&peak,code.data()+6,8);
+                std::memcpy(&rms,code.data()+14,8);
+                if(!(peak>=0 && peak<=1e12 && rms>=0 && rms<=1e12))return "INVALID_SAMPLES";
+                auto db=[](double x){return x>0 ? std::to_string(20*std::log10(x)) : std::string("null");};
+                const std::string emptyWarnings=R"("warnings":[])";
+                auto warnings=reply.find(emptyWarnings);
+                if(warnings==std::string::npos || reply.back()!='}')return "INVALID_RENDER";
+                if(peak>1)reply.replace(warnings,emptyWarnings.size(),R"("warnings":["SAMPLE_PEAK_OVER_0_DBFS"])");
+                reply.pop_back();
+                reply+=R"(,"audio":{"sample_peak_dbfs":)"+db(peak)+R"(,"rms_dbfs":)"+db(rms)+
+                       R"(,"over_0_dbfs":)"+(peak>1?"true":"false")+"}}";
                 if(const char *err=publish(root/"output.wav",output))return err;
                 return "published";
             }

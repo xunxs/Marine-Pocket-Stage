@@ -5,8 +5,8 @@ set -euo pipefail
 probe="$PWD/tests/macos_probe.lua"
 sandbox=$(mktemp -d "$RUNNER_TEMP/Marine.XXXXXX")
 mkdir -p "$sandbox/音乐 & Stage"
-ditto -x -k build/MARINE_4.9.2_Preview_Standalone_macOS.zip "$sandbox/音乐 & Stage"
-cd "$sandbox/音乐 & Stage/MARINE_4.9.2_Preview_Standalone_macOS"
+ditto -x -k build/MARINE_5.0.0_Theme_macOS.zip "$sandbox/音乐 & Stage"
+cd "$sandbox/音乐 & Stage/MARINE_5.0.0_Theme_macOS"
 shasum -a 256 -c SHA256SUMS.txt
 test ! -e Profile/LangPack
 test ! -e Profile/reaper-kb.ini
@@ -18,20 +18,20 @@ done
 dylib=Profile/UserPlugins/reaper_marine_canvas.dylib
 lipo "$dylib" -verify_arch arm64 x86_64
 codesign --verify --strict --all-architectures "$dylib"
-for f in Start.command Studio.command Launch.sh; do test -x "$f"; bash -n "$f"; done
+for f in Start.command Launch.sh; do test -x "$f"; bash -n "$f"; done
 # Validate argument boundaries and fresh/reused configs with a harmless stand-in.
 fake="$sandbox/Test App.app"
 mkdir -p "$fake/Contents/MacOS"
 printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@"' > "$fake/Contents/MacOS/REAPER"
 chmod 755 "$fake/Contents/MacOS/REAPER"
 ./Start.command "$fake" > "$sandbox/args"
-printf '%s\n' -newinst -cfgfile "$PWD/Profile/reaper.ini" "$PWD/Demo/MARINE_PocketStage_10Track_Template.rpp" | diff - "$sandbox/args"
+printf '%s\n' -newinst -cfgfile "$PWD/Profile/reaper.ini" | diff - "$sandbox/args"
 grep -Fx "lastthemefn5=$PWD/Profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip" Profile/reaper.ini
 shasum Profile/reaper.ini > "$sandbox/initial"
-./Studio.command "$fake" > "$sandbox/args"
+./Start.command "$fake" > "$sandbox/args"
 printf '%s\n' -newinst -cfgfile "$PWD/Profile/reaper.ini" | diff - "$sandbox/args"
 shasum -c "$sandbox/initial"
-echo 'PASS both launchers / isolated profile'
+echo 'PASS launcher reuse / isolated profile'
 if [[ "${TEST_REAPER:-false}" != true ]]; then exit 0; fi
 curl -fsSL --retry 3 -o "$sandbox/reaper.dmg" https://www.reaper.fm/files/7.x/reaper786_universal.dmg
 echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $sandbox/reaper.dmg" | shasum -a 256 -c -

@@ -48,7 +48,9 @@ async def exercise(profile, qa, proc):
         assert not m["valid"] and m["reason"] == "MIDI_BEFORE_INSTRUMENT"
         assert (await measure(kick, start=4000))[0]["reason"] == "NO_MEDIA_IN_WINDOW"
         for pos in ["post_fx", "post_fader"]:
-            assert (await measure(kick, pos=pos))[0]["reason"] == "POSITION_UNAVAILABLE"
+            err = await call("audio_measure", "INVALID_ARGUMENTS", project_ref=ref, track_refs=[kick],
+                             position=pos, **window)
+            assert err["path"]==["position"] and "scope.render" in err["reason"]
         qa("fader")
         assert (await measure(bass))[0] == b
         qa("resetFader")

@@ -44,11 +44,26 @@ local function itemInfo(it)
     local ok,n=r.MIDI_CountEvts(take)
     requireThat(ok,"MIDI_UNAVAILABLE")
     row.note_count=n
+    row.transpose_semitones=r.GetMediaItemTakeInfo_Value(take,"D_PITCH")
     local a=r.TimeMap2_timeToQN(proj,start)
     row.start_tick=math.floor(a*960+.5)
     row.length_ticks=math.floor((r.TimeMap2_timeToQN(proj,start+len)-a)*960+.5)
   end
   return row
+end
+-- Channel mode (120..127), pitch bend and aftertouch are not CC lanes.
+local function eachCC(take,info,visit)
+  local startQN=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
+  local ok,_,n=r.MIDI_CountEvts(take)
+  requireThat(ok and n<=100000,"MIDI_UNAVAILABLE")
+  for j=0,n-1 do
+    local found,_,mute,ppq,typ,ch,cc,value=r.MIDI_GetCC(take,j)
+    requireThat(found,"MIDI_UNAVAILABLE")
+    if typ==176 and cc<120 then
+      local original=(r.MIDI_GetProjQNFromPPQPos(take,ppq)-startQN)*960
+      visit({tick=math.floor(original+.5),channel=ch+1,controller=cc,value=value,muted=mute or nil},j,original)
+    end
+  end
 end
 if op=="timeline" then
   local view,id,offset,limit,token=a[4],a[5],tonumber(a[6]),tonumber(a[7]),a[8]
@@ -73,6 +88,14 @@ if op=="timeline" then
       end
     end
     requireThat(match,"STALE_TARGET")
+  elseif view=="cc" then
+    local it=findItem(id)
+    result.item=itemInfo(it)
+    requireThat(result.item.kind=="midi","NOT_MIDI")
+    eachCC(r.GetActiveTake(it),result.item,function(event)
+      if total>=offset and #out<limit then out[#out+1]=event end
+      total=total+1
+    end)
   elseif view=="notes" then
     local it=findItem(id)
     local info=itemInfo(it)
@@ -87,6 +110,11 @@ if op=="timeline" then
       out[#out+1]={tick=tick(s),duration=tick(e)-tick(s),pitch=p,velocity=v,
                    channel=ch~=0 and ch+1 or nil,muted=mute or nil}
     end
+  elseif view=="tempo" and id=="-" then
+    local version,points,initial=tempoIO.read()
+    result.tempo_version,result.initial=version,initial
+    total=#points
+    for j=offset+1,math.min(total,offset+limit) do out[#out+1]=points[j] end
   elseif view=="markers" and id=="-" then
     local _,m,n=r.CountProjectMarkers(proj)
     total=m+n

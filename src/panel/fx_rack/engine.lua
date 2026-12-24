@@ -356,6 +356,7 @@ function R.open(s,id)
   R.load(s);R.enter(s,id)
   work:searchStop();work:clearDrop();work:stopSample();work:clearTempo()
   work.scope:close();work.rackNext=nil
+  work.parkedRack=nil
   work.activeRack=s
 end
 function R.fromTrack(t,ids)

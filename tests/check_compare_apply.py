@@ -305,10 +305,10 @@ def exercise(script):
         raise AssertionError((name, ymin, ymax, all_text()))
 
     def bar(name):
-        click_text(name, 320, 360)
+        click_text(name, 295, 353)
 
     def mode_click(name):
-        click_text(name, 250, 300)
+        click_text(name, 325, 353)
 
     def sample_view():
         lua("""

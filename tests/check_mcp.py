@@ -15,8 +15,13 @@ from bridge import Bridge
 
 
 @contextmanager
-def host(exe, dll, cache, deck=None, size=200, audio=False):
+def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None):
     profile = make_profile(dll, exe, cache, qa=True, tracks=size, audio=audio)
+    if vst_dir:
+        # Restrict external plug-in discovery to the fixture directory.
+        ini = profile / "reaper.ini"
+        paths = str(vst_dir.resolve(strict=True))
+        ini.write_text(ini.read_text("utf8").replace("vstpath64=", "vstpath64="+paths+";"), "utf8")
     if deck:
         install_deck(profile, deck)
     print(profile)
@@ -178,7 +183,9 @@ async def client(profile):
         await preview("STALE_TARGET", destination_ref="t_"+"a"*12+"_"+"b"*32)
         await preview("SOURCE_CHANNELS_UNAVAILABLE", source_channels=[3,4])
         await preview("INVALID_CHANNEL_PAIR", destination_channels=[3,6])
-        await preview("invalid", send_midi=True)
+        await preview("SEND_CONFLICT", send_midi=True)
+        alt = await preview(destination_ref=orchestra, position="post_fx", send_midi=True)
+        assert alt["changes"][-1]["send_midi"] and alt["changes"][-1]["position"]=="post_fx"
         await preview("invalid", confirmed=True)
         await call("changes_preview", "DUPLICATE_OPERATION", project_ref=ref, operations=[plan,plan])
         loop = await preview("FEEDBACK_BLOCKED", source_ref=bass, destination_ref=kick)
@@ -261,7 +268,9 @@ def prompt(qa, proc, how):
             time.sleep(.05)
     else:
         win32gui.PostMessage(hwnd, 16 if how == "close" else 273, 2 if how == "deny" else 3, 0)
-    time.sleep(.12)
+    deadline = time.monotonic() + 2
+    while window() and time.monotonic() < deadline:
+        time.sleep(.02)
     assert not window(), how
     print("simulated confirmation", how, "same foreground", before == win32gui.GetForegroundWindow())
 

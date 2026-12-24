@@ -1,18 +1,133 @@
--- Tabs never move when the active list is short, empty or being filtered.
--- The right side is reserved for the same search and paging controls on both pages.
 local function trimmed(s) return (tostring(s):match("^%s*(.-)%s*$")) end
-local function browserHeader(self,c)
+-- Navigation changes the view only. In particular, entering FX RACK must
+-- never call fromTrack(), which can group FX or create a new container.
+local tools={ROUTING="ROUTING",CHAIN="FX RACK",LIBRARY="FX RACK",SAMPLES="SAMPLES",TRACKS="TRACK FINDER"}
+local function switchTool(self,from,to)
+  if from==to or self.cargo or not self:same() then return end
+  self:parkRack()
+  self:searchStop()
+  self.scrollGrab,self.rackNext=nil,nil
+  if from=="SAMPLES" then
+    self:cancelMix()
+    self.sampleWide,self.keepSample=false,true
+  elseif from=="ROUTING" then ui.hit(self,"ROUTING_WIDE","close")
+  elseif from=="FX RACK" then ui.hit(self,"FX_BROWSER","close")
+  elseif from=="TRACK FINDER" then ui.hit(self,"TRACK_FINDER","close") end
+
+  if to and to~="SAMPLES" and self.fileOpen then self:showSamples(false) end
+  if to=="SAMPLES" then
+    self:showSamples(true)
+    self.sampleWide,self.keepSample=true,true
+  elseif to=="ROUTING" then
+    self:showSamples(false)
+    ui.hit(self,"ROUTING_WIDE","open")
+  elseif to=="FX RACK" then
+    ui.hit(self,"FX_BROWSER","open")
+  elseif to=="TRACK FINDER" then ui.hit(self,"TRACK_FINDER","open") end
+end
+
+-- Only a visible library owns Back. Its filters and bookmarks outlive the
+-- view, and a library behind another tab must never swallow that tab's Esc.
+function work:leaveLibrary()
+  local fx=self.pageStates.FX_BROWSER
+  if self.catalogOpen and fx and fx.open and not self.finderOpen and not self.fileOpen
+     and fit.rackH>=105 and not self.activeRack then
+    self:searchStop()
+    self:browseFX()
+    return true
+  end
+end
+
+-- Entering the expanded browser is an explicit, read-only navigation action.
+-- A user opening ADD FX should never land on a previously viewed preset list.
+function focus.openLibrary(self,full,presets)
+  if self.cargo or not self:same() then return end
+  self:searchStop()
+  if not self.catalogOpen then self:browseFX() end
+  if not self.catalogOpen then return end
+  if not full then switchTool(self,nil,"FX RACK") end
+  local s=self:pageState("FX_BROWSER")
+  if (s.view=="CHAINS")~=presets then ui.hit(self,"FX_BROWSER","chains") end
+  self.rackNext=nil
+end
+
+-- Navigation and primary actions have different visual roles.
+local COMPACT=82
+focus.compactSpace=COMPACT+5
+local function sizeKey(self,edge,w,full,tip)
+  local x,y,h=edge-w-5,full and 264 or 262,full and 27 or 23
+  local hot=not self.cargo and self:hit(x,y,w,h,tip)
+  local pressed=hot and self.down
+  local muted=full and night.on
+  local ink=muted and night.frost or DEEP
+  local bg=full and (muted and night.key or CREAM_L) or (hot and PINK_L or PINK)
+  local line=full and (muted and night.edge or BORDER_LAV) or PINK_D
+  draw_keycap(x,y,w,h,bg,hot and PINK or line,full and line or PINK_LL,line,pressed,hot)
+  self.rackText=self.rackText or {}
+  local d=full and -1 or 1
+  local u,cy=x+w-10,y+h//2-1+(pressed and 1 or 0)
+  focus.label(self,full and "COMPACT" or "WIDE",x+1,y+(pressed and 1 or 0),w-16,h,
+    full and 12 or w<65 and 13 or 15,ink,.5,true)
+  for i=-3,3 do rect(u+i,cy-i,2,2,ink) end
+  rect(u+(d<0 and -3 or -1),cy-3*d,6,2,ink)
+  rect(u+3*d,cy+(d<0 and -1 or -3),2,6,ink)
+  return hot and self.left
+end
+
+local tabs={"ROUTING","FX RACK","SAMPLES"}
+function focus.toolLeft()
+  return clamp(floor(fit.rackW*.265),fit.rectW<926 and 276 or 250,370)
+end
+-- One page per dock. The old embedded tools remain available to custom
+-- page registries, which may have registered additional non-browser tools.
+local sections={"TRACK FINDER","FX RACK","ROUTING","SAMPLES"}
+local names={"TRACKS","FX RACK","ROUTING","SAMPLES"}
+local function singleNav(self,current)
+  local w=focus.toolLeft()-22
+  local start=13
+  local edges={.229,.486,.743,1}
+  for i,id in ipairs(sections) do
+    local x=start
+    start=13+floor(w*edges[i])
+    local selected=current==id
+    if focus.flat(self,x,263,start-x-1,29,names[i],"SHOW "..names[i],"tab",selected,false,w<274 and 12 or 15,i)==1 and not selected then
+      switchTool(self,current,id)
+      return
+    end
+  end
+end
+focus.singleNav=singleNav
+
+-- One destination key in the same slot on the library, editor and pickers.
+function focus.backKey(self,x,parent)
+  return focus.button(self,x+6,264,84,27,"< "..parent,"RETURN TO "..parent,"mint",false,15)==1
+end
+local function toolNav(self,current)
+  if self.singlePage then return singleNav(self,current) end
+  local bw=min(105,(focus.toolLeft()-36)//3)
+  for i,name in ipairs(tabs) do
+    local x=16+(i-1)*(bw+4)
+    local active=name==current
+    local key=focus.button(self,x,264,bw,27,name,"SHOW "..name,active and "rose" or "light",false,bw<85 and 13 or 15)
+    if active then rect(x+6,290,bw-12,2,PINK_D) end
+    if key==1 and not active then switchTool(self,current,name) end
+  end
+  if sizeKey(self,fit.rackW-10,COMPACT,true,"RESTORE THREE COLUMNS") then switchTool(self,current,nil) end
+end
+
+local function browserHeader(self,c,edge)
   local k,x,w,library,files=c.k,c.x,c.w,c.library,c.files
   local fx=k==2
   local second=fx and library or not fx and files
   local left=ui.byId[fx and "CHAIN" or "ROUTING"].title
   local right=ui.byId[fx and "LIBRARY" or "SAMPLES"].title
-  local a=fx and 73 or 64
-  local b=fx and 85 or 64
+  local tight=w<(fx and 410 or 350)
+  local a=tight and (fx and 60 or 61) or (fx and 84 or 76)
+  local b=tight and (fx and 72 or 61) or (fx and 98 or 76)
   local tabX=x+6
   local function tab(tx,bw,name,on,tip)
-    local action=self:key(tx,263,bw,20,name,on and "rose" or "normal",tip)
-    if on then rect(tx+4,283,bw-8,1,night.on and PINK or RASPBERRY) end
+    local action=focus.button(self,tx,262,bw,23,name,tip,on and "normal" or "light",false,tight and 11 or 14)
+    if on then rect(tx+4,283,bw-8,2,PINK) end
     return action
   end
   local l=tab(tabX,a,left,not second,fx and "TRACK FX CHAIN" or "SENDS AND RECEIVES")
@@ -22,36 +137,20 @@ local function browserHeader(self,c)
     return
   end
   local cursor=tabX+a+b+8
-  if not fx and files then
-    if focus.toggle(self,cursor,263,false) then return end
-    cursor=cursor+30
-  end
   if library and fx then
-    if self:key(cursor,264,40,18,"INST",self.instruments and "gold" or "light","INSTRUMENTS ONLY")==1 then
+    local iw=tight and 33 or 40
+    if self:key(cursor,264,iw,18,"INST",self.instruments and "gold" or "light","INSTRUMENTS ONLY")==1 then
       self.instruments=not self.instruments
       self:filterFX(self.fxQuery)
       return
     end
-    cursor=cursor+44
-    if focus.expandButton(self,cursor,263,false,"EXPAND FX LIBRARY") then
-      ui.hit(self,"FX_BROWSER","open")
-      return
-    end
-    cursor=cursor+30
+    cursor=cursor+iw+4
   end
-  if c.id=="ROUTING" then
-    if focus.expandButton(self,cursor,263,false,"EXPAND ROUTING") then
-      ui.hit(self,"ROUTING_WIDE","open")
-      return
-    end
-    cursor=cursor+27
-  end
-  local target,samples
+  local target,q,samples
   if fx and library then target,q="fx",self.fxQuery or ""
   elseif not fx and files then target,q,samples="samples",self.fileQuery or "",true
   else target,q="col_"..tostring(c.id),c.query or "" end
   local editing=self:searchEditing(target)
-  local edge=x+w-60
   if q~="" or editing or (not fx and files and (self.fileType or self.fileCategory or self.fileKind or self:metaFilterActive())) then
     if self:key(edge-19,264,19,18,"X","rose","CLEAR SEARCH")==1 then
       if target=="fx" then self:filterFX("")
@@ -125,28 +224,48 @@ function view.begin(c,n,controls)
   local at=clamp(offsets[k],0,last)
   local pages=max(1,math.ceil(n/rows))
   local page=at==last and pages or at//rows+1
-  rect(x+2,260,w-4,height-8,line)
-  rect(x,262,w,height-12,line)
-  rect(x+1,263,w-2,height-14,paper)
-  rect(x+3,261,w-6,24,stripe)
+  if self.singlePage and wide and expanded then
+    focus.pane(x,260,w,height-8)
+  else
+    rect(x+2,260,w-4,height-8,line)
+    rect(x,262,w,height-12,line)
+    rect(x+1,263,w-2,height-14,paper)
+    rect(x+3,261,w-6,24,stripe)
+  end
   if not wide or k==1 and not expanded then rect(x+8,268,3,10,accent) end
-  local edgeX=x+w-(last>0 and 59 or 3)
+  local toolName=not self.singlePage and wide and not expanded and not c.header and not c.fxWide and tools[c.id]
+  local wideW=fit.rackW>=1100 and 76 or 56
+  if toolName and sizeKey(self,x+w,wideW,false,"EXPAND "..toolName) then
+    switchTool(self,nil,toolName)
+    return
+  end
+  local pagerEdge=x+w-(toolName and wideW+5 or 0)
+  local pw=toolName and 19 or 24
+  local prevX,nextX=pagerEdge-2*pw-8,pagerEdge-pw-5
+  local edgeX=last>0 and prevX-2 or pagerEdge-3
   local function tool(label,bw,hint,style)
     edgeX=edgeX-bw-3
+    if toolName then return focus.button(self,edgeX,263,bw,21,label,hint,style or "normal",false,12) end
     return self:key(edgeX,264,bw,18,label,style or "normal",hint)
   end
   if c.header then
     if c:header(self) then return end
   elseif expanded then
-    if focus.header(self,x,w,height,ink,dim,line,paper,stripe) then return end
+    if focus.header(self,x,w,height,ink,dim,line,stripe) then return end
   elseif wide and k~=1 then
-    browserHeader(self,c)
+    browserHeader(self,c,prevX-4)
     if not self.rackNext and (self.left or self.right) and self.y<285 and self.x>=x and self.x<x+w then return end
   else
     local query=c.query or ""
     local labelX=x+16
     if wide then
-      if last>0 and tool(page.."/"..pages,48,"GO TO PAGE")==1 then
+      local go
+      if last>0 then
+        local text=page.."/"..pages
+        if toolName then go=self:key(x+w-84,286,78,19,text,"light","GO TO PAGE")
+        else go=tool(text,48,"GO TO PAGE") end
+      end
+      if go==1 then
         local ok,p=r.GetUserInputs("MARINE  /  "..title,1,"页码  1-"..pages,tostring(page))
         if ok and self:same() then
           local v=tonumber(p)
@@ -169,13 +288,6 @@ function view.begin(c,n,controls)
         end
         labelX=labelX+26
       end
-      if c.id=="TRACKS" then
-        if focus.expandButton(self,labelX,263,false,"EXPAND TRACK FINDER") then
-          ui.hit(self,"TRACK_FINDER","open")
-          return
-        end
-        labelX=labelX+30
-      end
     end
     if not wide and c.k==2 then
       -- Narrow docks keep the first column header; FIND ALL lives there.
@@ -195,11 +307,13 @@ function view.begin(c,n,controls)
       heading=(c.id=="TRACKS" and "TR " or k==3 and "IO " or k==2 and "FX " or "")..n
     end
     if not editingTracks and c.id=="TRACKS" and query=="" and size(heading)>space then heading="TR" end
-    self:text(heading,labelX,270,space,ink)
+    if toolName and not editingTracks and query=="" and space>=53 then
+      focus.label(self,space>=100 and heading or title,labelX,262,space,23,space>=88 and 15 or 12,ink,0,true)
+    else self:text(heading,labelX,270,space,ink) end
   end
   if last==0 and wide and k~=1 and not expanded then
-    self:key(x+w-56,264,24,18,"<","normal",nil,true)
-    self:key(x+w-29,264,24,18,">","normal",nil,true)
+    self:key(prevX,264,pw,18,"<","normal",nil,true)
+    self:key(nextX,264,pw,18,">","normal",nil,true)
   end
   if last>0 then
     if self:hit(x,top,w,rows*rowH) and self.wheel~=0 and not self.scrollGrab and (not self.cargo or k==1) then
@@ -211,8 +325,8 @@ function view.begin(c,n,controls)
     elseif expanded then
       at=at+focus.pages(self,x+w,at,last,rows,n)*rows
     else
-      if self:key(x+w-56,264,24,18,"<","normal","PREVIOUS ROWS")==1 then at=(page-2)*rows end
-      if self:key(x+w-29,264,24,18,">","normal","NEXT ROWS")==1 then at=page*rows end
+      if self:key(prevX,264,pw,18,"<","normal","PREVIOUS ROWS")==1 then at=(page-2)*rows end
+      if self:key(nextX,264,pw,18,">","normal","NEXT ROWS")==1 then at=page*rows end
     end
     at=clamp(at,0,last)
     -- This gutter is never part of a row, even at the last page.
@@ -243,7 +357,7 @@ function view.begin(c,n,controls)
     c.range=n==0 and "0 / 0" or (at+1).."-"..min(n,at+rows).." / "..n
     c.cx=x+6
     c.room=w-22-max(79,px_w(c.range,1))
-    if not (k==3 and c.files) then px_r(c.range,x+w-9,293,1,dim) end
+    if not (k==3 and c.files or k==1 and toolName and last>0) then px_r(c.range,x+w-9,293,1,dim) end
   end
   return true
 end
@@ -303,7 +417,7 @@ function view:row(i,tip,active,group,targetTrack,folder)
   if folder then
     rect(x+3,y,right-x-6,rowH-1,dark and (hot and C(78,69,74) or C(47,46,61)) or
          (hot and C(251,223,191) or C(252,241,228)))
-  elseif hot or active then rect(x+3,y,right-x-6,rowH-1,dark and night.key or PINK_LL)
+  elseif hot or active then rect(x+3,y,right-x-6,rowH-1,dark and night.key or PINK_LL,.7)
   elseif (i-self.at)%2==1 then rect(x+3,y,right-x-6,rowH-1,self.stripe) end
   if targetTrack and hot and owner.cargo and targetTrack~=owner.cargo.src then
     owner.dropRow=targetTrack
@@ -322,8 +436,14 @@ function view:label(cy,index,label,color,value,indent)
   rect(x+7,cy-2,3,11,color)
   px(index,x+16,cy,1,self.dim)
   local pad=max(39,23+px_w(index,1))+(indent or 0)
-  self.work:text(label,x+pad,cy,self.right-x-pad-73,self.ink)
-  if value then px_r(value,self.right-10,cy,1,self.k==2 and color or self.dim) end
+  if self.wide then
+    local y=cy-floor((self.rowH-7)/2)
+    focus.label(self.work,label,x+pad,y,self.right-x-pad-73,self.rowH,14,self.ink)
+    if value then focus.label(self.work,value,self.right-77,y,67,self.rowH,13,self.dim,1) end
+  else
+    self.work:text(label,x+pad,cy,self.right-x-pad-73,self.ink)
+    if value then px_r(value,self.right-10,cy,1,self.k==2 and color or self.dim) end
+  end
   return x+pad
 end
 
@@ -331,7 +451,7 @@ end
 -- original chain and routing views without any hidden filter actions.
 function work:rack(tr,now)
   if self.routingTick then self:routingTick(tr) end
-  local width,height=fit.rectW,fit.rackH
+  local width,height=fit.rackW,fit.rackH
   local over=self.y>=260
   if not self.down or drag_mode~="rack" then self.scrollGrab=nil end
   local gs=self.pageStates and self.pageStates.GLOBAL_SEARCH
@@ -347,6 +467,14 @@ function work:rack(tr,now)
   ui.keys={}
   self.rackOver,self.rackNext=over,now+.15
   local wide=width>=926 and height>=105
+  focus.compactSpace=self.singlePage and 3 or COMPACT+5
+  -- Enter the chain without scanning plug-ins or writing a container.
+  if self.singlePage and wide and not (gs and gs.open) and not self.finderOpen then
+    if self.fileOpen then self.sampleWide=true
+    elseif not self:pageState("ROUTING_WIDE").open and not self:pageState("FX_BROWSER").open then
+      ui.hit(self,"FX_BROWSER","open")
+    end
+  end
   local top=wide and 309 or 286
   local available=height-(top-260)-10
   local rows=max(1,min(48,floor(available/(wide and 21 or 23))))
@@ -357,7 +485,8 @@ function work:rack(tr,now)
   -- target chain so the insertion gap can be chosen on real chain rows.
   local addDrag=wide and self.cargo and self.cargo.kind=="ADD FX" and self.cargo.moved
   local catalog=wide and not expanded and self.catalogOpen
-  local fxWide=catalog and self:pageState("FX_BROWSER").open
+  local fxState=self.pageStates.FX_BROWSER
+  local fxWide=wide and not expanded and fxState and fxState.open
   local library=catalog and not addDrag
   local finder=wide and self.finderOpen
   local routeWide=wide and not expanded and not files and not finder and not fxWide and
@@ -369,7 +498,10 @@ function work:rack(tr,now)
   local paper=dark and C(30,36,57) or CREAM_L
   local stripe=dark and C(35,43,66) or CREAM
   local bg=dark and night.bg or CREAM_D
-  rect(0,260,width,height,bg)
+  if wide and self.singlePage then
+    stripe=dark and C(166,190,250,11) or C(125,97,195,12)
+    focus.backdrop(260,width,height)
+  else rect(0,260,width,height,bg) end
   local offsets=self.offsets
   if self.rackWide~=wide then
     if self.rackWide then self.wideOffsets=offsets;self.offsets={0,0,0}
@@ -385,13 +517,13 @@ function work:rack(tr,now)
     if not files then offsets[3]=0 end
   end
   self.rackProject,self.rackRows,self.rackWide,self.rackTop=self.proj,rows,wide,top
-  local cols=width>=880 and 3 or 2
+  local cols=(wide or width>=880 and not self.singlePage) and 3 or 2
   local edge=cols==3 and {10,floor(.30*width),floor(.68*width),width-4}
                          or {10,floor(.53*width),width-4}
-  if expanded then edge[3]=clamp(floor(width*.265),258,390) end
-  if fxWide then edge[2],edge[3]=clamp(floor(width*.265),250,370),width-4 end
-  if finder then edge[1],edge[2]=clamp(floor(width*.265),250,370),width-4 end
-  if routeWide then edge[2],edge[3]=clamp(floor(width*.265),250,370),width-4 end
+  if expanded then edge[3]=self.singlePage and focus.toolLeft() or clamp(floor(width*.265),258,390) end
+  if fxWide then edge[2],edge[3]=catalog and focus.toolLeft() or 10,width-4 end
+  if finder then edge[1],edge[2]=focus.toolLeft(),width-4 end
+  if routeWide then edge[2],edge[3]=focus.toolLeft(),width-4 end
   local accents={dark and PINK or RASPBERRY,dark and MINT or INDIGO,dark and YELLOW or PLUM}
   local function column(k,id)
     local j=k-3+cols
@@ -399,10 +531,11 @@ function work:rack(tr,now)
       work=self,k=k,now=now,title=ui.byId[id].title,tr=tr,wide=wide,expanded=expanded,library=library,files=files,
       x=edge[j],w=edge[j+1]-edge[j]-6,height=height,top=top,available=available,rows=rows,rowH=rowH,
       ink=ink,dim=dim,line=line,paper=paper,stripe=stripe,accent=accents[k],accents=accents,
-      changed=changed,id=id,
+      changed=changed,id=id,fxWide=fxWide,
     },view)
     ui.draw(self,id,c)
   end
+  local current
   if gs and gs.open then
     -- FIND ALL temporarily owns the whole rack. Closing it restores the
     -- columns with their own filters and offsets untouched.
@@ -414,9 +547,25 @@ function work:rack(tr,now)
     },view)
     ui.draw(self,"GLOBAL_SEARCH",c)
   elseif finder then
+    current="TRACK FINDER"
     column(1,"TRACK_FINDER")
   elseif fxWide then
-    column(2,"FX_BROWSER")
+    current="FX RACK"
+    column(2,catalog and "FX_BROWSER" or "CHAIN")
+    -- A vertical drag on the grip must always stay a reorder, even at
+    -- the far left. Only a name drag is a request to copy to a track.
+    if self.singlePage and not catalog and self.cargo and self.cargo.kind=="COPY FX" and
+       (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
+      local w=focus.toolLeft()
+      -- Text is painted in a separate pass. Hide chain labels covered by
+      -- the temporary track list, but keep the rest of the chain sortable.
+      local labels=self.rackText or {}
+      for i=#labels,1,-1 do
+        if labels[i][2]<w-6 and labels[i][3]>=294 then table.remove(labels,i) end
+      end
+      rect(10,294,w-16,height-42,paper)
+      focus.destinations(self,15,300,w-27,height-52,"COPY FX TO TRACK")
+    end
   elseif addDrag then
     -- Expanded FX library keeps its destination list in the sidebar and draws
     -- the chain inside that page; compact library swaps its column for CHAIN.
@@ -426,17 +575,21 @@ function work:rack(tr,now)
     column(2,"CHAIN")
     column(3,files and "SAMPLES" or "ROUTING")
   elseif routeWide then
+    current="ROUTING"
     column(2,"ROUTING_WIDE")
   else
     if cols==3 and not expanded then
       column(1,wide and (self.tool or ui.tools[1].id) or "TRACKS")
     end
-    if not expanded then column(2,library and "LIBRARY" or "CHAIN") end
+    if not expanded then column(2,library and "LIBRARY" or "CHAIN") else current="SAMPLES" end
     column(3,files and "SAMPLES" or "ROUTING")
+  end
+  if current and not (self.cargo and self.cargo.moved) then
+    toolNav(self,current)
   end
   -- Repaint after a gesture changes an index or a tab. Do not present an
   -- intermediate blank column or process the same mouse edge twice.
-  if not self.rackNext and (self.left or self.right) and self.y>=260 and self:same() then
+  if not self.activeRack and not self.rackNext and (self.left or self.right) and self.y>=260 and self:same() then
     self.left,self.right,self.wheel=false,false,0
     self:rack(tr,now)
   end

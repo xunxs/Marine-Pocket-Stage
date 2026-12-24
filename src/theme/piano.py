@@ -229,6 +229,29 @@ def apply(archive, night):
     with zipfile.ZipFile(io.BytesIO(archive)) as src, zipfile.ZipFile(out, "w") as dst:
         folder, = (p.rsplit("/", 1)[0] for p in src.namelist() if p.endswith("/rtconfig.txt"))
         images = {folder+"/"+name: im for name, im in assets(night)}
+        # Keep the archive byte-stable when the generated piano assets and
+        # color entries are already current. This matters for themes carrying
+        # extra DPI asset folders, which should not be reordered on every
+        # build merely because the piano pass is idempotent.
+        current = True
+        for path, im in images.items():
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            if path not in src.namelist() or src.read(path) != buf.getvalue():
+                current = False
+                break
+        if current:
+            for entry in src.infolist():
+                if not entry.filename.endswith(".ReaperTheme"):
+                    continue
+                lines = src.read(entry).decode().splitlines()
+                found = {line.split("=", 1)[0]: line.split("=", 1)[1]
+                         for line in lines if "=" in line}
+                if any(str(found.get(k)) != str(v) for k, v in colors.items()):
+                    current = False
+                    break
+        if current:
+            return archive
         for entry in src.infolist():
             if entry.filename in images:
                 continue

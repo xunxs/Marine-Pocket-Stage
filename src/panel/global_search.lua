@@ -433,6 +433,7 @@ function work:globalOpen()
   if s.open then return s end
   if self.cargo then return nil end
   if fit.rackH<=0 then self:notice("PULL DOCK TALLER FOR FIND ALL"); return nil end
+  self:parkRack()
   self:stopSample()
   if self.compare then self:cancelMix() end
   if self.endTrackListen then self:endTrackListen() end
@@ -495,11 +496,11 @@ end
 -- edge; draw_compact runs the action after work:input so the new editor is
 -- not mistaken for a click outside the field.
 function work:globalEntryButton(mx,my,clicked,down)
-  if fit.rackH<=0 or fit.rectW<926 then return false end
+  if fit.rackH<=0 or fit.rackW<926 then return false end
   local s=self.pageStates and self.pageStates.GLOBAL_SEARCH
   local open=s and s.open
   local t2x=28+px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!",2)+9
-  local endX=t2x+px_w("MARINE // POCKET STAGE",1)+8+px_w("V4.9.2",1)
+  local endX=t2x+px_w("MARINE // POCKET STAGE",1)+8+px_w("V5.0.0",1)
   local bx,by,bw,bh=endX+14,4,80,19
   self.globalEntryBox={x=bx,y=by,w=bw,h=bh}
   local hot=mx>=bx and mx<bx+bw and my>=by and my<by+bh
@@ -594,7 +595,7 @@ local function hit(self,s,action,v)
 end
 
 local function draw(self,s,c)
-  local width,height=(c and c.w and (c.w+20)) or fit.rectW,(c and c.height) or fit.rackH
+  local width,height=(c and c.w and (c.w+20)) or fit.rackW,(c and c.height) or fit.rackH
   local x,w=10,width-20
   local wide=width>=926 and height>=105
   local dark=night.on

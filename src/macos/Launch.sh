@@ -4,14 +4,11 @@ set -eu
 cd -P -- "$(dirname -- "$0")"
 root=$PWD
 profile="$root/Profile"
-project="$root/Demo/MARINE_PocketStage_10Track_Template.rpp"
-mode=$1
-app=${2:-}
+app=${1:-}
 fail() { printf 'MARINE  ·  %s\n' "$1" >&2; exit 1; }
 [[ -f "$profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua" && -f "$profile/Scripts/__startup.lua" &&
    -f "$profile/ColorThemes/MarinePocketStage.ReaperThemeZip" &&
-   -f "$profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip" && -f "$root/Profile.ini" &&
-   -f "$project" && -f "$root/Demo/demo_123bpm.wav" ]] || fail '请先将整个 ZIP 完整解压。'
+   -f "$profile/ColorThemes/MarinePocketStage_Night.ReaperThemeZip" && -f "$root/Profile.ini" ]] || fail '请先将整个 ZIP 完整解压。'
 [[ -w "$profile" ]] || fail '请把解压后的文件夹放在有写入权限的位置。'
 if [[ -z "$app" ]]; then
   for candidate in /Applications/REAPER.app "$HOME/Applications/REAPER.app"; do
@@ -45,6 +42,5 @@ if [[ ! -f "$ini" ]]; then
   mv -n "$tmp" "$ini"
 fi
 set -- -newinst -cfgfile "$ini"
-if [[ "$mode" == demo ]]; then set -- "$@" "$project"; fi
 printf '%s\n' "$$" > "$pidfile"
 exec "$exe" "$@"

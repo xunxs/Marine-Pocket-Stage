@@ -1,14 +1,13 @@
-"""Build add-on installers for an existing REAPER profile from verified 4.1 art."""
-import argparse
-from pathlib import Path
+"""Build one clean profile per platform. Install.lua imports only the native allowlist."""
+import io
 from zipfile import ZipFile
 from zlib import crc32
 
-from build_macos import EXPECTED, WIN
 from build_panel import ROOT, SCRIPT, build
-from release_zip import ART, BASE, STARTUP, VERSION, archive, digest, mixer_files, MAC_CANVAS, WALLPAPERS, mac_canvas, windows_modules, WIN_DECK
+from release_zip import (ART, BASE, STARTUP, VERSION, archive, digest, mixer_files,
+                         MAC_CANVAS, mac_canvas, windows_modules)
 
-NATIVE = VERSION + "Native_"
+ART_SHA = "6570dadbcf0695b8c35340e704434869219208453de45d3974171f11bed4267f"
 
 
 def installer(payload, platform):
@@ -23,47 +22,43 @@ def installer(payload, platform):
             .replace("--@START@", hook).encode())
 
 
-def build_packages(windows_zip, out, platforms=("Win64", "macOS")):
-    if digest(windows_zip.read_bytes()) != EXPECTED:
-        raise ValueError("Use the published MARINE 4.1 Preview Windows standalone ZIP")
-    deck = build().encode()
-    with ZipFile(windows_zip) as z:
-        # Never import INI, LangPack, keyboard shortcuts or the standalone startup file.
-        files = {k[len(WIN)+1:]: z.read(k) for k in z.namelist()
-                 if k.startswith(WIN + "/") and k[len(WIN)+1:].startswith(
-                     (ART, "Profile/Data/track_icons/marine_", "Profile/Data/MARINE_", "Source/"))}
+def contents(platform):
+    source = (ROOT / "src/theme/assets/pocket-art.zip").read_bytes()
+    if digest(source) != ART_SHA:
+        raise ValueError("Unexpected Pocket Stage source artwork")
+    with ZipFile(io.BytesIO(source)) as art:
+        files = {k: art.read(k) for k in art.namelist()}
+    if len(files) != 45 or any(not k.startswith((ART, "Profile/Data/"))
+                               or not k.endswith((".bmp", ".jpg", ".png")) for k in files):
+        raise ValueError("Incomplete or unexpected artwork")
+    files[ART+"arrange/MidnightStage.png"] = (ROOT/"src/theme/assets/arrange/MidnightStage.png").read_bytes()
     files.update(mixer_files())
-    files.update(windows_modules())
-    files[BASE + SCRIPT] = deck
-    for platform in platforms:
-        payload = {}
-        for key, data in files.items():
-            if not key.startswith("Profile/"):
-                continue
-            if platform == "macOS" and key == "Profile/"+WIN_DECK:
-                continue
-            if platform == "macOS" and key.startswith(ART + "arrange/") and Path(key).name not in WALLPAPERS:
-                continue
-            payload[key[len("Profile/"):]] = data
-        if platform == "macOS":
-            payload[MAC_CANVAS] = mac_canvas()
-        items = {"REAPER/" + key: data for key, data in payload.items()}
-        items["Install.lua"] = installer(payload, platform)
-        if platform == "Win64":
-            items.update((k, v) for k, v in files.items() if k.startswith("Source/"))
-        for name in ("native", "guide"):
-            dest = "README.txt" if name == "native" else "Guide.txt"
-            items[dest] = (ROOT / "docs" / (name + ".md")).read_text("utf8").encode("utf-8-sig")
-        archive(items, NATIVE + platform, out)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("windows_zip", type=Path)
-    parser.add_argument("--out", type=Path, default=ROOT / "build")
-    parser.add_argument("--platform", choices=("Win64", "macOS"), help="Build just one native installer")
-    args = parser.parse_args()
-    if args.platform:
-        build_packages(args.windows_zip, args.out, (args.platform,))
+    files[BASE + SCRIPT] = build().encode()
+    files[BASE + "MARINE_Toggle.lua"] = (ROOT/"src/native/MARINE_Toggle.lua").read_bytes()
+    if platform == "Win64":
+        launch = ROOT / "src/launcher"
+        files.update(windows_modules())
+        names = ("Profile.ini", "Start.cmd")
+    elif platform == "macOS":
+        launch = ROOT / "src/macos"
+        files["Profile/" + MAC_CANVAS] = mac_canvas()
+        names = ("Profile.ini", "Start.command", "Launch.sh")
     else:
-        build_packages(args.windows_zip, args.out)
+        raise ValueError(platform)
+
+    # Freeze the native manifest before adding portable preferences and startup.
+    # The installer independently merges the startup hook on user consent.
+    payload = {k.removeprefix("Profile/"): v for k, v in files.items() if k.startswith("Profile/")}
+    files["Install.lua"] = installer(payload, platform)
+    files[STARTUP] = (ROOT/"src/launcher"/STARTUP).read_bytes()
+    files["Profile/reaper-extstate.ini"] = (launch/"reaper-extstate.ini").read_bytes()
+    for name in names:
+        files[name] = (launch/name).read_bytes()
+    for name, doc in (("README.txt", "native"), ("Guide.txt", "guide"), ("Upgrade.txt", "upgrade"),
+                      ("Portable.txt", "windows" if platform == "Win64" else "macos")):
+        files[name] = (ROOT/"docs"/(doc+".md")).read_text("utf8").encode("utf-8-sig")
+    return files
+
+
+def package(platform, out):
+    return archive(contents(platform), VERSION+"Theme_"+platform, out)

@@ -30,15 +30,17 @@ function gfx.showmenu(text) H.menu=text;return H.choice or 0 end
 """
 
 
-def exercise(script, size, enabled=True):
+def exercise(script, size, enabled=True, wheel=False):
     config = MOCK if enabled else MOCK + "reaper.NamedCommandLookup=nil"
+    if wheel:
+        config += "function reaper.MarineDeck_Wheel(mode) return mode end"
     with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA+config):
         panel = gfx.PanelPreview(str(script), scale=1, dock_size=size, auto_dock=False)
     h = panel.H
     fit = h.fit
     panel.step(.3)
     assert bool(fit.mcp) == enabled
-    x = 531+fit.extra if size else 238
+    x = 531+fit.extra if size else (136 if wheel else 213)
     mx, my = fit.point(fit, x+32, 13)
     if not enabled:
         panel.click(mx, my)
@@ -79,4 +81,5 @@ if __name__ == "__main__":
         script.write_text(build_panel.assemble().replace(entry, "_G.H.fit=fit\n"+entry), "utf8")
         for shape in [None, (672, 410), (799, 400), (912, 480), (926, 260), (1894, 815)]:
             exercise(script, shape)
+        exercise(script, None, wheel=True)
         exercise(script, (926, 260), False)

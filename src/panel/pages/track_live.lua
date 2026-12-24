@@ -1,5 +1,9 @@
 -- Expanded Track Finder. Compact tracking and its scroll position are independent.
-local button,label=focus.button,focus.label
+local function button(self,x,y,w,h,name,hint,style,off)
+  if name=="GO" then return focus.button(self,x,y,w,h,name,hint,"mint",off,15) end
+  return focus.flat(self,x,y,w,h,name,hint,y==295 and "tab" or "ghost",style=="rose",off,14)
+end
+local label=focus.label
 local primary,soft,accent=focus.primary,focus.soft,focus.accent
 local ns="MarinePocketStage4"
 local function init()
@@ -26,7 +30,7 @@ local function hit(self,s,action,v,right)
     if seed~=s.seed then
       clear(s)
       s.query,s.folder,s.folderName,s.trackMode=small.query,small.folder,small.folderName,small.trackMode
-      if s.query=="" and not s.trackMode and not s.folder then s.mode="LIVE" end
+      if s.query=="" and not s.trackMode and not s.folder then s.mode=self.singlePage and "ALL" or "LIVE" end
       s.seed=seed
     else s.nextSample=nil;return end
   elseif action=="close" then
@@ -159,14 +163,28 @@ local hints={"ALL TRACKS","LIVE L/R / 3 SECOND TAIL","FREEZE ROWS / METERS STAY 
   "SNAPSHOT / MOST RECENT FIRST","SNAPSHOT / HIGHEST PEAK IN LAST 3 S",
   "PEAK AT OR ABOVE 0 DBFS","RECENT SIGNAL HISTORY / SET WINDOW IN HEADER"}
 local filters={"SOURCE","BUS","WITH FX","ARMED","FAV","MUTED","SELECTED","FOLDERS"}
+-- Tiny transport-style symbols for signal modes, never over the legend.
+local function modeIcon(i,x,cy,lit)
+  local c=lit and DEEP or night.on and PERI or INDIGO
+  if i==1 then
+    for j=0,3 do rect(x+j%2*6,cy-5+j//2*6,4,4,c) end
+  elseif i==2 then
+    for j=0,4 do rect(x+j*2,cy-4+j,2,10-2*j,lit and c or night.on and MINT or TEAL) end
+  elseif i==3 then
+    rect(x,cy-4,3,10,c);rect(x+6,cy-4,3,10,c)
+  elseif i==4 then
+    frame(x,cy-5,11,11,c)
+    rect(x+5,cy-3,1,4,c);rect(x+5,cy,4,1,c)
+  elseif i==5 then spr("spark",x,cy-6,2,lit and c or night.on and night.gold or RASPBERRY)
+  elseif i==6 then
+    for j=0,2 do rect(x,cy+3-j*4,10,2,j==2 and not lit and accent() or c) end
+  else
+    for j,b in ipairs({4,7,10,6}) do rect(x+j*3-3,cy+5-b,2,b,c) end
+  end
+end
 local function sidebar(self,s,c)
   local x,w,h=10,c.x-16,c.height-8
-  rect(x,260,w,h,c.line)
-  rect(x+1,261,w-2,h-2,c.paper)
-  rect(x+2,262,w-4,30,c.stripe)
-  if focus.expandButton(self,x+7,264,true) then return act(self,"close") end
-  for i,height in ipairs({8,16,12,6}) do rect(x+44+i*4,284-height,2,height,i==2 and accent() or soft()) end
-  px("TRACK FINDER",x+69,270,2,primary())
+  focus.pane(x,260,w,h,true)
   local cols=h>=129 and 2 or 3
   local four=h>=245
   local items,mrows=#modes+1,0
@@ -180,26 +198,30 @@ local function sidebar(self,s,c)
     local style=hold and s.hold and "gold" or s.mode==v and "rose" or
       hold and s.protect and "mint" or v=="CLIP" and s.clips>0 and "gold" or "normal"
     local text=cols==3 and v=="RECENT" and "LAST" or v
-    if button(self,a,y,b,rowH-5,text,hints[i],style)==1 then return act(self,hold and "hold" or "mode",v) end
+    local lit=style~="normal"
+    if focus.flat(self,a,y,b,rowH-5,text,hints[i],"pad",lit,false,14,nil,style)==1 then return act(self,hold and "hold" or "mode",v) end
+    if rowH>=21 and b>=96 then modeIcon(i,a+8,y+(rowH-5)//2,lit) end
   end
   do
     local i=items
     local a,b=cell(x+6,w-9,(i-1)%cols+1,cols)
     local y=top+((i-1)//cols)*rowH
-    if button(self,a,y,b,rowH-5,"CLEAR","CLEAR SIGNAL HISTORY","light")==1 then return act(self,"clear") end
+    if focus.flat(self,a,y,b,rowH-5,"CLEAR","CLEAR SIGNAL HISTORY","ghost")==1 then return act(self,"clear") end
   end
   top=top+mrows*rowH
   if four then
     local len=w//2-62
     rect(x+8,top+4,len,1,c.line)
     rect(x+w-len-8,top+4,len,1,c.line)
+    spr("heart5",x+w//2-40,top+2,1,accent())
+    spr("heart5",x+w//2+35,top+2,1,accent())
     label(self,"FILTERS",x+4,top-2,w-8,14,0,soft())
     top=top+14
     for i,v in ipairs(filters) do
       local a,b=cell(x+6,w-9,(i-1)%2+1,2)
       local y=top+((i-1)//2)*rowH
       local active=s.role==v or s.trackMode==v
-      if button(self,a,y,b,rowH-5,v,"FILTER / "..v,active and "rose" or "light")==1 then
+      if focus.flat(self,a,y,b,rowH-5,v,"FILTER / "..v,"tab",active,false,14,"lamp")==1 then
         return act(self,i<=2 and "role" or "state",v)
       end
     end
@@ -215,9 +237,9 @@ end
 local function header(c,self)
   local s,x,w=c.state,c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
-  -- Keep GO, RESET and text size at their original right-aligned positions;
-  -- the history window selector shares the freed space beside the search box.
-  local field=w-372
+  focus.marquee(x+2,w-4)
+  -- Reserve the same right margin as the pager for COMPACT.
+  local field=w-372-focus.compactSpace
   local k=focus.searchField(self,"finder",s.query,"Find tracks or #number...",x+6,field,"FIND TRACK / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return act(self,"search",nil,k==2) end
@@ -228,7 +250,7 @@ local function header(c,self)
     hw>0 and "HISTORY WINDOW / CLICK: 5 15 30 OFF / RIGHT: CLEAR" or "SIGNAL HISTORY OFF / CLICK: 5 15 30 SECONDS",
     hw>0 and "rose" or "light")
   if k then return act(self,"window",nil,k==2) end
-  local u=x+w-283
+  local u=x+w-283-focus.compactSpace
   if button(self,u,265,58,25,"GO","JUMP TO TRACK","normal")==1 then return act(self,"go") end
   if button(self,u+63,265,72,25,"RESET","CLEAR FILTERS / SHOW ALL")==1 then return act(self,"reset") end
   for i=-1,1,2 do
@@ -238,8 +260,8 @@ local function header(c,self)
   if #s.rows<=c.rows then c:pager(self,0,0) end
   u=x+6
   local function chip(title,val,bw,tip,action,arg)
-    local key=button(self,u,295,bw,25,val and "" or title,tip,val and "rose" or "light")
-    if val then label(self,val,u+5,295,bw-10,25,16,DEEP,.5,true) end
+    local key=focus.flat(self,u,295,bw,25,val and "" or title,tip,"tab",val,false,14,"pick")
+    if val then label(self,val,u+5,295,bw-23,25,16,primary(),.5,true) end
     u=u+bw+5
     if key then return act(self,action,arg,key==2) end
   end
@@ -293,7 +315,7 @@ local function draw(self,s,c)
     local mode=s.hold and "HOLD" or s.protect and "LOCK" or s.mode=="HIST" and "HIST 10HZ" or "L / R"
     label(self,mode,x+w-221,295,103,25,0,soft())
   end
-  label(self,range,x+w-113,295,104,25,15,soft(),1,true)
+  label(self,range,x+w-113,295,104,25,15,soft(),1,true,"lcd")
   if isHist then
     -- Peaks are observations from a 10 Hz poll, never a per-sample true peak.
     label(self,"OBSERVED PEAK / 10 HZ POLL / NOT TRUE PEAK",
@@ -332,9 +354,12 @@ local function draw(self,s,c)
     local picked=s.pick==i+1
     local rowHot=not self.scrollGrab and self:hit(x+4,y,right-x-4,rh,"SELECT TRACK / SHIFT RANGE")
     local hot=valid and rowHot
+    if hot and self.cargo and self.cargo.kind=="SEND" and self.cargo.src~=e.tr then
+      self.dropRow=e.tr
+    end
     local listening=self.audition and self.audition.track==e
     if selected or hot or listening or picked then
-      rect(x+3,y,right-x,rh-1,selected and (night.on and C(83,53,86) or PINK_LL) or picked and (night.on and night.key or PINK_LL) or night.on and night.key or C(231,225,253))
+      rect(x+3,y,right-x,rh-1,selected and PINK or picked and MINT or night.on and ICE or INDIGO,selected and .32 or picked and .21 or .14)
       rect(x+3,y,3,rh-1,accent())
     elseif i%2==0 then rect(x+3,y,right-x,rh-1,c.stripe) end
     if not valid then
@@ -351,7 +376,11 @@ local function draw(self,s,c)
     else
       local live=c.now-e.last<=.35
       rect(x+10,y+6,4,rh-12,e.color or accent())
-      label(self,string.format("%02d",e.index+1),x+20,y,44,rh,16,soft(),0,true)
+      label(self,string.format("%02d",e.index+1),x+20,y,44,rh,16,soft(),0,true,"lcd")
+      if hot and self.singlePage and self.x<x+63 and not self.cargo and not recording then
+        self.hover="DRAG TRACK NUMBER TO SEND / CLICK TO SELECT"
+        if self.left then return self:beginDrop("SEND",e.tr,nil,e.name) end
+      end
       local start=x+64+min(e.depth,4)*7
       if e.folder then
         if self:folderButton(e.tr,start,cy,hot) and (self.left or self.right) then

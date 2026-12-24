@@ -1,5 +1,5 @@
 MARINE // POCKET STAGE    ·    FULL   /   Windows x64
-主题 4.9.2 Preview    +    MARINE MCP 1.0.0    ·    空白工作区
+主题 5.0.0    +    MARINE MCP 1.1.0    ·    空白工作区
 
 01   打开舞台
 先安装 REAPER 7 x64。把整个 ZIP 解压到新的可写目录，例如 D:\Marine。
@@ -16,7 +16,8 @@ MARINE // POCKET STAGE    ·    FULL   /   Windows x64
 请按这个目录里的 AGENTS.md 接入 MARINE，保留客户端已有配置。连接后只读查询当前工程的速度、拍号和轨道数。
 
 脚本会在本目录生成 client.json。若客户端需要手动添加，选择 stdio，使用其中 marine 的
-command 和 args，保留每个参数的边界。重新加载 MCP 服务，再查询当前工程。
+command 和 args，保留每个参数的边界。若同时生成了 client.toml，Codex 可直接合并其中
+的服务条目。重新加载 MCP 服务，再查询当前工程。
 Check_MCP.cmd 可在 READ 下自检本地桥接。移动文件夹后请重新设置并更新客户端路径。
 桥接不收取 API 密钥。AI 客户端和模型需自备，客户端可能将工程信息发送给云端。
 开始写入时再切至 ASK 并重连。断开请选 OFF。权限和卸载见 MCP.txt。

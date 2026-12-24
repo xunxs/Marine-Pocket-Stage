@@ -9,10 +9,11 @@ local function accent() return night.on and PINK or RASPBERRY end
 local function soft() return night.on and night.soft or C(99,81,118) end
 local function primary() return night.on and night.frost or C(54,43,78) end
 local function detailSize(self) return focus.sizes[self.sampleSize]-2 end
-local function label(self,str,x,y,w,h,sz,c,align,bold)
+local function label(self,str,x,y,w,h,sz,c,align,bold,role)
   if not str or w<5 then return end
-  local list=self.rackText
-  list[#list+1]={str,x,y,w,h,sz,c,align,bold}
+  local list=self.rackText or {}
+  self.rackText=list
+  list[#list+1]={str,x,y,w,h,sz,c,align,bold,role}
 end
 local function shorten(s,width)
   -- Keep both ends of a filename (especially pitch, extension, take number).
@@ -29,24 +30,76 @@ local function shorten(s,width)
   end
   return best
 end
+-- Front-panel legends share the deck font. Stamp at device resolution,
+-- fitting whole glyphs only. Names and editable text keep the OS font.
+-- Cache only the fixed glyph geometry at the current dock scale. No
+-- project names, search strings or off-screen surfaces are retained.
+local stamps={}
+local function stamp(font,g,d)
+  local runs={}
+  for _,v in ipairs(g.runs) do
+    local a,b=(v[1]*d+3)//7,(v[2]*d+3)//7
+    runs[#runs+1]={a,b,((v[1]+v[3])*d+3)//7-a,((v[2]+1)*d+3)//7-b}
+  end
+  font[g]=runs
+  return runs
+end
+local function legend(s,x,y,width,height,want,c,align)
+  if #s==0 or #s>23 then return false end
+  local n=-1
+  for i=1,#s do
+    local g=GR[s:sub(i,i)]
+    if not g then return false end
+    n=n+g.w+1
+  end
+  local d=min(want,floor(height-3),floor(width*7/n))
+  -- At narrow dock widths the native 5x7 stamp stays legible where
+  -- rounding a larger system font would truncate even a short tab name.
+  if d<7 then return false end
+  if d<9 then d=7 end
+  local left=floor(x+(width-n*d/7)*(align or .5)+.5)
+  local top=floor(y-d/2+.5)
+  local font=stamps[d]
+  if not font then font={};stamps[d]=font end
+  GFX.set(c[1],c[2],c[3],1)
+  local advance=0
+  local box=GFX.rect
+  for i=1,#s do
+    local g=GR[s:sub(i,i)]
+    local gx=left+(advance*d+3)//7
+    local runs=font[g] or stamp(font,g,d)
+    for k=1,#runs do
+      local v=runs[k]
+      box(gx+v[1],top+v[2],v[3],v[4])
+    end
+    advance=advance+g.w+1
+  end
+  return true
+end
 function work:drawRackText()
   if not self.rackText then return end
-  local fontSize=self.rackFontSize or focus.sizes[self.sampleSize]
-  local p=fit.parts[#fit.parts]
-  local sx,sy=p[7]/p[3],p[8]/p[4]
+  local fontSize=self.rackFontSize or focus.sizes[self.sampleSize or 2]
+  local viewport=fit.parts[#fit.parts]
+  local sx,sy=viewport[7]/viewport[3],viewport[8]/viewport[4]
+  local mainH,smallH=floor(10.2*sy+.5),max(9,floor(8.6*sy+.5))
+  if stamps.scale~=mainH then stamps={scale=mainH} end
   local last
   for _,a in ipairs(self.rackText) do
     local s,x,y,w,h,sz,c,align,bold=table.unpack(a,1,9)
-    if self.cargo and self.cargo.moved and y<285 then
+    local p=fit.navPart and y<296 and fit.navPart or viewport
+    local role=a[10]
+    local nav=role=="tab" and y<265
+    local main=role=="pad" or role=="key" or nav
+    local lcd=sz==0 or role and self.singlePage
+    local height=main and mainH or smallH
+    if nav and fit.rackW<1120 then height=smallH end
+    if fit.navPart and p==viewport and (y<p[2]-1 or y+h>p[2]+p[4]+1) then
+      -- Text is drawn in physical coordinates, after the clipped blit.
+    elseif self.cargo and self.cargo.moved and y<285 then
       -- The drop target temporarily owns the top line.
-    elseif sz==0 then
-      -- Stamp the original 5x7 glyphs at an integer scale after the deck
-      -- blit. Fractional dock zoom must never smear individual strokes.
-      local d=max(1,floor(sy*1.6+.5))
-      local cx=floor(p[5]+(x-p[1]+w/2)*sx+.5)
-      local top=floor(p[6]+(y-p[2]+h/2)*sy-3.5*d+.5)
-      px_c(s,cx,top,d,c)
-    else
+    elseif not (lcd and legend(s,p[5]+(x-p[1])*sx,p[6]+(y-p[2]+h*.5)*sy,
+        w*sx,h*sy,max(9,height),c,sz==0 and .5 or align)) then
+      if sz==0 then sz=14;align=.5 end
       local pxSize=floor(sz*sy+.5)
       local face=onMac and "PingFang SC" or unicode(s) and "Microsoft YaHei UI" or "Segoe UI"
       local slot=sz==fontSize and (bold and 7 or 6)
@@ -57,6 +110,13 @@ function work:drawRackText()
         last=key
       end
       local tw,th=GFX.measurestr(s)
+      local minSize=sx<.85 and 9 or 11
+      if role and tw>w*sx and pxSize>minSize then
+        local adjusted=max(minSize,floor(pxSize*w*sx/tw))
+        GFX.setfont(slot,face,adjusted,bold and string.byte("b") or 0)
+        last=nil
+        tw,th=GFX.measurestr(s)
+      end
       if tw>w*sx then s=shorten(s,w*sx);tw=GFX.measurestr(s) end
       GFX.x=floor(p[5]+(x-p[1])*sx+(align or 0)*(w*sx-tw)+.5)
       GFX.y=floor(p[6]+(y-p[2]+h*.5)*sy-th*.5+.5)
@@ -68,11 +128,9 @@ end
 
 function focus.expandButton(self,x,y,full,hint)
   local w,h=full and 32 or 26,full and 25 or 20
-  local hot=not self.cargo and self:hit(x,y,w,h,full and "RESTORE THREE COLUMNS" or hint)
+  local hot=not self.cargo and self:hit(x,y,w,h,hint)
   local fg=hot and DEEP or night.on and night.frost or INDIGO
-  local bg=hot and PINK_L or night.on and night.key or CREAM_L
-  local edge=hot and PINK_D or night.on and night.edge or BORDER_LAV
-  draw_keycap(x,y,w,h,bg,edge,bg,edge,hot and self.down,hot)
+  focus.cap(x,y,w,h,hot and PINK_L or nil,hot and self.down,hot)
   local cx,cy=x+w//2,y+h//2
   for dx=-1,1,2 do for dy=-1,1,2 do
     local u=cx+(dx<0 and -6 or 2)
@@ -82,64 +140,159 @@ function focus.expandButton(self,x,y,full,hint)
   end end
   return hot and self.left
 end
-function focus.toggle(self,x,y,full)
-  if not focus.expandButton(self,x,y,full,"EXPAND SAMPLE BROWSER") then return end
-  if full then self:cancelMix() end
-  self.sampleWide=not full
-  self.rackNext=nil
-  self.keepSample=true
-  return true
-end
-
-local function button(self,x,y,w,h,name,hint,style,off)
+local function button(self,x,y,w,h,name,hint,style,off,sz)
   local hot=not off and not self.cargo and self:hit(x,y,w,h,hint)
   local a=colors[style or "light"]
-  local key,edge,hi,shadow,ink=table.unpack(a)
-  if night.on and a==colors.gold then key,edge,hi,shadow=YELLOW,YELLOW_D,YELLOW_L,YELLOW_D end
-  if night.on and a==colors.light then
-    key,edge,hi,shadow,ink=night.key,night.edge,night.edge,night.shade,night.frost
-  end
-  if off then key,ink=mix(key,edge,.24),mix(ink,key,.47)
-  elseif hot then edge=accent();key=mix(key,night.on and night.soft or WHITE,.2) end
+  local clear=a==colors.light or off
+  local key=not clear and a[1] or nil
+  local ink=clear and primary() or a==colors.normal and WHITE or a[5]
+  if off then ink=mix(soft(),night.on and night.bg or CREAM_D,.33) end
   local pressed=hot and self.down
-  local bevel=night.on and night.bg or C(141,115,174)
-  if not off and not pressed then rect(x+4,y+h,w-8,1,bevel,.48) end
-  draw_keycap(x,y,w,h,key,edge,hi,shadow,pressed,hot)
-  if not pressed then
-    rect(x+4,y+2,w-8,1,WHITE,night.on and .12 or .55)
-    rect(x+4,y+h-2,w-8,1,bevel,.38)
-  end
-  label(self,name,x,y+(pressed and 1 or -1),w,h,0,ink)
+  focus.cap(x,y,w,h,key,pressed,hot)
+  if sz then
+    label(self,name,x+3,y+(pressed and 1 or 0),w-6,h,sz,ink,.5,true,"key")
+  else label(self,name,x,y+(pressed and 1 or -1),w,h,0,ink) end
   if hot then return self.left and 1 or self.right and 2 or nil end
 end
+-- Four engraved icons on the cartridge selector. Small docks keep the
+-- same hit boxes and omit the icon before sacrificing the label.
+local function navIcon(id,x,y,c)
+  if id==1 then
+    for i=0,2 do
+      rect(x+1+i*4,y,1,11,c)
+      rect(x+i*4,y+({2,6,3})[i+1],3,3,c)
+    end
+  elseif id==2 then
+    for k=0,6,6 do
+      frame(x,y+k,12,5,c)
+      rect(x+2,y+k+2,4,1,c);rect(x+9,y+k+2,1,1,c)
+    end
+  elseif id==3 then
+    rect(x,y+4,3,3,c);rect(x+2,y+5,4,1,c)
+    rect(x+5,y+1,1,9,c)
+    for k=0,8,8 do rect(x+5,y+k+1,5,1,c);rect(x+9,y+k,3,3,c) end
+  else
+    for i,v in ipairs({3,7,11,5,9,3}) do rect(x+i*2-2,y+(11-v)//2,1,v,c) end
+  end
+end
+
+-- Keep the hardware bevel for the next action. Nav links, filters and
+-- switches have their own silhouettes, with a full rectangular hit area.
+local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style)
+  local hot=not off and not self.cargo and self:hit(x,y,w,h,tip)
+  local active=on and not off
+  local dim,ink=soft(),primary()
+  local mark=night.on and MINT or INDIGO
+  local bg=night.on and night.bg or CREAM_D
+  local fg=active and mark or hot and ink or dim
+  local pressed=hot and self.down
+  local nav=type(icon)=="number"
+  if nav then
+    focus.cap(x,y+1,w-1,h-2,active and PINK or nil,pressed,hot)
+    fg=active and DEEP or primary()
+    if focus.toolLeft()>=348 then
+      navIcon(icon,x+6,y+h//2-5+(pressed and 1 or 0),active and DEEP or night.on and ICE or INDIGO)
+      x,w=x+20,w-26
+    else x,w=x+2,w-5 end
+    icon=nil
+  elseif role=="pad" or role=="switch" or role=="warn" then
+    local pad=role=="pad"
+    local led=(role=="warn" or style=="gold") and (night.on and night.gold or YELLOW)
+      or style=="mint" and MINT or pad and PINK or MINT
+    if active then
+      fg=DEEP
+      focus.cap(x,y,w,h,led,pressed,hot)
+    else
+      focus.cap(x,y,w,h,nil,pressed,hot)
+      if pad then fg=hot and ink or night.on and ICE or PLUM end
+    end
+  elseif hot or active then
+    rect(x,y,w,h,active and mark or ink,hot and .14 or .07)
+  end
+  if not nav and role=="tab" and active then rect(x+3,y+h-2,w-6,2,mark) end
+  if icon=="pick" then
+    local cx=x+w-10
+    local cy=y+h//2
+    for dy=0,3 do rect(cx+dy-3,cy+dy-1,7-dy*2,1,fg,.9) end
+    w,icon=w-13,nil
+  elseif icon=="lamp" then
+    local lit=active and mark or hot and ink or night.on and night.edge or BORDER_LAV
+    local cy=y+h//2
+    frame(x+7,cy-4,8,8,lit)
+    if active then rect(x+9,cy-2,4,4,lit) end
+    x,w,icon=x+16,w-16,nil
+  end
+  if off then fg=mix(dim,bg,.38) end
+  local cy=y+h//2
+  if icon=="up" then
+    local cx=x+w//2
+    for i=0,5 do rect(cx-i-1,cy-6+i,2,2,fg);rect(cx+i,cy-6+i,2,2,fg) end
+    rect(cx-1,cy-4,2,11,fg)
+  else
+    if icon=="star" then
+      for _,v in ipairs(starRuns[active and true or false]) do rect(x-2+v[1],cy-5+v[2],v[3],1,fg) end
+    elseif icon=="clock" then
+      local a=x+10
+      rect(a-3,cy-5,7,1,fg);rect(a-3,cy+5,7,1,fg)
+      rect(a-5,cy-3,1,7,fg);rect(a+5,cy-3,1,7,fg)
+      for i=-1,1,2 do rect(a+i*4,cy-4,1,1,fg);rect(a+i*4,cy+4,1,1,fg) end
+      rect(a,cy-3,1,4,fg);rect(a,cy,3,1,fg)
+    elseif icon=="folder" then folderIcon(x+5,cy-4,night.on) end
+    local inset=icon and (icon=="folder" and 22 or 17) or 0
+    local pad=role=="tab" and 0 or 2
+    label(self,text,x+inset+pad,y+(hot and self.down and 1 or 0),w-inset-pad*2,h,sz or 14,fg,.5,true,role)
+  end
+  if hot then return self.left and 1 or self.right and 2 or nil end
+end
+focus.flat=flat
+
 -- Wide browsers share the keycap, baseline, font and focus indication.
 -- A page owns its filter and decides what an explicit Shift-click does.
 function focus.searchField(self,target,value,placeholder,x,w,tip,off)
   local editing=self:searchEditing(target)
   local hot=not off and not self.cargo and self:hit(x,265,w,25,tip.." / RIGHT: CLEAR")
   local k=hot and (self.left and 1 or self.right and 2 or nil)
-  local line=night.on and night.edge or BORDER_LAV
-  local paper=night.on and night.key or CREAM_L
-  local rim=editing and accent() or hot and mix(line,accent(),.48) or line
-  -- A flat recessed field keeps the caret clear at every width.
-  rect(x+2,265,w-4,25,rim)
-  rect(x,267,w,21,rim)
-  rect(x+2,266,w-4,23,paper)
-  rect(x+1,267,w-2,21,paper)
-  rect(x+2,266,w-4,1,line,.33)
-  if editing then rect(x+1,288,w-2,1,rim,.75) end
+  focus.inlay(x,265,w,25,editing and accent() or hot and (night.on and ICE or INDIGO_L) or nil)
   local ink=editing and primary() or value and value~="" and primary() or soft()
   local delta=target=="samples" and self.sampleSize-2 or target=="routing_wide" and 0
     or ((self.rackFontSize or 21)-21)//3
-  label(self,self:searchDisplay(target,value,placeholder),x+10,265,w-20,25,17+2*delta,ink)
+  local inset=w>=116 and 27 or 10
+  if inset>10 then
+    local lamp=editing and accent() or soft()
+    frame(x+8,271,9,9,lamp,1,2)
+    for i=0,4 do rect(x+15+i,278+i,2,2,lamp) end
+  end
+  label(self,self:searchDisplay(target,value,placeholder),x+inset,265,w-inset-10,25,17+2*delta,ink)
   return k
 end
 function focus.rackPager(c,self,at,last)
-  local x=c.x+c.w
-  if button(self,x-69,265,29,25,"<","PREVIOUS PAGE",nil,at==0)==1 then return -1 end
-  if button(self,x-36,265,29,25,">","NEXT PAGE",nil,at==last)==1 then return 1 end
+  local x=c.x+c.w-focus.compactSpace
+  if flat(self,x-69,265,29,25,"<","PREVIOUS PAGE","ghost",false,at==0,18)==1 then return -1 end
+  if flat(self,x-36,265,29,25,">","NEXT PAGE","ghost",false,at==last,18)==1 then return 1 end
   return 0
 end
+-- The track strip, audition level and sends use the same thumb / rail
+-- visual grammar. This is paint only, mouse coordinates stay in the caller.
+function focus.rail(x,cy,w,value,color,hot,center)
+  local half=w//2
+  local t=clamp(value,0,w)
+  local start=center and half or 0
+  local rim=night.on and night.edge or BORDER_LAV
+  rect(x,cy-4,w,8,rim)
+  rect(x+1,cy-3,w-2,6,night.on and night.bg or CREAM_D)
+  local a,b=min(start,t),max(start,t)
+  if b>a then
+    rect(x+a,cy-2,b-a,4,color)
+    rect(x+a,cy-2,b-a,1,WHITE,.38)
+  end
+  local u=x+clamp(t,3,w-3)
+  local knob=hot and (night.on and WHITE or DEEP) or color
+  rect(u-2,cy-6,4,12,knob);rect(u-3,cy-5,6,10,knob)
+  rect(u-2,cy-5,4,1,WHITE,.7)
+  rect(u-2,cy+4,4,1,DEEP,.3)
+  rect(u-1,cy-2,2,4,DEEP,.48)
+end
+
 local function gain(self,x,y,w)
   local m=self.compare
   if m then
@@ -156,12 +309,10 @@ local function gain(self,x,y,w)
   elseif hot and self.right then self:setListen(-18,auto) end
   local db=self.listenDB
   local fill=floor((db+49)*sw/37+.5)
-  label(self,"VOL",x,y,36,24,14,soft(),0,true)
-  rect(sx,y+9,sw,6,night.on and night.edge or BORDER_LAV)
-  rect(sx,y+9,fill,6,night.on and MINT or INDIGO)
-  rect(sx+fill-3,y+4,6,16,hot and accent() or primary())
+  label(self,"VOL",x,y,36,24,14,soft(),0,true,"lcd")
+  focus.rail(sx,y+12,sw,fill,PINK,hot)
   label(self,db<=-49 and "MUTE" or db.." dB",sx+sw+3,y,56,24,14,primary(),.5,true)
-  if button(self,x+w-56,y,56,24,"AUTO","TAME LOUD SAMPLES",auto and "mint" or "light")==1 then
+  if flat(self,x+w-56,y,56,24,"AUTO","TAME LOUD SAMPLES","switch",auto)==1 then
     self:setListen(db,not auto)
   end
 end
@@ -236,7 +387,7 @@ end
 local function syncBar(self,x,y,w,m,s)
   local origin=x
   local function key(bw,name,tip,style)
-    local k=button(self,x,y,bw,22,name,tip,style)
+    local k=flat(self,x,y,bw,22,name,tip,"switch",style~="light",false,12)
     x=x+bw+3
     return k
   end
@@ -253,7 +404,7 @@ local function syncBar(self,x,y,w,m,s)
   if k then self:syncToggle("double",k==2);return true end
   local by=y+25
   local style=m and (m.manualBpm and "gold" or (not m.sourceBpm and "rose" or "light")) or "light"
-  k=button(self,origin,by,34,22,"SRC","SOURCE BPM: CLICK TO ENTER MANUAL / RIGHT: CLEAR MANUAL",style)
+  k=flat(self,origin,by,34,22,"SRC","SOURCE BPM: CLICK TO ENTER MANUAL / RIGHT: CLEAR MANUAL","tab",style=="gold",false,12)
   if k then
     if k==2 then self:clearSourceBpm(s) else self:editSourceBpm(s) end
     return true
@@ -266,10 +417,31 @@ local function syncBar(self,x,y,w,m,s)
   if tag then label(self,tag,tx+tw+2,by,62,22,11,soft(),1,true) end
 end
 
-local function monitor(self,width,height,ink,line,paper,stripe)
+-- A quiet monitor, not a simulated signal. The winged headphone only
+-- occupies the idle display. The first actual sample replaces it entirely.
+local function standby(cx,cy)
+  local edge=PERI
+  for _,d in ipairs({-1,1}) do
+    local x=cx+d*15
+    for i=0,2 do
+      local len=13-i*3
+      local y=cy-4+i*4
+      rect(d<0 and x-len or x,y,len,2,edge)
+      rect(d<0 and x-len+2 or x,y+2,len-2,2,edge,.68)
+    end
+    spr("spark",cx+d*38-3,cy-4,1,night.on and night.gold or PINK_D)
+    rect(cx+d*9-1,cy-9,3,3,edge)
+    rect(cx+d*11-1,cy-6,3,10,edge)
+    rect(cx+d*10-2,cy+1,5,8,PINK)
+  end
+  rect(cx-7,cy-11,15,2,edge)
+  spr("heart",cx-7,cy-3,2,PINK)
+  rect(cx-5,cy-2,2,2,PINK_LL)
+end
+
+local function monitor(self,width,height,line)
   local x,y,w,h=10,260,width-16,height-8
-  rect(x,y,w,h,line);rect(x+1,y+1,w-2,h-2,paper)
-  rect(x+2,y+2,w-4,30,stripe)
+  focus.pane(x,y,w,h,true)
   local c=accent()
   if self.cargo and self.cargo.kind=="SAMPLE" and
     (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
@@ -277,9 +449,6 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     return
   end
   self.dropAt=nil
-  if focus.toggle(self,x+7,y+4,true) then return true end
-  for i,v in ipairs({5,11,17,9,13,5}) do rect(x+42+i*4,y+17-v//2,2,v,c) end
-  px("SAMPLES",x+76,y+10,2,primary())
   local m=self.compare
   local s
   if m then
@@ -291,20 +460,29 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     view=self:sampleSyncModel(s,self.sampleRow or {path=s.path,name=s.name})
   end
   self.syncView=view
+  -- The tab strip owns the entire sidebar. Keep clip length with the clip.
+  local durationText,durationInk
   if s then
     local offS=s.path and r.file_exists and not r.file_exists(s.path)
     if offS then
-      label(self,"OFFLINE",x+w-71,y+2,64,30,14,CORAL,1,true)
+      durationText,durationInk="OFFLINE",CORAL
     else
       local duration=view and view.effectiveDuration or s.duration or 0
       if m and m.token and s==m.candidate and m.plan and m.plan.ok and m.plan.mode=="sync" then
         duration=m.plan.effective or duration
       end
-      label(self,string.format("%.2f s",duration),x+w-71,y+2,64,30,15,soft(),1,true)
+      durationText,durationInk=string.format("%.2f s",duration),soft()
     end
   end
   local candOff=m and m.candidate and m.candidate.path and r.file_exists and not r.file_exists(m.candidate.path)
   local shownOff=s and s.path and r.file_exists and not r.file_exists(s.path)
+  -- The list can use every extra row, but the monitor should stay landscape.
+  -- The narrow layout scales the two axes independently, so budget height
+  -- in screen pixels and convert back to the same units as our hit boxes.
+  local start,sw=x+7,w-14
+  local p=fit.parts[#fit.parts]
+  local waveMax=max(34,floor(sw*.56*p[7]*p[4]/(p[3]*p[8])+.5))
+  local syncH=(view and h>=180) and 52 or 0
   local bottom=y+h-5
   local mm=m and m.match
   local report,reportH
@@ -314,23 +492,27 @@ local function monitor(self,width,height,ink,line,paper,stripe)
   end
   if reportH then bottom=bottom-reportH end
   local tags=h>=290 and not self.scan and self.directory and not mm
+  local maxBottom=y+64+waveMax+28
   if tags then
-    local cols=w<280 and 3 or 4
+    -- Reserve the sync row even before auditioning the first file. Choosing
+    -- a sample must not rearrange the bank underneath the pointer.
+    local space=bottom-maxBottom-52-8
+    local cols=space>=6*42 and 2 or 4
     local bands=#self.soundCategories//cols
-    local band=clamp((h-200)//bands,25,33)
-    bottom=bottom-band*bands-8
+    local band=max(clamp((h-200)//bands,25,33),min(space//bands,cols==2 and 68 or 52))
+    bottom=min(bottom-band*bands-8,maxBottom+52)
     rect(x+8,bottom+4,w-16,1,line)
     for i,cat in ipairs(self.soundCategories) do
       local a,b=cell(x+6,w-9,(i-1)%cols+1,cols)
       local active=self.fileCategory==cat[1]
-      local k=button(self,a,bottom+9+(i-1)//cols*band,b,band-3,cat[1],cat[2],active and "rose" or "light")
+      local k=flat(self,a,bottom+9+(i-1)//cols*band,b,band-3,cat[1],cat[2],"pad",active,false,14)
       if k then
         self.fileCategory=(k==1 and not active) and cat[1] or nil
         self:fileFilter(self.fileQuery)
         return true
       end
     end
-  end
+  else bottom=min(bottom,maxBottom+syncH) end
   gain(self,x+8,bottom-24,w-16)
   if report then
     local ry=bottom+(reportH==18 and 2 or 4)
@@ -346,27 +528,46 @@ local function monitor(self,width,height,ink,line,paper,stripe)
       if isB then label(self,"B",x+28,top,20,26,0,m.token and c or soft()) end
       local inset=isB and 51 or 30
       local folderTarget=m and (m.candidate or m.original) or self.sample
-      local dirW=46
+      local dirW=w<280 and 30 or 46
       local reserve=folderTarget and folderTarget.path and (dirW+6) or 0
-      label(self,s.name,x+inset,top,w-inset-8-reserve,26,detailSize(self),primary(),0,true)
+      local lenW=durationText and (w<280 and 51 or 65) or 0
+      label(self,s.name,x+inset,top,w-inset-8-reserve-lenW,26,w<280 and 13 or detailSize(self),primary(),0,true)
+      label(self,durationText,x+w-reserve-lenW-6,top,lenW-3,26,w<280 and 12 or 14,durationInk,1,true)
       if reserve>0 then
         local offTarget=folderTarget.path and r.file_exists and not r.file_exists(folderTarget.path)
         local tip=offTarget and "CANDIDATE OFFLINE / OPEN SAMPLE FOLDER" or
           (m and m.candidate and "GO TO B CANDIDATE FOLDER / BACK RETURNS" or
            "GO TO SAMPLE FOLDER / BACK RETURNS")
-        local k=button(self,x+w-dirW-4,top+1,dirW,24,"DIR",tip,"light")
+        local k=flat(self,x+w-dirW-4,top+1,dirW,24,"DIR",tip,"ghost")
         if k==1 then self:returnSampleFolder(folderTarget);return true end
       end
-    else label(self,"AUDITION",x+10,top,w-20,26,15,soft(),0,true) end
+    else
+      spr("heart_o",x+10,top+10,1,c)
+      label(self,"AUDITION",x+23,top,w-32,26,15,primary(),0,true,"lcd")
+      for i=0,2 do rect(x+w-13-i*6,top+11,3,4,line) end
+    end
     top=top+28
   end
-  local syncH=(view and h>=180) and 52 or 0
-  local wh=bottom-top-28-syncH
-  local start,sw=x+7,w-14
+  local wh=min(waveMax,bottom-top-28-syncH)
   self.waveY,self.waveHeight=top,wh
   self.syncY=syncH>0 and (top+wh+2) or nil
   local mid=top+wh//2
-  rect(start,top,sw,wh,night.on and night.bg or C(235,231,247))
+  focus.display(start,top,sw,wh)
+  if wh>=34 then
+    local grid=PERI
+    for i=1,7 do
+      local gx=start+i*sw//8
+      rect(gx,top+2,1,wh-4,grid,.08)
+      rect(gx,top+wh-5,1,4,grid,.33)
+    end
+    for i=1,3 do rect(start+2,top+i*wh//4,sw-4,1,grid,.08) end
+    for _,u in ipairs({start,start+sw-1}) do
+      for _,v in ipairs({top,top+wh-1}) do
+        rect(u==start and u or u-6,v,7,1,grid,.7)
+        rect(u,v==top and v or v-6,1,7,grid,.7)
+      end
+    end
+  end
   local function offlineNotice()
     local msg=shownOff and "SAMPLE OFFLINE" or candOff and "B CANDIDATE OFFLINE"
     if not msg then return end
@@ -375,29 +576,56 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     rect(start+2,by,bw,18,night.on and C(62,30,38) or C(255,232,232))
     label(self,msg,start+6,by,bw-8,18,12,CORAL,0,true)
   end
-  if not s or not s.wave then
+  if not s or not s.wave or #s.wave==0 then
     if not shownOff then offlineNotice() end
     local msg=shownOff and "SAMPLE OFFLINE" or s and "No waveform" or
       not self.directory and "Choose a library" or "Click a file to listen"
-    label(self,msg,start+4,top,sw-8,wh,16,shownOff and CORAL or soft(),.5)
+    local idle=not s and not m and wh>=65
+    if idle then
+      standby(start+sw//2,mid-12)
+      for i=10,sw//2-49,5 do
+        rect(start+i,mid-12,2,1,line)
+        rect(start+sw-i,mid-12,2,1,line)
+      end
+    end
+    label(self,msg,start+4,top+(idle and 15 or 0),sw-8,wh,16,shownOff and PINK_L or ICE,.5)
     if syncH>0 then syncBar(self,start,self.syncY,sw,view,s) end
     return
   end
-  local hot=not m and self:hit(start,top,sw,wh,"CLICK: SEEK / RIGHT OR ESC: STOP")
+  local hot=not m and self:hit(start,top,sw,wh,"SEEK / RIGHT OR ESC: STOP")
   if hot and self.left then self:listen(s,(self.x-start)/sw)
   elseif hot and self.right then self:stopSample() end
   local t=self:mixTime(s)
   local progress=clamp((t or (self.samplePos or 0)*.001)/s.duration,0,1)
-  local bars=min(#s.wave,sw//2)
-  local full=night.on and MINT or INDIGO
-  local a=wh>=95 and 20 or 3
+  -- Contiguous peak bins keep the silhouette readable at fractional zoom.
+  -- Keep the maximum of every interval, including short transients.
+  local bars=min(#s.wave,sw)
+  local full=MINT
+  -- Reserve the two readout margins progressively so the signal doesn't
+  -- suddenly shrink when the time and preview labels come into view.
+  local amplitude=max(wh-40,min(wh-6,55))
   rect(start,mid,sw,1,full,.38)
-  for i=0,bars-1 do
+  local col,bh,ink=0
+  for i=0,bars do
     local peak=0
-    for j=1+i*#s.wave//bars,(i+1)*#s.wave//bars do peak=max(peak,s.wave[j]) end
-    local bh=max(1,floor(sqrt(peak)*(wh-2*a)+.5))
-    local col=i*sw//bars
-    rect(start+col,mid-bh//2,max(1,(i+1)*sw//bars-col-1),bh,i/bars<progress and c or full)
+    if i<bars then
+      for j=1+i*#s.wave//bars,(i+1)*#s.wave//bars do peak=max(peak,s.wave[j]) end
+    end
+    local nextH=i<bars and max(1,floor(sqrt(peak)*amplitude+.5))
+    local nextInk=i<bars*progress and PINK or full
+    -- Adjacent bins of equal height share a fill and two one-pixel edges.
+    if nextH~=bh or nextInk~=ink then
+      local edge=i*sw//bars
+      if bh then
+        local y0=mid-bh//2
+        rect(start+col,y0,edge-col,bh,ink,.69)
+        if bh>2 then
+          rect(start+col,y0,edge-col,1,ink)
+          rect(start+col,y0+bh-1,edge-col,1,ink)
+        end
+      end
+      col,bh,ink=edge,nextH,nextInk
+    end
   end
   -- Source beat grid (quarter notes) for checking beat alignment by eye.
   local beats=view and view.sourceBeats
@@ -406,41 +634,22 @@ local function monitor(self,width,height,ink,line,paper,stripe)
     for k=1,floor(beats+1e-6)-1 do
       local tx=start+floor(k/beats*(sw-1))
       local bar=perBar and perBar>0 and abs(k/perBar-floor(k/perBar+.5))<1e-6
-      rect(tx,top,1,wh,(bar and ink or full),bar and .5 or .22)
+      rect(tx,top,1,wh,(bar and WHITE or full),bar and .5 or .22)
     end
   end
-  if self.playingFile or t then rect(start+floor(progress*(sw-1)),top,2,wh,ink) end
-  if hot then rect(floor(self.x),top,1,wh,c) end
+  if self.playingFile or t then rect(start+floor(progress*(sw-1)),top,2,wh,WHITE) end
+  if hot then rect(floor(self.x),top,1,wh,PINK) end
   offlineNotice()
   if wh>=95 then
-    label(self,string.format("%.2f s",hot and (self.x-start)/sw*s.duration or progress*s.duration),start+6,top,sw-12,20,14,soft())
+    label(self,string.format("%.2f s",hot and (self.x-start)/sw*s.duration or progress*s.duration),start+6,top,sw-12,20,14,ICE)
     local state=m and "TRACK LEVEL" or self.playingFile and (self.syncPlaying and self.syncPlaying.beatLoop and "SYNC LOOP" or "PLAYING") or "PREVIEW"
-    label(self,state,start+6,top,sw-12,20,14,c,1,true)
+    label(self,state,start+6,top,sw-12,20,14,PINK_L,1,true)
   end
   if syncH>0 then syncBar(self,start,self.syncY,sw,view,s) end
 end
 focus.label,focus.accent,focus.primary,focus.soft=label,accent,primary,soft
 focus.button,focus.destinations=button,destinations
 function focus.shelfHeight(height) return clamp(height-140,48,66) end
-local function metaBar(self,y,u)
-  local bpmName,keyName,barsName,unkName=self:metaLabels()
-  local mx=u
-  local function item(bw,name,tip,style)
-    local k=button(self,mx,y,bw,26,name,tip,style)
-    mx=mx+bw+4
-    return k
-  end
-  local k
-  k=item(90,bpmName,"BPM FILTER: NEAR PROJECT TEMPO / RANGE / RIGHT CLEAR",self:metaBpmActive() and "rose" or "light")
-  if k then self:metaButtonAction("bpm",k==2);return true,mx-4 end
-  k=item(46,keyName,"KEY FILTER / RIGHT CLEAR",self.metaKey and "rose" or "light")
-  if k then self:metaButtonAction("key",k==2);return true,mx-4 end
-  k=item(58,barsName,"BAR COUNT FILTER / RIGHT CLEAR",self.metaBars and "rose" or "light")
-  if k then self:metaButtonAction("bars",k==2);return true,mx-4 end
-  k=item(54,unkName,"UNKNOWN TAGS: SHOWN WHEN FILTERING / RIGHT RESET",self.metaUnknown==false and "rose" or "light")
-  if k then self:metaButtonAction("unknown",k==2);return true,mx-4 end
-  return false,mx-4
-end
 local function matchReadout(m)
   local mm=m and m.match
   if not mm then return nil end
@@ -454,115 +663,140 @@ local function matchReadout(m)
   local riding=m.token and mm.appliedDb==gain
   return text,riding and accent() or primary()
 end
-local function compareBar(self,x,w,height,line,stripe)
+-- The shelf and the list use the same origin, including drag hit testing.
+function focus.shelfY(self,height)
+  return (height>=188 and (self.compare or self.sampleTools)) and 359 or 326
+end
+local function compareBar(self,x,w)
   local m=self.compare
   local u=x+6
-  local function key(bw,name,tip,style,off)
-    local k=button(self,u,327,bw,26,name,tip,style,off)
-    u=u+bw+4
-    return k==1,k==2
-  end
-  local start=x+w-206
-  if not m then
-    if key(83,"LOCATE","FIND SELECTED ITEM SOURCE") then self:locateItem();return true end
-    if key(86,"IN MIX","COMPARE ON SELECTED ITEM","normal") then
-      self:startMix();return true
-    end
-    local metaEnd=u
-    local hit
-    hit,metaEnd=metaBar(self,327,u)
-    if hit then return true end
-    -- PROJECT MEDIA sits after the tag filters so existing controls keep their
-    -- places in narrow docks and in the keyboard-free click flow.
-    local projX=metaEnd+4
-    if button(self,projX,327,46,26,"PROJ","PROJECT MEDIA: COLLECT / CHECK OFFLINE / RELINK","light")==1 then
-      self:projectMediaMenu();return true
-    end
-    local selected=self:selectedAudioName()
-    local labelX=projX+50
-    if start-labelX-8>90 then
-      label(self,selected and ("A   /   "..selected) or "Select one audio item to compare",
-        labelX,327,start-labelX-6,26,15,soft())
-    end
-  else
-    local mm=m.match
-    local on=mm and mm.on and mm.available
-    local tip=not (mm and mm.available) and "LOUDNESS MATCH / NEW DECK REQUIRED" or
-      (on and "MATCH CANDIDATE LEVEL / CLICK: OFF" or "MATCH CANDIDATE LEVEL / CLICK: ON")
-    if key(68,"MATCH",tip,on and "mint" or "light") then
-      self:toggleMatch();return true
-    end
-    if key(84,"IN MIX","END COMPARISON ON SELECTED ITEM","mint") then self:cancelMix();return true end
-    if key(38,"A","ORIGINAL ITEM",not m.token and "rose" or nil) then self:originalMix();return true end
-    local bLeft,bRight=key(34,"B","LAST CANDIDATE / RIGHT: FOLDER",m.token and "mint" or nil,not m.candidate)
-    if bLeft then self:auditionMix(m.candidate);return true end
-    if bRight and m.candidate then self:returnSampleFolder(m.candidate);return true end
-    if key(70,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token) then self:applyMix();return true end
-    if key(78,"CANCEL","RESTORE ORIGINAL / ESC") then self:cancelMix();return true end
-    local text,color=matchReadout(m)
-    if text then
-      local room=start-u-2
-      if room>=26 then
-        label(self,text,u+2,331,room,18,room>=30 and 11 or 10,color,0,true)
-      end
-    end
-  end
-  rect(x+4,356,w-8,1,line)
-  u=start
-  -- Number keys also work over the large waveform to the left of the shelf.
-  return ui.draw(self,"BASKET",{x=x,w=w,height=height,line=line,stripe=stripe,key=key,
-                                keyX=10,keyW=fit.rectW-14})
-end
-function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
-  self.rackText={}
-  if monitor(self,x,height,ink,line,paper,stripe) then return true end
-  rect(x+2,262,w-4,61,stripe)
-  rect(x+4,323,w-8,1,line)
-  if height>=188 and compareBar(self,x,w,height,line,stripe) then return true end
-  local dir=self.directory
-  local locked=not dir or self.scan~=nil
-  local u=x+6
-  local function key(y,bw,name,tip,style,off)
-    local k=button(self,u,y,bw,26,name,tip,style,off)
+  local function key(bw,name,tip,on,off)
+    local k=flat(self,u,327,bw,26,name,tip,"switch",on,off,14)
     u=u+bw+4
     return k
   end
-  local k=key(265,57,"OPEN","CHOOSE LIBRARY / RIGHT REFRESH","normal")
-  if k then self:fileAction("pick",k==2);return true end
-  if key(265,56,self.returnSearch and "BACK" or "UP","BACK TO RESULTS OR PARENT",nil,
-    not self.returnSearch and (not dir or dir==self.libraryRoot))==1 then self:fileAction("up");return true end
-  if key(265,57,"ROOT","LIBRARY ROOT",nil,not dir)==1 then self:fileAction("root");return true end
-  local first=not self.fileDeep and self.fileRows[self.offsets[3]+1]
-  local parentIndex=first and first.parentIndex
-  local parent=parentIndex and self.fileRows[parentIndex]
-  local path=parent and parent.path or dir
-  local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory or self:metaFilterActive()
-  local edge=x+w-6
-  local compactMix=self.compare and w<920
-  local search=min(floor(w*.46),edge-u-(compactMix and 229 or 122))
-  local sx=edge-search
-  local pw=sx-u-5
-  if path then
-    local hot=self:hit(u,265,pw,26,self.fileDeep and "JUMP TO FOLDER" or "FOLD / RIGHT: JUMP TO FOLDER")
-    if hot then rect(u,265,pw,26,paper) end
-    local trail=path:gsub("[/\\]$",""):gsub("[/\\]","  /  ")
-    if self.rootClosed and not self.fileDeep then trail="+ "..trail end
-    if compactMix and not hot then
-      -- Hover restores the path and its folder actions in short headers.
-      local _,_,status,kind=self:compareModeInfo(self.compare)
-      label(self,status,u+4,265,pw-8,26,13,kind=="bad" and accent() or primary(),0,true)
-    else
-      folderIcon(u+6,275,night.on)
-      label(self,trail,u+28,265,pw-32,26,detailSize(self),primary(),0,true)
-    end
-    if hot and self.left and not self.fileDeep then self:toggleFolder(parent,parentIndex);return true
-    elseif hot and (self.left or self.right) then
-      if parent then self:fileFolder(parent.path) else self:fileAction("path") end
+  local mm=m.match
+  if key(72,"MATCH","MATCH CANDIDATE LEVEL",mm and mm.on and mm.available)==1 then self:toggleMatch();return true end
+  if key(43,"A","ORIGINAL ITEM",not m.token)==1 then self:originalMix();return true end
+  local b=key(43,"B","LAST CANDIDATE / RIGHT: FOLDER",m.token,not m.candidate)
+  if b==1 then self:auditionMix(m.candidate);return true end
+  if b==2 then self:returnSampleFolder(m.candidate);return true end
+  local text,color=matchReadout(m)
+  if text then label(self,text,u,327,78,26,13,color,.5,true) end
+  u=u+80
+  local name,tip,status,kind=self:compareModeInfo(m)
+  local k=key(88,name,tip,m.mode~="keep")
+  if k then self:cycleCompareMode(k==2 and -1 or 1);return true end
+  label(self,status,u,327,x+w-u-186,26,13,kind=="bad" and accent() or soft(),0,true)
+  if button(self,x+w-177,327,88,26,"APPLY","REPLACE THIS TAKE ONLY","gold",not m.token,15)==1 then
+    self:applyMix();return true
+  end
+  if flat(self,x+w-86,327,80,26,"CANCEL","RESTORE ORIGINAL / ESC","ghost")==1 then self:cancelMix();return true end
+end
+local function tools(self,x,w)
+  local u=x+6
+  local function item(bw,text,tip,on)
+    local k=flat(self,u,327,bw,26,text,tip,"tab",on,false,14)
+    u=u+bw+6
+    return k
+  end
+  if item(76,"LOCATE","FIND SELECTED ITEM SOURCE")==1 then self:locateItem();return true end
+  if item(65,"MEDIA","OPEN MEDIA EXPLORER")==1 then self:media(self.sample and self.sample.path or self.directory);return true end
+  if item(69,"PROJ","PROJECT MEDIA / COLLECT, CHECK OR RELINK")==1 then self:projectMediaMenu();return true end
+  local _,_,_,unk=self:metaLabels()
+  local k=item(64,unk,"INCLUDE UNKNOWN TAGS / RIGHT RESET",self.metaUnknown==false)
+  if k then self:metaButtonAction("unknown",k==2);return true end
+  for i=-1,1,2 do
+    k=item(38,i<0 and "A-" or "A+","TEXT SIZE / RIGHT RESET")
+    if k then
+      self.sampleSize=k==2 and 2 or clamp(self.sampleSize+i,1,#focus.sizes)
+      r.SetExtState(ns,"sampleSize",tostring(self.sampleSize),true)
+      self.rackNext=nil;self.keepSample=true
       return true
     end
-  else label(self,"Sample library",u+6,265,pw-8,26,detailSize(self),soft()) end
+  end
+  if item(84,"REFRESH","REFRESH CURRENT LIBRARY")==1 then self:fileAction("pick",true);return true end
+end
+
+local function breadcrumbs(self,x,space,dir)
+  local home=self.libraryHome
+  local k=flat(self,x,265,108,26,"LIBRARIES","BROWSE ALL LIBRARIES / RIGHT: REFRESH","tab",home,false,14,"folder")
+  if k then self:fileAction(k==2 and "pick" or "libraries",k==2);return true end
+  if flat(self,x+111,265,31,26,"+","REGISTER A SAMPLE FOLDER","switch",false,false,21)==1 then
+    self:openLibrary();return true
+  end
+  if not dir or home and not self.returnSearch then return end
+  local back=self.returnSearch
+  if flat(self,x+146,265,back and 51 or 27,26,back and "BACK" or "UP","BACK TO RESULTS OR PARENT","ghost",false,false,13,not back and "up")==1 then
+    self:fileAction("up");return true
+  end
+  local first=not self.fileDeep and self.fileRows[self.offsets[3]+1]
+  local pi=first and first.parentIndex
+  local parent=pi and self.fileRows[pi]
+  local path=parent and parent.path or dir
+  local root=self.libraryRoot or dir
+  local entry=self:libraryFor(root)
+  local title=entry and entry.name or root:match("([^/\\]+)[/\\]$") or root
+  local crumbs={{name=title,path=root}}
+  local leaf=root
+  for segment,sep in path:sub(#root+1):gmatch("([^/\\]+)([/\\])") do
+    leaf=leaf..segment..sep
+    crumbs[#crumbs+1]={name=segment,path=leaf}
+  end
+  local u=x+(back and 199 or 175)
+  local room=x+space-u
+  local count=#crumbs
+  local visible=min(count,max(1,room//76))
+  for i=count-visible+1,count do
+    local v=crumbs[i]
+    local bw=(x+space-u)//(count-i+1)
+    local last=i==count
+    local title=(i==count-visible+1 and i>1 and "... / " or "")..v.name
+    if last and self.rootClosed and not self.fileDeep then title="+ "..title end
+    local hot=not self.cargo and self:hit(u,265,bw-2,26,v.path.." / RIGHT: CHOOSE PATH")
+    if hot then rect(u,265,bw-2,26,soft(),.13) end
+    label(self,title,u+3,265,bw-(last and 6 or 15),26,15,last and primary() or soft(),0,last)
+    if not last then label(self,"/",u+bw-11,265,11,26,15,soft()) end
+    if hot and self.right then self:fileAction("path");return true end
+    if hot and self.left then
+      if not last or parent and self.fileDeep then self:fileFolder(v.path)
+      elseif self.fileDeep then self:fileAction("path")
+      else self:toggleFolder(parent,pi) end
+      return true
+    end
+    u=u+bw
+  end
+end
+function focus.header(self,x,w,height,ink,dim,line,stripe)
+  self.rackText={}
+  if monitor(self,x,height,line) then return true end
+  local dir=self.directory
+  local locked=not dir or self.scan~=nil
+  local tight=w<830
+  local tall=height>=188
+  local m=self.compare
+  local tray=focus.shelfY(self,height)
+  rect(x+2,262,w-4,31,stripe)
+  focus.marquee(x+2,w-4)
+  rect(x+4,tray-3,w-8,1,line)
+  if tray==359 then
+    rect(x+4,323,w-8,1,line)
+    if m then
+      if compareBar(self,x,w) then return true end
+    elseif tools(self,x,w) then return true end
+  end
+  local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory or self:metaFilterActive()
+  local edge=x+w-6-focus.compactSpace
+  local search=min(floor(w*.4),edge-x-(tight and 416 or 515))
+  local sx=edge-search
+  -- The page controls sit by the range counter, outside the search editor.
+  self.samplePageEdge=sx-4
+  local statusW=tight and 82 or 113
+  self.sampleStatusW=statusW
+  local room=sx-x-76-statusW
+  if breadcrumbs(self,x+5,room-7,dir) then return true end
   local sw=search-(clear and 32 or 0)
-  k=focus.searchField(self,"samples",self.fileQuery,"Find samples...",sx,sw,"SEARCH SUBFOLDERS / SHIFT: DIALOG",locked)
+  local k=focus.searchField(self,"samples",self.fileQuery,self.libraryHome and "Search all libraries..." or "Find samples...",sx,sw,"SEARCH / SHIFT: DIALOG",locked)
   if k then
     if k==2 then self:fileFilter("")
     elseif self.shift then self:fileAction("find")
@@ -574,55 +808,82 @@ function focus.header(self,x,w,height,ink,dim,line,paper,stripe)
     end
     return true
   end
-  if clear and button(self,edge-28,265,28,26,"X","CLEAR SEARCH AND FILTERS","rose")==1 then
+  if clear and flat(self,edge-28,265,28,26,"X","CLEAR SEARCH AND FILTERS","switch",true)==1 then
     self:fileAction("clear");return true
   end
-  u=x+6
-  k=key(295,54,"FAV","STARRED SAMPLES / RIGHT: FOLDERS",self.starSamples and "rose" or "light")
+  local u=x+5
+  local function tab(bw,text,tip,on,icon,off)
+    if fit.rectW<926 and icon then icon=nil end
+    local key=flat(self,u,295,bw,26,text,tip,"tab",on,off,tight and 12 or 14,icon)
+    u=u+bw+2
+    return key
+  end
+  k=tab(tight and 45 or 61,"FAV","STARRED SAMPLES / RIGHT: FOLDERS",self.starSamples,"star")
   if k then
     if k==1 and not locked then self:favoriteSamples() else self:sampleMenu(false) end
     self.rackNext=nil;return true
   end
-  if key(295,84,"RECENT","RECENT FILES AND FOLDERS",nil,#self.recent==0)==1 then
+  if tab(tight and 64 or 85,"RECENT","RECENT FILES AND FOLDERS",false,"clock",#self.recent==0)==1 then
     self:sampleMenu(true);self.rackNext=nil;return true
   end
-  k=key(295,75,self.fileCategory or "SOUND","FILTER SOUND / RIGHT RESET",self.fileCategory and "rose" or "light",locked)
+  k=tab(tight and 52 or 74,self.fileCategory or "SOUND","FILTER SOUND / RIGHT RESET",self.fileCategory,not tight and "pick" or nil,locked)
   if k then self:fileAction("category",k==2);return true end
-  k=key(295,67,self.fileKind or self.fileType or "TYPE","LOOP / ONE SHOT / FORMAT",(self.fileKind or self.fileType) and "rose" or "light",locked)
+  k=tab(tight and 41 or 60,self.fileKind or self.fileType or "TYPE","LOOP / ONE SHOT / FORMAT / RIGHT RESET",self.fileKind or self.fileType,not tight and "pick" or nil,locked)
   if k then self:fileAction("type",k==2);return true end
-  if key(295,69,"MEDIA","OPEN MEDIA EXPLORER")==1 then self:media(self.sample and self.sample.path or dir) end
-  u=u+6
-  for i=-1,1,2 do
-    local idx=self.sampleSize+i
-    if key(295,33,i<0 and "A-" or "A+","TEXT SIZE / RIGHT RESET",nil,idx<1 or idx>#focus.sizes) then
-      self.sampleSize=self.right and 2 or idx
-      r.SetExtState(ns,"sampleSize",tostring(self.sampleSize),true)
-      self.rackNext=nil;self.keepSample=true
-      return true
-    end
+  rect(u+4,299,1,18,line)
+  u=u+10
+  local function toggle(bw,name,tip,on)
+    local k=flat(self,u,295,bw,26,name,tip,"switch",on,false,tight and 12 or 14)
+    u=u+bw+3
+    return k
   end
-  -- Keep IN MIX controls away from OPEN, the path and the editor.
-  local m=self.compare
-  if m then
-    local name,tip,status,kind=self:compareModeInfo(m)
-    k=key(295,74,name,tip,kind=="bad" and "rose" or m.mode~="keep" and "mint" or "light")
-    if k then self:cycleCompareMode(k==2 and -1 or 1);return true end
-    if not compactMix then label(self,status,u,295,x+w-208-u,26,13,kind=="bad" and accent() or soft(),0,true) end
+  if tall and toggle(tight and 52 or 79,"IN MIX",m and "END COMPARISON" or "COMPARE ON SELECTED ITEM",m)==1 then
+    if m then self:cancelMix() else self.sampleTools=nil;self:startMix() end
+    return true
   end
+  local bpm,key,bars=self:metaLabels()
+  local function meta(bw,name,field,on)
+    local k=toggle(bw,name,field:upper().." FILTER / RIGHT CLEAR",on)
+    if k then self:metaButtonAction(field,k==2);return true end
+  end
+  if meta(tight and 65 or 87,bpm,"bpm",self:metaBpmActive()) or
+     meta(tight and 37 or 51,key,"key",self.metaKey) or
+     meta(tight and 43 or 59,bars,"bars",self.metaBars) then return true end
+  if tall and not m then
+    k=flat(self,u,295,32,26,"...","MORE / MEDIA, TEXT SIZE, UNKNOWN TAGS, REFRESH","tab",self.sampleTools or self.metaUnknown==false,false,18)
+    if k then self.sampleTools=not self.sampleTools;self.rackNext=nil;return true end
+  end
+  if not tall then return end
+  -- Preserve one stable pair of basket targets in every audition mode.
+  local start=x+w-(tight and 173 or 206)
+  if start-u>206 then
+    local selected=self:selectedAudioName()
+    if selected then label(self,"A   /   "..selected,u+40,295,start-u-48,26,14,soft()) end
+  end
+  u=start
+  local function basket(bw,name,tip,style,off)
+    local keep=name=="+ KEEP"
+    if tight then bw=keep and 68 or 95 end
+    local k=button(self,u,295,bw,26,name,tip,keep and not off and "mint" or style,off,tight and 13 or 15)
+    u=u+bw+4
+    return k==1
+  end
+  return ui.draw(self,"BASKET",{x=x,w=w,height=height,line=line,stripe=stripe,key=basket,
+                                keyX=10,keyW=fit.rackW-14})
 end
 function focus.pages(self,edge,at,last,rows,n)
-  if button(self,edge-68,295,29,26,"<","PREVIOUS ROWS",nil,at==0)==1 then return -1 end
-  if button(self,edge-35,295,29,26,">","NEXT ROWS",nil,at==last)==1 then return 1 end
+  edge=self.samplePageEdge
+  if flat(self,edge-68,265,29,26,"<","PREVIOUS ROWS","ghost",false,at==0,18)==1 then return -1 end
+  if flat(self,edge-35,265,29,26,">","NEXT ROWS","ghost",false,at==last,18)==1 then return 1 end
   return 0
 end
 function focus.range(self,edge,at,rows,n)
   if n<=rows then focus.pages(self,edge,0,0,rows,n) end
-  local badge=self.sampleIndexBadge and self:sampleIndexBadge(n)
+  local badge=self:sampleIndexBadge(n)
   local txt=badge or (self.searchBusy and "SCAN  "..n or n==0 and "0 / 0" or (at+1).."-"..min(at+rows,n).." / "..n)
-  local bw=self.compare and min(125,edge-self.sampleLeft-620) or 125
-  label(self,txt,edge-77-bw,295,bw,26,14,soft(),1)
+  local bw=self.sampleStatusW
+  label(self,txt,self.samplePageEdge-72-bw,265,bw,26,13,soft(),1)
 end
-
 function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
   local n=#self.fileRows
   local dark=night.on
@@ -632,14 +893,15 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     local idx=self.sampleIdx and self.sampleIdx.idx
     local text=self.scan and "Reading folder..." or
         (idx and idx.limited and not self.searchBusy) and
-          ("Index limited: "..tostring(idx.limitReason or "rows").." / partial results, right-click OPEN to refresh") or
+          ("Index limited: "..tostring(idx.limitReason or "rows").." / partial results, right-click LIBRARIES to refresh") or
         badge or self.searchBusy and "Searching subfolders..." or
         self.starSamples and #self.starPaths==0 and "Use the star beside a sample to save it here" or
         self.rootClosed and not self.fileDeep and "Click the folder path above to expand" or
         self.fileDeep and "No matches" or "No audio files in this folder"
     local cy=top+available//2
-    if not self.directory then
-      if button(self,x+w//2-88,cy-14,176,28,"OPEN LIBRARY","CHOOSE A FOLDER","rose")==1 then
+    if not self.directory or self.libraryHome and #self.libraries==0 then
+      local bh=min(36,available)
+      if button(self,x+w//2-97,cy-bh//2,194,bh,"+ ADD LIBRARY","CHOOSE A FOLDER","mint",false,17)==1 then
         self:fileFolder();self.rackNext=nil
       end
     else label(self,text,x+10,cy-14,w-20,28,17,soft(),.5) end
@@ -657,15 +919,15 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
     local metaX=not row.dir and (right-153-metaW-4) or nil
     local overMeta=metaX and self.x>=metaX and self.x<metaX+metaW and self.y>=y and self.y<y+rh
     local tip=row.dir and "EXPAND / FOLD / RIGHT: OPEN FOLDER" or overMeta and "CLICK: EDIT TAGS / RIGHT: CLEAR OR UNDO" or
-      self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: LISTEN / DRAG: INSERT"
+      self.fileDeep and "RIGHT: REVEAL IN FOLDER" or "CLICK: PLAY / DRAG: INSERT"
     local hot=not self.scrollGrab and not self.cargo and self:hit(x+3,y,right-x-6,rh,tip)
-    local bg
-    if row.dir then
-      bg=dark and (hot and C(83,66,72) or C(56,49,62)) or (hot and C(255,224,184) or C(255,241,219))
-    elseif active then bg=dark and C(83,53,86) or C(255,216,230)
-    elseif hot then bg=dark and night.key or C(231,225,253)
-    elseif (i-at)%2==0 then bg=stripe end
-    if bg then rect(x+3,y,right-x-6,rh-1,bg) end
+    if active and not row.dir then
+      rect(x+3,y,right-x-6,rh-1,dark and C(83,53,86) or C(255,216,230),.55)
+    elseif hot then
+      rect(x+3,y,right-x-6,rh-1,dark and night.key or C(231,225,253),.7)
+    elseif (i-at)%2==0 then
+      rect(x+3,y,right-x-6,rh-1,stripe)
+    end
     if indent>0 then rect(x+7+indent,y,1,rh,line) end
     local bx=x+10+indent
     if row.dir then
@@ -674,10 +936,22 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
         if row.open then rect(bx+j,cy-2+j,9-2*j,1,c) else rect(bx+2+j,cy-4+j,1,9-2*j,c) end
       end
       folderIcon(bx+15,cy-3,dark)
-      label(self,row.name,bx+39,y,right-bx-126,rh,sz,c,0,true)
-      label(self,row.reading and "..." or row.open and tostring(#row.children) or "FOLDER",right-89,y,75,rh,14,c,1,true)
-      if hot and self.right then self:fileFolder(row.path);return end
-      if hot and self.left then self:toggleFolder(row,i);return end
+      if row.library then
+        local state=row.disabled and "DISABLED" or row.offline and "EMPTY / OFFLINE" or "BROWSE"
+        local tw=min(245,(w-200)//2)
+        label(self,row.name,bx+39,y,tw,rh,sz,c,0,true)
+        label(self,row.path,bx+tw+50,y,right-bx-tw-242,rh,14,soft())
+        label(self,state,right-185,y,130,rh,14,row.offline and CORAL or soft(),1,true)
+        if flat(self,right-46,y+1,40,rh-3,"...","RENAME / DISABLE / REFRESH / REMOVE","ghost",false,false,18) or hot and self.right then
+          self:libraryPick(row,true);return
+        end
+        if hot and self.left then self:libraryPick(row);return end
+      else
+        label(self,row.name,bx+39,y,right-bx-126,rh,sz,c,0,true)
+        label(self,row.reading and "..." or row.open and tostring(#row.children) or "FOLDER",right-89,y,75,rh,14,c,1,true)
+        if hot and self.right then self:fileFolder(row.path);return end
+        if hot and self.left then self:toggleFolder(row,i);return end
+      end
     else
       if active then rect(x+3,y,3,rh-1,accent()) end
       if sampleStar(self,row,bx,y,rh,soft()) then return end
@@ -687,16 +961,24 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
         rect(bx+22+j*2,cy-v//2,1,v,playing and accent() or audio)
       end
       local cut=right-153
-      label(self,row.category or "OTHER",cut,y,70,rh,14,active and c or audio,.5,true)
-      label(self,row.kind or row.type,right-80,y,67,rh,14,soft(),1,true)
+      label(self,row.category or "OTHER",cut,y,70,rh,14,active and c or audio,.5,true,"lcd")
+      label(self,row.kind or row.type,right-80,y,67,rh,14,soft(),1,true,"lcd")
       if metaX then
         local meta=self:metaFor(row.path,row)
         local manual=meta.manual and (meta.manual.bpm or meta.manual.key or meta.manual.bars)
         local metaColor=manual and accent() or self:metaFilterActive() and audio or soft()
-        label(self,self:metaTagText(row.path,row),metaX,y,metaW,rh,12,metaColor,.5,manual and true or nil)
+        local tag=self:metaTagText(row.path,row)
+        if not tag:match("^[%?%s]+$") or overMeta then
+          label(self,tag,metaX,y,metaW,rh,12,metaColor,.5,manual and true or nil)
+        end
         cut=metaX-4
       end
-      if self.fileDeep and row.rel and row.rel~="" then
+      if self.libraryHome and row.root then
+        local source=self:libraryFor(row.root)
+        local col=min(151,w//5)
+        label(self,source and source.name or row.root,cut-col,y,col-10,rh,14,soft(),0,true)
+        cut=cut-col
+      elseif self.fileDeep and row.rel and row.rel~="" then
         local col=min(metaX and 110 or 360,floor(w*.25))
         label(self,row.rel:gsub("[/\\]$",""):gsub("[/\\]"," / "),cut-col,y,col-12,rh,detailSize(self),soft())
         cut=cut-col

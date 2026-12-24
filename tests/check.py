@@ -18,7 +18,7 @@ function r.SetOnlyTrackSelected(t) H.sel=t==H.tr[1] and 1 or 2 end
 function r.CountTracks() return 2 end
 function r.GetMediaTrackInfo_Value(t,k) return t[k] or 0 end
 function r.SetMediaTrackInfo_Value(t,k,v) H.writes=(H.writes or 0)+1;t[k]=v end
-function r.GetExtState(s,k) return H.global[k] or "" end
+function r.GetExtState(s,k) if k=="rackLayout" then return "columns" end;return H.global[k] or "" end
 function r.SetExtState(s,k,v) H.global[k]=v end
 function r.DeleteExtState(s,k) H.global[k]=nil end
 function r.EnumProjects() return H.project end
@@ -169,7 +169,7 @@ end
         h.fxcount=70
         step()
         end_fx=math.floor(fit.rectW*(.68 if fit.rectW>=880 else .53))-6
-        click(end_fx-18,272)
+        click(end_fx-((94 if fit.rectW>=1100 else 74) if work.rackWide else 18),272)
         assert work.offsets[2]>0
         click(end_fx-105,work.rackTop+9)
         assert h.show==work.offsets[2] and not h.writes
@@ -303,28 +303,28 @@ function r.OpenMediaExplorer(s,play) H.media=(s=="" and not play);return 1 end
         fx=math.floor(fit.rectW*.68)-6
         rows=work.rackRows
         assert rows>=8 and work.rackWide and not h.reads
-        typein(t-166,272,"bAsS")
+        typein(t-173,272,"bAsS")
         assert len(page_state("TRACKS").matches)==45 and h.sel==1
         click(74,work.rackTop+9)
         assert h.sel==2 and h.scroll==2
-        click(t-17,272)
+        click(t-72,272)
         assert work.offsets[1]==rows
         click(74,work.rackTop+9,9)
         assert h.scroll==2*(rows+1) and work.navFocus.IP_TRACKNUMBER==h.scroll
         assert set(h.selection.keys())==set(range(2,h.scroll+1,2))
-        h.text="1";click(t-86,272)
+        h.text="1";click(t-42,295)
         assert work.offsets[1]==0
-        h.text="63";click(t-128,272)
+        h.text="63";click(t-121,272)
         assert h.sel==63 and h.scroll==63 and page_state("TRACKS").query=="" and work.offsets[1]==62//rows*rows
-        typein(t-166,272,"#999")
+        typein(t-173,272,"#999")
         assert h.sel==63 and not h.reads
         click(t+120,272)
         assert work.catalogOpen and h.reads==41 and not h.added
-        click(t+195,272)
+        click(t+166,272)
         assert work.instruments and len(work.fxResults)==1
-        click(t+195,272)
+        click(t+166,272)
         assert not work.instruments and len(work.fxResults)==40
-        typein(fx-86,272,"synth")
+        typein(fx-145,272,"synth")
         assert len(work.fxResults)==1 and not h.added
         # Shrink with the library open. A click on the narrow chain opens
         # the existing effect rather than invoking an invisible Add button.
@@ -454,9 +454,9 @@ end
         click(x,295,2)
         h.response=4;click(io,295)
         assert page_state("ROUTING").kind=="HW" and len(page_state("ROUTING").index)==2
-        typein(end-118,272,"out 1")
+        typein(end-147,272,"out 1")
         assert len(page_state("ROUTING").index)==1 and page_state("ROUTING").index[1]==36
-        click(end-70,272)
+        click(end-119,272)
         click(io,295,2)
         assert page_state("ROUTING").query=="" and not page_state("ROUTING").kind
         # Clear previous search and re-read the library just once.
@@ -487,7 +487,7 @@ end
         assert work.offsets[2]==1 and h.reads==362 and h.added==saved
         click(fx+110,272)
         assert work.fileOpen
-        h.text="Kick1";click(end-108,272)
+        h.text="Kick1";click(end-147,272)
         assert work.fileQuery=="" and not work.directory
         click(io,295)
         for _ in range(4):step()
@@ -503,20 +503,28 @@ end
         # Opening a folder or a file never takes over the other two columns.
         assert not work.sampleWide
         before=list(work.offsets.values())
-        click(fx+158,272)
+        click(end-30,272)
         assert work.sampleWide and work.sampleLeft<t and work.rackText
         assert h.starts==1 and h.listening==work.sample.path and not h.drops
         def rack_sizes():
             return {a[1]:a[6] for a in work.rackText.values()}
         sizes=rack_sizes()
-        assert all(sizes[s]==0 for s in ("OPEN","UP","ROOT","FAV","RECENT","SOUND","TYPE","MEDIA","AUTO"))
+        def sample_key(name):
+            for a in work.rackText.values():
+                if a[1]==name and a[10] and a[2]>=work.sampleLeft and a[3]<354:
+                    click(a[2]+a[4]/2,a[3]+a[5]/2)
+                    return
+            raise AssertionError((name,rack_sizes()))
+        assert all(sizes[s]>=12 for s in ("LIBRARIES","FAV","RECENT","SOUND","TYPE","AUTO"))
+        sample_key("...")
+        assert work.sampleTools and rack_sizes()["MEDIA"]>=12
         assert sizes["Find samples..."]==17 and sizes["Kick1.wav"]==18
         if fit.rackH>=298:
             # The same word (e.g. KICK) can also be a non-button metadata tag.
-            keys={a[1] for a in work.rackText.values() if a[6]==0}
+            keys={a[1] for a in work.rackText.values() if a[10]=="pad"}
             assert {cat[1] for cat in work.soundCategories.values()} <= keys
         origin=work.sampleLeft
-        click(origin+436,308)
+        sample_key("A+")
         assert work.sampleSize==3 and h["global"].sampleSize=="3"
         assert rack_sizes()["Find samples..."]==19 and rack_sizes()["Kick1.wav"]==21
         # Exercise actual string drawing, including Lua versions where
@@ -533,14 +541,15 @@ end
                     return draw(s,...)
                 end
             """)
-            click(origin+436,308)
+            sample_key("A+")
             assert work.sampleSize==4 and "..." in h.shortened and h.shortened.endswith(".wav")
             h.unhook()
             row.name=original
-            click(origin+402,308)
-        click(origin+402,308)
+            sample_key("A-")
+        sample_key("A-")
         assert work.sampleSize==2
-        click(31,275)
+        sample_key("...")
+        click(end-42,275)
         assert work.fileOpen and not work.sampleWide and list(work.offsets.values())==before
         assert h.listening=="C:/Test/Kick1.wav" and h.starts==1 and not h.drops
         fy=work.sampleTop+work.sampleH+9
@@ -600,7 +609,7 @@ end
         assert not work.starSamples and len(work.fileRows)==321
         h.response=1;click(favButton,295,2)
         assert work.sampleFav[1]=="C:/Test/"
-        typein(end-108,272,"Kick1")
+        typein(end-147,272,"Kick1")
         assert work.fileQuery=="Kick1"
         p.rt.globals().gfx.mouse_wheel=-120
         step(*point(io,fy))
@@ -609,7 +618,7 @@ end
         assert work.offsets[3]==0 and not page_state("ROUTING").query
         click(fx+110,272)
         assert work.offsets[3]==1 and work.fileQuery=="Kick1"
-        click(end-70,272)
+        click(end-119,272)
         assert not work.fileQuery
         before=h.starts
         a,b=point(io+26,fy)
@@ -668,7 +677,7 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
         assert not h.opened and not h.audition and not work.playingFile
         click(end-28,295)
         assert h.opened==chosen and not h.audition
-        click(fx+158,272)
+        click(end-30,272)
         assert work.sampleWide and work.sampleLeft<fx and work.sampleLeft>0
         origin=work.sampleLeft
         typein(end-110,272,"perc 深夜 150")
@@ -677,12 +686,12 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
         assert work.fileRows[1].category=="SNARE" and work.fileRows[1].rel=="Perc/"
         click(origin+90,work.sampleTop+8,2)
         assert work.directory=="C:/Test/Perc/" and work.returnSearch
-        click(origin+85,277)
+        click(origin+(175 if work.returnSearch else 163),277)
         assert work.directory=="C:/Test/" and work.fileQuery=="perc 深夜 150"
-        click(end-20,277)
-        h.response=2;click(origin+185,308)
+        click(end-100,277)
+        h.response=2;sample_key("SOUND")
         assert len(work.fileRows)==320 and work.fileCategory=="KICK"
-        click(end-20,277)
+        click(end-100,277)
         assert not work.fileDeep and len(work.fileRows)==321
         cached=p.rt.eval('function(w) return tostring(w.rootIndex) end')
         previous=cached(work)
@@ -696,7 +705,9 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
             p.rt.globals().gfx.mouse_wheel=-120
             step(*point(origin+90,work.sampleTop+8))
             assert work.offsets[3]==1
-            click(origin+211,277)
+            step()  # let the path header follow the new top visible row
+            crumb = next(a for a in work.rackText.values() if a[3]==265 and a[1].endswith("Perc"))
+            click(crumb[2]+crumb[4]/2,277)
             assert not work.fileRows[1].open and work.offsets[3]==0
             click(origin+76,work.sampleTop+8)
             assert len(work.branchQueue)==0 and len(work.fileRows)==324
@@ -705,11 +716,15 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
         click(origin+76,work.sampleTop+8,2)
         assert work.directory=="C:/Test/Perc/" and len(work.fileRows)==3
         if work.waveHeight>=64:
-            click(origin+211,277)
+            step()  # let the path header follow the new top visible row
+            crumb = next(a for a in work.rackText.values() if a[3]==265 and a[1].endswith("Perc"))
+            click(crumb[2]+crumb[4]/2,277)
             assert work.rootClosed and len(work.fileRows)==0
-            click(origin+211,277)
+            step()  # let the path header follow the new top visible row
+            crumb = next(a for a in work.rackText.values() if a[3]==265 and a[1].endswith("Perc"))
+            click(crumb[2]+crumb[4]/2,277)
             assert not work.rootClosed and len(work.fileRows)==3
-        click(origin+85,277)
+        click(origin+(175 if work.returnSearch else 163),277)
         assert work.directory=="C:/Test/" and len(work.fileRows)==321 and cached(work)==previous
         if work.sampleRows>1:
             a,b=point(origin+85,work.sampleTop+work.sampleH+8)
@@ -719,7 +734,7 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
             assert work.dropRow and work.cargo.moved
             h.ch=27;step(sx,sy,1);h.ch=0;step()
             assert not work.cargo and h.drops==2
-        click(31,275)
+        click(end-42,275)
         assert not work.sampleWide
         click(fx+34,272)
         assert not work.fileOpen
@@ -735,16 +750,16 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
         if fit.rackH>=188:
             # The expanded sampler owns the six numeric slots only while
             # the shelf is visible. Nothing in this path inserts a new item.
-            click(fx+158,272)
+            click(end-30,272)
             origin=work.sampleLeft
-            assert work.sampleWide and work.sampleTop==359
+            assert work.sampleWide and work.sampleTop==326
             click(origin+80,work.sampleTop+work.sampleH+7)
             picked=work.sample.path
             star=work.starSet[picked]
-            click(end-165,338)
+            sample_key("+ KEEP")
             assert page_state("BASKET").open and page_state("BASKET").count==1 and page_state("BASKET").slots[1].path==picked
             assert work.sampleTop>359 and work.starSet[picked]==star
-            click(end-165,338)
+            sample_key("+ KEEP")
             assert page_state("BASKET").count==1
             # Small docks fit fewer rows after opening the shelf.
             h.ch=1685026670;step(*point(origin+80,work.sampleTop+7));h.ch=0
@@ -752,11 +767,11 @@ function reaper.OpenMediaExplorer(path,play) H.opened=path;H.audition=play;retur
             h.ch=49;step(*point(origin+80,370));h.ch=0
             assert work.sample.path==picked
             assert work.pageKey(work,49,64,370)  # waveform to the left of the shelf
-            click(end-64,338)
+            sample_key("BASKET 1")
             assert not page_state("BASKET").open and not work.pageKey(work,49,64,370)
-            click(end-64,338)
+            sample_key("BASKET 1")
             assert page_state("BASKET").open
-            click(origin+130,340)
+            sample_key("IN MIX")
             assert not work.compare  # older extension
             p.rt.execute('''
 local r=reaper
@@ -778,27 +793,27 @@ end
 function r.Undo_BeginBlock2() assert(not H.trial);H.block=true end
 function r.Undo_EndBlock2() assert(H.block);H.block=false;H.applied=true end
 ''')
-            h.item.C_LOCK=1;click(origin+130,340)
+            h.item.C_LOCK=1;sample_key("IN MIX")
             assert not work.compare
-            h.item.C_LOCK=0;click(origin+130,340)
+            h.item.C_LOCK=0;sample_key("IN MIX")
             assert work.compare and not h.trial
             click(origin+38,378)
             assert h.trial==picked and h.item.file=="other.wav"
-            click(origin+198,340)
+            sample_key("A")
             assert work.compare and not h.trial
-            click(origin+237,340)
+            sample_key("B")
             assert h.trial==picked
             h.ch=27;step();h.ch=0
             assert not work.compare and not h.trial and h.item.file=="other.wav"
-            click(origin+130,340)
-            click(origin+237,340)
-            click(origin+285,340)
+            sample_key("IN MIX")
+            sample_key("B")
+            sample_key("APPLY")
             assert h.applied and not work.compare and h.item.file==picked and h.drops==3
-            click(origin+38,378,2)
+            click(origin+38,344,2)
             assert page_state("BASKET").count==0
-            click(end-165,338)
+            sample_key("+ KEEP")
             assert page_state("BASKET").count==1
-            click(31,275)
+            click(end-42,275)
         click(fx+34,272)
         h.project="B";step()
         assert not page_state("TRACKS").query and not work.navFocus and page_state("BASKET").count==0

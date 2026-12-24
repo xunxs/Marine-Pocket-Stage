@@ -95,7 +95,7 @@ function reaper.GetSelectedTrack() return H.tracks[H.sel] end
 function reaper.CountSelectedTracks() return 1 end
 function reaper.SetMixerScroll(t) H.scroll=t.IP_TRACKNUMBER end
 function reaper.GetProjectStateChangeCount() return H.version end
-function reaper.GetExtState(s,k) return H.prefs[k] or "" end
+function reaper.GetExtState(s,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
 function reaper.SetExtState(s,k,v) H.prefs[k]=v end
 function reaper.DeleteExtState(s,k) H.prefs[k]=nil end
 function reaper.SetProjExtState(p,s,k,v) H.ext[H.project][k]=(v~="" and v or nil);H.version=H.version+1 end

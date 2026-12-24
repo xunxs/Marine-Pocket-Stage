@@ -26,6 +26,7 @@ end
 
 function work:resetPages()
   self.pageStates={}
+  self.parkedRack=nil
   self.tool,self.toolOffsets=nil,{}
   ui.keys={}
 end
@@ -55,7 +56,14 @@ function ui.hit(self,id,...)
 end
 function work:pageKey(ch,x,y)
   if not ch or ch<=0 then return false end
-  if fit.rackH>0 and self.rackWidth==fit.rectW and self.rackHeight==fit.rackH and y>=260 and y<260+fit.rackH then
+  -- An expanded sampler owns navigation across the whole panel. Consume
+  -- even at an empty result or a list boundary so we never step a track.
+  if (ch==30064 or ch==1685026670) and self.fileOpen and not self.finderOpen and
+     (self.singlePage or self.sampleWide) and fit.rackW>=926 and fit.rackH>=105 then
+    self:stepSampleDir(ch==30064 and -1 or 1)
+    return true
+  end
+  if fit.rackH>0 and self.rackWidth==fit.rackW and self.rackHeight==fit.rackH and y>=260 and y<260+fit.rackH then
     -- Children (e.g. Basket) get first refusal, then their parent page.
     for i=#ui.keys,1,-1 do
       local entry=ui.keys[i]
@@ -63,6 +71,7 @@ function work:pageKey(ch,x,y)
       if x>=entry.x and x<entry.x+entry.w and p.key(self,self:pageState(p.id),ch,x,y) then return true end
     end
   end
+  if fit.focused then return false end
   local p=ui.byId[self.page]
   return p and p.key and p.key(self,self:pageState(p.id),ch,x,y) or false
 end

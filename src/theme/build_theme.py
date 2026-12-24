@@ -455,6 +455,41 @@ def build_thumb(name, W, H, body, border, grip):
         sprite(d,'heart',W//2-4,gy-3,WHITE)
     save(im, name)
 
+def dpi_theme_assets():
+    """Write high-DPI copies of the small native fader controls.
+
+    REAPER keeps the WALTER geometry in logical pixels and selects these
+    folders at 150% and 200%. Keeping the rail and thumb at the same integer
+    grid prevents a fractional resample from lagging behind a fine drag.
+    """
+    names = (
+        'gen_panbg_horz.png', 'gen_volbg_horz.png', 'gen_volbg_vert.png',
+        'mcp_pan_knob_large.png', 'mcp_pan_knob_small.png',
+        'mcp_volbg.png', 'mcp_volthumb.png', 'mcp_master_volthumb.png',
+        'tcp_pan_knob_large.png', 'tcp_pan_knob_small.png',
+        'tcp_panbg.png', 'tcp_volbg.png', 'tcp_volthumb.png',
+    )
+    for dpi in (150, 200):
+        scale = dpi / 100
+        target = os.path.join(UI, str(dpi))
+        os.makedirs(target, exist_ok=True)
+        for name in names:
+            source = os.path.join(UI, name)
+            if not os.path.isfile(source):
+                continue
+            with Image.open(source).convert('RGBA') as image:
+                w, h = image.size
+                out = image.resize((round(w * scale), round(h * scale)), Image.Resampling.NEAREST)
+                px = image.load()
+                magenta = (255, 0, 255)
+                top = sum(px[x, 0][:3] == magenta for x in range(w))
+                bottom = sum(px[x, h-1][:3] == magenta for x in range(w))
+                left = sum(px[0, y][:3] == magenta for y in range(h))
+                right = sum(px[w-1, y][:3] == magenta for y in range(h))
+                guides(out, round(top * scale), round(bottom * scale),
+                       round(left * scale), round(right * scale))
+                out.save(os.path.join(target, name), optimize=True)
+
 def build_knob(name, S=24, body=(202, 200, 244, 255), hi=WHITE, sh=INDIGO_L, border=(152, 146, 198, 255), pointer=INK):
     im, d = new(S, S, (0, 0, 0, 0))
     c = S // 2
@@ -629,35 +664,29 @@ def build_transport():
     save(tri3_states(*[make_key(56,26,c,'TAP',INK,border=BORDER_ROSE,pressed=(i==2))
                         for i,c in enumerate([PINK_LL,PINK_L,PINK])]), 'transport_tap.png')
 
-    # Right-anchored MARINE concert ticket. Only the plain middle of the bar stretches.
+    save(transport_plate(),'transport_bg.png')
+
+
+def transport_plate():
     w,h=1060,48
     im,d=new(w,h,'#efe7f7')
     for y in range(1,h-1):
         t=y/(h-1)
         R(d,1,y,w-2,1,(255-int(16*t),246-int(21*t),249-int(8*t),255))
+    R(d,1,1,w-2,1,WHITE)
+    R(d,1,h-3,w-2,2,'#dd97b9')
+    return guides(im,24,24,6,6)
+
+
+def transport_portrait():
     # The same official 2:14 frame as the dock, pixel aspect preserved.
-    band=Image.new('RGB',(406,44),'#fbe4f1')
     print_area=Image.open(WINGS).convert('RGB').resize((226,44),Image.Resampling.LANCZOS,box=(0,80,1279,329))
     edge=Image.new('L',(226,44),255)
     for x in range(48):
         ImageDraw.Draw(edge).line((x,0,x,43),fill=x*255//48)
-    band.paste(print_area,(180,0),edge)
-    fade=Image.new('L',band.size,255)
-    ImageDraw.Draw(fade).rectangle((0,0,65,43),fill=0)
-    for x in range(66):
-        ImageDraw.Draw(fade).line((x,0,x,43),fill=x*255//65)
-    im.paste(band,(652,2),fade)
-    # Use opaque surfaces under small labels.
-    box(d,696,9,142,30,'#a789cb',7)
-    box(d,697,10,140,27,'#fff7fb',6)
-    charm(d,720,18)
-    txt(d,'MARINE',744,13,2,'#be5082')
-    txt(d,'POCKET STAGE',744,28,1,'#7360a0')
-    sprite(d,'spark',822,18,'#fdb842')
-    R(d,1,1,w-2,1,WHITE)
-    R(d,1,h-3,w-2,2,'#dd97b9')
-    guides(im,24,410,6,6)
-    save(im,'transport_bg.png')
+    print_area.putalpha(edge)
+    return print_area
+
 
 # ============================================================================ custom flat linear toolbar icons (90x30)
 def make_toolbar_icon(name, draw_fn, on=False):
@@ -864,6 +893,12 @@ RTCONFIG = '''; ================================================================
 version 7
 use_pngs 1
 use_overlays 1
+; Keep the custom pan control on integer pixel assets at common Windows
+; scaling levels. Falling back to the 27px strip makes fine Ctrl/Shift drags
+; sensitive to the host's fractional resampling at 150%.
+misc_dpi_translate 50 100
+misc_dpi_translate 134 150
+misc_dpi_translate 174 200
 tinttcp 298
 peaksedges 0
 no_meter_reclbl 0
@@ -1013,14 +1048,28 @@ def zip_theme():
                 z.write(os.path.join(UI, f), 'MarinePocketStage/' + f)
         for item in ('tcp_bg.png','tcp_bgsel.png','tcp_namebg.png','track_mute_off.png','track_solo_off.png','track_recarm_off.png','track_fx_empty.png'):
             z.write(os.path.join(UI,'Classic',item),'MarinePocketStage/Classic/'+item)
-        for sub in ('PanA','PanB'):
-            for panel in ('tcp','mcp'):
-                f=panel+'_pan_knob_stack.png'
-                z.write(os.path.join(UI,sub,f), 'MarinePocketStage/'+sub+'/'+f)
-    import mixer, piano
+        # Pan stacks have explicit 100/150/200% variants. REAPER selects the
+        # matching folder through misc_dpi_translate instead of resampling the
+        # 27px control while the mouse is in a fine-adjust gesture.
+        for dpi in ('150','200'):
+            for name in (
+                'gen_panbg_horz.png', 'gen_volbg_horz.png', 'gen_volbg_vert.png',
+                'mcp_pan_knob_large.png', 'mcp_pan_knob_small.png',
+                'mcp_volbg.png', 'mcp_volthumb.png', 'mcp_master_volthumb.png',
+                'tcp_pan_knob_large.png', 'tcp_pan_knob_small.png',
+                'tcp_panbg.png', 'tcp_volbg.png', 'tcp_volthumb.png',
+            ):
+                f=os.path.join(UI,dpi,name)
+                if os.path.isfile(f): z.write(f,'MarinePocketStage/'+dpi+'/'+name)
+            for sub in ('','PanA','PanB'):
+                for panel in ('tcp','mcp'):
+                    f=panel+'_pan_knob_stack.png'
+                    rel=os.path.join(dpi,sub,f) if sub else os.path.join(dpi,f)
+                    z.write(os.path.join(UI,rel), 'MarinePocketStage/'+rel.replace('\\','/'))
+    import mixer, piano, deck_button
     from pathlib import Path
     path = Path(zp)
-    path.write_bytes(piano.apply(mixer.apply(path.read_bytes(), False), False))
+    path.write_bytes(deck_button.apply(piano.apply(mixer.apply(path.read_bytes(), False), False), False))
     return zp
 
 def contact_sheet():
@@ -1085,6 +1134,7 @@ if __name__ == '__main__':
         for category,side in (('small',27),('large',40)):
             save(Image.new('RGBA',(side,side)),panel+'_pan_knob_'+category+'.png')
     pan_dial.save_all(UI)
+    dpi_theme_assets()
     pan_dial.preview(PREV)
     build_knob('gen_knob_bg_small.png', 26)
     build_knob('gen_knob_bg_large.png', 40)

@@ -3,6 +3,7 @@ import argparse
 import asyncio
 from pathlib import Path
 import array
+import math
 import sys
 from check_mcp import host, compile_host
 from check_mcp_writes import decide, reviewed_client
@@ -14,7 +15,7 @@ def check_wave(path, frames):
     start = wav.index(b"data") + 8
     assert int.from_bytes(wav[start-4:start],"little") == frames*8
     samples = array.array('f',wav[start:start+frames*8])
-    assert .001 < max(map(abs,samples)) < 1.2
+    assert .001 < max(map(abs,samples)) < 30
     return samples
 
 
@@ -23,7 +24,9 @@ async def exercise(profile, qa, proc):
     assert folder.name.startswith("MCP-qa-")
     qa("review")
     async with reviewed_client(profile) as call:
-        ref = (await call("project_get"))["project_ref"]
+        project = await call("project_get")
+        assert project["saved"] and not project["master_fx_writable"]
+        ref = project["project_ref"]
 
         async def plan(*ops, error=None):
             return await call("changes_preview", error, project_ref=ref, operations=list(ops))
@@ -40,7 +43,7 @@ async def exercise(profile, qa, proc):
             print(key, result["state"])
             assert result["state"] in ("applied", "exported"), result
             if result["state"] == "exported":
-                assert result["files_created"] == 1 and result["writes_performed"] == 0
+                assert result["files_created"] == len(ops) and result["writes_performed"] == 0
                 assert await call("changes_apply", **request) == result
                 await plan(*ops,error="OUTPUT_EXISTS")
             return result
@@ -68,8 +71,30 @@ async def exercise(profile, qa, proc):
         tone = dict(op="media.synthesize", stem="Bell", duration_ms=500, layers=[
             dict(wave="sine", hz=660, end_hz=330, sweep_ms=80, gain_db=-8),
             dict(wave="noise", hz=15000, attack_ms=0, decay_ms=12, gain_db=-22)])
-        await apply("sound",tone)
+        await plan(tone,dict(tone,stem="bell"),error="DUPLICATE_OUTPUT")
+        await plan(tone,init,error="STANDALONE_OUTPUT_REQUIRED")
+        await apply("sound",tone,*(dict(tone,stem="Bell_"+str(i)) for i in range(7)))
+        for i in range(7):
+            check_wave(folder/f"Media/Bell_{i}.wav",24000)
         check_wave(folder/"Media/Bell.wav",24000)
+        # Another writer takes the second basename after approval. Keep
+        # their file, expose the published prefix, and never replay it.
+        race = await plan(*(dict(tone,stem=f"Race{i}") for i in range(3)))
+        req = dict(plan_id=race["plan_id"],idempotency_key="collision")
+        assert (await call("changes_apply",**req))["state"]=="rendering"
+        with (folder/"Media/Race1.wav").open("xb") as other:
+            other.write(b"reserved")
+        for _ in range(300):
+            await asyncio.sleep(.1)
+            if (folder/"Media/Race0.wav").exists():
+                break
+        partial = await call("changes_status","OUTPUT_PARTIAL",idempotency_key="collision")
+        assert partial["state"]=="partial" and partial["files_created"]==1
+        assert partial==await call("changes_apply","OUTPUT_PARTIAL",**req)
+        check_wave(folder/"Media/Race0.wav",24000)
+        assert (folder/"Media/Race1.wav").read_bytes()==b"reserved"
+        assert not (folder/"Media/Race2.wav").exists()
+        print("Partial batch: one file published, collision preserved, no retry")
         await apply("music",dict(op="track.create", name="Glass", local_ref="local_a"),
                     dict(op="item.insert_audio",track_ref="local_a",file="Bell.wav",start_ms=0),
                     dict(op="item.insert_audio",track_ref="local_a",file="Bell.wav",start_ms=5900))
@@ -83,8 +108,29 @@ async def exercise(profile, qa, proc):
         stopped = await call("changes_apply", "CLIENT_STOPPED", **req, stop=True)
         assert stopped["state"] == "cancelled" and not (folder / "Media/Abort.wav").exists()
         assert not list((profile / "Scripts/MarineMCP").glob("Render-*"))
-        await apply("mix",output)
-        check_wave(folder/"Media/Mix.wav",307200)
+        mix=await apply("mix",output)
+        samples=check_wave(folder/"Media/Mix.wav",307200)
+        for field,value in (("sample_peak_dbfs",max(map(abs,samples))),
+                            ("rms_dbfs",math.sqrt(sum(v*v for v in samples)/len(samples)))):
+            assert abs(mix["audio"][field]-20*math.log10(value)) < .00001, mix
+        assert not mix["audio"]["over_0_dbfs"] and not mix["warnings"]
+        await apply("reroute",dict(op="track.create",name="Bus",local_ref="local_bus"),
+                    dict(op="routing.add_send",source_ref=track,destination_ref="local_bus",
+                         source_channels=[1,2],destination_channels=[1,2]),
+                    dict(op="routing.set_main_send",track_ref=track,enabled=False))
+        bus=await apply("busMix",dict(output,stem="BusMix"))
+        diff=bus["audio"]["rms_dbfs"]-mix["audio"]["rms_dbfs"]
+        assert abs(diff)<.00001, (bus,mix)
+        print("RMS change after routing through unity bus:",diff)
+        qa("undoBatch")
+        await apply("hot",dict(op="media.synthesize",stem="Hot",duration_ms=500,
+            layers=[dict(wave="sine",hz=880,gain_db=0)]*8))
+        await apply("place",dict(op="item.insert_audio",track_ref=track,file="Hot.wav",start_ms=1000))
+        await apply("boost",dict(op="track.set_gain",track_ref=track,delta_db=4))
+        loud=await apply("loud",dict(output,stem="Loud",start_ms=1000,duration_ms=500))
+        print("Hot render:",loud["audio"],loud["warnings"])
+        assert abs(loud["audio"]["sample_peak_dbfs"]-4)<.0001
+        assert loud["audio"]["over_0_dbfs"] and "SAMPLE_PEAK_OVER_0_DBFS" in loud["warnings"]
         await apply("slice",dict(output,stem="Cut",position="post_fx",track_ref=track,duration_ms=250))
         check_wave(folder/"Media/Cut.wav",12000)
         assert (await call("project_get"))["track_count"] == 1

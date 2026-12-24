@@ -15,24 +15,36 @@ local function requireOK(value,code)
   return value
 end
 
--- Only export raw float samples from a verified stereo WAV. Never copy
--- embedded metadata, source names or paths into the client response.
-local function samples(file,length,headerOnly)
-  local f=requireOK(io.open(file,"rb"),"NO_OUTPUT")
-  local s=f:read(headerOnly and 65536 or length*8+65536)
-  local size=headerOnly and f:seek("end") or #s
-  f:close()
+-- Scan long exports in the disposable process. Only the two scalar
+-- measurements cross the handoff; the real-time host never scans the file.
+local function samples(file,length,export)
+  local f <close> = requireOK(io.open(file,"rb"),"NO_OUTPUT")
+  local s=f:read(65536)
   requireOK(s and s:sub(1,4)=="RIFF" and s:sub(9,12)=="WAVE","BAD_WAVE")
   local offset,ok=13,false
   while offset+7<=#s do
     local tag,n,i=string.unpack("<c4I4",s,offset)
     if tag=="fmt " then
       local format,ch,sr,_,block,bits=string.unpack("<I2I2I4I4I2I2",s,i)
-      ok=format==3 and ch==2 and sr==48000 and block==8 and bits==32
+      ok=n>=16 and format==3 and ch==2 and sr==48000 and block==8 and bits==32
     elseif tag=="data" then
-      requireOK(ok and n==length*8 and i+n-1<=size,"BAD_WAVE_FORMAT")
-      if headerOnly then return true end
-      return s:sub(i,i+n-1)
+      requireOK(ok and n==length*8 and i+n-1<=f:seek("end"),"BAD_WAVE_FORMAT")
+      requireOK(f:seek("set",i-1),"BAD_WAVE")
+      if not export then return requireOK(f:read(n),"BAD_WAVE") end
+      local peak,sum=0,0
+      while n>0 do
+        local size=math.min(n,65536)
+        local block=f:read(size)
+        requireOK(block and #block==size,"BAD_WAVE")
+        for j=1,size,8 do
+          local l,r=string.unpack("<ff",block,j)
+          peak=math.max(peak,math.abs(l),math.abs(r))
+          sum=sum+l*l+r*r
+        end
+        n=n-size
+      end
+      requireOK(peak<=1e12 and sum<math.huge,"INVALID_SAMPLES")
+      return "levels"..string.pack("<dd",peak,math.sqrt(sum/(2*length)))
     end
     offset=i+n+(n%2)
   end
@@ -41,9 +53,9 @@ end
 
 -- Short source material is generated in the disposable worker. No samples,
 -- file handles or floating-point arrays cross the host's control channel.
-local function synth(w)
+local function synth(w,index)
   local frames=w.duration_ms*48
-  local file=requireOK(io.open(root.."output.wav","wb"),"NO_OUTPUT")
+  local file=requireOK(io.open(root.."output"..index..".wav","wb"),"NO_OUTPUT")
   local bytes=frames*8
   file:write(string.pack("<c4I4c4c4I4I2I2I4I4I2I2c4I4",
     "RIFF",bytes+36,"WAVE","fmt ",16,3,2,48000,384000,8,32,"data",bytes))
@@ -84,7 +96,6 @@ local function synth(w)
     end
   end
   requireOK(file:close(),"OUTPUT_FAILED")
-  return "published"
 end
 
 local function run(n,request)
@@ -99,7 +110,10 @@ local function run(n,request)
   requireOK((output and data.state=="file_ready") or data.state=="authorized" or data.state=="applied" or
     data.state=="already_satisfied","COPY_WRITE_FAILED")
   local w=data.window
-  if output and w.layers then return synth(w) end
+  if output and data.changes[1].op=="media.synthesize" then
+    for index,row in ipairs(data.changes) do synth(row,index) end
+    return "published"
+  end
   local mode=({master=0,post_fx=8195,post_fader=3})[w.position]
   requireOK(mode,"BAD_RENDER_TARGET")
   if w.track_ref then
@@ -143,9 +157,9 @@ local function run(n,request)
   requireOK(not r.file_exists(target),"OUTPUT_EXISTS")
   r.Main_OnCommand(42230,0)
   if output then
-    samples(target,w.duration_ms*48,true)
+    local levels=samples(target,w.duration_ms*48,true)
     requireOK(os.rename(target,root.."output.wav"),"OUTPUT_FAILED")
-    return "published"
+    return levels
   end
   local pcm=samples(target,w.duration_ms*48)
   os.remove(target)

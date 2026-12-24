@@ -25,7 +25,7 @@ struct Task {
     std::vector<Round> rounds;
 };
 static Task task;
-static constexpr int ttl=120;
+static constexpr int ttl=600,reviewSeconds=120;
 static std::string failure(const char *code,const char *state="rejected"){
     auto s=std::string("{\"error\":\"")+code+"\",\"state\":\""+state+"\"";
     if(std::string(state)!="unknown")s+=",\"writes_performed\":0";
@@ -79,7 +79,8 @@ static void candidate(Plan &p,const std::string &trial,const std::string &values
 }
 static void fileDone(Plan &p,std::string result){
     const std::string state=R"("state":"file_ready")";
-    result.replace(result.find(state),state.size(),R"("state":"exported","files_created":1)");
+    result.replace(result.find(state),state.size(),R"("state":"exported","files_created":)"+
+                   std::to_string(offline.tones.empty()?1:offline.published));
     p.result=std::move(result);
     p.ops.clear();p.evidence.clear();
     dismiss();
@@ -91,6 +92,13 @@ static void countdown(){
         auto state=offline.read();
         if(!state.empty()){
             if(state=="published"){fileDone(plans.at(waiting),offline.reply);return;}
+            if(offline.published){
+                // Only a prefix of the ordered changes was published. Never
+                // unlink another process's file or silently retry this batch.
+                plans.at(waiting).result=extend(failure("OUTPUT_PARTIAL","partial"),
+                    "\"files_created\":"+std::to_string(offline.published));
+                dismiss();return;
+            }
             if(state!="ready"){cancel(state.c_str(),"rejected");return;}
             auto &p=plans.at(waiting);
             auto result=extend(offline.reply,audition.summary);
@@ -210,8 +218,25 @@ static void executeReviewed(){
         }
         return;
     }
+    // Loading a VST can take longer than the pipe deadline. Acknowledge the
+    // original request before entering the plug-in, retaining the same plan/key.
+    const bool loading=p.ops.find(",v_")!=std::string::npos;
+    if(loading){
+        p.result=R"({"state":"running"})";
+        std::lock_guard<std::mutex> lock(gate);
+        loadingQuery="status "+p.key;
+        loadingReply=linked(waiting,p);
+        if(pending && answer.empty() && question=="apply "+waiting+" "+p.key){
+            answer=loadingReply;
+            SetEvent(readyEvent);
+        }
+    }
     dismiss(); // consume before invoking the fixed Action, including re-entrant messages
     p.result=invokeLua("commit "+p.evidence+" "+p.ops);
+    if(loading){
+        std::lock_guard<std::mutex> lock(gate);
+        loadingQuery.clear();loadingReply.clear();
+    }
     if(p.result.find("\"state\":")==std::string::npos)p.result=failure("COMPLETION_UNVERIFIED","unknown");
     p.ops.clear();p.evidence.clear();
 }
@@ -264,7 +289,10 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
        (verb!="stop" && !(input>>round)) ||
        (verb=="propose" && !(input>>values)) || input>>extra)return failure("BAD_QUERY");
     auto it=plans.find(id);
-    if(it==plans.end() || it->second.key!=key)return failure("UNKNOWN_REQUEST","unknown");
+    auto used=keys.find(key);
+    if(used==keys.end())return failure("UNKNOWN_REQUEST","not_found");
+    if(used->second!=id)return failure("IDEMPOTENCY_CONFLICT");
+    if(it==plans.end() || it->second.key!=key)return failure("COMPLETION_UNVERIFIED","unknown");
     auto &p=it->second;
     if(id!=waiting || !stillValid())return linked(id,p);
     if(task.owner!=caller)return failure("WRONG_CLIENT");
@@ -380,7 +408,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(id.size()!=37 || plans.count(id))return failure("PLAN_UNAVAILABLE");
         plans.emplace(id,Plan{args,evidence,"","",now+ttl*1000});
         auto mode=autoApprove ? "automatic" : "required";
-        return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl));
+        return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl)+",\"review_seconds\":"+std::to_string(reviewSeconds));
     }
     if(verb=="propose" || verb=="select" || verb=="stop")return advance(verb,args,caller);
     if(verb!="apply" && verb!="status")return "{\"error\":\"BAD_QUERY\"}";
@@ -389,7 +417,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(verb=="status"){
         if(!token(args))return failure("BAD_QUERY");
         auto found=keys.find(args);
-        if(found==keys.end())return failure("UNKNOWN_REQUEST","unknown");
+        if(found==keys.end())return failure("UNKNOWN_REQUEST","not_found");
         return linked(found->second,plans.at(found->second));
     }
     auto sep=args.find(' ');
@@ -417,6 +445,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
             if(evidence!=p.evidence)p.result=failure("PLAN_CHANGED");
             else{
                 p.result="{\"state\":\"awaiting_confirmation\",\"writes_performed\":0}";
+                p.until=GetTickCount64()+reviewSeconds*1000;
                 if(!showReview(id,caller,summary)){
                     dismiss();
                     if(p.result.find("awaiting_confirmation")!=std::string::npos)

@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw, ImageColor
 import pxfont
 from build_theme import (guides, icon_home, icon_end, icon_play, icon_pause, icon_rec_t,
                          icon_loop, tri3_states)
-from stage_art import sprite, txt, wings
+from stage_art import sprite, txt
 
 GOLD = '#E6C896'
 PINK = '#F19ABA'
@@ -116,17 +116,6 @@ def surface(filename, size):
     return keystrip(size,name)
 
 
-def badge(d, x):
-    d.rounded_rectangle((x,8,x+143,37),7,fill='#272B49',outline='#9C86B9')
-    d.line((x+7,9,x+136,9),'#51466C')
-    wings(d,x+23,17,3,1,'#A597D0','#C3C2EF','#E9EAFF')
-    sprite(d,'heart',x+20,19,PINK)
-    for text, scale, y, color in [('MARINE',2,12,'#F3B1CE'),('POCKET STAGE',1,27,'#CACCF4')]:
-        txt(d,text,x+81-(pxfont.measure(text)*scale)//2,y,scale,color)
-    sprite(d,'spark',x+127,14,GOLD)
-    d.point((x+125,24),'#AA99C1')
-
-
 def ticket(width, photo):
     im = Image.new('RGBA',(width,HEIGHT))
     d = ImageDraw.Draw(im)
@@ -147,7 +136,7 @@ def ticket(width, photo):
     alpha.paste(mask,(width-w,1))
     im.putalpha(alpha)
     if width == ART[0]:
-        badge(d,27)
+        # The translucent deck key occupies the old badge slot. Keep its backing clear.
         sprite(d,'spark',6,20,'#9288B7')
         sprite(d,'spark',180,9,'#C4ADC8')
         d.point((193,28),GOLD)

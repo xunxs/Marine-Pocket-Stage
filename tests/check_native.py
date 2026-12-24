@@ -20,14 +20,22 @@ def install(folder, profile, osname, answer=6, register=42, play=0):
     g.profile = profile.as_posix()
     g.osname, g.answer, g.register, g.play = osname, answer, register, play
     lua.execute("""
-        started=false; init=false; messages={}; pending={}; tick=0
+        started=false; init=false; first=''; messages={}; pending={}; tick=0
         reaper={
           GetResourcePath=function() return profile end,
           GetOS=function() return osname end,
           GetPlayState=function() return play end,
-          GetExtState=function(_,k) if k=='deckRunning' and started then return '1' end return '' end,
-          SetExtState=function() end, RecursiveCreateDirectory=mkdir, file_exists=exists,
-          AddRemoveReaScript=function(_,_,p) assert(exists(p));init=true;return register end,
+          GetExtState=function(_,k) if k=='deckRunning' and started then return '1' end if k=='firstSessionKey' then return first end return '' end,
+          SetExtState=function(_,key,v,save) if key=='firstSessionKey' then assert(not save);first=v end end, RecursiveCreateDirectory=mkdir, file_exists=exists,
+          AddRemoveReaScript=function(_,_,p)
+            assert(exists(p))
+            if p:match('MARINE_Toggle%.lua$') then return 43 end
+            init=true;return register
+          end,
+          ReverseNamedCommandLookup=function(id) assert(id==43);return "RS2e825edbb413618c46bd0558c524ef427eb99411" end,
+          ThemeLayout_GetParameter=function() return 'marineDeckVisible' end,
+          ThemeLayout_SetParameter=function(i,v,persist) assert(i==0 and v==2 and not persist);light=v end,
+          ThemeLayout_RefreshAll=function() assert(light==2);refreshed=true end,
           Main_OnCommand=function(id) assert(id==42 and init);started=true end,
           GetLastColorThemeFile=function() return theme end,
           OpenColorThemeFile=function(f) assert(exists(f));theme=f end,
@@ -37,6 +45,8 @@ def install(folder, profile, osname, answer=6, register=42, play=0):
         }
     """)
     lua.execute("dofile(...); for _, cb in ipairs(pending) do cb() end", (folder/"Install.lua").as_posix())
+    if g.started:
+        assert g.refreshed and g.first == "1"
     return g.started, lua.eval("table.concat(messages,'\\n')")
 
 
@@ -52,7 +62,9 @@ def test(pack, osname):
             assert not z.testzip()
             z.extractall(folder)
         source = folder / pack.stem
-        files = snapshot(source/"REAPER")
+        files = snapshot(source/"Profile")
+        assert files.pop("reaper-extstate.ini")
+        assert files.pop(STARTUP)
         assert files[NIGHT] == (ROOT/"themes"/Path(NIGHT).name).read_bytes()
         assert PANEL in files and len([k for k in files if "/marine_loop/" in k]) == 24
         assert not any(k.startswith("LangPack/") or k.endswith((".ini", ".exe", "__startup.lua")) for k in files)
@@ -84,7 +96,7 @@ def test(pack, osname):
         for k in modules:
             assert any((d/k).read_bytes()==before[k] for d in backups.iterdir())
         backups.rename(folder/"saved")
-        broken = source/"REAPER"/PANEL
+        broken = source/"Profile"/PANEL
         broken.write_bytes(b" " * len(files[PANEL]))
         ok,msg = install(source,p,osname)
         assert not ok and PANEL in msg and snapshot(p)==before
@@ -106,4 +118,4 @@ def test(pack, osname):
 if __name__ == "__main__":
     base=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build"
     for osname in ("Win64","macOS-arm64","OSX64"):
-        test(base/("MARINE_4.9.2_Preview_Native_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)
+        test(base/("MARINE_5.0.0_Theme_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)

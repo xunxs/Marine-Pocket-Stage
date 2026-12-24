@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v4.9.2 preview)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.0.0 preview)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -90,7 +90,7 @@ end
 
 -- A single map for display, clicks, wheel, scrubbing, and the BG menu.
 -- Measure the panel's own client area, including when the user sets a custom split.
-local fit = { slot=36, parts={}, rectW=926, rectH=260 }
+local fit = { slot=36, parts={}, rackW=926, rectW=926, rectH=260, editorMin=300 }
 function fit:part(sx,sy,sw,sh,x,y,w,h)
   local function X(a) return self.ox + floor(a*self.sx+.5) end
   local function Y(a) return self.oy + floor(a*self.s+.5) end
@@ -135,8 +135,15 @@ function fit:layout(ww,hh,dock)
   -- The second section lives on the same source surface as the controls.
   -- Keep the same aspect ratio above it, including for Retina hit testing.
   local spare=dock and floor(hh*w/ww+.5)-h or 0
-  self.rackH=spare>=80 and min(spare,1600) or 0
-  sh=sh+self.rackH
+  -- The deck header stays anchored. Only the workspace gains height; all
+  -- existing pages keep their logical origin, text pass and hit rectangles.
+  local headerH=min(hh,max(1,floor(ww*28/w+.5)))
+  if self.focused then spare=max(105,floor((hh-headerH)*w/ww+.5)) end
+  self.rackH=spare>=(self.singlePage and 105 or 80) and min(spare,1600) or 0
+  -- The lower workspace has an independent horizontal coordinate map.
+  -- Even in a narrow dock its text is rendered at the destination resolution.
+  self.rackW=self.singlePage and self.rackH>=105 and max(w,926) or w
+  sh=sh+(self.editor and max(self.editorMin,self.rackH) or self.rackH)
   if self.bw~=sw or self.bh~=sh then
     GFX.setimgdim(self.slot,sw,sh)
     self.bw,self.bh=sw,sh
@@ -152,6 +159,10 @@ function fit:layout(ww,hh,dock)
   self.rectW,self.rectH=w,h
   self.meter=436+self.middle
   self.tabW=nil
+  if self.focused then
+    self.parts={{0,0,sw,28,0,0,ww,headerH},{0,260,self.rackW,self.rackH,0,headerH,ww,max(1,hh-headerH)}}
+    return
+  end
   if not narrow or w==926 then
     if dock then
       local paintedH=min(hh,floor(ww*h/w+.5))
@@ -166,9 +177,14 @@ function fit:layout(ww,hh,dock)
   -- Reuse the existing painted elements without stretching the pixel lettering.
   local controls=self.mcp and 398 or 329
   local title=min(self.mcp and 322 or 308,w-controls)
-  self:part(0,0,title,28,0,0)
-  self:part(title,0,926+tail-controls-title,28,title,0,w-title-controls,28)
-  self:part(926+tail-controls,0,controls,28,w-controls,0)
+  if self.singlePage then
+    -- Keep the middle of the ribbon clickable even when the columns wrap.
+    self:part(0,0,sw,28,0,0,w,28)
+  else
+    self:part(0,0,title,28,0,0)
+    self:part(title,0,926+tail-controls-title,28,title,0,w-title-controls,28)
+    self:part(926+tail-controls,0,controls,28,w-controls,0)
+  end
   local stacked=w<812
   local left=stacked and clamp(122+floor((w-672)*.38),122,148) or max(144,w-706)
   local right=w-270-tail
@@ -201,8 +217,31 @@ function fit:layout(ww,hh,dock)
   self:part(650,166,6,94,right-6,166)
   if self.rackH>0 then
     local bottom=floor(self.s*260+.5)
-    self.parts[#self.parts+1]={0,260,w,self.rackH,0,bottom,ww,hh-bottom}
+    self.parts[#self.parts+1]={0,260,self.rackW,self.rackH,0,bottom,ww,hh-bottom}
   end
+end
+-- A short rack scrolls beneath a pinned navigation row. Split the existing
+-- mapping rather than scaling controls or painting over the transport.
+function fit:editorWindow(s)
+  local parts=self.parts
+  local clipped=self.editor and s and not s.pick and self.rackH>=105 and self.rackH<self.editorMin
+  local at=clipped and clamp(s.viewY or 0,0,self.editorMin-self.rackH)
+  if clipped and self.navPart and parts[#parts-1]==self.navPart and parts[#parts][2]==296+at then return end
+  if self.navPart then
+    if parts[#parts-1]==self.navPart then
+      parts[#parts]=nil
+      parts[#parts]=self.wholePart
+    end
+    self.navPart,self.wholePart=nil,nil
+  end
+  if not clipped then return end
+  local p=parts[#parts]
+  local head=36
+  local cut=floor(p[8]*head/p[4]+.5)
+  self.wholePart=p
+  self.navPart={0,260,p[3],head,p[5],p[6],p[7],cut}
+  parts[#parts]=self.navPart
+  parts[#parts+1]={0,260+head+at,p[3],p[4]-head,p[5],p[6]+cut,p[7],max(1,p[8]-cut)}
 end
 function fit:buttons()
   local cap=GFX.mouse_cap or 0
@@ -412,13 +451,28 @@ local night={on=false,last=-1,art=loadimg(37,A.."/arrange/MidnightStage.png"),
   frost=C(225,231,251),soft=C(176,187,220),berry=C(245,158,192),key=C(46,55,81),
   edge=C(82,96,135),shade=C(24,28,47),bg=C(20,24,38)}
 function night:ink(day) return self.on and self.frost or day end
-function night:read(now)
+-- Only this theme knows the key. Keep the lamp session-local and refresh
+-- on transitions (including a theme reload), never rewrite the user toolbar.
+function night:deckKey(visible)
+  local r=reaper
+  if not r.ThemeLayout_GetParameter or not r.ThemeLayout_SetParameter then return end
+  local key,_,value=r.ThemeLayout_GetParameter(0)
+  local wanted=visible and 1 or 0
+  if not r.MarineDeck_Scope and r.GetExtState and r.GetExtState("MarinePocketStage","firstSessionKey")=="1" then
+    wanted=wanted+2
+  end
+  if key=="marineDeckVisible" and value~=wanted and r.ThemeLayout_SetParameter(0,wanted,false) then
+    r.ThemeLayout_RefreshAll()
+  end
+end
+function night:read(now,visible)
   if now-self.last<.2 then return end
   self.last=now
   if not reaper.GetLastColorThemeFile then return end
   local file=(reaper.GetLastColorThemeFile() or ""):lower()
   self.marine=file:find("marinepocketstage.reapertheme",1,true)~=nil or
               file:find("marinepocketstage_night.reapertheme",1,true)~=nil
+  if self.marine then self:deckKey(visible) end
   local state=file:find("marinepocketstage_night.reapertheme",1,true)~=nil
   if state~=self.on then
     self.on=state
@@ -666,6 +720,7 @@ end
 canvas:init()
 if reaper.atexit then
   reaper.atexit(function()
+    pcall(night.deckKey,night,false)
     if canvas.wheelMode and canvas.wheelMode>0 then pcall(reaper.MarineDeck_Wheel,0) end
     if canvas.mac then pcall(reaper.MarineCanvas_Set,0,0) end
     if canvas.cleanup then pcall(canvas.cleanup,true) end
@@ -930,6 +985,7 @@ local function closeDeck(stop)
   running = not stop
   canvas.hidden = true
   work:searchStop()
+  work:clearTouchTip()
   if canvas.cleanup then canvas.cleanup() end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
@@ -937,6 +993,7 @@ local function closeDeck(stop)
   fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","1",false) end
   GFX.quit()
+  night:deckKey(false)
 end
 
 function canvas:reopen()
@@ -948,6 +1005,7 @@ function canvas:reopen()
   end
   fit.ww,fit.hh,fit.bw,fit.bh=nil,nil,nil,nil
   self.hidden=false
+  night:deckKey(true)
   self.checked=-1
   vuL,vuR,pkL,pkR=-99,-99,-99,-99
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","0",false) end
@@ -1245,13 +1303,51 @@ end
 --@@SAMPLE_SYNC@@
 --@@SAMPLE_INDEX@@
 --@@SAMPLE_FILTER@@
+--@@LIBRARIES@@
 --@@LIBRARY@@
 --@@TRANSFER@@
 --@@SAMPLES@@
 --@@COMPARE@@
 --@@PROJECT_MEDIA@@
 --@@PAGES@@
+--@@TOUCHED@@
 --@@TEMPO@@
+
+-- A single latch in the stage ribbon. This is session UI, never a project
+-- setting, a window resize, or a request to hide the script itself.
+function fit:foldKey(cx,y,mx,my,click,down)
+  if not self.singlePage then return end
+  local hot=abs(mx-cx)<44 and my>=y and my<y+25 and not work.cargo
+  local lit=self.focused
+  local edge=lit and MINT or hot and WHITE or ICE
+  local base=night.on and LCDBG or INDIGO
+  local ink=lit and MINT or PINK_L
+  for i=0,3 do
+    local w=44-i*7
+    local ty=y+i*6
+    rect(cx-w,ty,2*w,6,edge,hot and 1 or .79)
+    rect(cx-w+1,ty,2*w-2,5,base,hot and .72 or .93)
+    if i<3 then rect(cx-w+8,ty+5,2*w-16,1,base,.95) end
+  end
+  rect(cx-21,y+23,42,1,ink)
+  local cy=y+6+(hot and down and 1 or 0)
+  for d=-1,1,2 do
+    for j=0,3 do
+      local x=cx+d*(12+j*4)
+      rect(x-3,cy+4-j,6,5-j,ICE)
+      rect(x-3,cy+9-2*j,6,1,PERI)
+    end
+    for i=0,4 do
+      local dy=lit and 4-i or i
+      rect(cx+d*i*2-1,cy-1+dy,3,3,ink)
+      rect(cx+d*i*2-1,cy+5+dy,3,2,ink,.84)
+    end
+  end
+  if hot then
+    work.hover=lit and "RESTORE DECK" or "FOCUS WORKSPACE"
+    if click then self.wantFocus=not lit end
+  end
+end
 
 --  7.  Full-size layout (660x462 — floating window)
 -- ============================================================================
@@ -1323,8 +1419,12 @@ local function draw_full(now, dt, key_ch)
   spr("heart", 14, 13, 1, RASPBERRY); rect(14, 13, 2, 1, PINK_LL, 0.8)
   px_sh("MARINE", 32, 8, 2, WHITE, 2, 2, DEEP, 0.22)
   local sub_x = 32 + px_w("MARINE", 2) + 9
-  px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
-  px("V4.9.2", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+  if not fit.singlePage or not (fit.mcp and canvas.wheelTheme) then
+    px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
+    if not fit.singlePage or not (fit.mcp or canvas.wheelTheme) then
+      px("V5.0.0", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+    end
+  end
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
   for i = 1, #TW do
     spr("spark", TW[i][1], TW[i][2], 1, WHITE, 0.5)
@@ -1332,8 +1432,12 @@ local function draw_full(now, dt, key_ch)
   for _, b in ipairs(WINB) do draw_winbtn(b, hot_win == b, down and hot_win == b) end
 
   local rdown = (buttons & 2) == 2
-  if fit.mcp then status=fit:mcp(238,mx,my,clicked,now) or status end
-  if canvas:wheelButton(315,mx,my,clicked,right) then status="WHEEL / RIGHT: NATIVE" end
+  fit:foldKey(W//2,0,mx,my,clicked,down)
+  if fit.mcp then
+    local x=fit.singlePage and (canvas.wheelTheme and 136 or 213) or 238
+    status=fit:mcp(x,mx,my,clicked,now) or status
+  end
+  if canvas:wheelButton(fit.singlePage and 213 or 315,mx,my,clicked,right) then status="WHEEL / RIGHT: NATIVE" end
   night:switch(392,mx,my,clicked)
   canvas:control(now, 479, mx, my, clicked, rdown and not was_rdown)
   was_rdown = rdown
@@ -1347,7 +1451,7 @@ local function draw_full(now, dt, key_ch)
     x = px(">", x, y, 1, LAV, 0.8) + 6
     px("TO. JEALOUSY (FEAT. UYU) BY MIIRO", x, y, 1, C(240, 234, 250), 0.95)
   end
-  px("2026.12.17", 588, 39, 1, DEEP)
+  work:envelopeKey(457,32,194,mx,my,clicked,down,now)
 
   -- Screen
   local SX, SY = 28, 88
@@ -1542,7 +1646,10 @@ end
 -- Stretch the empty gradients between the artwork. The character, handheld,
 -- wings, key borders and the actual bitmap type retain their native proportions.
 function fit:backdrop(slot)
-  if self.extra==0 then blit(slot,0,0,926,260,0,0,926,260);return end
+  if self.extra==0 then
+    local h=self.focused and 28 or 260
+    blit(slot,0,0,926,h,0,0,926,h);return
+  end
   local a,b,e=self.middle,self.side,self.extra
   local function strip(y,h,p1,p2,p3,p4)
     blit(slot,0,y,p1,h,0,y,p1,h)
@@ -1552,8 +1659,44 @@ function fit:backdrop(slot)
     blit(slot,p4,y,926-p4,h,p4+e,y,926-p4,h)
   end
   strip(0,28,2,310,822,924)
+  if self.focused then return end
   strip(28,138,234,322,690,806)
   strip(166,94,256,554,702,870)
+end
+
+function fit:miniTransport(st,mx,my,clicked,down)
+  local play=st.active and not st.paused
+  for i=0,1 do
+    local x=8+i*38
+    local hot=mx>=x and mx<x+35 and my>=2 and my<25
+    local ink=i==1 and PERI or st.recing and PINK or MINT
+    draw_keycap(x,3,35,21,night.on and night.key or LCDBG,hot and WHITE or PERI,PERI,DEEP,hot and down,hot)
+    if i==1 then rect(x+13,9,9,9,ink)
+    elseif play then rect(x+12,9,4,9,ink);rect(x+19,9,4,9,ink)
+    else for j=0,4 do rect(x+13+j*2,8+j,2,11-2*j,ink) end end
+    if hot and clicked then reaper.Main_OnCommand(i==1 and CMD_STOP or play and CMD_PAUSE or CMD_PLAY,0) end
+  end
+  local time=fmt_time(st.pos)
+  local d=px_w(time,2)<=99 and 2 or 1
+  px_sh(time,91,d==2 and 7 or 10,d,WHITE,1,1,DEEP,.55)
+  if st.recing then
+    rect(193,6,37,16,LCDBG,.95)
+    rect(198,11,6,6,PINK)
+    px("REC",208,10,1,PINK_L)
+  end
+end
+
+function work:workspace(tr,now)
+  if self.activeRack then
+    self.rackNext=nil
+  elseif fit.rackH>0 then
+    self:rack(tr,now)
+    self:dropFrame()
+  else
+    if self.rackWide then self.wideOffsets=self.offsets;self.offsets={0,0,0} end
+    self.rackNext,self.rackWide=nil,nil
+    if self.cargo then self:dropFrame() end
+  end
 end
 
 local function draw_compact(now, dt, key_ch)
@@ -1561,7 +1704,8 @@ local function draw_compact(now, dt, key_ch)
   local center,side,extra=fit.middle,fit.side,fit.extra
   local cw, ch = DK_W+extra, DK_H
   local st = read_timing_state(now)
-  local master, master_muted = update_meters(dt)
+  local master, master_muted
+  if not fit.focused then master,master_muted=update_meters(dt) end
   if tap_msg_t > 0 then tap_msg_t = max(0, tap_msg_t - dt) elseif tap_msg then work:cancelTap() end
 
   -- Selected track info & live controls
@@ -1594,11 +1738,16 @@ local function draw_compact(now, dt, key_ch)
   local mx, my = fit:mouse(drag_mode and fit.drag)
   if not work.activeRack and work:pageKey(key_ch,mx,my) then key_ch=0 end
   if key_ch and key_ch > 0 then
-    if key_ch == 32 then reaper.Main_OnCommand(st.playing and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
-    elseif key_ch == 114 or key_ch == 82 then reaper.Main_OnCommand(CMD_REC, 0)       -- R
-    elseif key_ch == 108 or key_ch == 76 then reaper.Main_OnCommand(CMD_LOOP, 0)      -- L
-    elseif key_ch == 109 or key_ch == 77 then if tr then set_tr_num(tr, "B_MUTE", tr_mute >= 0.5 and 0 or 1) end
-    elseif key_ch == 115 or key_ch == 83 then if tr then set_tr_num(tr, "I_SOLO", tr_solo > 0 and 0 or 2) end
+    -- Text editors and page actions have already had first refusal. Keep
+    -- record, mute and solo tied to the deck controls that show their state.
+    if key_ch>=97 and key_ch<=122 then key_ch=key_ch-32 end
+    if fit.focused and (key_ch==82 or key_ch==77 or key_ch==83) then
+      work:notice(string.char(key_ch).." / RESTORE DECK")
+    elseif key_ch == 32 then reaper.Main_OnCommand(st.playing and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
+    elseif key_ch == 82 then reaper.Main_OnCommand(CMD_REC, 0)       -- R
+    elseif key_ch == 76 then reaper.Main_OnCommand(CMD_LOOP, 0)      -- L
+    elseif key_ch == 77 then if tr then set_tr_num(tr, "B_MUTE", tr_mute >= 0.5 and 0 or 1) end
+    elseif key_ch == 83 then if tr then set_tr_num(tr, "I_SOLO", tr_solo > 0 and 0 or 2) end
     elseif key_ch == 1818584692 then jump_bars(-1, st)   -- Left arrow
     elseif key_ch == 1919379572 then jump_bars(1, st)    -- Right arrow
     elseif key_ch == 30064 then step_track(-1)           -- Up arrow
@@ -1620,7 +1769,7 @@ local function draw_compact(now, dt, key_ch)
   if rack then
     rack.input={mx,my,clicked,rclicked,down,shift,wheel}
     rack.copy=(cap & 4)~=0
-    if rack.drag or my>=((rack.mode=="map" or fit.rackH<335 or rack.pick) and 28 or 260) then
+    if rack.drag or my>=260 then
       mx,my,clicked,rclicked,down,wheel=-100,-100,false,false,false,0
     end
   end
@@ -1769,14 +1918,16 @@ local function draw_compact(now, dt, key_ch)
 
   tip = work:tempoTip(hot_bpm,st,mx,C_BPM) or work.beatHover or work:hint(tip,hot_bpm,now)
   -- ---------------- backdrop + baked compact bg
-  rect(0, 0, cw, ch, C(228, 218, 233))
+  rect(0, 0, cw,fit.focused and 28 or ch, C(228, 218, 233))
   if night.on then
     fit:backdrop(night.face)
-    if not night.alt then night:portrait(410+center,33,150,130)
-    else
-      local slot=BACKDROPS[scene_idx].slot
-      blit(slot,440,32,119,130,440+center,32,119,130)
-      rect(440+center,32,119,130,night.bg,.32)
+    if not fit.focused then
+      if not night.alt then night:portrait(410+center,33,150,130)
+      else
+        local slot=BACKDROPS[scene_idx].slot
+        blit(slot,440,32,119,130,440+center,32,119,130)
+        rect(440+center,32,119,130,night.bg,.32)
+      end
     end
   elseif BACKDROPS[scene_idx].slot ~= -1 then
     fit:backdrop(BACKDROPS[scene_idx].slot)
@@ -1789,22 +1940,29 @@ local function draw_compact(now, dt, key_ch)
   end
 
   -- ---------------- title bar (embedded — NO fake window buttons!)
-  rect(10, 7, 14, 14, YELLOW_D); rect(11, 8, 12, 12, YELLOW)
-  rect(11, 8, 12, 2, YELLOW_L); rect(11, 18, 12, 2, C(222, 178, 44))
-  spr("heart", 13, 11, 1, RASPBERRY)
-  px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
-  local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
-  px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-  if not fit.mcp or fit.rectW>=722 then
-    px("V4.9.2", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+  if fit.focused then
+    fit:miniTransport(st,mx,my,clicked,down)
+  else
+    rect(10, 7, 14, 14, YELLOW_D); rect(11, 8, 12, 12, YELLOW)
+    rect(11, 8, 12, 2, YELLOW_L); rect(11, 18, 12, 2, C(222, 178, 44))
+    spr("heart", 13, 11, 1, RASPBERRY)
+    px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
+    local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
+    px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
+    if not fit.mcp or fit.rectW>=722 then
+      px("V5.0.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+    end
   end
   -- FIND ALL keycap (collapsible unified search in the rack area below).
   local entryClick=false
   if work.globalEntryButton then entryClick=work:globalEntryButton(mx,my,clicked,down) or false end
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
-    spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
+    if not work.globalEntryBox or TWc[i][1]>work.globalEntryBox.x+80 then
+      spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
+    end
   end
+  fit:foldKey(cw//2,0,mx,my,clicked,down)
   if close_zone then
     draw_winbtn(CCLOSE_BTN, hot_win == CCLOSE_BTN, down and hot_win == CCLOSE_BTN)
   else
@@ -1819,6 +1977,15 @@ local function draw_compact(now, dt, key_ch)
   if canvas:wheelButton(608+extra,mx,my,clicked,rclicked) then tip="WHEEL / RIGHT: NATIVE" end
   night:switch(685+extra,mx,my,clicked)
   canvas:control(now,762+extra,mx,my,clicked,rclicked)
+
+  if fit.focused then
+    local x=st.recing and 235 or 193
+    work:deckHint(tip,x,10,293-x,WHITE,now)
+    work:input(mx,my,clicked,rclicked,down,shift,wheel)
+    if entryClick then work:globalEntryClick() end
+    work:workspace(tr,now)
+    return
+  end
 
   -- ---------------- handheld screen (164x164 pastel spotlight MARINE)
   local SX, SY = 30, 50
@@ -1880,9 +2047,8 @@ local function draw_compact(now, dt, key_ch)
   local chip = mix(st_col, DEEP, 1 - st_a)
   rect(234, 40, 6, 6, chip)
   -- Top LCD row shows accurate state + sample rate, OR live hover tip!
-  if tip then
-    px(fit_px(tip, 156, 1), 244, 39, 1, YELLOW_L, 0.98)
-  else
+  work:deckHint(tip,244,39,156,YELLOW_L,now)
+  if not tip then
     px("TIME",244,39,1,IVORY,0.95)
     px(fmt_srate(st.srate), 279, 39, 1, ICE, 0.92)
   end
@@ -2043,17 +2209,7 @@ local function draw_compact(now, dt, key_ch)
   if entryClick and work.globalEntryClick then work:globalEntryClick() end
   work:map(st)
   work:paint(st,tr,master,master_muted)
-  if work.activeRack then
-    work.rackNext=nil
-  elseif fit.rackH>0 then
-    work:rack(tr,now)
-    work:dropFrame()
-  else
-    if work.rackWide then work.wideOffsets=work.offsets;work.offsets={0,0,0} end
-    work.rackNext,work.rackWide=nil,nil
-    -- The FX page can still reorder its own chain when no rack is visible.
-    if work.cargo then work:dropFrame() end
-  end
+  work:workspace(tr,now)
   -- The channel strip always targets the track shown at the beginning of this frame.
   -- ---------------- LIVE SELECTED TRACK CHANNEL STRIP (658,168,258,82)
   -- Row 1: <  [color dot] Track Name  >
@@ -2068,6 +2224,10 @@ local function draw_compact(now, dt, key_ch)
   rect(688+center, 180, 6, 8, tcol)
   work:text(tname,699+center,180,149+side,night:ink(DEEP))
   work:key(C_TR_TITLE.x+C_TR_TITLE.w-39,175,38,18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
+  do
+    local x=C_TR_FX.x+C_TR_FX.w+4
+    work:envelopeKey(x,198,min(290,854+extra-x),mx,my,clicked,down,now)
+  end
   if not tr then
     px("SELECT A TRACK",677+center,205,1,night:ink(PLUM))
     px(work.lock and "CLICK LOCK TO RELEASE" or "OR CHOOSE A FAVORITE",677+center,229,1,night:ink(INDIGO))
@@ -2089,7 +2249,6 @@ local function draw_compact(now, dt, key_ch)
   mini_btn(C_TR_SOLO, "S",  tr_solo > 0,    YELLOW, YELLOW_D, DEEP,  hot_solo)
   mini_btn(C_TR_FX, tr_fx_n > 0 and ("FX" .. min(tr_fx_n, 9)) or "FX+", tr_fx_n > 0, PERI, INDIGO_L, DEEP, hot_fx)
 
-  spr("heart5", C_TR_FX.x+C_TR_FX.w+11, 206, 1, PINK_D, 0.92)
   local vdb = amp_to_db(tr_vol)
   local vdb_s = (vdb <= -59.5) and "-INF DB" or (fmt_db(vdb) .. " DB")
   px_r(vdb_s, 908+extra, 205, 1, (vdb > 0.05) and CORAL or night:ink(DEEP), 0.94)
@@ -2145,7 +2304,7 @@ local function loop()
   if not running then return end
   local now = reaper.time_precise()
   work:peakTick()
-  night:read(now)
+  night:read(now,not canvas.hidden)
   canvas:syncWheel(night.marine)
   canvas:transport()
   if reaper.GetExtState and reaper.GetExtState("MarinePocketStage","deckRequest")=="toggle" then
@@ -2186,13 +2345,15 @@ local function loop()
   elseif ch~=0 and work.globalSearchKey and work:globalSearchKey(ch,chcp) then
     -- Expanded FIND ALL owns the keyboard; Esc returns to the previous page.
     ch=0
-  elseif ch==27 and work.activeRack then work.fxRack.back(work.activeRack);ch=0
   elseif ch==27 and work.cargo then work:clearDrop();drag_mode=nil;fit.drag=nil;ch=0
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
+  elseif ch==27 and work.activeRack then work.fxRack.back(work.activeRack);ch=0
   elseif ch==27 and work.routingCancel and work:routingCancel() then ch=0
   elseif ch==27 and work.compare then work:cancelMix();ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
+  elseif ch==27 and work:leaveLibrary() then ch=0
+  elseif ch==27 and fit.focused then fit.wantFocus=false;ch=0
   elseif ch==27 then
     closeDeck((GFX.mouse_cap & 8)~=0)
     if running then reaper.defer(loop) end
@@ -2216,35 +2377,48 @@ local function loop()
     last_draw = now
     local ww, hh = GFX.w or W, GFX.h or H
     if ww<=0 or hh<=0 then
+      work:clearTouchTip()
       if work.activeRack then work.fxRack.unlisten(work.activeRack) end
       work.scope:close();work:endTrackListen();work:clearDrop();work:cancelMix();return reaper.defer(loop)
     end
     local ok, err = pcall(function()
       local dock = GFX.dock and (GFX.dock(-1) or 0) or 0
       canvas.lastDock=dock
-      local compact = (dock & 1)~=0 or ww/hh>=1.95
+      if fit.wantFocus~=fit.focused then
+        fit.focused,fit.ww=fit.wantFocus,nil
+        work.rackNext=nil
+        work.scope:close();work:clearTouchTip();work:wet()
+      end
+      local compact = fit.focused or (dock & 1)~=0 or ww/hh>=1.95
       local ratio=onMac and max(1,GFX.ext_retina or 1) or 1
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
         work:endTrackListen()
         work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
       end
+      local editor=work.activeRack~=nil and compact
+      if fit.editor~=editor then fit.editor,fit.ww=editor,nil end
       fit:arrange(ww,hh,compact,ratio)
       work:sync(now,compact)
+      if work.parkedRack then work:resumeRack() end
       local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
       local audible=compact and fit.rackH>0 and
-        ((gs and gs.open) or (fit.rackH>=105 and fit.rectW>=926 and work.fileOpen and not work.finderOpen))
+        ((gs and gs.open) or (fit.rackH>=105 and fit.rackW>=926 and work.fileOpen and not work.finderOpen))
       work:sampleTick(now,audible)
       GFX.dest=fit.slot
-      if work.activeRack and (not compact or fit.rackH<105 or fit.rectW<926 or not work.fxRack.valid(work.activeRack)) then
-        work.fxRack.close(work.activeRack)
+      if work.activeRack and (not compact or fit.rackH<105 or fit.rackW<926 or not work.fxRack.valid(work.activeRack)) then
+        work:parkRack()
       end
+      fit:editorWindow(work.activeRack)
       if compact then draw_compact(now,dt,ch) else draw_full(now,dt,ch) end
-      if work.activeRack then work.fxRack.draw(work.activeRack,now) end
-      if running and not canvas.hidden then
+      if work.activeRack and editor then work.fxRack.draw(work.activeRack,now) end
+      -- A click may replace the whole editor after layout. Keep the last
+      -- complete frame until its replacement has a matching hit map.
+      if running and not canvas.hidden and editor==(work.activeRack~=nil) then
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on
         fit:show()
-        if compact and fit.rackH>=105 and fit.rectW>=926 then work:drawRackText() end
+        if compact and fit.rackH>=105 and fit.rackW>=926 then work:drawRackText() end
+        if compact then work:drawHintDetail(now) end
         work:dispatch()
       end
     end)

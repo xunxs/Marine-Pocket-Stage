@@ -47,10 +47,24 @@ local function verifyFx(step)
           fx_ref=step.node.ref,track_ref=step.dst.actual,bypassed=meta.bypassed,
           effective_enabled=meta.effective_enabled,parameter=row}
 end
+-- EnumInstalledFX may return file<component while fx_ident also has
+-- {classID. Plain VST entries often acquire a component ID only on load.
+local function pluginIdentity(id)
+  local normalized=id:lower():gsub("\\","/")
+  local path,component,class=normalized:match("^([^<]+)<(%-?%d+)(.*)$")
+  if not path then return normalized end
+  return path,component,class
+end
+local function samePlugin(expected,actual)
+  local path,component,class=pluginIdentity(expected)
+  local file,loaded,uid=pluginIdentity(actual)
+  return path~="" and file==path and (not component or
+    (component==loaded and (class=="" or class==uid)))
+end
 local function appendFx(t,step)
   local k=step.index
   check(r.TrackFX_GetCount(t)==k,"PLAN_CHANGED")
-  local plugin=(step.plugin=="ReaSynth" and "VSTi: " or "VST: ")..step.plugin.." (Cockos)"
+  local plugin=step.entry and step.plugin or (step.plugin=="ReaSynth" and "VSTi: " or "VST: ")..step.plugin.." (Cockos)"
   uncertain=true
   local pos=r.TrackFX_AddByName(t,plugin,false,-1)
   if r.TrackFX_GetCount(t)==k then uncertain=false end
@@ -60,10 +74,11 @@ local function appendFx(t,step)
   remember(step)
   uncertain=false
   local ident=reader.fxGet(t,k,"fx_ident") or ""
-  local path=r.GetExePath().."/Plugins/FX/"..step.plugin..".dll"
-  check(ident:lower():gsub("\\","/"):match("^(.-)<%d+$")==path:lower():gsub("\\","/")
+  local path=step.entry and step.entry.ident or r.GetExePath().."/Plugins/FX/"..step.plugin..".dll"
+  check(samePlugin(path,ident)
     and not r.TrackFX_GetOffline(t,k),"UNEXPECTED_FX")
   return {op="fx.add",track_ref=step.dst.actual,plugin=step.plugin,
+          plugin_ref=step.entry and step.entry.row.plugin_ref,
           fx_ref=step.dst.actual.."_fx_"..step.guid:gsub("[{}%-]","")}
 end
 local function fillMidi(take,step)
@@ -111,6 +126,50 @@ local function fillMidi(take,step)
     expectedNotes[key]=nil
   end
 end
+local function setMidiOptions(take,step)
+  if step.pitch then
+    check(r.SetMediaItemTakeInfo_Value(take,"D_PITCH",step.pitch)
+      and r.GetMediaItemTakeInfo_Value(take,"D_PITCH")==step.pitch,"TRANSPOSE_FAILED")
+  end
+  if not step.cc then return end
+  local info=itemInfo(r.GetMediaItemTake_Item(take))
+  local startQN=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
+  -- Patch only exact CC slots. Changing values preserves selection, mute,
+  -- curve shape and Bezier metadata. Delete backwards before inserting.
+  local function patch()
+    local remove={}
+    for _,e in ipairs(step.cc) do
+      if e.remove then remove[#remove+1]=e.existing
+      elseif e.existing then
+        check(r.MIDI_SetCC(take,e.existing,nil,nil,nil,nil,nil,nil,e.value,true),"CC_WRITE_FAILED")
+      end
+    end
+    table.sort(remove)
+    for i=#remove,1,-1 do check(r.MIDI_DeleteCC(take,remove[i]),"CC_WRITE_FAILED") end
+    local _,_,nextIndex=r.MIDI_CountEvts(take)
+    for _,e in ipairs(step.cc) do
+      if not e.existing then
+        local ppq=r.MIDI_GetPPQPosFromProjQN(take,startQN+e.tick/960)
+        check(math.abs(ppq-math.floor(ppq+.5))<1e-5,"MIDI_RESOLUTION")
+        check(r.MIDI_InsertCC(take,false,false,ppq,176,e.channel-1,e.controller,e.value,true)
+          and r.MIDI_SetCCShape(take,nextIndex,0,0,true),"CC_WRITE_FAILED")
+        nextIndex=nextIndex+1
+      end
+    end
+  end
+  r.MIDI_DisableSort(take)
+  local ok,err=pcall(patch)
+  r.MIDI_Sort(take)
+  if not ok then error(err,0) end
+  local found={}
+  eachCC(take,info,function(e)
+    local key=(e.tick*16+e.channel-1)*128+e.controller
+    found[key]=found[key] and -1 or e.value
+  end)
+  for _,e in ipairs(step.cc) do
+    check(found[(e.tick*16+e.channel-1)*128+e.controller]==e.value,"CC_READBACK_FAILED")
+  end
+end
 local function insertClip(t,step)
   local count=r.CountTrackMediaItems(t)
   uncertain=true
@@ -129,6 +188,7 @@ local function insertClip(t,step)
     take=r.GetActiveTake(it)
     check(take and r.TakeIsMIDI(take),"MIDI_INSERT_FAILED")
     fillMidi(take,step)
+    setMidiOptions(take,step)
   else
     take=r.AddTakeToMediaItem(it)
     check(take,"TAKE_FAILED")
@@ -151,19 +211,22 @@ local function insertClip(t,step)
     and math.abs(r.GetMediaItemInfo_Value(it,"D_LENGTH")-step.length)<1e-7,"ITEM_READBACK_FAILED")
   r.UpdateItemInProject(it)
   return {op=step.notes and "item.insert_midi" or "item.insert_audio",track_ref=step.dst.actual,
-          item_ref=itemRef(it),item_version=itemVersion(it),name=name,start_seconds=step.start,length_seconds=step.length,note_count=step.notes and #step.notes}
+          item_ref=itemRef(it),item_version=itemVersion(it),name=name,start_seconds=step.start,length_seconds=step.length,
+          note_count=step.notes and #step.notes,transpose_semitones=step.pitch,cc_changes=step.cc and #step.cc}
 end
 local function editItem(step)
   local it,take=step.it,step.take
   check(itemVersion(it)==step.before.item_version,"ITEM_CHANGED")
-  if step.notes then
+  if step.notes or step.cc then
     local ok,raw=r.MIDI_GetAllEvts(take,"")
     check(ok,"MIDI_UNAVAILABLE")
     step.raw=raw
-    remember(step)
+  end
+  remember(step)
+  if step.notes then
     fillMidi(take,step)
   else
-    remember(step)
+    setMidiOptions(take,step)
     for _,f in ipairs(step.fields) do
       check(r.SetMediaItemInfo_Value(it,f.key,f.value) and
         math.abs(r.GetMediaItemInfo_Value(it,f.key)-f.value)<1e-8,"ITEM_WRITE_FAILED")
@@ -173,12 +236,14 @@ local function editItem(step)
   r.UpdateItemInProject(it)
   local row=itemInfo(it)
   check(not step.name or step.name==row.name,"ITEM_READBACK_FAILED")
+  row.cc_changes=step.cc and #step.cc
   row.op=step.notes and "item.replace_midi" or "item.edit"
   return row
 end
 local function revertItem(step)
   local it,take=step.it,step.take
   if not r.ValidatePtr2(proj,it,"MediaItem*") or r.GetActiveTake(it)~=take then return false end
+  if step.pitch and not r.SetMediaItemTakeInfo_Value(take,"D_PITCH",step.before.transpose_semitones) then return false end
   if step.raw and not r.MIDI_SetAllEvts(take,step.raw) then return false end
   if step.name and not r.GetSetMediaItemTakeInfo_String(take,"P_NAME",step.before.name,true) then return false end
   for i=#step.fields,1,-1 do
@@ -192,7 +257,23 @@ local function mutate(step)
   local o=step.dst
   check(r.EnumProjects(-1,"")==proj,"PROJECT_CHANGED")
   protect(nil)
-  if step.kind=="init" then
+  if step.kind=="remove" then
+    check(r.GetPlayState()==0,"STOP_REQUIRED")
+    if o then live(o) end
+    -- The host's undo point owns deleted objects. Never reconstruct them
+    -- by editing chunks or blindly undoing another user's last action.
+    uncertain=true
+    local row=step.erase()
+    check(row,"DELETE_READBACK_FAILED")
+    remember(step)
+    uncertain=false
+    return row
+  end
+  if step.kind=="tempo" then
+    tempoIO.snapshot(step)
+    remember(step)
+    return tempoIO.write(step)
+  elseif step.kind=="init" then
     remember(step)
     check(setClock(step.row),"CLOCK_WRITE_FAILED")
     return step.row
@@ -233,6 +314,15 @@ local function mutate(step)
   if step.kind=="edit" then return editItem(step) end
   if step.kind=="clip" then return insertClip(t,step) end
   if step.kind=="append_fx" then return appendFx(t,step) end
+  if step.kind=="main" then
+    check(number(t,"B_MAINSEND")==step.before,"PLAN_CHANGED")
+    local parent=r.GetParentTrack(t)
+    if step.after==1 and parent then check(not reader.feedbackPath(t,parent,number),"FEEDBACK_BLOCKED") end
+    remember(step)
+    check(r.SetMediaTrackInfo_Value(t,"B_MAINSEND",step.after) and
+          number(t,"B_MAINSEND")==step.after,"MAIN_SEND_WRITE_FAILED")
+    return {op="routing.set_main_send",track_ref=o.actual,enabled=step.after==1}
+  end
   if step.kind=="gain" then
     check(number(t,"D_VOL")==step.before,"PLAN_CHANGED")
     remember(step)
@@ -270,17 +360,20 @@ local function mutate(step)
   check(step.idx,"SEND_FAILED")
   remember(step)
   uncertain=false
-  local err=writer.configure(src,step.idx,step.from-1,step.to-1,0,true,true)
+  local err=writer.configure(src,step.idx,step.from-1,step.to-1,step.mode,not step.midi,true)
   if err then error({error=(err:gsub(" ","_"))},0) end
+  if step.midi then check(r.SetTrackSendInfo_Value(src,0,step.idx,"I_MIDIFLAGS",0),"SEND_MAPPING_FAILED") end
   if step.volume~=1 then
     check(r.SetTrackSendInfo_Value(src,0,step.idx,"D_VOL",step.volume),"SEND_LEVEL_FAILED")
   end
-  local ok,item=existingMatches(src,t,step.idx,step.from,step.to,step.volume)
+  local ok,item=existingMatches(src,t,step.idx,step.from,step.to,step.volume,step.mode,step.midi)
   check(ok,"SEND_READBACK_FAILED")
   return {op="routing.add_send",source_ref=step.src.actual,destination_ref=o.actual,
     destination_channel_count=number(t,"I_NCHAN"),send=item,detector_input="not_checked"}
 end
 local function reverse(step)
+  if step.kind=="remove" then return false end
+  if step.kind=="tempo" then return tempoIO.restore(step,setClock) end
   if step.kind=="init" then
     return setClock(step.old) and r.DeleteTempoTimeSigMarker(proj,0) and r.CountTempoTimeSigMarkers(proj)==0
   elseif step.kind=="region" then
@@ -308,6 +401,10 @@ local function reverse(step)
     if fxEqual(now,step.before) then return true end
     if now~=step.observed then return false end
     return setFx(step,step.before) and fxEqual(fxValue(step),step.before)
+  elseif step.kind=="main" then
+    local now=number(t,"B_MAINSEND")
+    return now==step.before or (now==step.after and r.SetMediaTrackInfo_Value(t,"B_MAINSEND",step.before)
+      and number(t,"B_MAINSEND")==step.before)
   elseif step.kind=="send" then
     if not valid(step.src) then return false end
     local src=step.src.t
@@ -351,13 +448,17 @@ local function run()
     end
   end
   for _,o in pairs(objects) do
-    local t=live(o)
-    if o.n then check(number(t,"I_NCHAN")==o.n,"CHANNEL_READBACK_FAILED") end
+    if not o.removed then
+      local t=live(o)
+      if o.n then check(number(t,"I_NCHAN")==o.n,"CHANNEL_READBACK_FAILED") end
+    end
   end
   -- REAPER may reorder earlier sends when another destination is added.
   -- Resolve by peer and mapping, then publish the final index and actual levels.
   for i,step in ipairs(steps) do
-    if step.kind=="gain" then
+    if step.kind=="main" then
+      check(number(step.dst.t,"B_MAINSEND")==step.after,"MAIN_SEND_READBACK_FAILED")
+    elseif step.kind=="gain" then
       check(number(step.dst.t,"D_VOL")==step.observed,"GAIN_READBACK_FAILED")
     elseif step.node then
       verified[i]=verifyFx(step)
@@ -365,7 +466,7 @@ local function run()
       local src,dst=step.src.t,step.dst.t
       local _,idx,n=reader.sendError(src,dst,{srcChan=step.from-1,dstChan=step.to-1,number=number})
       check(n==1,"SEND_IDENTITY_CHANGED")
-      local matches,actual=existingMatches(src,dst,idx,step.from,step.to,step.volume)
+      local matches,actual=existingMatches(src,dst,idx,step.from,step.to,step.volume,step.mode,step.midi)
       check(matches,"SEND_READBACK_FAILED")
       verified[i].send=actual
     end
@@ -389,7 +490,18 @@ local released=not locked or pcall(r.PreventUIRefresh,-1)
 local ended=pcall(r.Undo_EndBlock2,proj,title,-1)
 pcall(r.TrackList_AdjustWindows,false)
 pcall(r.UpdateArrange)
-result.writes_performed=ok and #steps or #journal
+-- A channel expansion belongs to its send. Folder balancing belongs to
+-- track creation. Retain the physical journal for recovery diagnostics.
+local touched,operations={},0
+for _,step in ipairs(ok and steps or journal) do
+  if step.operation and not touched[step.operation] then
+    touched[step.operation]=true
+    operations=operations+1
+  end
+end
+result.operations_requested=#a-first+1
+result.writes_performed=operations
+result.write_steps=#journal
 result.verified=verified
 result.revision="r"..r.GetProjectStateChangeCount(proj)
 if r.Undo_CanUndo2(proj)==title then result.undo_label=title end

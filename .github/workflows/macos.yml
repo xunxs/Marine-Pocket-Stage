@@ -22,19 +22,18 @@ jobs:
           persist-credentials: false
       - name: Verify the reference artwork
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/windows.zip" https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.1-preview/MARINE_4.1_Preview_Standalone_Win64.zip
-          echo 'c2a703e2ded5f9beacbced32e94c583a57e1666491e2db8ab3c7f0e3dc51ef7c  windows.zip' | (cd "$RUNNER_TEMP" && shasum -a 256 -c -)
-          unzip -q "$RUNNER_TEMP/windows.zip" '*/Profile/Scripts/MarineVSTAGE/assets/arrange/*' -d "$RUNNER_TEMP"
+          echo '6570dadbcf0695b8c35340e704434869219208453de45d3974171f11bed4267f  src/theme/assets/pocket-art.zip' | shasum -a 256 -c -
+          unzip -q src/theme/assets/pocket-art.zip 'Profile/Scripts/MarineVSTAGE/assets/arrange/*' -d "$RUNNER_TEMP"
+          cp src/theme/assets/arrange/MidnightStage.png "$RUNNER_TEMP/Profile/Scripts/MarineVSTAGE/assets/arrange/"
       - name: Render all five wallpapers in a Cocoa test host
-        run: bash src/macos/build_canvas.sh "$RUNNER_TEMP/MARINE_4.1_Preview_Standalone_Win64/Profile"
+        run: bash src/macos/build_canvas.sh "$RUNNER_TEMP/Profile"
       - uses: actions/upload-artifact@v4
         with:
           name: canvas-${{ matrix.os }}
           path: build/reaper_marine_canvas.dylib
           if-no-files-found: error
-      - name: Build the Mac archive from published art
-        run: |
-          python3 build_macos.py "$RUNNER_TEMP/windows.zip"
+      - name: Build the Mac theme and portable profile
+        run: python3 build_release.py --platform macOS --out build
       - name: Check Mac launchers and optional REAPER session
         env:
           TEST_REAPER: ${{ inputs.test_reaper }}

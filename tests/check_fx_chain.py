@@ -76,7 +76,7 @@ H.catalog={
   {"VST3: 人声延迟 (深海)","vocal_delay.vst3"},
 }
 function reaper.GetResourcePath() return H.root or "." end
-function reaper.GetExtState(ns,k) return H.prefs[k] or "" end
+function reaper.GetExtState(ns,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
 function reaper.SetExtState(ns,k,v) H.prefs[k]=v end
 function reaper.DeleteExtState(ns,k) H.prefs[k]=nil end
 function reaper.EnumInstalledFX(i)
@@ -610,7 +610,7 @@ with TemporaryDirectory() as tmp:
     click(tab_x + 76 + 40, 272)
     assert work.catalogOpen
     settle(1)
-    click(cx + 229, 273)                     # expand the library
+    click(right - 32, 273)                     # expand the library
     s = work.pageState(work, "FX_BROWSER")
     assert s.open and work.catalogOpen
     settle(1)
@@ -654,7 +654,7 @@ with TemporaryDirectory() as tmp:
     assert h.names(2) == "VST: Echo (Acme)" and h.order(1) == "gA,gB,gC"
     assert len(h.ops) == 0 and h.undos == u + 1 and h.sel == 1
     # Collapse the expanded library and return to the compact chain.
-    click(28, 273)
+    click(width - 50, 273)
     assert not s.open and work.catalogOpen
     settle(1)
     click(tab_x + 42, 272)                   # compact FX CHAIN tab closes catalog

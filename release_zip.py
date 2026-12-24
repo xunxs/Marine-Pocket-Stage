@@ -12,7 +12,7 @@ DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_4.9.2_Preview_"
+VERSION = "MARINE_5.0.0_"
 WIN_DECK = "UserPlugins/reaper_marine_deck.dll"
 MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
 WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
@@ -63,8 +63,7 @@ def mac_canvas():
 
 
 def mixer_files():
-    # Mac and Native builders use the verified 4.1 art, except the new skins
-    # and both baked night faces. Keep these builds free of Pillow dependencies.
+    # Use the exact tested skins, including all high-DPI layouts.
     keys = (DAY, NIGHT, ART+"ui/midnight.png", ART+"ui/midnight_full.png")
     return {k: (ROOT/"themes"/PurePosixPath(k).name).read_bytes() for k in keys}
 
@@ -74,10 +73,13 @@ def digest(data):
 
 
 def archive(files, name, out, *, include_guide=True):
-    # Reject user settings before opening the destination archive.
+    # Never accept session data, projects or audio in a release.
     for key, data in files.items():
         path = PurePosixPath(key.lower())
-        if ("langpack" in path.parts or path.suffix in (".reaperlangpack", ".reaperkeymap")
+        if (path.name in {"client.json", "client.toml", "session.txt", "binding.lock"}
+                or ".venv" in path.parts or "demo" in path.parts
+                or path.suffix in (".rpp", ".mid", ".wav", ".ogg", ".flac", ".mp3")
+                or "langpack" in path.parts or path.suffix in (".reaperlangpack", ".reaperkeymap")
                 or path.name == "reaper-kb.ini"):
             raise ValueError(key)
         if path.suffix == ".ini" and any(
@@ -118,22 +120,4 @@ def archive(files, name, out, *, include_guide=True):
     checksum = digest(dest.read_bytes())
     dest.with_suffix(".sha256").write_bytes(f"{checksum}  {dest.name}\n".encode())
     print(dest.name, len(items), dest.stat().st_size, checksum)
-
-
-def packages(files, osname, out):
-    # Upgrade existing portable profiles without replacing their INI, project or launchers.
-    archive(files, VERSION+"Standalone_"+osname, out)
-    keys = [DAY, NIGHT, STARTUP, BASE + SCRIPT,
-            ART + "ui/midnight.png", ART + "ui/midnight_full.png"]
-    keys.extend(ART + "arrange/" + name for name in WALLPAPERS)
-    if osname == "Win64":
-        keys.append(ART + "arrange/MarineCanvas.dll")
-        keys.append("Profile/" + WIN_DECK)
-        keys.extend(k for k in files if k.startswith("Source/"))
-    elif osname == "macOS":
-        keys.append("Profile/" + MAC_CANVAS)
-    else:
-        raise ValueError(osname)
-    patch = {k: files[k] for k in keys}
-    patch["README.txt"] = (ROOT/"docs/upgrade.md").read_text("utf-8").encode("utf-8-sig")
-    archive(patch, VERSION+"Update_"+osname, out)
+    return files  # Exact verified payload, including the generated guide, without the manifest.

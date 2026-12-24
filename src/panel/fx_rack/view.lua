@@ -23,13 +23,12 @@ function R.draw(s,now)
     s.justReleased=true
   else s.justReleased=nil end
   local wheel=self.wheel~=0 and (self.wheel<0 and 1 or -1) or 0
-  local action,drop
+  local action,drop,wheelUsed
   local function hit(...) return self:hit(...) end
   local function later(fn) action=fn end
-  local W,H=fit.rectW,fit.rackH
+  local W,H=fit.rackW,fit.rackH
   local D=night.on
   local ink,dim,rose=focus.primary(),focus.soft(),focus.accent()
-  local bg=D and night.bg or CREAM_D
   local edge=D and night.edge or BORDER_LAV
   local card=D and C(30,36,57) or CREAM_L
   local rail=D and C(36,44,68) or CREAM
@@ -44,9 +43,16 @@ function R.draw(s,now)
     focus.label(self,s,x,y,w,h,size,c or ink,align,bold)
   end
   local function key(s,x,y,w,h,style,off)
-    return focus.button(self,x,y,w,h,s,"",style,off)
+    if s=="+ FX" or s=="+ RACK" or s=="OPEN FX" or s=="ENTER RACK" then
+      return focus.button(self,x,y,w,h,s,"",s=="+ FX" and "mint" or "normal",off,15)
+    end
+    local tab=s=="MIX" or s=="MAP" or s=="MACRO"
+    local on=style=="mint" or style=="rose" or style=="gold"
+    local role=tab and "tab" or style=="gold" and "warn" or (on or s=="OFF" or s=="SOLO" or s=="LISTEN") and "switch" or "ghost"
+    return focus.flat(self,x,y,w,h,s,"",role,on,off,h>=24 and 14 or 13)
   end
   local function panel(x,y,w,h,c,b)
+    if c==card then focus.pane(x,y,w,h,true);return end
     rect(x+2,y+2,w-2,h,b,.45)
     rect(x+2,y,w-4,h,b);rect(x,y+2,w,h-4,b)
     rect(x+2,y+1,w-4,h-2,c);rect(x+1,y+2,w-2,h-4,c)
@@ -65,9 +71,12 @@ function R.draw(s,now)
   local function grip(x,y,c)
     for j=0,2 do for k=0,1 do rect(x+k*4,y+j*4,2,2,c,.73) end end
   end
-  local Y=(map or H<335 or s.pick) and 29 or 260
-  local B=H+252
-  local body=Y+47
+  -- Keep exactly the same navigation strip as the parent FX chain. The
+  -- picker uses this strip for its search field, leaving room for results.
+  local Y=296
+  local B=(s.pick and H or max(fit.editorMin,H))+252
+  local body=s.pick and Y+5 or Y+47
+  local navX=self.singlePage and focus.toolLeft() or 10
   local L=10
   local X=min(map and 257 or 333,floor(W*(map and .21 or .25)))
   local Z=W-clamp(floor(W*.23),227,315)
@@ -113,14 +122,17 @@ function R.draw(s,now)
   end
   local function front(x,w)
     panel(x,body,w,B-body,card,edge)
-    rect(x+2,body+1,w-4,34,rail)
+    rect(x+2,body+1,w-4,34,rail,.55)
     sep(x+1,body+35,w-2)
   end
   local function window(id,count,rows,x,y,w,h,seek)
     local limit=max(0,count-rows)
     local off=s.scroll[id] or 0
     if seek then off=seek-1-floor(rows/2) end
-    if hit(x,y,w,h) and not self.shift then off=off+wheel*max(1,rows//5) end
+    if wheel~=0 and hit(x,y,w,h) and not self.shift then
+      local nextOff=clamp(off+wheel*max(1,rows//5),0,limit)
+      if nextOff~=off then off,wheelUsed=nextOff,true end
+    end
     if limit>0 then
       local bar=max(12,floor(h*rows/count))
       if left and hit(x+w-9,y,9,h) then s.drag={bar=id} end
@@ -247,15 +259,14 @@ function R.draw(s,now)
       end
     end
     panel(10,Y+1,W-20,B-Y,card,edge)
-    caption(p.params and "PARAMETERS" or "ADD FX",21,Y+6,100,aqua)
-    txt(p.params and sel.name or lane.path..(sel and "  /  INSERT AFTER  "..sel.name or "  /  INSERT AT END"),138,Y+6,W*.32-145,34,15,ink,0,true)
-    search(floor(W*.33),Y+10,floor(W*.67)-180,p,"Filter by name...")
+    local fieldX=navX+219
+    caption(p.params and "PARAMETERS" or "ADD FX",navX+103,260,113,aqua)
+    search(fieldX,265,W-fieldX-91,p,"Filter by name...")
     local stars={}
     for _,name in ipairs(self.fxStars or {}) do stars[name]=true end
-    if not p.params and key(p.favOnly and "ALL" or "FAV",W-176,Y+10,46,25,p.favOnly and "normal" or "gold") then
+    if not p.params and key(p.favOnly and "ALL" or "FAV",W-79,265,59,25,p.favOnly and "normal" or "gold") then
       p.favOnly=not p.favOnly;p.favKey="";p.filtered=nil
     end
-    if key("BACK",W-110,Y+10,86,25)==1 then later(function() R.back(s) end) end
     if p.q~=p.query or p.loaded~=#p.list then
       p.q,p.loaded,p.filtered=p.query,#p.list,{}
       for _,it in ipairs(p.list) do
@@ -263,7 +274,8 @@ function R.draw(s,now)
       end
     end
     local n=#p.filtered
-    local i,j=window("pick",n,(B-body-33)//30,15,body,W-30,B-body-33)
+    local room=B-body-(H>=116 and 33 or 0)
+    local i,j=window("pick",n,room//30,15,body,W-30,room)
     for a=i,j do
       local it=p.filtered[a]
       local y=body+(a-i)*30
@@ -291,21 +303,21 @@ function R.draw(s,now)
         s.pick=nil;self:searchStop()
       end) end
     end
-    txt(fmt("%d  matches     /     click to %s",n,p.params and "pin" or "insert after the selected FX"),25,B-32,W-50,29,14,dim)
+    if H>=116 then
+      local dest=p.params and sel.name or lane.path..(sel and "  /  INSERT AFTER  "..sel.name or "  /  INSERT AT END")
+      txt(fmt("%d  matches     /     %s",n,dest),25,B-32,W-50,29,14,dim)
+    end
   end
   local function header()
     local y=Y+7
     panel(10,Y+1,W-20,39,rail,edge)
-    if focus.expandButton(self,16,y,true,"") then later(function() R.close(s) end) end
-    icon(58,Y+12,dim)
     local a=W>=1130 and 300 or 179
-    if a==300 then txt("FX RACK",81,y,73,25,0,ink);rect(161,y+1,1,23,edge) end
-    local nx=a==300 and 172 or 83
+    local nx=22
     txt(root.name,nx,y,a-nx-7,25,17,ink,0,true)
     if left and hit(nx,y,a-nx-7,25) then later(function() nameNode(root) end) end
     for i,mode in ipairs({"mix","map","macro"}) do
       if key(mode:upper(),a+(i-1)*62,y,58,25,s.mode==mode and "rose" or "light")==1 then
-        later(function() if s.mode~="macro" then s.lastMode=s.mode end;s.mode=mode;s.reveal=true;s.learn=nil end)
+        later(function() s.mode=mode;s.reveal=true;s.learn=nil end)
       end
     end
     local hits,pos={},nil
@@ -411,7 +423,10 @@ function R.draw(s,now)
     local off=clamp((sel and sel.parent==l and sel.pos or 1)-1-visible//2,0,count-visible)
     if hit(x,y,w,24) and wheel~=0 and sel and sel.parent==l then
       local n=l.kids[clamp(sel.pos+wheel,1,count)]
-      later(function() R.focus(s,n.id) end)
+      if n~=sel then
+        wheelUsed=true
+        later(function() R.focus(s,n.id) end)
+      end
     end
     for i=1,visible do
       local n=l.kids[i+off]
@@ -492,8 +507,7 @@ function R.draw(s,now)
       if mixer then R.editor(s,lane.trim) else later(addMixer) end
     end
     front(X,cW)
-    if key("<",X+7,body+5,30,24,nil,rack==root)==1 then later(function() R.focus(s,rack.id) end) end
-    txt(rack.name.."  /  "..lane.name,X+46,body,cW-213,35,16,ink,0,true)
+    txt(rack.name.."  /  "..lane.name,X+12,body,cW-179,35,16,ink,0,true)
     if key("+ FX",Z-170,body+5,55,24,"rose")==1 then later(function() pick(false) end) end
     if key("+ RACK",Z-111,body+5,62,24,"normal")==1 then later(function()
       local id
@@ -601,8 +615,7 @@ function R.draw(s,now)
     end
     front(X,cW)
     local y,rx=body+5,Z-15
-    if key("<",X+8,y,31,24,nil,rack==root)==1 then later(function() R.focus(s,rack.id) end) end
-    txt(rack.path,X+49,body,cW-330,35,16,ink,0,true)
+    txt(rack.path,X+12,body,cW-293,35,16,ink,0,true)
     if key("+ FX",rx-260,y,50,24,"normal")==1 then later(function() pick(false) end) end
     if key("TRACE",rx-206,y,59,24,s.trace and "mint" or nil)==1 then s.trace=not s.trace end
     if key("-",rx-141,y,26,24)==1 then s.zoom=max(.55,s.zoom-.15);s.reveal=true end
@@ -869,15 +882,48 @@ function R.draw(s,now)
     end
   end
   self.rackNext=nil
-  rect(0,Y-1,W,B-Y+10,bg)
+  focus.backdrop(260,W,B-252)
+  panel(10,260,W-20,35,rail,edge)
+  if self.singlePage then
+    focus.singleNav(self,"FX RACK")
+    if self.activeRack~=s then return end
+  end
+  if focus.backKey(self,navX,R.parent(s)) then
+    s.learn=nil
+    R.back(s)
+    return
+  end
   if s.pick then browser(s.pick)
   else
+    local x=navX+103
+    rect(x,270,4,15,get_track_color_rgb(s.tr) or gold)
+    local nested=rack~=root
+    txt(fmt("%02d   %s",get_tr_num(s.tr,"IP_TRACKNUMBER",0),self:trackLabel(s.tr)),x+12,263,nested and 182 or W-x-35,29,16,ink,0,true)
+    if nested then txt("/   "..rack.path,x+202,263,W-x-225,29,15,dim) end
     header()
     if macro then macros()
     else
       if map then mapView() else mixView() end
       inspector()
     end
+  end
+  if fit.navPart then
+    local p=fit.parts[#fit.parts]
+    local top,h=p[2],p[4]
+    local limit=fit.editorMin-H
+    local thumb=floor(h*h/(h+limit))
+    local at=top-Y
+    if not self.down then s.viewGrab=nil end
+    if not s.drag then
+      if left and hit(W-10,top,10,h) then s.viewGrab=true end
+      if s.viewGrab then
+        s.viewY=clamp(floor((my-top-thumb/2)*limit/(h-thumb)+.5),0,limit)
+      elseif wheel~=0 and my>=260 and not wheelUsed and not self.shift then
+        s.viewY=clamp(at+wheel*48,0,limit)
+      end
+    end
+    rect(W-9,top,8,h,deep)
+    rect(W-8,top+floor(at*(h-thumb)/limit),6,thumb,s.viewGrab and rose or lilac)
   end
   local d=s.drag
   if d and d.x and d.w then R.apply(s,d,(mx-d.x)/d.w) end
@@ -912,7 +958,7 @@ function R.draw(s,now)
     local width=W-x-316
     for i=#self.rackText,1,-1 do
       local a=self.rackText[i]
-      if a[3]<body and a[2]>=x and a[2]<x+width then table.remove(self.rackText,i) end
+      if a[3]>=Y and a[3]<body and a[2]>=x and a[2]<x+width then table.remove(self.rackText,i) end
     end
     rect(x,Y+5,width,30,deep)
     txt(s.message,x+5,Y+5,width-10,30,15,gold,.5,true)

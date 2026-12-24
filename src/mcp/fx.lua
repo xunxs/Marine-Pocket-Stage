@@ -1,3 +1,50 @@
+-- Session-scoped identifiers only. The installed path stays inside REAPER.
+local catalog
+local function installedFX()
+  if catalog then return catalog end
+  requireThat(r.EnumInstalledFX,"CATALOG_UNAVAILABLE")
+  local list,byRef,byName={}, {}, {}
+  for i=0,65535 do
+    local ok,name,id=r.EnumInstalledFX(i)
+    if not ok then break end
+    local format,inst=name:match("^(VST3?)(i?): ")
+    if format and id and id~="" and #name<=256 and utf8.len(name) and not name:find("%c")
+        and label(name)==name and not name:find("\\",1,true) and not name:find(": /",1,true) then
+      local token="v_"..string.format("%016x",fold(fold(fold(5381,key),name),id))
+      local p={plugin_ref=token,name=name,format=format,instrument=inst=="i"}
+      local other=byRef[token] or byName[name:lower()]
+      if other then p.ambiguous=true;other.row.ambiguous=true end
+      local entry={row=p,ident=id}
+      byRef[token],byName[name:lower()]=entry,entry
+      list[#list+1]=p
+    end
+  end
+  catalog={list=list,byRef=byRef}
+  return catalog
+end
+if op=="fx" and a[4]=="installed" then
+  local term,fmt,inst=unpackName(a[5]),a[6],a[7]
+  local offset,limit,version=tonumber(a[8]),tonumber(a[9]),a[10]
+  requireThat(version and not a[11] and offset and offset>=0 and offset%1==0 and limit
+    and limit%1==0 and limit>=1 and limit<=64 and (fmt=="-" or fmt=="VST" or fmt=="VST3")
+    and (inst=="-" or inst=="0" or inst=="1"),"BAD_QUERY")
+  local rows=array()
+  local hash,total=5381,0
+  for _,p in ipairs(installedFX().list) do
+    if (not term or p.name:lower():find(term,1,true)) and (fmt=="-" or fmt==p.format)
+        and (inst=="-" or (inst=="1")==p.instrument) then
+      if total>=offset and #rows<limit then rows[#rows+1]=p end
+      hash=fold(hash,p.plugin_ref)
+      total=total+1
+    end
+  end
+  local tag=string.format("f%016x",hash)
+  requireThat(offset<=total and (version==tag or (offset==0 and version=="-")),"STALE_CURSOR")
+  result.tracks,result.installed,result.total=nil,rows,total
+  if offset+#rows<total then result.next_offset=offset+#rows;result.page_version=tag end
+  return result
+end
+
 -- Per-Action FX lookup. Never cache a host index across requests.
 local trees={}
 local function fxTree(t)

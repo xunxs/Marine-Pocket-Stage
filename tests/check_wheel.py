@@ -43,7 +43,7 @@ def exercise(script, size, saved=None, available=True):
     fit=h.fit
 
     def step(cap=0):
-        x=608+fit.extra if size else 315
+        x=608+fit.extra if size else (213 if fit.singlePage else 315)
         mx,my=fit.point(fit,x+22,13)
         p.set_state(mx=mx,my=my,cap=cap,ps=0)
         p.step(.25)

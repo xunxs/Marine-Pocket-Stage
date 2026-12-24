@@ -384,8 +384,8 @@ def check_audition(code):
         return [a[0] for a in entries()]
 
     def button(name, ymin=260, ymax=1100):
-        for s, x, y, w, hh, _ in entries(ymin, ymax, 0):
-            if s == name:
+        for s, x, y, w, hh, _ in entries(ymin, ymax):
+            if s == name and x < work.sampleLeft:
                 return x + w / 2, y + hh / 2
         raise AssertionError(("button not found", name, entries(260, 1100, 0)))
 
@@ -411,7 +411,7 @@ def check_audition(code):
     work.offsets[3] = 0
     work.rackNext = None
     step()
-    assert work.sampleWide and work.sampleLeft == 258
+    assert work.sampleWide and work.sampleLeft == 250
     assert p.rt.eval("function() return type(_G.H.work.sampleSync) end")() == "table"
     assert p.rt.eval("function() return rawget(_G, 'sampleSync') == nil end")()
 
@@ -721,7 +721,7 @@ def check_unknown_and_fallback(code):
 
     def button(name, ymin=260, ymax=1100):
         for a in work.rackText.values():
-            if str(a[1]) == name and float(a[6]) == 0 and ymin <= float(a[3]) <= ymax:
+            if str(a[1]) == name and a[10] and ymin <= float(a[3]) <= ymax:
                 return float(a[2]) + float(a[4]) / 2, float(a[3]) + float(a[5]) / 2
         raise AssertionError(("button not found", name, texts()))
 
@@ -1060,19 +1060,19 @@ def check_ui_layout(code):
     entries = []
     for a in work.rackText.values():
         entries.append((str(a[1]), float(a[2]), float(a[3]), float(a[4]), float(a[5]), float(a[6])))
-    buttons = {s: (x, y, w, hh) for s, x, y, w, hh, sz in entries if sz == 0}
+    buttons = {s: (x, y, w, hh) for s, x, y, w, hh, sz in entries if x < work.sampleLeft and sz >= 12}
     for name in ("SYNC", "PITCH", "LOOP", "HALF", "2X", "SRC"):
         assert name in buttons, (name, sorted(buttons))
     # Buttons stay in the monitor pane and never overlap each other.
     xs = [(buttons[n][0], buttons[n][0] + buttons[n][2]) for n in ("SYNC", "PITCH", "LOOP", "HALF", "2X")]
-    assert xs[0][0] >= 10 and xs[-1][1] <= 258, xs
+    assert xs[0][0] >= 10 and xs[-1][1] <= work.sampleLeft, xs
     for i in range(len(xs) - 1):
         assert xs[i][1] <= xs[i + 1][0], xs
     assert all(buttons[n][1] >= 260 for n in buttons)
     # The waveform still has room and the list rows are untouched.
     assert work.waveHeight >= 30 and work.syncY and work.syncY > work.waveY
     assert len(work.fileRows) >= 5
-    assert work.sampleLeft == 258
+    assert work.sampleLeft == 250
     work.syncOn = False
     work.saveSampleSyncSettings(work)
     print("OK: expanded browser sync strip layout")

@@ -8,7 +8,7 @@ REPO=ROOT.parents[1]
 sys.path.insert(0,str(REPO/'src/theme'))
 from light_colors import light_colors, selection_colors
 from stage_art import charm,txt,sprite,wings
-import pxfont,pan_dial
+import pxfont,pan_dial,deck_button
 from src.theme import mixer, night_transport, piano
 from build_theme import guides,rgb_int,selected_item,knob_assets
 N='MarinePocketStage_Night'
@@ -105,7 +105,7 @@ def gradient(warm):
     return fade
 
 def rtconfig(b):
-    s=b.decode('utf8')
+    s=deck_button.strip(b.decode('utf8'))
     def label(m):
         key=m.group(1)
         if 'meter.readout' in key and 'master' not in key:return m[0]
@@ -309,7 +309,9 @@ def surface(path,ref):
         return im
     if 'pan_knob_stack' in name:
         style='A' if 'PanA/' in path else 'B' if 'PanB/' in path else 'C'
-        return pan_dial.stack(style,night=True)
+        size=next((pan_dial.DPI_SIZES[int(part)] for part in path.split('/')
+                   if part.isdigit() and int(part) in pan_dial.DPI_SIZES),pan_dial.SIZE)
+        return pan_dial.stack(style,night=True,size=size)
     if name.startswith('transport_'):
         return night_transport.surface(name,ref.size)
     role='fader' if 'thumb' in name else 'groove' if 'volbg' in name or 'panbg' in name else 'wings' if 'marine_wings' in name else 'scroll' if name=='scrollbar.png' else 'on' if name.endswith('_on.png') or name=='track_fx_norm.png' else 'key'
@@ -327,6 +329,7 @@ def create(day):
     with zipfile.ZipFile(io.BytesIO(day)) as z,zipfile.ZipFile(stream,'w',compression=zipfile.ZIP_DEFLATED) as out:
         for path in z.namelist():
             if path.endswith(('/item_volknob.png','/item_volknob_hidpi.png')):continue
+            if path.rsplit('/',1)[-1].startswith(('marine_open','marine_hide','marine_deckPortrait')):continue
             raw=z.read(path)
             if path.endswith('.ReaperTheme'):data=theme()
             elif path.endswith('rtconfig.txt'):data=rtconfig(raw)
@@ -350,7 +353,7 @@ def create(day):
         Image.new('RGB',(8,8),S).save(surface_bg,format='PNG')
         for k in ('toolbar_bg','info_bg'):
             out.writestr(zipfile.ZipInfo(N+'/'+k+'.png',(2026,12,21,0,0,0)),surface_bg.getvalue(),zipfile.ZIP_DEFLATED)
-    return piano.apply(mixer.apply(stream.getvalue(), True), True)
+    return deck_button.apply(piano.apply(mixer.apply(stream.getvalue(), True), True), True)
 
 
 def bg(compact=True):
@@ -425,4 +428,4 @@ def day_shell(archive):
                 data=buf.getvalue()
             out.writestr(entry,data)
         write_knobs(out, 'MarinePocketStage', False)
-    return piano.apply(mixer.apply(s.getvalue(), False), False)
+    return deck_button.apply(piano.apply(mixer.apply(s.getvalue(), False), False), False)

@@ -1,4 +1,5 @@
-"""Small stdio client for the isolated sample. No agent, network or API key."""
+"""Small stdio client for an installed profile or isolated lab. No network or API key."""
+from contextlib import asynccontextmanager
 import argparse
 import array
 import base64
@@ -13,6 +14,30 @@ import uuid
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from setup_client import HERE, PROFILE, PYTHON, launch
+
+
+@asynccontextmanager
+async def connect(profile=None):
+    """Standard local MCP session for agents without native tool registration."""
+    if profile is None:
+        if HERE.name != "MarineMCP" or HERE.parent.name != "Scripts" or not PYTHON.is_file():
+            raise RuntimeError("Run installed Setup_MCP.cmd first or pass an explicit REAPER profile")
+        profile = PROFILE
+    profile = Path(profile).resolve(strict=True)
+    installed = profile == PROFILE and HERE.name == "MarineMCP"
+    entry = launch(profile, PYTHON if installed else sys.executable, HERE / "server.py")
+    if installed:
+        path = HERE / "client.json"
+        try:
+            configured = json.loads(path.read_text("utf8"))["mcpServers"]["marine"]
+        except (OSError, ValueError, KeyError, TypeError):
+            configured = None
+        if configured != entry:
+            raise RuntimeError("Missing or stale client.json. Re-run Setup_MCP.cmd in this profile.")
+    async with stdio_client(StdioServerParameters(**entry)) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        yield client
 
 
 async def mix_demo(client, project, kick, master=False):
@@ -99,18 +124,15 @@ async def mix_demo(client, project, kick, master=False):
 
 async def probe(profile, review=False, fx=False, mix=False, listen=False, inspect=False):
     review = review or fx or mix or listen
-    params = StdioServerParameters(
-        command=sys.executable, args=[str(Path(__file__).with_name("server.py")), "--profile", str(profile)])
-    async with stdio_client(params) as streams, ClientSession(*streams) as client:
-        result = await client.initialize()
-        print("MCP", result.protocolVersion, [t.name for t in (await client.list_tools()).tools])
+    async with connect(profile) as client:
+        print("MCP", [t.name for t in (await client.list_tools()).tools])
 
         async def call(name, expected_error=None, **arguments):
             response = await client.call_tool("marine_" + name, arguments)
             data = response.structuredContent or {}
             if data.get("error") == "NOT_BOUND":
                 mode = "for reviewed changes" if review else "read-only"
-                print(f"请在目标实例的动作列表运行 MARINE MCP: Bind current project {mode} / disconnect。")
+                print(f"可在掌机选择 {'ASK' if review else 'READ'}，或在目标实例的动作列表运行 MARINE MCP: Bind current project {mode} / disconnect。")
                 return None
             print(json.dumps(data, ensure_ascii=False, indent=2))
             if not data or response.isError and data.get("error") != expected_error:
@@ -213,4 +235,7 @@ if __name__ == "__main__":
     parser.add_argument("--listen", action="store_true", help="Iterate from real master WAV feedback")
     parser.add_argument("--inspect", action="store_true", help="Only query the project and first five items")
     args = parser.parse_args()
-    sys.exit(asyncio.run(probe(args.profile, args.review, args.fx, args.mix, args.listen, args.inspect)))
+    try:
+        sys.exit(asyncio.run(probe(args.profile, args.review, args.fx, args.mix, args.listen, args.inspect)))
+    except RuntimeError as error:
+        sys.exit(str(error))

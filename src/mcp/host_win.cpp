@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <filesystem>
 #include <fstream>
@@ -57,6 +58,8 @@ static HANDLE stopEvent,readyEvent,pipeHandle;
 static std::thread worker;
 static std::mutex gate;
 static std::string question,answer;
+// Only an authenticated status lookup may read this immutable in-flight reply.
+static std::string loadingQuery,loadingReply;
 static uint64_t nextId=0, pending=0,active=0;
 static ULONGLONG started=0;
 static bool taken=false;
@@ -132,11 +135,12 @@ static std::string ask(std::string data){
     if(data.empty()||data.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_ ,-")!=std::string::npos)
         return "{\"error\":\"BAD_QUERY\"}";
     if(data.size()+prefix.size()>16384 && !(data.rfind("batch ",0)==0 &&
-        (data.find(" M,")!=std::string::npos || data.find(" E,")!=std::string::npos)))
+        (data.find(" M,")!=std::string::npos || data.find(" E,")!=std::string::npos || data.find(" e,")!=std::string::npos)))
         return R"({"error":"BATCH_TOO_LARGE"})";
     uint64_t id;
     {
         std::lock_guard<std::mutex> lock(gate);
+        if(!loadingQuery.empty() && data==loadingQuery)return loadingReply;
         ResetEvent(readyEvent);
         pending=id=++nextId;
         started=GetTickCount64();

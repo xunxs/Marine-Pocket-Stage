@@ -11,6 +11,36 @@ from build_lab import assemble_action
 
 action = assemble_action()
 lua = LuaRuntime(unpack_returned_tuples=True)
+# Exercise the production insertion check even on hosts without third-party plug-ins.
+execution = (ROOT / "src/mcp/execute.lua").read_text("utf8")
+lua.execute(r'''
+local check,remember=assert,function() end
+local r,reader={},{}
+function r.TrackFX_GetCount(t) return t.count end
+function r.TrackFX_AddByName(t) t.count=1;return 0 end
+function r.TrackFX_GetFXGUID() return "{GUID}" end
+function r.TrackFX_GetOffline(t) return t.offline end
+function reader.fxGet(t,k,name) return t[name] end
+local uncertain
+''' + execution[execution.index("local function pluginIdentity"):execution.index("local function fillMidi")] + r'''
+local function load(id,actual,offline)
+  local t={count=0,fx_ident=actual,fx_name="Serum 2",offline=offline}
+  local entry={ident=id,row={plugin_ref="v_test"}}
+  local ok,result=pcall(appendFx,t,{index=0,dst={actual="t"},plugin="VST3i: Serum 2 (Xfer Records)",entry=entry})
+  if ok then assert(result.plugin_ref=="v_test") else assert(result:find("UNEXPECTED_FX")) end
+  return ok
+end
+local catalog=[[C:\音源\Serum2.vst3<691258006]]
+local actual="c:/音源/serum2.vst3<691258006{56534558667350736572756D20320000"
+assert(load(catalog,actual))
+assert(load("c:/stock.dll","C:/STOCK.dll<-120"))
+assert(not load(catalog,"c:/音源/serum2.vst3<1769899111{56534558667351736572756D20322066"))
+assert(not load(catalog,"c:/音源/serum2.vst3"))
+assert(not load(catalog,(actual:gsub("c:/","d:/",1))))
+assert(not load(catalog,actual,true))
+assert(not load(catalog,""))
+''')
+print("VST3i catalog, runtime class, sibling, path, offline and missing identity OK")
 lua.execute(r'''
 local r={}
 reaper=setmetatable(r,{__index=function(_,key) error("Unexpected host API "..key) end})

@@ -195,7 +195,7 @@ def check_functional(code):
                 break
         return out
 
-    def rack_entries(ymin, ymax, sz=0):
+    def rack_entries(ymin, ymax, sz=None):
         rows = []
         for a in work.rackText.values():
             y = float(a[3])
@@ -204,7 +204,7 @@ def check_functional(code):
         rows.sort(key=lambda r: (r[1], r[2]))
         return rows
 
-    def find_button(name, ymin=320, ymax=356):
+    def find_button(name, ymin=295, ymax=353):
         for s, x, y, w, hh, _ in rack_entries(ymin, ymax):
             if s == name:
                 return x + w / 2, y + hh / 2
@@ -261,9 +261,9 @@ def check_functional(code):
     work.offsets[3] = 0
     work.rackNext = None
     step()
-    assert work.sampleWide and work.sampleLeft == 258
+    assert work.sampleWide and work.sampleLeft == 250
     assert "128 F#m 2b" in tags()
-    assert "? ? ?" in tags()
+    assert "? ? ?" not in tags()  # Unknown fields appear on hover only.
 
     # Same file in deep search keeps identical tags.
     work.fileFilter(work, "vox")
@@ -292,7 +292,10 @@ def check_functional(code):
     assert wait(lambda: work.scan is None and len(work.files) > 0)
     work.sampleWide = True
     step()
-    assert {s for s, *_ in rack_entries(320, 356)} >= {"BPM", "KEY", "BARS", "UNK+"}
+    click(*find_button("..."))
+    step()
+    assert work.sampleTools
+    assert {s for s, *_ in rack_entries(295, 353)} >= {"BPM", "KEY", "BARS", "UNK+"}
 
     def all_deep():
         return wait(lambda: not work.searchBusy and work.fileDeep)

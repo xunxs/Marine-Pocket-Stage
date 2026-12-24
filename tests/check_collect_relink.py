@@ -1204,7 +1204,7 @@ def exercise(script, tmp):
     """)
     refresh()
 
-    def click_text(name, y0=320, y1=360, sz=0):
+    def click_text(name, y0=320, y1=353, sz=14):
         hit = None
         for _ in range(6):
             for s, x, y, w, hh, szi in texts():
@@ -1219,6 +1219,7 @@ def exercise(script, tmp):
         refresh()
 
     # CHECK OFFLINE through the menu
+    click_text("...", 295, 313, 18)
     respond(2)
     click_text("PROJ")
     assert msg() == "MEDIA ONLINE  2 FILES / 2 TAKES", msg()

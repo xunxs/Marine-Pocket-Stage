@@ -87,6 +87,67 @@ local function checkMidiSource(it,take)
     end
   end
 end
+local ccCount=0
+local function midiOptions(body,step,item,len)
+  local rest,pitch,raw=body:match("^(.*),cc,([%d%-]+),([%x%-]+)$")
+  if not rest then return body,"" end
+  local before=step.before
+  check(not before or before.kind=="midi","NOT_MIDI")
+  local detail=""
+  if pitch~="-" then
+    pitch=tonumber(pitch)
+    check(pitch and pitch>=-127 and pitch<=127,"INVALID_TRANSPOSE")
+    if not before or pitch~=before.transpose_semitones then
+      step.pitch,item.transpose_semitones=pitch,pitch
+      detail=string.format(" · 片段移调 %+d 半音",pitch)
+    end
+  end
+  if raw=="-" then return rest,detail end
+  check(raw:match("^%x+$") and #raw%14==0,"INVALID_CC")
+  ccCount=ccCount+#raw//14
+  check(ccCount<=4096,"CC_BATCH_TOO_LARGE")
+  local events,byKey=array(),{}
+  for i=1,#raw,14 do
+    local tick,ch,cc,v=string.unpack(">I4BBB",(raw:sub(i,i+13):gsub("%x%x",function(h)
+      return string.char(tonumber(h,16)) end)))
+    check(tick<len and ch<16 and cc<120 and (v<128 or (before and v==255)),"INVALID_CC")
+    local key=(tick*16+ch)*128+cc
+    check(not byKey[key],"DUPLICATE_CC")
+    local event={tick=tick,channel=ch+1,controller=cc}
+    if v==255 then event.remove=true else event.value=v end
+    byKey[key]=event;events[#events+1]=event
+  end
+  if before then
+    check(not before.looped,"UNSUPPORTED_MIDI_SOURCE")
+    checkMidiSource(step.it,step.take)
+    depend(before.start_tick);depend(len)
+    eachCC(step.take,before,function(e,j,original)
+      local change=byKey[(e.tick*16+e.channel-1)*128+e.controller]
+      if change then
+        check(not change.existing and math.abs(original-e.tick)<1e-5,"AMBIGUOUS_CC")
+        change.existing=j;change.old=e.value
+      end
+    end)
+  end
+  local changed=array()
+  local removed,lanes=0,{}
+  for _,e in ipairs(events) do
+    if e.old~=e.value then
+      if e.remove then removed=removed+1 end
+      changed[#changed+1]=e
+      lanes[e.controller]=true
+    end
+  end
+  if #changed>0 then
+    step.cc=changed;item.cc_changes=#changed;item.cc_removed=removed
+    local controllers=array()
+    for c=0,119 do if lanes[c] then controllers[#controllers+1]=c end end
+    item.controllers=controllers
+    local list=table.concat(controllers,",",1,math.min(#controllers,6))..(#controllers>6 and "…" or "")
+    detail=detail..string.format(" · CC %s 写入 %d，删除 %d",list,#changed-removed,removed)
+  end
+  return rest,detail
+end
 local function planEdit(spec)
   local kind,id,version,data=spec:match("^([eE]),([%w_]+),(%x+),(.+)$")
   check(kind and not seen[id],"DUPLICATE_OPERATION")
@@ -112,6 +173,9 @@ local function planEdit(spec)
     item.op,item.note_count="item.replace_midi",#step.notes
     summary=summary..string.format(" · 替换全部音符 %d → %d，通道 1，保留 CC",before.note_count,#step.notes)
   else
+    local options
+    data,options=midiOptions(data,step,item,before.length_ticks)
+    summary=summary..options
     local pos,len,mute,level,name=data:match("^([%d%-]+),([%d%-]+),([01%-]),([%x%-]+),([%x%-]+)$")
     check(pos,"BAD_QUERY")
     local function field(key,value,label)
@@ -123,6 +187,7 @@ local function planEdit(spec)
     end
     item.op="item.edit"
     if pos~="-" or len~="-" then
+      check(not step.cc,"CC_REQUIRES_FIXED_BOUNDS")
       local start=pos=="-" and before.start_ms or tonumber(pos)
       local duration=len=="-" and before.length_ms or tonumber(len)
       check(start and start>=0 and duration and duration>0 and duration<=before.length_ms+1e-7,"INVALID_ITEM_BOUNDS")
@@ -145,7 +210,7 @@ local function planEdit(spec)
       check(safe(before.name) and before.name~="[hidden]","BAD_NAME")
       if item.name~=before.name then step.name=item.name;summary=summary.." · 改名 "..encode(item.name) end
     end
-    if #step.fields==0 and not step.name then skipped[#skipped+1]=result.operation_index;return end
+    if #step.fields==0 and not step.name and not step.cc and not step.pitch then skipped[#skipped+1]=result.operation_index;return end
   end
   add("edit",item,summary,step)
 end
@@ -154,15 +219,26 @@ local function planInsert(spec)
   check(kind,"BAD_QUERY")
   local o=target(id)
   if kind=="x" then
-    check(stock[body],"UNSUPPORTED_FX")
+    local entry
+    if not stock[body] then
+      check(body:match("^v_%x+$"),"UNSUPPORTED_FX")
+      entry=installedFX().byRef[body]
+      check(entry,"STALE_PLUGIN")
+      check(not entry.row.ambiguous,"AMBIGUOUS_PLUGIN")
+      check(safe(entry.row.name),"UNSAFE_PLUGIN_NAME")
+      depend(entry.row.name);depend(entry.ident)
+    end
     if not o.fxCount then
       o.fxCount=o.new and 0 or r.TrackFX_GetCount(o.t)
       depend(o.fxCount)
       for j=0,o.fxCount-1 do depend(r.TrackFX_GetFXGUID(o.t,j)) end
     end
     result.unchanged[2]=nil
-    add("append_fx",{op="fx.add",track_ref=id,plugin=body,position=o.fxCount+1},
-        "追加 "..body.." 至 "..caption(o),{dst=o,plugin=body,index=o.fxCount})
+    local name=entry and entry.row.name or body
+    local token=entry and body
+    add("append_fx",{op="fx.add",track_ref=id,plugin=name,plugin_ref=token,position=o.fxCount+1},
+        "追加 "..encode(name).." 至 "..caption(o),
+        {dst=o,plugin=name,entry=entry,index=o.fxCount})
     o.fxCount=o.fxCount+1
     return
   end
@@ -178,6 +254,8 @@ local function planInsert(spec)
     item.op,item.file="item.insert_audio",step.name
     detail="插入 Media/"..step.name
   else
+    local options
+    body,options=midiOptions(body,step,item,tonumber(body:match("^%d+,(%d+),")) or 0)
     local tick,len,hex,data=body:match("^(%d+),(%d+),(%x+),(%x+)$")
     tick,len=tonumber(tick),tonumber(len)
     check(tick and tick<=100000000 and len>0 and len<=100000000,"INVALID_MIDI")
@@ -187,7 +265,7 @@ local function planInsert(spec)
     step.length=r.TimeMap2_QNToTime(proj,(tick+len)/960)-step.start
     step.notes=parseNotes(data,len)
     item.op,item.name,item.note_count="item.insert_midi",step.name,#step.notes
-    detail=string.format("插入 MIDI %s · %d 音符",encode(step.name),#step.notes)
+    detail=string.format("插入 MIDI %s · %d 音符",encode(step.name),#step.notes)..options
   end
   clipSpace(o,step.start,step.start+step.length)
   item.start_seconds,item.length_seconds=step.start,step.length

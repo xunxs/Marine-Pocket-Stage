@@ -1,6 +1,14 @@
 -- Expanded FX Library. Keep a separate filter and scroll position so restoring
 -- the three columns also restores the exact compact list the user left.
-local button,label=focus.button,focus.label
+local label=focus.label
+local function button(self,x,y,w,h,name,tip,style,off,sz)
+  if name=="+ ADD" or name=="APPLY" then
+    if style=="mint" and not off then return focus.button(self,x,y,w,h,name,tip,style,off,15) end
+    return focus.flat(self,x,y,w,h,name,tip,"switch",false,off,15)
+  end
+  return focus.flat(self,x,y,w,h,name,tip,y>=295 and name~="..." and "tab" or "ghost",
+    style=="rose" or style=="gold",off,sz or 14)
+end
 local primary,soft,accent=focus.primary,focus.soft,focus.accent
 local ns="MarinePocketStage4"
 local defaultSize=3
@@ -130,16 +138,7 @@ end
 
 local function sidebar(self,s,c)
   local x,y,w,h=10,260,c.x-16,c.height-8
-  rect(x,y,w,h,c.line)
-  rect(x+1,y+1,w-2,h-2,c.paper)
-  rect(x+2,y+2,w-4,30,c.stripe)
-  if focus.expandButton(self,x+7,y+4,true) then return action(self,"close") end
-  for j,dy in ipairs({6,12,3}) do
-    local u=x+38+j*7
-    rect(u,y+8,2,17,soft())
-    rect(u-2,y+8+dy,6,4,accent())
-  end
-  px("FX LIBRARY",x+70,y+10,2,primary())
+  focus.pane(x,y,w,h,true)
   if self.cargo and self.cargo.kind=="ADD FX" and
       (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
     focus.destinations(self,x+5,y+34,w-10,h-38,"ADD FX TO TRACK")
@@ -158,7 +157,7 @@ local function sidebar(self,s,c)
   local bw=tall and floor((w-9)*.58) or (w-104)
   local title=visible==0 and s.names[s.group]
   local k=button(self,x+6,326,bw,25,title and "" or "MY GROUPS  +","CHOOSE / NEW / RENAME / DELETE",title and "gold" or "normal")
-  if title then label(self,title,x+11,326,bw-10,25,16,DEEP,.5,true) end
+  if title then label(self,title,x+11,326,bw-10,25,16,primary(),.5,true) end
   if k then return action(self,"group") end
   if tall then
     local ck=button(self,x+6+bw+3,326,w-9-bw-3,25,"CHAINS","SAVED FX CHAIN PRESETS",s.view=="CHAINS" and "gold" or "light")
@@ -176,7 +175,7 @@ local function sidebar(self,s,c)
     local by=top+((i-1)//2)*30
     local active=s.group==idx
     local key=button(self,a,by,b,25,"",s.names[idx],active and "gold" or "light")
-    label(self,s.names[idx],a+5,by,b-10,25,16,active and DEEP or primary(),.5,true)
+    label(self,s.names[idx],a+5,by,b-10,25,16,active and accent() or primary(),.5,true)
     if key then return action(self,"selectGroup",idx) end
   end
   if not tall then return end
@@ -186,6 +185,8 @@ local function sidebar(self,s,c)
   local rowH=min(44,space//6)
   if space>=204 then
     label(self,"CATEGORY",x+9,top-1,w-18,21,0,soft(),0)
+    spr("heart5",x+w//2-44,top+7,1,accent())
+    spr("heart5",x+w//2+39,top+7,1,accent())
     local lineW=max(0,w//2-70)
     rect(x+8,top+9,lineW,1,c.line)
     rect(x+w-8-lineW,top+9,lineW,1,c.line)
@@ -197,24 +198,28 @@ local function sidebar(self,s,c)
     local v=rule[1]
     local by=top+((i-1)//2)*rowH
     local n=s.counts[v] or 0
-    local style=s.kind==v and "rose" or n==0 and "light" or "normal"
-    local key=button(self,a,by,b,rowH-gap,v,v.."  /  "..n.." FX",style)
+    local key=focus.flat(self,a,by,b,rowH-gap,v,v.."  /  "..n.." FX","pad",s.kind==v,false,14)
     if key then return action(self,"kind",v) end
   end
 end
 
 local pager=focus.rackPager
+local function chainKey(self,x)
+  if focus.backKey(self,x,"CHAIN") then return self:leaveLibrary() end
+end
 local function header(c,self)
   local s=c.state
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
-  local search=w-300
-  local k=focus.searchField(self,"fx_browser",s.query,"Find plug-ins...",x+6,search,"SEARCH / SHIFT: DIALOG")
+  focus.marquee(x+2,w-4)
+  if chainKey(self,x) then return true end
+  local search=w-300-89-focus.compactSpace
+  local k=focus.searchField(self,"fx_browser",s.query,"Find plug-ins...",x+95,search,"SEARCH / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return action(self,"search",nil,k==2) end
     return action(self,"edit")
   end
-  local u=x+search+11
+  local u=x+search+100
   if button(self,u,265,62,25,"RESET","CLEAR ALL FILTERS")==1 then return action(self,"clear") end
   if button(self,u+66,265,77,25,"REFRESH","RELOAD REAPER FX INDEX","normal")==1 then return action(self,"refresh") end
   for i=-1,1,2 do
@@ -226,8 +231,8 @@ local function header(c,self)
   for _,field in ipairs({"format","maker"}) do
     local bw=field=="format" and 88 or min(194,floor(w*.208))
     local val=s[field]
-    local key=button(self,u,295,bw,25,val and "" or field:upper(),"FILTER / RIGHT RESET",val and "rose" or "light")
-    if val then label(self,val,u+6,295,bw-12,25,15,DEEP,.5,true) end
+    local key=focus.flat(self,u,295,bw,25,val and "" or field:upper(),"FILTER / RIGHT RESET","tab",val,false,14,"pick")
+    if val then label(self,val,u+6,295,bw-25,25,15,primary(),.5,true) end
     if key then return action(self,field,nil,key==2) end
     u=u+bw+5
   end
@@ -247,8 +252,10 @@ local function presetHeader(c,self)
   local names=fxGroups.chains(self)
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
-  label(self,"FX CHAIN PRESETS  /  "..#names,x+10,265,max(0,w-190),25,17,primary(),0,true)
-  if button(self,x+w-171,265,96,25,"SAVE TARGET","SAVE TARGET TRACK CHAIN AS PRESET","normal")==1 then
+  focus.marquee(x+2,w-4)
+  if chainKey(self,x) then return true end
+  label(self,"FX CHAIN PRESETS  /  "..#names,x+96,265,w-276-focus.compactSpace,25,17,primary(),0,true)
+  if button(self,x+w-171-focus.compactSpace,265,96,25,"SAVE TARGET","SAVE TARGET TRACK CHAIN AS PRESET","normal")==1 then
     return action(self,"saveChain")
   end
   if #names<=c.rows then pager(c,self,0,0) end
@@ -281,7 +288,7 @@ local function drawChains(self,s,c)
     local edge=c.right-7
     local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,"PREVIEW / APPLY CHAIN")
     if active or hot then
-      rect(x+3,y,edge-x,rh-1,active and (night.on and C(83,53,86) or PINK_LL) or night.on and night.key or C(231,225,253))
+      rect(x+3,y,edge-x,rh-1,active and PINK or night.on and ICE or INDIGO,active and .32 or .14)
       rect(x+3,y,3,rh-1,accent())
     elseif (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
     px(string.format("%02d",idx),x+8,cy,1,soft())
@@ -308,7 +315,8 @@ local function draw(self,s,c)
   -- Carrying a plug-in from the expanded library: the sidebar lists destination
   -- tracks (append on drop) while this area shows the target chain so a drop
   -- between rows inserts at an explicit real position.
-  if self.cargo and self.cargo.kind=="ADD FX" and self.cargo.moved then
+  if self.cargo and self.cargo.kind=="ADD FX" and
+     (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
     local tr=self.dropRow or self:target()
     if tr then
       local top=309
@@ -346,7 +354,7 @@ local function draw(self,s,c)
     local edge=c.right-7
     local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,item.label)
     if active or hot then
-      rect(x+3,y,edge-x,rh-1,active and (night.on and C(83,53,86) or PINK_LL) or night.on and night.key or C(231,225,253))
+      rect(x+3,y,edge-x,rh-1,active and PINK or night.on and ICE or INDIGO,active and .32 or .14)
       rect(x+3,y,3,rh-1,accent())
     elseif (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
     local star=s.starred[item.label] or false
@@ -354,18 +362,18 @@ local function draw(self,s,c)
     local color=starHot and accent() or star and (night.on and YELLOW or C(185,109,28)) or soft()
     for _,run in ipairs(starRuns[star]) do rect(x+7+run[1],cy-5+run[2],run[3],1,color) end
     local chip=item.inst and accent() or soft()
-    label(self,item.format,x+34,y,54,rh,14,chip,0,true)
+    label(self,item.format,x+34,y,54,rh,14,chip,0,true,"lcd")
     local kindW=w>=810 and 104 or 0
     local makerW=min(236,w//5)
     local makerX=edge-112-kindW-makerW
     label(self,item.display,x+91,y,makerX-x-104,rh,sz,primary(),0,active)
     label(self,item.maker=="OTHER" and "" or item.maker,makerX,y,makerW-8,rh,max(14,sz-3),soft())
     if kindW>0 then label(self,item.kind,edge-112-kindW,y,kindW-10,rh,0,chip,.5) end
-    local bh=min(rh-5,26)
+    local bh=min(rh-4,30)
     if button(self,edge-100,cy-bh//2,30,bh,"...","ADD TO / REMOVE FROM GROUP","light")==1 then
       return action(self,"group",item)
     end
-    if button(self,edge-65,cy-bh//2,65,bh,"+ ADD","ADD TO TARGET TRACK",hot and "mint" or "normal",blocked)==1 then
+    if button(self,edge-65,cy-bh//2,65,bh,"+ ADD","ADD TO TARGET TRACK",(hot or active) and "mint" or "normal",blocked,15)==1 then
       return action(self,"add",{track=c.tr,item=item})
     end
     if hot and self.x<edge-100 then

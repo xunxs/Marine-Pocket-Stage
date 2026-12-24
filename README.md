@@ -1,12 +1,37 @@
 # MARINE // POCKET STAGE
 
-**REAPER 7 · Windows x64 / macOS · 4.9.2 Preview**　｜　DJMAX RESPECT V 非官方同人主题
+**Pocket Stage 5.0.0 · MARINE MCP 1.1.0**　｜　REAPER 7 · DJMAX RESPECT V 非官方同人主题
 
-Pocket Stage 停靠在 REAPER 调音台旁。上半区控制播放、循环和当前轨，下半区找轨道、加插件、接路由、挑采样。点各栏标题旁的 **四角图标** 展开一个工具，再点左上角的四角图标回到三栏。
+把调音台旁的小掌机展开成一整页工作区。挑采样、搭效果链、接路由时，点顶栏中间的双翼就能腾出空间。双翼再点一次，播放控制和电平表就回来了。
 
-**[下载 4.9.2 主题](#下载)　·　[MARINE MCP 1.0.0 正式版](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0)　·　[图文使用说明](docs/guide.md)　·　[快捷键速查](#快捷键速查)　·　[常见问题](#常见问题)**
+## 下载
 
-![掌机全景。左上 FIND ALL，下方从左到右是 TRACKS、FX CHAIN 和 ROUTING，RACK 位于中栏第二排](docs/images/guide49/start.png)
+| 你想怎么用 | 只下载这一份 | 解压后第一步 |
+| --- | --- | --- |
+| **第一次用，想一起体验主题、掌机和 AI** | **[全家桶 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Full_Win64.zip)** | 双击 `Start.cmd` 进入独立的空白工作区 |
+| 只用日夜主题和掌机 | **[Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Theme_Win64.zip)** · **[macOS](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_5.0.0_Theme_macOS.zip)** | 在日常 REAPER 里运行 `Install.lua`。只想单独试用就双击 `Start.cmd` 或 `Start.command` |
+| 已有自己的工作区，只想接入或更新 AI | **[MCP 扩展 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/MARINE_MCP_1.1.0_AddOn_Win64.zip)** | 按[扩展安装说明](docs/mcp.md#addon-安装)合并指定文件，再运行 `Setup_MCP.cmd` |
+
+**先安装 [REAPER 7](https://www.reaper.fm/download.php)，再完整解压 ZIP。** 每种方式都保留你的日常键位。全家桶已含主题和 MCP，无需叠装。所有包都不带示例工程或歌曲。Mac 支持 Apple 芯片和 Intel，MCP 目前仅支持 Windows x64。
+
+[启动与升级](#启动与升级)　·　[图文说明](docs/guide.md)　·　[连接 AI](docs/mcp.md)　·　[快捷键](#快捷键速查)　·　[常见问题](#常见问题)　·　[SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/SHA256SUMS.txt)
+
+**全家桶接入 AI**　首次联网运行 `Setup_MCP.cmd`（推荐 64 位 Python 3.12），在掌机选择 **MCP OFF → READ**。把解压路径和下面这句话发给本地 agent。
+
+> 请按这个目录里的 AGENTS.md 接入 MARINE，保留已有配置，再只读查询当前工程的速度、拍号和轨道数。
+
+只用主题无需 Python。需要修改工程时切换到 **ASK**，重连后先预览再确认。云端客户端可能转发工程信息，连接前请确认授权范围。
+
+## 这次更新
+
+- **掌机**　TRACKS、FX RACK、ROUTING、SAMPLES 共用全宽工作区。插件库与机架按相同位置逐层返回，拖动时显示轨道落点。
+- **采样**　多个采样库可以一起搜。拉高窗口后波形仍保持横向比例，在采样页按 ↑ / ↓ 逐个试听。
+- **主题**　修复高分屏下修饰键拖动推子和旋钮的延迟。混音台文件夹用单翼图标，日夜两套包络控制同步更新。
+- **MCP**　支持按已扫描插件引用加载音源与效果器。修复 Serum 2 音源被误判为错误插件而回滚的问题。另支持速度与拍号、MIDI CC、删除与总线路由、批量采样、导出电平和超限警告。[操作与限制](docs/mcp-primitives.md)
+
+![全宽效果链。空轨的信号路径中间是添加按钮](docs/images/workspace/chain.png)
+
+**从哪里打开**　完整安装后，点击原生走带栏右侧的翼心掌机图标即可展开或收起。刚在插件里拧过的参数，点掌机 **FX** 旁的 **包络** 即可在编排区显示。[使用说明](docs/guide.md#显示刚调过的插件包络)
 
 **先找对窗口**　只想收起右边的掌机，在 REAPER 主窗口按 Windows `Ctrl+Shift+P` 或 Mac `⌘+Shift+P`。再次按键可唤回，编排区壁纸保留。下表按界面分区，点名称直接看操作。
 
@@ -24,55 +49,23 @@ Pocket Stage 停靠在 REAPER 调音台旁。上半区控制播放、循环和�
 | 挑六个候选、在原轨上比较 | [展开采样库](#展开采样库) · [BASKET 与 IN MIX](#在原轨比较采样) · [拖放到轨道](#拖放到轨道) |
 | 看频谱和立体声相关度 | [VU 与投影](#vu-电平与示波器) |
 
-宽屏截图来自 Windows REAPER 7.86 的隔离测试工程。六页和浮窗用 4.9 脚本与演示数据绘制。图中的路由、采样、收藏和插件用于说明操作，独立版附带十轨示例。
+宽屏截图来自 Windows REAPER 7.86 的隔离测试工程。六页和浮窗用 4.9 脚本与演示数据绘制。图中的路由、采样、收藏和插件用于说明操作，图中内容仅供演示。
 
-## 下载
+**只换外观**　[日间主题](https://github.com/xunxs/Marine-Pocket-Stage/raw/refs/heads/main/themes/MarinePocketStage.ReaperThemeZip) · [夜间主题](https://github.com/xunxs/Marine-Pocket-Stage/raw/refs/heads/main/themes/MarinePocketStage_Night.ReaperThemeZip)。单独的主题文件仅更换皮肤。掌机、试听和编排区壁纸包含在上面的主题包与全家桶中。[取出五张壁纸](docs/wallpapers.md)
 
-### MARINE MCP 1.0.0 正式版 · Windows x64
+## 启动与升级
 
-让支持 stdio MCP 的客户端查询当前工程、批量编排 MIDI 和音频、接发送、调 FX、编辑包络并在本地导出。掌机顶栏默认 **MCP OFF**。先用 **READ** 查看工程，再用 **ASK** 核对整批修改。**AUTO** 对当前绑定的所有本机客户端开放写入、渲染及短 WAV 读取，重开工程后失效。
+**主题包 · 安装到日常 REAPER 或更新**
 
-**[下载 Full 全家桶 · 主题 + MCP](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Full_Win64.zip)**　解压后双击 `Start.cmd`，从空白工程开始写歌。内含昼夜主题、掌机和独立配置，不带示例音乐。连接 AI 时运行 `Setup_MCP.cmd`，在掌机选择 `MCP OFF → READ`，请本地 agent 按解压目录中的 `AGENTS.md` 接入并只读检查当前工程。
-
-**[带十轨示例的独立包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_Standalone_Win64.zip)** 适合试用示例。**[扩展包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/mcp-v1.0.0/MARINE_MCP_1.0.0_AddOn_Win64.zip)** 适合已有 4.9.2 的用户。[安装、连接和卸载](docs/mcp.md) · [校验文件与版本说明](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/mcp-v1.0.0)
-
-请另装 REAPER 7 x64。连接 MCP 还需 64 位 Python，桥接不需要模型密钥。云端客户端可能转发收到的工程数据。短片段试听需要客户端和模型支持音频。普通主题用户可继续使用下方各平台的安装包。
-
-### Pocket Stage 主题 · Windows 和 macOS
-
-**4.9.2**　优化日夜[钢琴窗与量化网格](#钢琴窗与量化网格)。Windows 完整版在按住或拖动底部横向滚动条时也会持续更新播放线。
-
-**4.9.1**　日夜主题和掌机支持[折叠文件夹轨](#收起文件夹轨)。[SCOPE 小窗](#vu-电平与示波器)默认保留薄荷绿单线，右击可切换五种视图。
-
-先安装 [REAPER 7](https://www.reaper.fm/download.php)。Windows 选 x64，Mac 选 macOS Universal。安装包不含 REAPER 程序和许可证。
-
-| 系统 | 装进日常 REAPER | 单独试用预设布局 | 升级旧独立版 |
-| --- | --- | --- | --- |
-| Windows x64 | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Native_Win64.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Standalone_Win64.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Update_Win64.zip) |
-| macOS · Apple 芯片和 Intel | [Native 完整安装](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Native_macOS.zip) | [Standalone 独立版](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Standalone_macOS.zip) | [Update 升级包](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Update_macOS.zip) |
-
-- **已有自己的工作区、插件和快捷键**，选 Native。只导入过主题也可以直接补装，保留日常设置。
-- **想直接看到预设布局和十轨示例**，选 Standalone。解压到新的可写目录，与日常配置分开。
-- **沿用旧独立版**，选 Update。适用于 4.0 至 4.9.1 独立版，Windows 还支持 3.1.3。日常版升级请重新运行新版 Native。
-- **只换外观**，下载[日间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage.ReaperThemeZip)或[夜间主题](https://raw.githubusercontent.com/xunxs/Marine-Pocket-Stage/main/themes/MarinePocketStage_Night.ReaperThemeZip)。单独的 `.ReaperThemeZip` 含钢琴窗、调音台和原生走带，掌机、快捷键扩展和编排区壁纸需要完整安装。
-
-六个安装包都含 **4 张日间壁纸和 1 张夜景**。[单独下载五张原图](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v4.9.2-preview/MARINE_4.9.2_Preview_Wallpapers.zip) · [补回缺少的壁纸](docs/wallpapers.md) · [全部压缩包与 SHA-256 校验文件](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v4.9.2-preview)
-
-解压后先看包内 **README.txt**。六个安装和升级包还附有 **Guide.html**，双击就能离线看图文说明。源码压缩包和单独的壁纸包不含该文件。
-
-### 启动与升级
-
-**Native 安装或更新**
-
-1. 完整解压，保留 `Install.lua` 旁边的 `REAPER` 文件夹。打开日常 REAPER，停止播放或录音。4.5 及以上旧掌机请先按住 Shift 点掌机画面内的 **×** 彻底退出。
+1. 完整解压，保留 `Install.lua` 旁边的 `Profile` 文件夹。打开日常 REAPER，停止播放或录音。4.5 及以上旧掌机请先按住 Shift 点掌机画面内的 **×** 彻底退出。
 2. 在 **动作 → 显示动作列表 → 新建动作 → 加载 ReaScript** 选择 `Install.lua`，再选中脚本点 **运行**。英文界面为 **Actions → Show action list → New action → Load ReaScript → Run**。
 3. 选“是”让掌机随 MARINE 主题启动，选“否”保留原启动方式。保存工作，完整退出并重开一次 REAPER，加载新版快捷键和采样试听扩展。之后切换日夜无需重启。
 
-**Standalone 启动**　Windows 双击 `Start.cmd`，Mac 双击 `Start.command` 打开十轨示例。日常工作用同目录的 `Studio.cmd` 或 `Studio.command`。示例请另存后再编辑。
+**独立运行**　完整解压到新的可写目录，Windows 双击 `Start.cmd`，Mac 双击 `Start.command`。直接打开原来的 REAPER 仍使用日常配置。
 
-**Update 升级**　保存并退出独立版，先备份旧目录。把新版 `Profile` 合并进旧版同名目录，包含 `Scripts` 和 `UserPlugins`，仅覆盖同名文件。Mac 按住 Option 拖动后选“合并”，若只有“替换”，请取消后逐项复制。改过 `__startup.lua` 的用户请先保留自己的启动逻辑。从原目录启动 Studio。
+**旧版升级**　先另存工程、备份旧目录。旧独立版和全家桶建议解压到新目录，按[升级说明](docs/upgrade.md)迁移。日常安装的主题直接运行新版 `Install.lua`。如果还使用 MCP，请同步更新扩展并重新连接。
 
-[Native 详细步骤与回退](docs/native.md) · [Windows 独立版](docs/windows.md) · [Mac 独立版](docs/macos.md) · [升级与还原](docs/upgrade.md)
+[安装与回退](docs/native.md) · [Windows 独立版](docs/windows.md) · [Mac 独立版](docs/macos.md) · [升级与还原](docs/upgrade.md)
 
 ## 快捷键速查
 
@@ -100,9 +93,9 @@ Pocket Stage 停靠在 REAPER 调音台旁。上半区控制播放、循环和�
 | `S` | 分割媒体对象 | 独奏当前掌机轨道 |
 | `M` | 插入标记 | 静音当前掌机轨道 |
 | `←` / `→` | 向左 / 右移动光标一个像素 | 跳至上一小节 / 下一小节的开头 |
-| `↑` / `↓` | 水平放大 / 缩小 | 上一轨 / 下一轨，锁定时先解锁 |
+| `↑` / `↓` | 水平放大 / 缩小 | 在 SAMPLES 页逐个试听，在 FIND ALL 里预选结果。平时切换轨道，锁定时先解锁 |
 
-**横向掌机的查找和试听**　下方列表可见时按 `/` 打开 **FIND ALL**。在展开的采样库中，鼠标放在列表里按 `↑ / ↓` 逐个试听。展开 **BASKET** 后，鼠标留在采样区，按主键盘 `1–6` 试听候选。正在输入搜索词时先按 `Esc` 退出编辑。
+**横向掌机的查找和试听**　下方列表可见时按 `/` 打开 **FIND ALL**。在 **SAMPLES** 页按 `↑ / ↓` 逐个试听，鼠标可以留在波形或顶栏。展开 **BASKET** 后，鼠标留在采样区，按主键盘 `1–6` 试听候选。正在输入搜索词时先按 `Esc` 退出编辑。
 
 主窗口还可用 `Home` 或 `W` 回工程起点，`Enter` 或 `Ctrl+Space` 播放 / 暂停，`Ctrl+R` 录音，`Ctrl+Z` 撤销，`Ctrl+S` 保存。输入 BPM 时，`Enter` 确认，`Esc` 先取消编辑或试拍预览。
 
@@ -160,7 +153,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 **要看插件槽和发送**，向上拖调音台顶边，在调音台菜单中开启插入效果和发送列表。插件、参数和发送共用声像旋钮与推子之间的空间。长链可以滚动，旁通和离线状态用不同颜色标出。单行通道低于 300 个布局单位时，列表自动收起，仍可点 **FX** 或 **I/O**。多行排列会减少每行可用高度。
 
-[日间电平与插件槽](docs/images/meters-44-day.png) · [长插件链与发送](docs/images/mixer-44.png) · [在右栏看完整插件名](#宽屏浏览器)
+[日间电平与插件槽](docs/images/meters-44-day.png) · [长插件链与发送](docs/images/mixer-44.png) · [在插件库看完整插件名](#宽屏浏览器)
 
 ## 原生走带
 
@@ -199,7 +192,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 ## 外观与壁纸
 
 - **DAY / NIGHT**　按钮显示将要切换到的配色。两套主题共用布局，点击即可切换，工程保持打开。录音期间暂时锁定换肤。
-- **WHEEL · 4.9.2 Windows 预览版**　昼夜按钮左侧可选 **PRECISE** 精准定位或 **FLOW** 连续浏览。默认沿用原生滚轮，右击这个按钮随时恢复。详见[平滑滚轮](docs/guide.md#平滑滚轮)。
+- **WHEEL · Windows x64**　昼夜按钮左侧可选 **PRECISE** 精准定位或 **FLOW** 连续浏览。默认沿用原生滚轮，右击这个按钮随时恢复。详见[平滑滚轮](docs/guide.md#平滑滚轮)。
 - **BG**　调整编排区壁纸。日间可选四张图，强度为 17%、28%、39% 或关闭。夜间可选 6%、10%、15% 或关闭，默认 10%。右击 BG 在日间轮换图片，在夜间轮换强度。
 - **DEBUT / HERO**　左屏点 DEBUT 看动画。点 HERO 或屏幕切到图库，再点可逐张浏览。横向掌机中间的走带插画可以单独点按切换，右击在日间回到上一张，在夜间恢复持麦原图。
 - **Windows**　BG 菜单还能开关星空标尺、静态玻璃高光和“宽屏优先显示混音台”。工程有标记或变速点时标尺装饰会简化。系统菜单与第三方插件可能保留自己的配色。更改 REAPER 实验性深色界面设置后需重启一次。
@@ -211,7 +204,9 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 ![VU 左侧为总线电平，右侧 SCOPE TR 10 是选中轨的素材波形](docs/images/guide49/vu.png)
 
-**隐藏与退出**　移到横向掌机右上角 **DECK** 处会出现 **×**。点它、关闭停靠标签或在掌机内按 `Esc` 都可隐藏掌机。隐藏期间动画和示波器停止刷新，壁纸保留。用[收放快捷键](#唤出与收起)重新打开。想彻底退出脚本并移除背景，按住 Shift 点掌机画面内的 **×**，或在没有编辑输入时按 `Shift+Esc`。
+**专注模式**　点掌机顶栏正中的双翼箭头，收起上半区，给当前工具腾出整窗空间。左上角保留播放、暂停、停止和时间，录音和暂停录音期间会显示 **REC**。专注模式下，掌机的 `R / M / S` 暂停控制录音、静音和独奏，搜索框照常输入。点原位的薄荷色箭头恢复掌机和这三个快捷键。窗口大小和停靠位置保持不变。
+
+**隐藏与退出**　移到横向掌机右上角 **DECK** 处会出现 **×**。点它或关闭停靠标签可隐藏掌机。`Esc` 先结束当前输入、拖动或试听，再逐层返回，退出专注模式后才会隐藏掌机。隐藏期间动画和示波器停止刷新，壁纸保留。用[收放快捷键](#唤出与收起)重新打开。想彻底退出脚本并移除背景，按住 Shift 点掌机画面内的 **×**，或退回普通主页后按 `Shift+Esc`。
 
 <details>
 <summary>查看浮窗布局与操作</summary>
@@ -326,25 +321,25 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 ## 宽屏浏览器
 
-![切换到中间的 FX LIBRARY 后，四角展开键紧挨着 INST，右栏仍然可以切换到 SAMPLES](docs/images/guide49/browse.png)
+![拖动时左侧出现轨道落点，顶部显示目标轨和时间](docs/images/workspace/drop.png)
 
-**先拉高，再拉宽。** 向上拖底部停靠区，再给右侧掌机留够宽度，直到列表上出现筛选按钮。较窄时优先保留效果链和路由，收回紧凑布局后列表自动隐藏。
+向上拉高底部停靠区，或点掌机顶栏正中的双翼箭头进入专注模式。点四个标签直接切页，拖放时按 **Esc** 取消。想先熟悉操作，可下载并用浏览器打开[交互图](docs/deck-interaction.html)。
 
-每栏右上角显示当前位置，例如 **149–159 / 320**。鼠标悬在哪栏，滚轮就只滚动那栏。按住 Shift 滚动或点箭头翻页，拖动滑块快速定位，也能点滚动槽直接跳转。**FIND** 搜索当前栏，**X** 清空搜索词。右击下拉筛选按钮可单独复位该项。
+列表上方显示当前位置，例如 **149–159 / 320**。按住 Shift 滚动或点箭头翻页，拖动滑块快速定位，也能点滚动槽直接跳转。搜索框搜索当前页，**X** 清空搜索词。右击下拉筛选按钮可单独复位该项。
 
 ### 跨栏查找
 
-点掌机顶栏左侧的 **FIND ALL**，或在掌机有焦点时按 `/`。输入 `kick`，按 **↑ / ↓** 预选。轨道行的 **GO** 用来定位，插件行的 **+ ADD** 会写入上方 **TARGET** 所示的轨道，采样行的 **LISTEN** 只试听。编辑时先按 **Esc** 退出输入，再按一次收起搜索，原来各栏的位置会保留。
+点掌机顶栏左侧的 **FIND ALL**，或在掌机有焦点时按 `/`。输入 `kick`，按 **↑ / ↓** 预选。轨道行的 **GO** 用来定位，插件行的 **+ ADD** 会写入上方 **TARGET** 所示的轨道，采样行的 **LISTEN** 只试听。编辑时先按 **Esc** 退出输入，再按一次收起搜索，各页的位置会保留。
 
 ![FIND ALL 输入 kick 后，结果按轨道、插件、采样分组。GO、+ ADD 和 LISTEN 分别执行不同操作](docs/images/guide49/all.png)
 
 ### TRACKS 轨道
 
-在宽调音台点击 **TRACKS** 旁的四角图标展开 **TRACK FINDER**。**LIVE** 显示最近 3 秒有电平的轨道，新出现的轨道追加到末尾。鼠标靠近列表时原有行保持位置，**HOLD** 可固定整份名单，电平照常刷新。想找刚才那一声，用 **RECENT** 按时间回看，或用 **HOT** 按峰值排查。[轨道查找、独听和路由追踪](docs/guide.md#展开-track-finder)
+点 **TRACKS** 打开轨道列表，默认显示 **ALL**。**LIVE** 显示最近 3 秒有电平的轨道，新出现的轨道追加到末尾。鼠标靠近列表时原有行保持位置，**HOLD** 可固定整份名单，电平照常刷新。想找刚才那一声，用 **RECENT** 按时间回看，或用 **HOT** 按峰值排查。[轨道查找、独听和路由追踪](docs/guide.md#展开-track-finder)
 
 ![TRACK FINDER 正在显示五条发声轨，左侧 LIVE 下方是 HOLD，右侧每行有耳机、FX 和 I/O](docs/images/guide49/finder.png)
 
-- **ALL** 可选文件夹轨、收藏、已选、有插件、录音准备或静音轨。**FOLDER** 只显示指定文件夹轨和它的子轨。缩进对应工程里的层级。
+- **STATE** 可筛选文件夹轨、收藏、已选、有插件、录音准备或静音轨。**FOLDER** 只显示指定文件夹轨和它的子轨。缩进对应工程里的层级。
 - 点轨名选中并定位调音台。**FIND** 输入 `VOX` 筛人声，输入 `#32` 或点 **GO** 输入 `32` 直达第 32 轨并清除轨道筛选。点页码跳页。
 - 跨页多选时，先点第一轨，再按住 Shift 点最后一轨。只选择筛选结果里的连续范围。出现 **UNPIN TO SWITCH** 时先解除轨道锁定。
 
@@ -352,9 +347,11 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 **FX CHAIN** 保留信号链顺序和原槽号。按 **STATE** 只看启用、旁通或离线插件，点插件名开关浮窗。点右侧状态标签切换旁通，或在上方 [FX 页](#fx-效果链)按住 **DRY** 短听整轨干声。
 
-点 **FX LIBRARY** 打开已安装插件库，按 **FORMAT** 格式和 **MAKER** 厂商筛选，也能叠加 **FIND** 搜索。分类来自 REAPER 登记的名称，无法识别的厂商归在 **OTHER**。**INST** 只看标为乐器的插件，再点一次 **INST** 取消限制。右击库里的插件名切换收藏，点 **FAV** 只看收藏。点 **FX CHAIN** 返回当前链，右击 **FX LIBRARY** 刷新插件库。
+在 **FX RACK** 点 **ADD FX ›** 只浏览插件，空轨也可以点 **FX LIBRARY**。核对 **TO** 目标轨，点插件行的 **+ ADD** 加入效果链。
 
-宽调音台里，点 **INST** 右侧的四角图标，把下方三栏展开成大号插件库。点插件旁的 **…** 新建“人声”“鼓组”等常用分组，下次直接点左侧组名。用 **TO** 核对目标轨道，再点 **+ ADD**，或直接把插件拖到轨道。点左上角的四角图标收回。左侧 **CHAINS** 还能保存、预览和复用整条效果链。应用前先列出缺失插件、目标轨和插件数，再明确选择追加或替换。[分组、搜索与拖放说明](docs/guide.md#展开插件库和常用分组)
+**返回键固定在四个标签右侧。** 从插件库或最外层机架点 **‹ CHAIN** 回到效果链。从子机架、机架内的插件库或参数列表点 **‹ RACK** 回到上一级机架。**+ NEW RACK** 会立即创建机架，返回后它仍在链中并短暂亮起。想撤销新建，请用 REAPER 的撤销。
+
+点插件旁的 **…** 新建“人声”“鼓组”等常用分组，下次直接点左侧组名。拖插件名到临时出现的轨道列表可直接指定目标轨。左侧 **CHAINS** 还能保存、预览和复用整条效果链。应用前先列出缺失插件、目标轨和插件数，再明确选择追加或替换。[分组、搜索与拖放说明](docs/guide.md#展开插件库和常用分组)
 
 ![FX LIBRARY 在顶部直接输入 Rea，细粉框表示正在输入。下方 TO 指向 Demo Loop，每行右侧有分组菜单和添加键](docs/images/guide49/library.png)
 
@@ -364,7 +361,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 ### FX RACK 插件编组
 
-1. **打开编组。** 选中一条双声道轨，在下方中栏 **FX CHAIN → RACK** 新建空组。已有编组就点名称前带 **[RACK]** 的行。要把连续串联的插件收进一组，按住 Shift 依次点首尾插件名，再点 **GRP**。
+1. **打开编组。** 选中目标轨，在 **FX RACK** 点 **+ NEW RACK** 创建空组。点首尾两行的 **SELECT** 选中连续串联插件，核对数量后点 **GROUP** 编组。点 **CLEAR** 清除选择。已有机架直接点 **[RACK]** 行进入。
 2. **搭一条 Bass 链。** 点 **MIX → + SET → Low protect**。保留 Sub，在 Body 分频器后点 **+ FX** 加失真。**OPEN** 打开插件原界面，**NATIVE** 查看 REAPER 实际接线。还可选 [Parallel drive、Dry + Wet 或 Mid + Side](docs/guide.md#从一条-bass-开始)。
 3. **对比两版。** 选中一条链，点 **A+** 记录参数，调完点 **B+**。点 **A / B** 调回，右击覆盖。快照限本次 Rack 会话，跳过受自动化或链接控制的参数。
 4. **检查分支。** 先调低监听音量。按住 **LISTEN** 短听，松手恢复。**SOLO** 持续独听，再点或按 Esc 恢复。结束独听后再保存或渲染。用 **ROLE** 写链用途，**NOTES** 记下结构和设计思路。
@@ -390,9 +387,9 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 ### ROUTING 路由
 
-右栏顶部常驻 **ROUTING** 和 **SAMPLES** 两个页签。切换时各自保留搜索、筛选和列表位置。
+切换到其他工具时保留各页的搜索和筛选。离开路由页会取消尚未确认的建线预览。
 
-点 **ROUTING** 旁的四角图标展开。**ROUTES** 筛发送 **TO**、接收 **IN** 或硬件输出 **HW**。点轨名跳转，右侧直接拖动发送音量与声像。接收和硬件输出只读。
+点 **ROUTING**。**ROUTES** 筛发送 **TO**、接收 **IN** 或硬件输出 **HW**。点轨名跳转，右侧直接拖动发送音量与声像。接收和硬件输出只读。
 
 ![ROUTING 的左下方有 SIDECHAIN 和 FX RETURN，右侧是 Demo Loop 到四条轨的发送](docs/images/guide49/route.png)
 
@@ -400,21 +397,21 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 ### SAMPLES 采样库
 
-![右栏的 SAMPLES 页。点金色文件夹查看采样，波形和 VOL 在文件列表下方](docs/images/guide49/samples.png)
+![采样页。左侧试听和分类，右侧搜索、筛选和候选列表](docs/images/workspace/samples.png)
 
-1. 点 **SAMPLES → OPEN** 选择采样库文件夹，掌机会在本机记住这个入口。每层文件夹排在采样前面。点金色文件夹原地展开，再点收起。可以同时展开多个文件夹。滚过文件夹后，点列表上方显示的目录名也能收起这一层。浏览和搜索默认跳过名为 `peaks` 的缓存文件夹，磁盘上的文件不会被删除。
+1. 点 **SAMPLES → + ADD LIBRARY** 选择采样库文件夹，掌机会在本机记住这个入口。每层文件夹排在采样前面。点金色文件夹原地展开，再点收起。可以同时展开多个文件夹。滚过文件夹后，点列表上方显示的目录名也能收起这一层。浏览和搜索默认跳过名为 `peaks` 的缓存文件夹，磁盘上的文件不会被删除。
 2. **单击采样就试听，再点从头重播**。点波形可从指定位置试听，右击波形或按 **Esc** 停止。高度不足时波形会收起，单击仍能试听。按住文件名拖动不会触发试听，松在已有轨道上才会插入。
 3. **点行首或波形标题旁的星星** 收藏或取消收藏，不影响正在听的声音。点 **FAV** 只看收藏的采样，再点返回原列表和位置。右击 **FAV** 管理常用文件夹。收藏和最近使用记录保存在本机。
 4. 拖 **VOL** 调整试听音量，滚轮每格 1 dB，最左端静音，右击复位到 −18 dB。最高 −12 dB。重新启动掌机时保留较低设置，较高设置回到 −18 dB。**AUTO** 默认开启，持续偏响的声音会自动衰减，关闭后仍保留峰值限制。试听设置不会写进拖入工程的音频。
-5. 右击文件夹可单独进入，**UP** 回上层，**ROOT** 回库顶层。右击 **OPEN** 刷新目录。**RECENT** 返回最近用过的文件或目录，菜单末尾可清空记录。切走采样页、隐藏掌机或开始录音会停止试听。
+5. 右击文件夹可单独进入，点 **↑** 回上层，点 **LIBRARIES** 回库列表。右击 **LIBRARIES** 刷新。**RECENT** 返回最近用过的文件或目录，菜单末尾可清空记录。切走采样页、隐藏掌机或开始录音会停止试听。
 
 #### 展开采样库
 
-点 **SAMPLES** 会保留三栏。想专心挑声音时，点 **SAMPLES 右侧的四角图标**，采样库会占用掌机下半区。点大波形左上方的四角图标恢复三栏。切换布局时可以继续试听。
+在 **LIBRARIES** 点 **+** 注册目录。点库名进入单库，回到 **LIBRARIES** 搜索可跨所有已启用的库。每个库有独立索引，父子目录不能重复注册。库名右侧 **…** 可改短名称、停用、刷新或移出列表，移出不会删除音频。空目录和断开的磁盘显示 **EMPTY / OFFLINE**，重新接入后再搜索即可。 低频工具集中在筛选行的 **…** 内。
 
 ![采样库已展开，左下方是分类键，右侧 BASKET 的前三格是候选底鼓，第三格处于选中状态](docs/images/guide49/tray.png)
 
-- **A− / A+** 有四档字号，同时调整文件名、路径和搜索文字。右击可用的字号键恢复默认。长名称保留大小写，空间不够时省略中段，方便看清文件后缀。
+- 点筛选行的 **…** 后，用 **A− / A+** 选择四档字号，同时调整文件名、路径和搜索文字。右击可用的字号键恢复默认。长名称保留大小写，空间不够时省略中段，方便看清文件后缀。
 - 拉高停靠区，波形下方会出现 **12 个分类键**。点一次筛选，再点一次取消。高度不足时仍可用 **SOUND** 选分类。
 - 拖动文件时，左侧波形会临时换成轨道列表。松在轨道名上可插到该轨的编辑光标处。要指定时间，直接拖到编排区。
 
@@ -431,10 +428,10 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 #### 快速找声音
 
 - 点 **FIND** 或展开后的 **Find samples...** 搜当前目录及其子目录。比如输入 `vocal 125`，文件名和目录路径合起来包含这两个词的音频都会出现。首次搜索分批读取名称，**SCAN** 表示仍在搜索，已有结果可以先试听。按 **X** 清空全部条件。
-- **4.9 预览版** · 展开的 SAMPLES、FX LIBRARY、TRACK FINDER 和 ROUTING 现在使用相同的行内搜索框。单击直接打字，右击清空关键词，Esc 退出输入并保留筛选。采样、插件库和轨道查找器还可以按住 Shift 点击，调用原生输入框。
+- **全宽工具页** · 展开的 SAMPLES、FX LIBRARY、TRACK FINDER 和 ROUTING 现在使用相同的行内搜索框。单击直接打字，右击清空关键词，Esc 退出输入并保留筛选。采样、插件库和轨道查找器还可以按住 Shift 点击，调用原生输入框。
 - 用 **SOUND** 找底鼓、军鼓、拍手、踩镲、贝斯或人声。**TYPE** 可选 LOOP、SHOT 或音频格式。可与关键词叠加，右击单个筛选键复位。分类来自文件名、目录名和扩展名。展开后可按 **BPM / KEY / BARS** 筛选，点文件行的标签可手工修正。[按工程速度试听和拖放](docs/guide.md#跟工程速度试听)
 - 右击搜索结果进入文件所在目录，点 **BACK** 回到刚才的结果和位置。
-- 掌机有键盘焦点时，把鼠标放在采样列表内，用 **↑ / ↓** 依次试听，**Esc** 停止。移出列表后方向键恢复原有用法。
+- 掌机有键盘焦点、**SAMPLES** 页可见时，用 **↑ / ↓** 依次试听，**Esc** 停止。没有可试听的文件或已到列表边界时，方向键也不会切轨。
 
 **试听输出** 直接使用 REAPER 的预听通道。掌机限制自身的数字采样峰值，实际听感还取决于设备音量和同时播放的其他声音。初次试听请先调低监听音量。出现 **RESTART FOR PREVIEW** 时，确认已更新 UserPlugins，保存工作后重新启动 REAPER。**MEDIA** 可在原生媒体资源管理器里定位当前文件，该窗口有独立的音量控制。
 
@@ -445,7 +442,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 | 从哪里拖 | 放在哪里 | 松开后会发生什么 |
 | --- | --- | --- |
 | **SAMPLES** 的音频文件 | 编排区已有轨道 | 按吸附设置在落点插入，开启 SYNC 时按落点速度换算长度 |
-| **SAMPLES** 的音频文件 | 左栏轨道、轨道控制面板或调音台通道 | 在该轨的编辑光标处插入 |
+| **SAMPLES** 的音频文件 | 临时轨道列表、轨道控制面板或调音台通道 | 在该轨的编辑光标处插入 |
 | **FX LIBRARY** 的插件名 | 目标轨道 | 追加一个新实例 |
 | **FX CHAIN** 的插件名 | 另一轨 | 将该实例连同当前设置复制到目标链尾，保留原实例 |
 | **TRACKS** 左边的轨号 | 另一轨 | 从起点轨向目标轨建立发送。已存在的发送和会构成反馈的连接会被拦截 |
@@ -465,9 +462,9 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 | 日间或夜间音符颜色不同 | 先检查 **颜色映射 → 力度** 和外部色图。打开[钢琴窗说明](#钢琴窗与量化网格)逐项对照 |
 | Mac 上显示 **BG FILE?** 或 **BG WAIT** | 前者请核对五张图片，后者请打开可见的编排区。详见[壁纸排查](docs/wallpapers.md) |
 
-**4.9.2 验证范围**　Windows 已在 REAPER 7.86 的隔离工程中验证日夜钢琴窗播放、横向滑块长按和拖动、回跳、缩放及暂停恢复。Mac 包面向 macOS 11 及以上，包含 Intel 和 Apple 芯片两种架构。本次沿用 4.9 的通用扩展，已核对两种架构和安装清单。本轮未在 Mac 版 REAPER 内实测。Mac 扩展未经 Apple 公证，若有系统提示，请按自己的设备策略处理。
+**验证范围**　Windows 已在 REAPER 7.86 的隔离工程中验证日夜钢琴窗播放、横向滑块长按和拖动、回跳、缩放及暂停恢复。Mac 包面向 macOS 11 及以上，包含 Intel 和 Apple 芯片两种架构。本次沿用 4.9 的通用扩展，已核对两种架构和安装清单。本轮未在 Mac 版 REAPER 内实测。Mac 扩展未经 Apple 公证，若有系统提示，请按自己的设备策略处理。
 
-[回到下载](#下载) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md) · [以往发行版](https://github.com/xunxs/Marine-Pocket-Stage/releases)
+[回到下载](#下载) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md) · [发布页](https://github.com/xunxs/Marine-Pocket-Stage/releases)
 
 ## 源码与反馈
 
@@ -479,7 +476,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 开发者可以在 [pages 目录](src/panel/pages) 中添加掌机标签或宽屏工具。[页面注册示例](docs/build.md#新增掌机页面) 介绍了如何绘制列表、响应点击和按键，以及在切换工程时隔离页面状态。
 
-GitHub 的 Source code 压缩包供开发使用。完整运行素材、编译好的模块和示例工程随 Standalone 发布。反馈显示问题时，请提供 REAPER 版本、屏幕分辨率、系统缩放比例和局部截图，避免上传个人配置或未发布的工程。
+GitHub 的 Source code 压缩包供开发使用。日常使用请选页首的成品 ZIP。反馈显示问题时，请提供 REAPER 版本、屏幕分辨率、系统缩放比例和局部截图，避免上传个人配置或未发布的工程。
 
 ## 致谢
 
