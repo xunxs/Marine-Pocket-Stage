@@ -13,7 +13,7 @@ async def exercise(profile, qa, proc):
     qa("auto")
     async with reviewed_client(profile) as call:
         ref = (await call("project_get"))["project_ref"]
-        rows = (await call("tracks_list", project_ref=ref))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, fields=["track_ref"]))["tracks"]
         track = rows[5]["track_ref"]
 
         async def plan(*ops, error=None):

@@ -56,13 +56,46 @@ class Capture:
         return {"command": command}
 
 
+def check_receipts():
+    # Verify filtering by destination identity *and* span, even for wide or muted sends.
+    dest = dict(name="Bass", number=4, track_ref="bass")
+    wide = dict(peer=dest, destination_first=1, destination_count=4, muted=True, midi_enabled=True)
+    sends = [dict(wide, peer=dict(dest, track_ref="other")), dict(wide, destination_count=3), wide]
+    row = dict(name="Kick", number=2, connection="connected", destination=dest,
+               destination_pair_first=3, sends=sends)
+
+    class Reply:
+        data = dict(tracks=[row], project_ref=project)
+
+        def query(self, command, ref=None):
+            self.last = command
+            return self.data
+
+    host = Reply()
+    args = dict(track_name="Kick", destination_name="Bass", destination_pair_first=3)
+    matched = invoke(host, "marine_routing_get", args)["tracks"][0]["sends"]
+    assert matched == [dict(destination_first=1, destination_count=4, muted=True, midi_enabled=True)]
+    assert len(invoke(host, "marine_routing_get", dict(args, full=True))["tracks"][0]["sends"]) == 3
+    args = dict(idempotency_key="check")
+    host.data = dict(state="applied", warnings=["SAMPLE_PEAK_OVER_0_DBFS"], skipped=[1],
+                     verified=[{"gain_db": -3}], changes=[1], writes_performed=1, write_steps=1)
+    short = invoke(host, "marine_changes_status", args)
+    assert short["warnings"] == host.data["warnings"] and short["skipped"] == [1]
+    assert "write_steps" not in short and "changes" not in short
+    assert invoke(host, "marine_changes_status", dict(args, full=True)) == host.data
+    assert host.last == "status check" and host.data["changes"] == [1]
+    host.data.update(error="PARTIAL_WRITE", state="unknown")
+    assert invoke(host, "marine_changes_status", args) == host.data
+
+
 def check():
+    check_receipts()
     docs = "\n".join((ROOT / "docs" / name).read_text("utf8")
                      for name in ("mcp-lab.md", "mcp-primitives.md"))
     for enabled in (False, True):
         tools = catalog_for(enabled)
         host = Capture(enabled)
-        info = invoke(host, "marine_project_get", {})
+        info = invoke(host, "marine_project_get", {"full": True})
         assert [t.name for t in tools] == info["capabilities"]
         assert info["writes"] == enabled
         assert [t.name for t in tools if not t.annotations.readOnlyHint] == (
@@ -72,6 +105,7 @@ def check():
     for name, schema in schemas.items():
         assert name in docs, name
         Draft202012Validator.check_schema(schema)
+        assert schema["properties"]["full"] == {"type": "boolean"}
     tool = next(t for t in tools if t.name == "marine_changes_preview")
     schema = tool.inputSchema
     ops = schema["properties"]["operations"]
@@ -115,8 +149,12 @@ def check():
     assert not validator.is_valid(request("item.insert_midi", **examples["item.insert_midi"], cc=cc))
     assert not validator.is_valid(request("tempo.write", tempo_version="c"*16,
                                           points=[dict(tick=0, tempo_bpm=95, numerator=3)]))
-    assert not Draft202012Validator(schemas["marine_changes_apply"]).is_valid(dict(
-        plan_id="plan_"+"0"*32, idempotency_key="check", select_round=0, stop=True))
+    apply = Draft202012Validator(schemas["marine_changes_apply"])
+    for opts in ({}, {"full": True}, {"full": False}):
+        args = dict(plan_id="plan_"+"0"*32, idempotency_key="check", stop=True, **opts)
+        apply.validate(args)
+        assert not apply.is_valid(dict(args, select_round=0))
+    assert not apply.is_valid(dict(args, full=1))
     sizes = {k: len(json.dumps(v, separators=(",", ":")).encode()) for k, v in schemas.items()}
     print(f"{len(tags)} operations, {len(tools)} tools. Compact schema bytes: "
           f"preview {sizes[tool.name]}, total {sum(sizes.values())}")

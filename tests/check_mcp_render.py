@@ -28,7 +28,7 @@ async def exercise(profile, qa, proc):
 
     async with reviewed_client(profile) as call:
         project = (await call("project_get"))["project_ref"]
-        rows = (await call("tracks_list", project_ref=project))["tracks"]
+        rows = (await call("tracks_list", project_ref=project, fields=["track_ref"]))["tracks"]
         kick, bus = rows[1]["track_ref"], rows[0]["track_ref"]
         gain = dict(op="track.set_gain", track_ref=kick, delta_db_range=[-6, 3])
         tree = (await call("fx_list", project_ref=project, track_refs=[kick]))["tracks"][0]["fx"]

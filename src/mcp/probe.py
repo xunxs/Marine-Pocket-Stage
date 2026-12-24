@@ -145,7 +145,7 @@ async def probe(profile, review=False, fx=False, mix=False, listen=False, inspec
                 return 1
             page = await call("timeline_get", project_ref=info["project_ref"], view="items", limit=5)
             return 0 if page else 1
-        route = await call("routing_get", track_name="Kick", destination_name="Bass",
+        route = await call("routing_get", full=True, track_name="Kick", destination_name="Bass",
                            destination_pair_first=3, direction="sends")
         if not route:
             return 1

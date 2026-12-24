@@ -16,10 +16,10 @@ async def exercise(profile, qa, proc):
     qa("review")
     bridge = Bridge(profile)
     async with reviewed_client(profile) as call:
-        project = await call("project_get")
+        project = await call("project_get", full=True)
         ref = project["project_ref"]
         assert project["limits"]["rename_operations"] == 80
-        rows = (await call("tracks_list", project_ref=ref, limit=200, fields=[]))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, limit=200, fields=["track_ref"]))["tracks"]
         ids = [t["track_ref"] for t in rows]
         assert len(ids) == 200
 
@@ -147,13 +147,13 @@ async def exercise(profile, qa, proc):
             done=await submit(await plan(ops),key)
             assert len(done["verified"])==len(ops)
             if key=="rename80":
-                updated=(await call("tracks_list",project_ref=ref,limit=80,fields=[]))["tracks"]
+                updated=(await call("tracks_list",project_ref=ref,limit=80,fields=["track_ref"]))["tracks"]
                 assert [t["name"] for t in updated]==[op["name"] for op in ops]
             else:
                 handled=(await call("fx_list",project_ref=ref,track_refs=ids[7:39]))["tracks"]
                 assert all(t["fx"][0]["bypassed"] for t in handled)
             qa("undoBatch")
-            assert (await call("tracks_list",project_ref=ref,limit=200,fields=[]))["tracks"]==rows
+            assert (await call("tracks_list",project_ref=ref,limit=200,fields=["track_ref"]))["tracks"]==rows
             assert (await tree(7))[0]["enabled"]
 
         original = (await tree(3))[1]["fx_ref"]

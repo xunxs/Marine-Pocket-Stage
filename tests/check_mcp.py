@@ -102,7 +102,10 @@ async def client(profile):
         print("MCP", protocol, "cold to route ms", round((time.perf_counter()-start)*1000, 2))
         item = one["tracks"][0]["sends"][0]
         assert item["panel_pair"] == "3/4" and not item["midi_enabled"] and item["source_first"] == 1
-        project = await call("project_get")
+        assert "peer" not in item and "track_ref" not in one["tracks"][0]
+        one = await call("routing_get", full=True, **route)
+        item = one["tracks"][0]["sends"][0]
+        project = await call("project_get", full=True)
         assert project["read_only"] and not project["writes"] and project["name"] == "lab.rpp"
         ref = project["project_ref"]
         assert len(project["capabilities"]) == 8 and "marine_changes_preview" in project["capabilities"]
@@ -112,7 +115,13 @@ async def client(profile):
         await call("tracks_list", "invalid", project_ref=ref, limit=257)
         cursor = (await call("tracks_list", project_ref=ref, limit=2, fields=[]))["next_cursor"]
         page2 = await call("tracks_list", project_ref=ref, cursor=cursor, limit=2, fields=[])
-        assert page2["tracks"][0]["number"] == 3 and len(page2["tracks"][0]) == 3
+        assert page2["tracks"][0]["number"] == 3 and set(page2["tracks"][0]) == {"name", "number"}
+        default = await call("tracks_list", project_ref=ref, cursor=cursor, limit=2)
+        assert default["tracks"] == page2["tracks"]
+        detailed = await call("tracks_list", project_ref=ref, cursor=cursor, limit=2, fields=[], full=True)
+        explicit = await call("tracks_list", project_ref=ref, cursor=cursor, limit=2, fields=["track_ref"])
+        assert explicit["tracks"] == detailed["tracks"] and detailed["project_ref"] == ref
+        assert "track_ref" in explicit["tracks"][0] and "project_ref" not in default
         await call("tracks_list", "STALE_CURSOR", project_ref=ref, cursor=cursor, name_contains="Drums")
         duplicates = await call("routing_get", "AMBIGUOUS_TRACK", track_name="Snare")
         choices = duplicates["candidates"]
@@ -123,7 +132,7 @@ async def client(profile):
         assert [t["number"] for t in selected["tracks"]] == [3, 6]
         tracks = await call("tracks_list", project_ref=ref, name_contains="木管")
         assert len(tracks["tracks"]) == 1 and tracks["tracks"][0]["number"] == 7
-        none = await call("routing_get", track_name="Orchestra", destination_name="Bass",
+        none = await call("routing_get", full=True, track_name="Orchestra", destination_name="Bass",
                           destination_pair_first=3)
         assert none["tracks"][0]["connection"] == "not_connected"
         missing = await call("routing_get", "TRACK_NOT_FOUND", track_name="Missing",

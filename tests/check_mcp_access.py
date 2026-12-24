@@ -52,7 +52,7 @@ async def exercise(profile, qa, proc):
         info = await call("project_get")
         ref = info["project_ref"]
         assert not info["auto_approve"] and info["confirmation_required"]
-        rows = (await call("tracks_list", project_ref=ref, fields=[]))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, fields=["track_ref"]))["tracks"]
         rename = dict(op="track.rename", track_ref=rows[4]["track_ref"], name="Strings")
         gain = dict(op="track.set_gain", track_ref=rows[1]["track_ref"], delta_db_range=[-3, 2])
         scope = dict(max_rounds=2, duration_seconds=60, delivery="compare_only")
@@ -152,7 +152,7 @@ async def exercise(profile, qa, proc):
         info = await fresh("project_get")
         assert not info["auto_approve"] and info["confirmation_required"]
         assert info["project_ref"] != ref
-        tracks = (await fresh("tracks_list", project_ref=info["project_ref"], fields=[]))["tracks"]
+        tracks = (await fresh("tracks_list", project_ref=info["project_ref"], fields=["track_ref"]))["tracks"]
         op = dict(rename, track_ref=tracks[4]["track_ref"])
         p = await fresh("changes_preview", project_ref=info["project_ref"], operations=[op])
         assert p["confirmation"] == "required"

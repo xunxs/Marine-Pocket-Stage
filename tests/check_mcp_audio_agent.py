@@ -71,7 +71,7 @@ def run(reaper: Path, dll: Path, scan_cache: Path | None):
             async def exercise():
                 async with reviewed_client(profile) as call:
                     project = (await call("project_get"))["project_ref"]
-                    rows = (await call("tracks_list", project_ref=project))["tracks"]
+                    rows = (await call("tracks_list", project_ref=project, fields=["track_ref"]))["tracks"]
                     kick = rows[1]["track_ref"]
                     for index, position in enumerate(("post_fx", "post_fader", "master")):
                         render = {"position": position, "start_ms": 0, "duration_ms": 1000,

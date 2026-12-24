@@ -29,7 +29,9 @@ async def check(entry, expected=None):
             assert res.isError and info["error"] == expected and info["next_step"]
             return
         assert not res.isError and info["read_only"] and not info["writes"] and info["track_count"] == 0
-        assert "marine_changes_apply" not in tools and "midi.cc" in info["features"]
+        assert "marine_changes_apply" not in tools and "features" not in info
+        details = (await client.call_tool("marine_project_get", {"full": True})).structuredContent
+        assert "midi.cc" in details["features"] and info["project_ref"] == details["project_ref"]
         return info["project_ref"]
 
 

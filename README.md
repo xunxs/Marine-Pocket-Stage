@@ -16,6 +16,8 @@
 
 [启动与升级](#启动与升级)　·　[图文说明](docs/guide.md)　·　[连接 AI](docs/mcp.md)　·　[快捷键](#快捷键速查)　·　[常见问题](#常见问题)　·　[SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/SHA256SUMS.txt)
 
+**已安装 MCP 1.1.0？** 本次更新默认精简回执。只需[更新两个脚本](docs/mcp.md#已安装用户更新)，可沿用原连接配置。
+
 **全家桶接入 AI**　首次联网运行 `Setup_MCP.cmd`（推荐 64 位 Python 3.12），在掌机选择 **MCP OFF → READ**。把解压路径和下面这句话发给本地 agent。
 
 > 请按这个目录里的 AGENTS.md 接入 MARINE，保留已有配置，再只读查询当前工程的速度、拍号和轨道数。

@@ -7,6 +7,15 @@
 
 [操作与限制](mcp-primitives.md) · [SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.0/SHA256SUMS.txt)
 
+## 已安装用户更新
+
+这次更新保留 MCP 1.1.0 版本号。已装好 1.1.0 且能正常连接的用户，下载上面的 MCP 扩展即可。
+
+1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
+2. 在正在使用的 REAPER 资源目录下备份 `Scripts\MarineMCP` 中的 `server.py` 和 `probe.py`。独立版和全家桶的资源目录为 `Profile`。
+3. 从扩展包的 `Profile\Scripts\MarineMCP` 只复制这两个同名文件到原位置。保留环境和客户端配置，无需重新安装依赖。
+4. 重启 REAPER，选择 READ，重新加载 MCP 工具列表。`marine_project_get` 的参数中出现 `full` 即为更新成功。依赖旧回执字段的客户端在请求顶层加 `"full":true`。
+
 ## Full 快速连接
 
 1. 首次联网运行根目录的 `Setup_MCP.cmd`。看到 Ready 后，在目标工程的掌机顶栏选择 `MCP OFF → READ`。
@@ -54,7 +63,9 @@
 - 在独立副本中比较轨道、总线或母带候选。整曲导出为工程旁 `Media` 里的 48 kHz 立体声浮点 WAV，最长 30 分钟。另存工程副本时共享原媒体。文件只新建，不覆盖，也不随工程撤销。生成文件前请先保存工程。
 - 主要验证了内置插件和独立测试工程。大型工程、第三方插件、外部音源及硬件路由请先用副本验证。自动混音的判断由接入的客户端和模型完成。
 
-1.1.0 还支持按引用加载已扫描的 VST/VST3、批量更新速度与拍号、编辑 MIDI CC 和播放移调、分批删除、设置父轨或主输出直通、批量生成采样，以及在导出后读取峰值、RMS 和超限警告。连接后检查 `marine_project_get` 的 `features` 判断当前服务支持哪些增量能力。
+1.1.0 还支持按引用加载已扫描的 VST/VST3、批量更新速度与拍号、编辑 MIDI CC 和播放移调、分批删除、设置父轨或主输出直通、批量生成采样，以及在导出后读取峰值、RMS 和超限警告。连接后检查 `marine_project_get({"full":true})` 的 `features` 判断当前服务支持哪些增量能力。
+
+本次更新默认精简回执，所有工具可加 `"full":true` 读取原字段。浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。写入后用原 `idempotency_key` 调用 `marine_changes_status` 取详情，切勿为了查看结果重复提交。
 
 ## 排查与卸载
 

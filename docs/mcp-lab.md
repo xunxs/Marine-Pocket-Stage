@@ -45,12 +45,14 @@
 
 ## 八个只读与预览工具
 
+更新后的 1.1.0 默认精简回执。所有工具可在请求顶层传 `"full":true` 获取原字段，下文完整示例按此方式读取。精确查目标声道时默认只列匹配的发送。
+
 | 工具 | 使用约定 |
 | --- | --- |
-| `marine_project_get` | 无参数。返回当前会话的工程引用、宿主版本、权限、能力、轨道总数、播放录音状态、工程时长、当前位置（秒与四分音符）、该位置的速度和拍号与宿主取样时刻 |
-| `marine_tracks_list` | 必填 `project_ref`。可用 `name_contains` 做字面子串过滤，`fields` 指定需要的属性，`item_count` 可核对每轨片段数。传 `[]` 只返回引用、轨名和轨号，跳过音量等可选属性的读取。默认 64 条，最多 256 条。带上原条件，将 `next_cursor` 作为下一页的 `cursor` |
+| `marine_project_get` | 默认返回工程引用、权限、轨道总数、播放录音状态、工程时长、当前位置（秒与四分音符）、该位置的速度和拍号。宿主版本、取样时刻、能力与限制见详情 |
+| `marine_tracks_list` | 必填 `project_ref`。可用 `name_contains` 做字面子串过滤，`fields` 指定需要的属性，`item_count` 可核对每轨片段数。默认或传 `[]` 只列轨名和轨号，按名查找附带引用。批量取引用传 `"fields":["track_ref"]`。默认 64 条，最多 256 条。带上原条件，将 `next_cursor` 作为下一页的 `cursor` |
 | `marine_routing_get` | 可按精确轨名 `track_name` 直接查询，也可给出 `project_ref` 和 `track_refs`。方向为 `sends`、`receives` 或默认的 `both`。返回对端、父轨、发送位置、声道起点与宽度、增益、静音、MIDI 开关和主发送状态 |
-| `marine_fx_list` | 给出 `project_ref` 和 `track_refs`。按先序列出普通轨道 FX、实例及父容器引用、容器内位置和启用状态。`name` 沿用掌机显示名，另列可取得的用户别名 `alias` 和插件原名 `plugin_name`。也可传 `fx_ref` 分页读取单个实例的参数。实验版还可传 `installed` 查询已扫描的 VST/VST3。不返回输入 FX、插件路径或声音 |
+| `marine_fx_list` | 给出 `project_ref` 和 `track_refs`。按先序列出普通轨道 FX、实例及父容器引用、容器内位置和启用状态。`name` 沿用掌机显示名，另列可取得的用户别名 `alias` 和插件原名 `plugin_name`。也可传 `fx_ref` 分页读取单个实例的参数。还可传 `installed` 查询已扫描的 VST/VST3。不返回输入 FX、插件路径或声音 |
 | `marine_audio_measure` | 读取指定轨道的 FX 前片段，返回采样峰值、RMS 和左右声道相关性。需要工程与轨道引用、信号位置和时间范围 |
 | `marine_timeline_get` | `view` 默认 `items`，可传 `track_ref` 过滤。`markers` 同时列出标记和区域。`notes` 和 `cc` 需传 `item_ref`。`tempo` 读取工程的速度与拍号图。每页最多 128 项，按原条件传回 `next_cursor` |
 | `marine_envelope_get` | 指定轨道音量、声像或 FX 参数，读取时间段内的基础包络点、实际单位、曲线和写保护原因。每页最多 256 点 |
@@ -105,7 +107,7 @@
 
 `observed_revision` 可省略。提供时，`revision_changed` 只表示版本有无变化。每次预览都按本次绑定与 GUID 重新定位，重新读取声道、发送及返回路径。重名替换不会接管旧引用。对辅助声道，`DETECTOR_INPUT_NOT_VERIFIED` 提醒调用者仍需另行核对插件检测输入。
 
-`preview_only` 为真，`writes_performed` 为 0。`confirmation_text` 是供人阅读的差异说明。只读绑定不签发计划。提交自填 `confirmed` 或未支持的选项会被拒绝。
+`preview_only` 为真，`writes_performed` 为 0。`confirmation_text` 是供人阅读的差异说明，纯建轨时见详情。只读绑定不签发计划。提交自填 `confirmed` 或未支持的选项会被拒绝。
 
 ## 阶段 3 的整批确认与写入
 
@@ -141,7 +143,7 @@
 | --- | --- |
 | `marine_changes_preview` | 不写工程，不弹窗。允许申请写入的绑定在有实际差异时返回 `plan_id` 和 600 秒有效期。提交后 ASK 审核另计 120 秒。无差异直接返回 `already_satisfied` |
 | `marine_changes_apply` | 首次提交接收 `plan_id` 和 `idempotency_key`。键用 1 至 64 位字母、数字、下划线或短横线。逐批模式下每批只展示一个确认窗，完全授权模式可直接返回执行结果。返回 `awaiting_confirmation` 时尚未写入 |
-| `marine_changes_status` | 用原 `idempotency_key` 查询。批准后宿主自行执行，客户端无需再次提交。成功返回 `applied`、`verified`、`local_refs`、实际修订，宿主生成撤销记录时附 `undo_label` |
+| `marine_changes_status` | 用原 `idempotency_key` 查询。批准后宿主自行执行，客户端无需再次提交。成功返回 `applied`、`verified` 和实际修订，详情含 `local_refs`，宿主生成撤销记录时附 `undo_label` |
 
 **确认与重试。** 确认只在 REAPER 内完成。窗口关闭、拒绝、过期、客户端进程退出、检测到工程切换或录音均阻止待确认批次执行。相同键和计划复用结果，同键换计划或同计划换键均被拒绝。其他请求遇到在途确认返回 `BUSY`，不占键。最多保留 64 份未提交预览和每次绑定 256 份已受理记录。重试不延长有效期。断开宿主绑定后清空内存记录。超时先查状态，`not_found` 表示当前绑定查无记录。遇到 `unknown` 先核实工程，避免重放。
 

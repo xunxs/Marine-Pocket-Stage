@@ -27,10 +27,10 @@ async def exercise(profile, qa, proc):
     qa("review")
     bridge = Bridge(profile)
     async with reviewed_client(profile) as call:
-        project = await call("project_get")
+        project = await call("project_get", full=True)
         assert project["audio_measurement"] and project["task_scope"]
         ref = project["project_ref"]
-        rows = (await call("tracks_list", project_ref=ref, fields=[]))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, fields=["track_ref"]))["tracks"]
         ids = [t["track_ref"] for t in rows]
         kick, zero, bass, midi = [ids[i] for i in (1, 2, 3, 6)]
         window = dict(start_ms=0, duration_ms=4000)
@@ -127,7 +127,7 @@ async def exercise(profile, qa, proc):
         assert not win32gui.IsWindow(hwnd)
         assert (await measure(kick, bass)) == [a,b]
         qa("undoBatch")
-        rows = (await call("tracks_list", project_ref=ref, fields=["gain_db"]))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, fields=["track_ref", "gain_db"]))["tracks"]
         assert rows[1]["gain_db"] == rows[3]["gain_db"] == 0
         print("selected earlier round once, readback, unrelated edits, undo OK")
 
@@ -164,7 +164,7 @@ async def exercise(profile, qa, proc):
                               'error({error="TEST_AFTER_GAIN"},0)'), "utf8")
             failed = await call("changes_apply", "TEST_AFTER_GAIN", **request, select_round=1)
             assert failed["state"] == "rolled_back"
-            tracks = await call("tracks_list", project_ref=ref, fields=["gain_db"])
+            tracks = await call("tracks_list", project_ref=ref, fields=["track_ref", "gain_db"])
             assert tracks["tracks"][1]["gain_db"] == 0 and "Orchestra" in qa("facts")
         finally:
             action.write_text(code, "utf8")
@@ -196,7 +196,7 @@ async def exercise(profile, qa, proc):
         await propose(request,1,[-3,1])
         qa("fader")
         await call("changes_apply", "PLAN_CHANGED", **request, select_round=1)
-        rows = (await call("tracks_list", project_ref=ref, fields=["gain_db"]))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, fields=["track_ref", "gain_db"]))["tracks"]
         assert rows[3]["gain_db"] == -6.02 and rows[1]["gain_db"] == 0
         qa("resetFader")
         request, hwnd = await start("media", options=write)

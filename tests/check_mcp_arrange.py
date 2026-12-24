@@ -26,7 +26,7 @@ async def exercise(profile, qa, proc):
             return await call("changes_preview", error, project_ref=ref, operations=list(ops))
 
         async def tracks():
-            return (await call("tracks_list", project_ref=ref, fields=["fx_count", "sends", "item_count"]))["tracks"]
+            return (await call("tracks_list", project_ref=ref, fields=["track_ref", "fx_count", "sends", "item_count"]))["tracks"]
 
         before = await tracks()
         target = before[5]["track_ref"]
@@ -66,7 +66,7 @@ async def exercise(profile, qa, proc):
         await plan(child, error="INVALID_FOLDER_PARENT")
         await plan(create, child, audio, error="FOLDERS_REQUIRE_CREATE_BATCH")
         p = await plan(create, child, dict(create, local_ref="local_other"))
-        done = await call("changes_apply", plan_id=p["plan_id"], idempotency_key="folder")
+        done = await call("changes_apply", plan_id=p["plan_id"], idempotency_key="folder", full=True)
         assert done["verified"][1]["parent_ref"] == done["local_refs"]["local_keys"]
         qa("undoBatch")
         assert await tracks() == before

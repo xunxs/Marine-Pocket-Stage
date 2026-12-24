@@ -2,6 +2,14 @@
 
 请配套使用 1.1.0 的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
+## 默认回执和详情
+
+同为 1.1.0 时，可通过工具列表中是否有 `full` 参数识别此次更新。更新后所有工具都支持可选的 `"full":true`，只改变返回字段。旧客户端依赖原回执时在请求顶层传入，不放进单项操作。列表的筛选和分页仍生效。
+
+- `marine_tracks_list` 默认或 `fields:[]` 只列轨号和名称。按 `name_contains` 搜索自动附带 `track_ref`，同名时按需加 `parent_name`。批量操作传 `"fields":["track_ref","gain_db"]` 等所需字段。需要全部属性时用 `full:true` 并省略 `fields`。不要用轨号代替引用。
+- 精确查一对声道时，`marine_routing_get` 返回连接结论和匹配的发送。检查父轨、主发送和其他路由时用 `full:true`。
+- 预览保留变更、非空警告和跳过项。纯建轨的文字清单按需读取。写入成功从 `verified` 取新引用。用原请求键调用 `marine_changes_status` 并传 `full:true` 查看完整回执，包括 `local_refs`。不要为查详情重提写入。错误保留原信息。
+
 ## 第一轮调用前
 
 调用 `marine_project_get({})`，核对工程和授权。普通批次最多 32 个操作，纯改名最多 80 个。桥接请求按编码后字节计，普通 16 KiB，含 MIDI 的大请求 256 KiB，响应上限 512 KiB。超过时按完整操作拆批。每批分别校验并产生自己的撤销点。
@@ -58,14 +66,14 @@
 ### 解析回执
 
 - 参数校验失败也会返回 `structuredContent`。读取 `error=INVALID_ARGUMENTS`、`path` 和 `reason`。`lane="fx"` 仅用 `fx_ref`、`param_ref` 定位，音量与声像才传 `track_ref`。`marine_fx_list` 的 `track_refs` 视图不能带 `limit` 或 `cursor`。
-- 事务回执的 `operations_requested` 是请求数，`writes_performed` 按实际涉及的逻辑操作计数，`write_steps` 记录底层步骤。一次发送附带扩声道仍算一项。另看 `state` 判断是否回滚。文件数量用 `files_created`。
+- 事务回执的 `operations_requested` 是请求数，`writes_performed` 按实际涉及的逻辑操作计数，`write_steps` 记录底层步骤，精简回执在成功且两者相等时省略它。一次发送附带扩声道仍算一项。另看 `state` 判断是否回滚。文件数量用 `files_created`。
 - `UNKNOWN_REQUEST` 与 `state="not_found"` 表示当前绑定没有该请求记录。切换工程或断开重连可能清除历史，这不能证明以前没有写入。`state="unknown"` 表示结果无法确认，先核查工程，避免重复提交。
 
 ## 连接当前工程
 
 1. Full 目录首次运行 `Setup_MCP.cmd`。用同目录的 `Start.cmd` 打开独立工作区，在掌机为目标工程选择 READ。没有掌机时，在 REAPER 动作列表选择 MARINE MCP 的只读绑定动作。
 2. 支持 stdio 的客户端只需导入生成的 `client.json` 中的 `mcpServers.marine`。使用 [Codex 的 TOML 配置](https://developers.openai.com/codex/mcp/) 时可合并 `client.toml` 的服务条目。保留其他条目。已有同名服务指向别处时，请使用不同名称。移动工作区后重新运行设置并更新客户端路径。
-3. 重新加载 MCP，调用 `marine_project_get({})`。核对当前工程的速度、拍号、轨道数和 `permissions`。请读取 `features`、`limits`、`saved` 和 `master_fx_writable`，按本次绑定判断可用能力。权限仍以当前会话的工具列表为准。
+3. 重新加载 MCP，调用 `marine_project_get({})`。核对当前工程的速度、拍号、轨道数和 `permissions`。需要详情时加 `"full":true` 读取 `features`、`limits`、`saved` 和 `master_fx_writable`，按本次绑定判断可用能力。权限仍以当前会话的工具列表为准。
 4. 未绑定、绑定已变更或宿主忙时先看 `error` 和 `next_step`。`Check_MCP.cmd` 可验证本地通道。换工程或改绑后请重新连接、获取引用。无需写入任何东西来测试连通性。
 
 ### 当前 agent 没有预注册工具

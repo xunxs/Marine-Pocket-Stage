@@ -81,7 +81,7 @@ async def exercise(profile, qa, proc, *, expire=False):
         project = await call("project_get")
         ref = project["project_ref"]
         assert project["writes"] and project["confirmation_required"]
-        rows = (await call("tracks_list", project_ref=ref, fields=[]))["tracks"]
+        rows = (await call("tracks_list", project_ref=ref, fields=["track_ref"]))["tracks"]
         kick, bass, orch = [rows[i]["track_ref"] for i in (1, 3, 4)]
         def send(dst, src=kick):
             return dict(op="routing.add_send", source_ref=src, destination_ref=dst,
@@ -157,7 +157,13 @@ async def exercise(profile, qa, proc, *, expire=False):
         assert done["state"] == "applied" and done["writes_performed"] == 4 and done["write_steps"] == 6, done
         assert done["undo_label"].startswith("MARINE MCP")
         assert qa("facts") == f"{len(rows)+1}|弦乐组|3|4"
-        bus = done["local_refs"]["local_bus"]
+        assert "local_refs" not in done and "changes" not in done
+        detail = await call("changes_status", idempotency_key="one", full=True)
+        assert detail["verified"] == done["verified"] and detail["changes"] == p["changes"]
+        bus = detail["local_refs"]["local_bus"]
+        assert done["verified"][0]["track_ref"] == bus
+        focused = await call("routing_get", track_name="Kick", destination_name="Bass", destination_pair_first=3)
+        assert len(focused["tracks"][0]["sends"]) == 1
         live = await call("routing_get",project_ref=ref,track_refs=[kick],direction="sends")
         sends = live["tracks"][0]["sends"]
         assert len(sends)==3 and {s["peer"]["track_ref"] for s in sends} == {bus,bass,orch}
@@ -239,7 +245,7 @@ async def exercise(profile, qa, proc, *, expire=False):
         assert bulk["writes_performed"] == 20 and len(bulk["verified"]) == 20
         assert not review(proc.pid)
         qa("undoBatch")
-        restored = (await call("tracks_list", project_ref=ref, fields=[]))["tracks"]
+        restored = (await call("tracks_list", project_ref=ref, fields=["track_ref"]))["tracks"]
         assert rows == restored
         print("Twenty real track renames in one confirmation and one undo OK")
         last = await plan([create])

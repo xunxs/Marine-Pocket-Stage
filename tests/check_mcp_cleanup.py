@@ -18,14 +18,14 @@ async def exercise(profile, qa, proc):
         async def apply(key, *ops, deny=False):
             preview = await plan(*ops)
             assert preview["expires_in_seconds"] == 600
-            req = dict(plan_id=preview["plan_id"], idempotency_key=key)
+            req = dict(full=True, plan_id=preview["plan_id"], idempotency_key=key)
             data = await call("changes_apply", **req)
             assert data["state"] == "awaiting_confirmation"
             decide(proc, not deny)
             if deny:
                 return await call("changes_status", "USER_DECLINED", idempotency_key=key)
             for _ in range(300):
-                data = await call("changes_status", idempotency_key=key)
+                data = await call("changes_status", idempotency_key=key, full=True)
                 if data["state"] == "applied":
                     break
                 await asyncio.sleep(.05)

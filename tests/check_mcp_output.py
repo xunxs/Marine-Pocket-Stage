@@ -98,7 +98,7 @@ async def exercise(profile, qa, proc):
         await apply("music",dict(op="track.create", name="Glass", local_ref="local_a"),
                     dict(op="item.insert_audio",track_ref="local_a",file="Bell.wav",start_ms=0),
                     dict(op="item.insert_audio",track_ref="local_a",file="Bell.wav",start_ms=5900))
-        track=(await call("tracks_list",project_ref=ref))["tracks"][0]["track_ref"]
+        track=(await call("tracks_list",project_ref=ref, fields=["track_ref"]))["tracks"][0]["track_ref"]
         await apply("copy",dict(op="project.save_copy",stem="Draft"))
         assert "Bell.wav" in (folder/"Draft.rpp").read_text("utf8")
         assert (await call("project_get"))["name"] == "lab.rpp"
@@ -113,7 +113,7 @@ async def exercise(profile, qa, proc):
         for field,value in (("sample_peak_dbfs",max(map(abs,samples))),
                             ("rms_dbfs",math.sqrt(sum(v*v for v in samples)/len(samples)))):
             assert abs(mix["audio"][field]-20*math.log10(value)) < .00001, mix
-        assert not mix["audio"]["over_0_dbfs"] and not mix["warnings"]
+        assert not mix["audio"]["over_0_dbfs"] and not mix.get("warnings")
         await apply("reroute",dict(op="track.create",name="Bus",local_ref="local_bus"),
                     dict(op="routing.add_send",source_ref=track,destination_ref="local_bus",
                          source_channels=[1,2],destination_channels=[1,2]),
