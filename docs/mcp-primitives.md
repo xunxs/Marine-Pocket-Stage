@@ -69,7 +69,11 @@
 
 ### 合成及导出
 
-`saved=false` 时请用户先在 REAPER 中选择工程保存位置。`project.save_copy` 只保存副本。把 1 至 8 条 `media.synthesize` 放进同一批，每条的 `stem` 必须互异，忽略大小写。一次确认后由同一后台实例生成。成功后用下一批 `item.insert_audio` 放置到轨道。`project.render` 和 `project.save_copy` 仍各自单独提交。输出不覆盖已有文件，也不进入工程撤销栈。若返回 `OUTPUT_PARTIAL`，按 `files_created` 核对已发布的前几项。
+`saved=false` 时，停止走带，单独预览并提交 `[{"op":"project.save_first","stem":"Session01"}]`。REAPER 在本机录音目录下新建 `Session01/Session01.rpp` 并将当前标签绑定到它。再次读取 `marine_project_get.saved`，确认后再预览后续操作。目录已存在时换一个名字。需要指定位置或使用已有的 Media 文件夹时，请用户在 REAPER 中选择保存位置。首次保存不搬移任何媒体。
+
+`project.save_copy` 只保存副本。把 1 至 8 条 `media.synthesize` 放进同一批，每条的 `stem` 必须互异，忽略大小写。一次确认后由同一后台实例生成。成功后用下一批 `item.insert_audio` 放置到轨道。`project.render` 和 `project.save_copy` 仍各自单独提交。输出不覆盖已有文件，也不进入工程撤销栈。若返回 `OUTPUT_PARTIAL`，按 `files_created` 核对已发布的前几项。
+
+渲染预检遇到 `SOURCE_UNAVAILABLE` 时，先用返回的 `track_ref` 调 `marine_timeline_get(view="items")`，按 `item_ref` 和 `start_ms` 找到片段并核对音源。优先恢复媒体链接，保留剪辑和包络。连续参数接受 `+3 dB` 和 `-1 dBTP`，单位需匹配插件显示，dB 与 dBTP 分开核对。
 
 `project.render` 回执的 `audio.sample_peak_dbfs` 为采样峰值，`audio.rms_dbfs` 为双声道所有样本的均方根，静音值为 `null`。当 `audio.over_0_dbfs=true` 时，`warnings` 含 `SAMPLE_PEAK_OVER_0_DBFS`。浮点 WAV 仍然导出，不自动限幅或归一化。交付前可调整总线再复测。这两个读数不测真峰值或 LUFS。
 

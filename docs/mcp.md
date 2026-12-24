@@ -9,7 +9,7 @@
 
 ## 已安装用户更新
 
-Pocket Stage 5.0.1 保留 MCP 1.1.0。已装掌机 5.0.0 且完成上次 MCP 更新的用户，退出 REAPER 并备份后只需替换下表中的掌机脚本。仅使用最新版 MCP 的用户无需更新。若旧版服务还没有 `fx.writable_enum`，请按以下步骤更新。
+上方链接为 Pocket Stage 5.0.1 正式版。首次保存、渲染源定位和 dBTP 支持目前仅在本地实验包中提供。试用时请从同一份实验包同步更新下表中的扩展和脚本。仅从掌机 5.0.0 升级至正式版 5.0.1 时只需替换掌机脚本。
 
 1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
 2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
@@ -20,7 +20,7 @@ Pocket Stage 5.0.1 保留 MCP 1.1.0。已装掌机 5.0.0 且完成上次 MCP 更
    | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py`、`probe.py` |
    | `Scripts\MarineVSTAGE` | 已装 5.0.0 掌机的用户可替换 `MARINE_VSTAGE_Panel.lua`，获得竖排浮窗和小窗专注布局 |
 
-3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.writable_enum`。遇到版本不一致时先核对上表，尤其是 DLL 和两份 Lua。已正常连接的用户无需重新安装依赖。
+3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.writable_enum`，首次保存实验包还应含 `project.save_first`。遇到版本不一致时先核对上表，尤其是 DLL 和两份 Lua。已正常连接的用户无需重新安装依赖。
 
 ## Full 快速连接
 
@@ -66,7 +66,7 @@ Pocket Stage 5.0.1 保留 MCP 1.1.0。已装掌机 5.0.0 且完成上次 MCP 更
 - 查询轨道、文件夹、路由、FX、参数、时间线、MIDI 和基础包络。可批量建轨、改名、建立发送、添加内置 FX、设置旁通和调整参数。
 - 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。MIDI 音符替换会替换片段的全部音符，新音符写入通道 1。
 - 在指定时间段写入或清除轨道音量、声像和 FX 参数的基础包络点。保留结束边界与区间外的点，邻段插值仍可能变化。暂不编辑 Automation Items。
-- 在独立副本中比较轨道、总线或母带候选。整曲导出为工程旁 `Media` 里的 48 kHz 立体声浮点 WAV，最长 30 分钟。另存工程副本时共享原媒体。文件只新建，不覆盖，也不随工程撤销。生成文件前请先保存工程。
+- 在独立副本中比较轨道、总线或母带候选。整曲导出为工程旁 `Media` 里的 48 kHz 立体声浮点 WAV，最长 30 分钟。另存工程副本时共享原媒体。文件只新建，不覆盖，也不随工程撤销。
 - 主要验证了内置插件和独立测试工程。大型工程、第三方插件、外部音源及硬件路由请先用副本验证。自动混音的判断由接入的客户端和模型完成。
 
 1.1.0 还支持按引用加载已扫描的 VST/VST3、批量更新速度与拍号、编辑 MIDI CC 和播放移调、分批删除、设置父轨或主输出直通、批量生成采样，以及在导出后读取峰值、RMS 和超限警告。连接后检查 `marine_project_get({"full":true})` 的 `features` 判断当前服务支持哪些增量能力。
@@ -84,6 +84,6 @@ Pocket Stage 5.0.1 保留 MCP 1.1.0。已装掌机 5.0.0 且完成上次 MCP 更
 - 遇到 `BUSY` 时查询正在执行的任务，原客户端可以用该任务的 `plan_id`、`idempotency_key` 和 `stop: true` 停止它。遇到 `RENDERER_DIALOG_BLOCKED` 时，离线副本已关闭，未导出音频。请在 REAPER 检查插件路径、授权提示和缺失媒体，解决后重新预览。
 - 停用时选 OFF，并在客户端移除 marine 项。独立版在备份自己的工程和媒体后即可移走。AddOn 退出目标 REAPER 后移除安装的 DLL 和 MarineMCP 目录，恢复原掌机脚本及先前备份。
 
-**开始前**　先在 REAPER 中保存工程，再使用文件类操作。Master FX 不开放写入。可以使用普通 Mix Bus 轨集中处理，添加发送后检查源轨直通，防止声音叠加。比较推子调整请用 `post_fader` 或 `master`。同轨 `post_fx` 位于推子前。
+**开始前**　未保存工程可在停止走带后单独提交 `project.save_first`。当前标签将保存到本机录音目录下全新的 `<stem>/<stem>.rpp`。要指定位置，请先在 REAPER 中手动保存。Master FX 不开放写入。可以使用普通 Mix Bus 轨集中处理，添加发送后检查源轨直通，防止声音叠加。比较推子调整请用 `post_fader` 或 `master`。同轨 `post_fx` 位于推子前。
 
 [工具与限制](https://github.com/xunxs/Marine-Pocket-Stage/blob/main/docs/mcp-lab.md) · [问题反馈](https://github.com/xunxs/Marine-Pocket-Stage/issues)

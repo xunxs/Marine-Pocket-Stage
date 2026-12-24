@@ -274,3 +274,24 @@ for field, value, reason in (("automatable", "0", "DISCRETE_PARAM"), ("automatab
     assert choice()["blocked_reason"] == reason, choice()
     env[field] = previous
 print("Enums: step positions, changed options, ambiguous labels, actions and automation guards OK")
+
+lua.execute("""
+function reaper.TrackFX_GetParameterStepSizes() return false end
+function reaper.TrackFX_FormatParamValueNormalized(t,i,k,x)
+  return true,string.format("%+.2f ",20*x-10)..suffix
+end
+function reaper.TrackFX_GetFormattedParamValue() return true,"-10.00 "..suffix end
+""")
+
+def display(text):
+    return query(f"batch u,{fx},{row['param_ref']},{text.encode().hex()}")
+
+env.suffix = "dB"
+assert display("+3 dB")["changes"] == display("3 dB")["changes"]
+assert display("+3 dB")["changes"][0]["display_after"] == "+3.00 dB"
+assert display("3 dBTP")["error"] == "DISPLAY_UNIT_UNAVAILABLE"
+env.suffix = "dBTP"
+assert display("-1 dbtp")["changes"][0]["display_after"] == "-1.00 dBTP"
+assert display("-1 dB")["error"] == "DISPLAY_UNIT_UNAVAILABLE"
+assert display("12 foounits")["error"] == "BAD_DISPLAY_VALUE"
+print("Numeric displays: signed gain, dBTP and distinct unit matching OK")

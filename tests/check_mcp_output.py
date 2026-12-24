@@ -6,6 +6,7 @@ import array
 import math
 import sys
 import tempfile
+import wave
 from check_mcp import host, compile_host
 from check_mcp_writes import decide, reviewed_client
 
@@ -18,6 +19,96 @@ def check_wave(path, frames):
     samples = array.array('f',wav[start:start+frames*8])
     assert .001 < max(map(abs,samples)) < 30
     return samples
+
+
+async def first_save(profile, qa, proc):
+    assert profile.parent.name.startswith("MCP-qa-")
+    qa("firstDir")  # Assert the effective recording path is inside this disposable profile.
+    qa("review")
+    async with reviewed_client(profile) as call:
+        project = await call("project_get")
+        assert not project["saved"]
+        ref = project["project_ref"]
+        first = dict(op="project.save_first", stem="First")
+        copy = dict(op="project.save_copy", stem="Copy")
+
+        async def plan(*ops, error=None):
+            return await call("changes_preview", error, project_ref=ref, operations=list(ops))
+
+        blocked = await plan(copy, error="SAVE_PROJECT_FIRST")
+        assert "project.save_first" in blocked["next_step"]
+        insert = [dict(op="track.create", name="Sample", local_ref="local_sample"),
+                  dict(op="item.insert_audio", track_ref="local_sample", file="Silence.wav", start_ms=0)]
+        await plan(*insert, error="SAVE_PROJECT_FIRST")
+        await plan(dict(first, stem="../bad"), error="invalid")
+        await plan(dict(first, stem="NUL"), error="INVALID_OUTPUT_NAME")
+        await plan(first, copy, error="STANDALONE_OUTPUT_REQUIRED")
+        target = profile / "First/First.rpp"
+        stale = await plan(first)
+        qa("auto")
+        marker = await plan(dict(op="region.add", name="BeforeSave", start_ms=0, end_ms=1000))
+        await call("changes_apply", plan_id=marker["plan_id"], idempotency_key="marker")
+        await call("changes_apply", "PLAN_CHANGED", plan_id=stale["plan_id"], idempotency_key="stale")
+        qa("auto")
+        for key in ("decline", "taken", "save"):
+            p = await plan(first)
+            assert not target.parent.exists() and str(profile) not in str(p)
+            req = dict(plan_id=p["plan_id"], idempotency_key=key)
+            assert (await call("changes_apply", **req))["state"] == "awaiting_confirmation"
+            if key == "taken":
+                target.parent.mkdir()
+            decide(proc, key != "decline")
+            if key != "save":
+                err = "USER_DECLINED" if key == "decline" else "OUTPUT_EXISTS"
+                await call("changes_status", err, idempotency_key=key)
+                assert not target.exists() and not (await call("project_get"))["saved"]
+                if key == "taken":
+                    await plan(first, error="OUTPUT_EXISTS")
+                    target.parent.rmdir()
+        receipt = await call("changes_status", idempotency_key="save")
+        assert receipt["state"] == "exported" and receipt["files_created"] == 1, receipt
+        assert target.read_bytes().startswith(b"<REAPER_PROJECT") and b"BeforeSave" in target.read_bytes()
+        assert await call("changes_apply", **req) == receipt
+        project = await call("project_get")
+        assert project["saved"] and project["name"] == "First.rpp" and project["project_ref"] == ref
+        await plan(first, error="PROJECT_ALREADY_SAVED")
+        missing = await plan(*insert, error="SOURCE_UNAVAILABLE")
+        assert "Media" in missing["next_step"] and "item_ref" not in missing
+        qa("auto")
+        p = await plan(copy)
+        assert (await call("changes_apply", plan_id=p["plan_id"], idempotency_key="copy"))["state"]=="exported"
+        assert target.with_name("Copy.rpp").is_file() and (await call("project_get"))["name"]=="First.rpp"
+        # A zero-filled fixture checks the same insertion request after first save.
+        media = target.parent / "Media"
+        media.mkdir(exist_ok=True)
+        with wave.open(str(media / "Silence.wav"), "wb") as wav:
+            wav.setparams((1, 2, 48000, 0, "NONE", ""))
+            wav.writeframes(bytes(48000))
+        p = await plan(*insert)
+        assert (await call("changes_apply", plan_id=p["plan_id"], idempotency_key="insert"))["state"]=="applied"
+        p = await plan(dict(op="project.render", stem="SilenceCheck", duration_ms=500))
+        result = await call("changes_apply", plan_id=p["plan_id"], idempotency_key="render")
+        for _ in range(300):
+            if result["state"] != "rendering":
+                break
+            await asyncio.sleep(.1)
+            result = await call("changes_status", idempotency_key="render")
+        assert result["state"]=="exported" and result["audio"]["sample_peak_dbfs"] is None, result
+        assert (media / "SilenceCheck.wav").is_file()
+        qa("badSource")
+        bad = await plan(dict(op="project.render", stem="Bad"), error="SOURCE_UNAVAILABLE")
+        assert bad["track_number"] == 2 and bad["track_name"] == "Low strings", bad
+        assert bad["start_ms"] == 1500 and bad["item_name"] == "Cellos" and bad["writes_performed"] == 0
+        items = await call("timeline_get", project_ref=ref, view="items", track_ref=bad["track_ref"])
+        assert items["items"][1]["item_ref"] == bad["item_ref"]
+        scope = dict(max_rounds=0, duration_seconds=30, delivery="compare_only",
+                     render=dict(position="master", start_ms=0, duration_ms=500))
+        ab = await call("changes_preview", "SOURCE_UNAVAILABLE", project_ref=ref, operations=[], scope=scope)
+        assert ab["item_ref"] == bad["item_ref"] and "marine_timeline_get" in ab["next_step"]
+        print("First save, refusal, collision, replay, sibling copy, insertion, render and source diagnostics OK")
+    qa("save")
+    qa("exit")
+    assert proc.wait(timeout=8)==0
 
 
 async def exercise(profile, qa, proc):
@@ -180,5 +271,8 @@ if __name__ == "__main__":
     parser.add_argument("--scan-cache", type=Path)
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="Marine VST ") as vst:
-        with host(args.reaper, args.dll or compile_host(), args.scan_cache, size=0, vst_dir=Path(vst)) as values:
+        dll = args.dll or compile_host()
+        with host(args.reaper, dll, args.scan_cache, size=0, vst_dir=Path(vst), unsaved=True) as values:
+            asyncio.run(first_save(*values))
+        with host(args.reaper, dll, args.scan_cache, size=0, vst_dir=Path(vst)) as values:
             asyncio.run(exercise(*values))

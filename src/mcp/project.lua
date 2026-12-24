@@ -85,20 +85,31 @@ local function filePlan(spec)
   local kind,stem,rest=spec:match("^y,(%a+),([%w_%-]+)(.*)$")
   check(kind and #stem<=64 and not (" CON PRN AUX NUL "):find(" "..stem:upper().." ",1,true)
     and not stem:upper():match("^COM%d$") and not stem:upper():match("^LPT%d$"),"INVALID_OUTPUT_NAME")
-  local file=kind=="save" and stem..".rpp" or "Media/"..stem..".wav"
+  local file=kind=="first" and stem.."/"..stem..".rpp" or kind=="save" and stem..".rpp" or "Media/"..stem..".wav"
   local key="output:"..file:lower()
   check(not seen[key],"DUPLICATE_OUTPUT")
   seen[key]=true
   if not renderCopy then
     local _,path=r.EnumProjects(-1,"")
     local root=path:match("^(.*[/\\])[^/\\]+$")
-    check(root,"SAVE_PROJECT_FIRST")
+    if kind=="first" then
+      check(path=="","PROJECT_ALREADY_SAVED")
+      check(r.GetPlayState()==0,"STOP_TRANSPORT")
+      path=r.GetProjectPathEx(proj)
+      check(path and path:match("^%a:[/\\]"),"SAVE_LOCATION_UNAVAILABLE")
+      root=path.."/"
+    else check(root,"SAVE_PROJECT_FIRST") end
     check(not r.file_exists(root..file),"OUTPUT_EXISTS")
     exporting=path
   end
   local row={file=file}
   local detail
-  if kind=="save" then
+  if kind=="first" then
+    check(rest=="" and not renderCopy,"BAD_QUERY")
+    row.op,row.base="project.save_first","recording_directory"
+    detail="首次保存当前工程到录音目录下的新文件夹 · 当前标签将使用新路径，不复制媒体"
+    depend(renderStamp(true));depend(exporting)
+  elseif kind=="save" then
     check(rest=="","BAD_QUERY")
     row.op="project.save_copy"
     detail="另存当前工程副本 · 不切换工程，不复制媒体"
@@ -124,7 +135,7 @@ local function filePlan(spec)
     depend(start);depend(len)
     detail=string.format("渲染 %s · %s · %d 至 %d ms",row.track_ref and caption(objects[id]) or "完整母带",mode,start,start+len)
   else check(false,"BAD_QUERY") end
-  if kind~="save" then
+  if kind~="save" and kind~="first" then
     row.sample_rate_hz,row.channels,row.recipient=48000,2,"local"
     if #a==first then result.window=row end
   end

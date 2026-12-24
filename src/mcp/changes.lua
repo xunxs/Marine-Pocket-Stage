@@ -131,11 +131,21 @@ local function inspectRender(native)
       depend(node.ident);depend(node.id);depend(r.TrackFX_GetEnabled(t,node.idx))
     end
     for j=0,r.CountTrackMediaItems(t)-1 do
-      local take=r.GetActiveTake(r.GetTrackMediaItem(t,j))
+      local it=r.GetTrackMediaItem(t,j)
+      local take=r.GetActiveTake(it)
       if take and not r.TakeIsMIDI(take) then
         local source=r.GetMediaItemTake_Source(take)
-        check(source and r.GetMediaSourceSampleRate(source)>0 and
-          r.GetMediaSourceNumChannels(source)>0,"SOURCE_UNAVAILABLE")
+        if not (source and r.GetMediaSourceSampleRate(source)>0 and r.GetMediaSourceNumChannels(source)>0) then
+          -- No path, source filename or item chunk. A stale item may not
+          -- have a usable GUID, so keep the track and position regardless.
+          local ok,id=pcall(itemRef,it)
+          local _,name=r.GetSetMediaItemTakeInfo_String(take,"P_NAME","",false)
+          local trackName=reader.name(t)
+          error({error="SOURCE_UNAVAILABLE",operation_index=result.operation_index,
+            track_ref=ref(t),track_number=idx+1,track_name=safe(trackName) and trackName or nil,
+            item_ref=ok and id or nil,item_name=safe(name) and name or nil,
+            start_ms=r.GetMediaItemInfo_Value(it,"D_POSITION")*1000},0)
+        end
       end
     end
   end

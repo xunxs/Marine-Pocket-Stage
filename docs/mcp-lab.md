@@ -216,10 +216,11 @@
 
 ## 本地文件输出
 
-副本和导出各自单独预览、确认和提交。一次可合成 1 至 8 个不同名的采样。用 `stem` 指定 1 至 64 个英文字母、数字、短横线或下划线，不含扩展名。要求当前工程已保存。只生成新文件，同名返回 `OUTPUT_EXISTS`。工程标签不切换。文件不进工程撤销栈。
+首次保存、副本和导出各自单独预览、确认和提交。一次可合成 1 至 8 个不同名的采样。用 `stem` 指定 1 至 64 个英文字母、数字、短横线或下划线，不含扩展名。除首次保存外，要求当前工程已保存。只生成新文件，同名返回 `OUTPUT_EXISTS`。工程标签不切换。文件不进工程撤销栈。
 
 | 操作 | 参数和结果 |
 | --- | --- |
+| `project.save_first` | 仅用于走带停止的未保存工程。在 REAPER 的现有本地录音目录下独占新建 `<stem>/<stem>.rpp`，当前标签使用新路径。绝对路径仅在本机确认框显示。目录已存在即拒绝，核验失败返回 `FIRST_SAVE_UNVERIFIED`，先检查工程与文件，勿自动重试 |
 | `project.save_copy` | 在工程目录生成 `<stem>.rpp`，继续引用原媒体，不打包素材 |
 | `project.render` | 默认从零点导出完整母带到 `Media/<stem>.wav`。可传 `start_ms` 和 `duration_ms`（20 至 1800000），或传 `position` 为 `post_fx` 或 `post_fader` 并指定 `track_ref`。未指定时长时到工程末端，不自动追加混响尾音 |
 | `media.synthesize` | 在 `Media/<stem>.wav` 生成 20 至 4000 毫秒的短音色。传 `duration_ms` 和 1 至 8 层 `layers`，每层指定 `wave`（`sine`、`triangle`、`saw`、`square` 或 `noise`）和 `hz`（噪声为低通截止频率）。可设 `end_hz`、`sweep_ms`、`attack_ms`、`decay_ms`、`gain_db` 和 `pan`。随后以文件名调用 `item.insert_audio` |

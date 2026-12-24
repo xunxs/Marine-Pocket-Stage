@@ -18,6 +18,22 @@ local function state()
 end
 local function run(cmd)
   if cmd=="state" then return state()
+  elseif cmd=="firstDir" then
+    assert(select(2,r.EnumProjects(-1,""))=="")
+    local dir=r.GetResourcePath()
+    assert(r.GetSetProjectInfo_String(0,"RECORD_PATH",dir,true))
+    assert(r.GetProjectPathEx(0)==dir)
+  elseif cmd=="badSource" then
+    assert(r.CountTracks(0)==1)
+    r.InsertTrackAtIndex(1,false)
+    local t=r.GetTrack(0,1)
+    r.GetSetMediaTrackInfo_String(t,"P_NAME","Low strings",true)
+    r.CreateNewMIDIItemInProj(t,0,1,false)
+    local it=r.AddMediaItemToTrack(t)
+    r.SetMediaItemPosition(it,1.5,false)
+    r.SetMediaItemLength(it,1,false)
+    local take=r.AddTakeToMediaItem(it)
+    r.GetSetMediaItemTakeInfo_String(take,"P_NAME","Cellos",true)
   elseif cmd=="bind" then action("READ")
   elseif cmd=="review" then action("REVIEW")
   elseif cmd=="auto" then action("AUTO")
@@ -155,7 +171,8 @@ local function tick()
 end
 local function start()
   local _,path=r.EnumProjects(-1,"")
-  if path:gsub("\\","/")~=root:gsub("/Profile/$","/lab.rpp") then
+  if not (path=="" and r.file_exists(root.."unsaved-fixture")) and
+      path:gsub("\\","/")~=root:gsub("/Profile/$","/lab.rpp") then
     r.defer(start);return
   end
   if r.CountTracks(0)==0 or r.file_exists(root.."no-fixture") then

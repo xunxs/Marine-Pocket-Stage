@@ -4,11 +4,16 @@ namespace fs=std::filesystem;
 static void (*saveCopy)(void*,const char*,int);
 // File operations get a basename only. Resolve the parent from the current
 // bound tab on the UI thread and publish without replacing existing files.
-static fs::path outputPath(const std::string &ops){
+static std::string outputStem(const std::string &ops){
     auto comma=ops.find(',',2);
     auto name=ops.substr(comma+1,ops.find(',',comma+1)-comma-1);
     if(name.empty() || name.size()>64 ||
         name.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")!=std::string::npos)return {};
+    return name;
+}
+static fs::path outputPath(const std::string &ops){
+    auto name=outputStem(ops);
+    if(name.empty())return {};
     char path[32768]{};
     if(project(-1,path,sizeof(path))!=bound || !*path)return {};
     auto dir=fs::u8path(path).parent_path();
@@ -20,6 +25,45 @@ static fs::path outputPath(const std::string &ops){
     if(attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_DIRECTORY) || (attr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
     return media/(name+".wav");
 }
+// The path stays in REAPER's review window. No caller-supplied directory,
+// no reusing an existing folder and no save-as on an already named tab.
+static const char *firstTarget(const std::string &ops,fs::path &dst) try {
+    auto name=outputStem(ops);
+    if(!recordingPath || !saveCopy || name.empty())return "SAVE_LOCATION_UNAVAILABLE";
+    char path[32768]{};
+    if(!current() || project(-1,path,sizeof(path))!=bound)return "PROJECT_CHANGED";
+    if(*path)return "PROJECT_ALREADY_SAVED";
+    if(playState()!=0)return "STOP_TRANSPORT";
+    recordingPath(bound,path,sizeof(path));
+    auto dir=fs::u8path(path);
+    if(!dir.is_absolute() || dir.root_name().native().size()!=2 ||
+        GetDriveTypeW(dir.root_path().c_str())==DRIVE_REMOTE)return "SAVE_LOCATION_UNAVAILABLE";
+    auto attr=GetFileAttributesW(dir.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_DIRECTORY) ||
+        (attr&FILE_ATTRIBUTE_REPARSE_POINT))return "SAVE_LOCATION_UNAVAILABLE";
+    dst=dir/name/(name+".rpp");
+    const auto folder=dst.parent_path();
+    if(GetFileAttributesW(folder.c_str())!=INVALID_FILE_ATTRIBUTES)return "OUTPUT_EXISTS";
+    return GetLastError()==ERROR_FILE_NOT_FOUND ? nullptr : "SAVE_LOCATION_UNAVAILABLE";
+}catch(const fs::filesystem_error &){return "SAVE_LOCATION_UNAVAILABLE";}
+static const char *saveFirst(const std::string &ops) try {
+    fs::path dst;
+    if(auto err=firstTarget(ops,dst))return err;
+    // Claim a fresh namespace even if someone took this name during approval.
+    const auto folder=dst.parent_path();
+    if(!CreateDirectoryW(folder.c_str(),nullptr))
+        return GetLastError()==ERROR_ALREADY_EXISTS ? "OUTPUT_EXISTS" : "SAVE_LOCATION_UNAVAILABLE";
+    if(GetFileAttributesW(folder.c_str())&FILE_ATTRIBUTE_REPARSE_POINT ||
+       GetFileAttributesW(dst.c_str())!=INVALID_FILE_ATTRIBUTES || GetLastError()!=ERROR_FILE_NOT_FOUND)
+        return "FIRST_SAVE_UNVERIFIED";
+    saveCopy(bound,dst.u8string().c_str(),8); // Bind this tab, unlike the copy-only flag 0.
+    char actual[32768]{};
+    std::ifstream in(dst,std::ios::binary);
+    std::string header;
+    if(!current() || project(-1,actual,sizeof(actual))!=bound || fs::u8path(actual)!=dst ||
+       !std::getline(in,header) || header.rfind("<REAPER_PROJECT",0)!=0)return "FIRST_SAVE_UNVERIFIED";
+    return nullptr;
+}catch(const fs::filesystem_error &){return "FIRST_SAVE_UNVERIFIED";}
 static const char *publish(const fs::path &src,const fs::path &dst){
     if(!MoveFileExW(src.c_str(),dst.c_str(),MOVEFILE_COPY_ALLOWED)){
         auto err=GetLastError();

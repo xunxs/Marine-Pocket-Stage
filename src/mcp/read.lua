@@ -123,7 +123,8 @@ local function read()
     result.saved=file~=nil and file~=""
     result.features=array()
     for i,v in ipairs({"fx.installed","fx.writable_enum","tempo.write","midi.cc","midi.transpose",
-        "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels"}) do result.features[i]=v end
+        "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
+        "project.save_first"}) do result.features[i]=v end
     result.track_count=count
     result.playing=(state&1)~=0
     result.paused=(state&2)~=0

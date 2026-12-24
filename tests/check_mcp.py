@@ -15,7 +15,7 @@ from bridge import Bridge
 
 
 @contextmanager
-def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None):
+def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None, unsaved=False):
     profile = make_profile(dll, exe, cache, qa=True, tracks=size, audio=audio)
     if vst_dir:
         # Restrict external plug-in discovery to the fixture directory.
@@ -24,6 +24,8 @@ def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None):
         ini.write_text(ini.read_text("utf8").replace("vstpath64=", "vstpath64="+paths+";"), "utf8")
     if deck:
         install_deck(profile, deck)
+    if unsaved:
+        (profile / "unsaved-fixture").touch()
     print(profile)
     shutil.copyfile(ROOT / "tests/mcp_fixture.lua", profile / "Scripts/__startup.lua")
     startup = subprocess.STARTUPINFO()
@@ -31,7 +33,7 @@ def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None):
     startup.wShowWindow = 0
     start = time.monotonic()
     proc = subprocess.Popen([exe, "-newinst", "-nosplash", "-cfgfile", profile / "reaper.ini",
-                             profile.parent / "lab.rpp"], cwd=profile, startupinfo=startup)
+                             *([] if unsaved else [profile.parent / "lab.rpp"])], cwd=profile, startupinfo=startup)
     serial = 0
 
     def qa(cmd=None, timeout=6):

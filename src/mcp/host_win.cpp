@@ -42,6 +42,7 @@ static const char *(*iniFile)();
 static void *(*project)(int,char*,int);
 static int (*playState)();
 static void (*projectName)(void*,char*,int);
+static void (*recordingPath)(void*,char*,int);
 static std::atomic<ULONG> lastClient{0};
 static HANDLE bindingLock;
 static int (*addScript)(bool,int,const char*,bool);
@@ -453,6 +454,7 @@ static bool install(HINSTANCE instance,Host *h){
     addScript=(decltype(addScript))h->get("AddRemoveReaScript");
     execute=(decltype(execute))h->get("Main_OnCommand");
     projectName=(decltype(projectName))h->get("GetProjectName");
+    recordingPath=(decltype(recordingPath))h->get("GetProjectPathEx");
     if(!resource||!project||!projectName||!playState||!addScript||!execute)return false;
     WNDCLASSW wc{};
     wc.lpfnWndProc=proc;wc.hInstance=module;wc.lpszClassName=className;

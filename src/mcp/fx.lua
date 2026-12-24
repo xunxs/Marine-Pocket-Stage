@@ -112,7 +112,8 @@ local function numericDisplay(text)
   if unit=="khz" then return v*1000,"hz" end
   if unit=="s" or unit=="sec" then return v*1000,"ms" end
   if unit==":1" then return v,"ratio" end
-  if unit=="" or unit=="hz" or unit=="ms" or unit=="db" or unit=="%" or unit=="cents" or unit=="8n" then
+  if unit=="" or unit=="hz" or unit=="ms" or unit=="db" or unit=="dbtp" or
+      unit=="%" or unit=="cents" or unit=="8n" then
     return v,unit
   end
 end

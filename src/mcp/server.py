@@ -163,7 +163,7 @@ OPERATIONS = {
     "fx.set_param": operation({"fx_ref": ref("fx"), "param_ref": PARAM}, {
         "value_normalized": NORMAL, "range_normalized": array(NORMAL, 2, 2),
         "value_display": {"type": "string", "minLength": 1, "maxLength": 40,
-                          "description": "Exact display, e.g. -12 dB or 2.0 :1. For writable_enum use one option "
+                          "description": "Match units exactly, e.g. +3 dB, -1 dBTP or 2.0 :1. For writable_enum use one option "
                                        "by name, e.g. Low Cut. Only continuous controls allow value_normalized."}},
         oneOf=exclusive("value_normalized", "range_normalized", "value_display")),
     "item.insert_audio": operation({"track_ref": ref("target"), "start_ms": ref("ms"),
@@ -184,6 +184,8 @@ OPERATIONS = {
     "tempo.write": operation({"tempo_version": VERSION, "points": array(TEMPO_POINT, MAX_TEMPO)},
         description="Stopped. Upsert increasing absolute ticks. Omit both meter fields to keep meter. Read view=tempo first."),
     "region.add": operation({"name": NAME, "start_ms": ref("ms"), "end_ms": ref("ms")}, {"color_rgb": COLOR}),
+    "project.save_first": operation({"stem": ref("stem")},
+        description="Stopped, saved=false only. Bind the current tab to a NEW <stem>/<stem>.rpp in REAPER's recording directory."),
     "project.save_copy": operation({"stem": ref("stem")}),
     "project.render": operation({"stem": ref("stem")}, {"start_ms": ref("ms"),
         "duration_ms": {**LENGTH, "maximum": MAX_RENDER_MS}, "position": {"enum": POSITIONS}, "track_ref": ref("track")}),
@@ -265,9 +267,9 @@ TOOLS = [
          f"Split before {MAX_REQUEST//1024} KiB encoded ({MIDI_REQUEST//1024} KiB with MIDI); reply {MAX_REPLY//1024} KiB. "
          "Insert in free space. 960 ticks/quarter, notes and CC relative to clip. "
          "Envelope [start_ms,end_ms), absolute points with outgoing shapes. "
-         "Run initialize (empty project), tempo.write, save_copy and render separately. "
+         "Run initialize (empty project), tempo.write, save_first, save_copy and render separately. "
          "Batch 1-8 media.synthesize only, unique stems. Check exported audio.sample_peak_dbfs/rms_dbfs and warnings. "
-         "Master FX cannot be edited. Save the project first for files. Sibling RPP or Media/<stem>.wav (48 kHz stereo), no overwrite. "
+         "Master FX cannot be edited. If unsaved, use project.save_first before file operations. Sibling RPP or Media/<stem>.wav (48 kHz stereo), no overwrite. "
          "If a file already exists, choose a new stem and preview again; MARINE never overwrites output. "
          "Delete while stopped in same-operation batches. One undo. Review contents; partial requires inspection. "
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
@@ -413,8 +415,9 @@ def preview(bridge, ref, args):
             parts.append(f"t,{op['tempo_version']},{data}")
         elif op["op"] == "region.add":
             parts.append(f"z,{int(op['start_ms'])},{int(op['end_ms'])},{op.get('color_rgb','-')},{name_arg(op['name'])}")
-        elif op["op"] == "project.save_copy":
-            parts.append(f"y,save,{op['stem']}")
+        elif op["op"] in ("project.save_copy", "project.save_first"):
+            kind = "first" if op["op"] == "project.save_first" else "save"
+            parts.append(f"y,{kind},{op['stem']}")
         elif op["op"] == "project.render":
             parts.append(f"y,render,{op['stem']},{op.get('position','master')},{op.get('track_ref','-')},"
                          f"{int(op.get('start_ms',0))},{int(op.get('duration_ms',0))}")
@@ -682,11 +685,17 @@ ERROR_NEXT_STEPS = {
     "BUSY": "Check the active task with marine_changes_status using its original key. Wait, or stop your own task with marine_changes_apply using its original plan_id, idempotency_key and stop=true.",
     "RENDERER_DIALOG_BLOCKED": "A dialog blocked loading the offline copy. Check missing FX, plug-in prompts and media in REAPER. Fix the issue, then preview a new plan.",
     "DISCRETE_PARAM": "This stepped control is read-only for both value_display and value_normalized. Use a continuous control or ask the user to set the switch in REAPER.",
-    "SAVE_PROJECT_FIRST": "Save the project in REAPER once, then check marine_project_get.saved before previewing again.",
+    "SAVE_PROJECT_FIRST": 'While stopped, preview and apply [{"op":"project.save_first","stem":"Session01"}] '
+                          'alone for a new folder under REAPER’s recording directory. Verify marine_project_get.saved '
+                          'and re-preview. To use an existing Media folder ask the user to save there in REAPER.',
+    "PROJECT_ALREADY_SAVED": "Check marine_project_get.saved. Use project.save_copy with a fresh stem for a sibling copy, or continue with the saved project.",
+    "SAVE_LOCATION_UNAVAILABLE": "Ask the user to save this tab to a writable local folder in REAPER. Verify marine_project_get.saved before retrying.",
+    "FIRST_SAVE_UNVERIFIED": "Check the open tab and files in REAPER before doing anything else. Do not repeat the save.",
+    "SOURCE_UNAVAILABLE": "Check the requested media in the saved project's Media folder. Do not replace or delete items automatically.",
     "POST_FX_EXCLUDES_FADER": "Use post_fader for this track, or master without track_ref.",
     "OUTPUT_EXISTS": "Choose a new stem and preview again. MARINE never overwrites an existing file.",
-    "BAD_DISPLAY_VALUE": "Use a numeric display with a supported unit such as -12 dB, 2 kHz or 18 ms, or retry fx.set_param with value_normalized.",
-    "DISPLAY_UNIT_UNAVAILABLE": "Read marine_fx_list for this parameter's value_normalized and display, then retry fx.set_param with value_normalized.",
+    "BAD_DISPLAY_VALUE": "Use a numeric display with a supported unit such as +3 dB, -1 dBTP, 2 kHz or 18 ms, or retry fx.set_param with value_normalized.",
+    "DISPLAY_UNIT_UNAVAILABLE": "Read marine_fx_list and match the display unit (dB and dBTP differ). Otherwise retry fx.set_param with a verified value_normalized.",
     "DISPLAY_NOT_MONOTONIC": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
     "DISPLAY_NOT_REPRESENTABLE": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
     "DISPLAY_OUT_OF_RANGE": "Read marine_fx_list for the parameter range, then retry with a value_normalized inside that range.",
@@ -696,6 +705,9 @@ ERROR_NEXT_STEPS = {
 def _error_next_step(data):
     if isinstance(data, dict):
         hint = ERROR_NEXT_STEPS.get(data.get("error"))
+        if data.get("error") == "SOURCE_UNAVAILABLE" and data.get("track_ref"):
+            hint = ("Read marine_timeline_get with view=items and this track_ref. Match the item_ref or start_ms, "
+                    "then check the source in REAPER. Relink media before retrying. Do not delete the item.")
         if hint:
             data["next_step"] = hint
     return data

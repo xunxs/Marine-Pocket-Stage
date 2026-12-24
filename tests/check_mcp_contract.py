@@ -38,6 +38,7 @@ examples = {
     "envelope.clear": lane,
     "project.initialize": dict(tempo_bpm=120),
     "project.save_copy": dict(stem="copy"),
+    "project.save_first": dict(stem="Session01"),
     "project.render": dict(stem="render"),
     "media.synthesize": dict(stem="tone", duration_ms=250, layers=[dict(wave="sine", hz=220)]),
     "tempo.write": dict(tempo_version="c"*16, points=[dict(tick=0, tempo_bpm=95)]),
@@ -91,6 +92,14 @@ def check_receipts():
     assert invoke(host, "marine_changes_status", args) == host.data
     hinted = _error_next_step({"error": "OUTPUT_EXISTS"})
     assert "new stem" in hinted["next_step"]
+    hint = _error_next_step({"error": "SAVE_PROJECT_FIRST"})["next_step"]
+    assert "project.save_first" in hint and "marine_project_get.saved" in hint
+    for full in (False, True):
+        host.data = dict(error="SOURCE_UNAVAILABLE", state="rejected", track_ref=track,
+                         item_ref="i_test", item_name="Cellos", start_ms=1500, writes_performed=0)
+        result = _error_next_step(invoke(host, "marine_changes_preview", dict(
+            project_ref=project, operations=[dict(op="project.render", stem="Test")], full=full)))
+        assert result["item_ref"]=="i_test" and "marine_timeline_get" in result["next_step"]
     for full in (False, True):
         host.data = dict(error="SESSION_LIMIT", state="rejected", writes_performed=0)
         result = _error_next_step(invoke(host, "marine_changes_apply", dict(

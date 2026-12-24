@@ -131,6 +131,11 @@ static bool showReview(const std::string &id,ULONG caller,const std::string &sum
     waiting=id;task.owner=caller;
     bool scoped=plans.at(id).ops.rfind("q,",0)==0;
     bool output=plans.at(id).ops.rfind("y,",0)==0;
+    if(plans.at(id).ops.rfind("y,first,",0)==0){
+        fs::path dst;
+        if(auto err=firstTarget(plans.at(id).ops,dst)){cancel(err,"rejected");return true;}
+        text+=L"\r\n"+dst.wstring();
+    }
     if(autoApprove && !scoped && !output){
         if(stillValid())executeReviewed();
         return true;
@@ -177,7 +182,10 @@ static void executeReviewed(){
             p.result=checked;dismiss();return;
         }
         if(!stillValid())return;
-        if(p.ops.rfind("y,save,",0)==0){
+        if(p.ops.rfind("y,first,",0)==0){
+            if(auto err=saveFirst(p.ops))cancel(err,!std::strcmp(err,"FIRST_SAVE_UNVERIFIED") ? "unknown" : "rejected");
+            else fileDone(p,std::move(checked));
+        }else if(p.ops.rfind("y,save,",0)==0){
             if(auto err=saveSibling(p.ops))cancel(err,"rejected");
             else fileDone(p,std::move(checked));
         }else{
@@ -400,6 +408,10 @@ static std::string handle(const std::string &cmd,ULONG caller){
         std::string summary,evidence;
         auto res=invokeLua("prepare "+args);
         if(!unpack(res,evidence,summary))return res;
+        if(args.rfind("y,first,",0)==0){
+            fs::path dst;
+            if(auto err=firstTarget(args,dst))return failure(err);
+        }
         auto now=GetTickCount64();
         for(auto it=plans.begin();it!=plans.end();){
             if(it->second.key.empty() && it->second.until<=now)it=plans.erase(it);
