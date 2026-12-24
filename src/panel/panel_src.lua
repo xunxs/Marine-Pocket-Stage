@@ -90,7 +90,7 @@ end
 
 -- A single map for display, clicks, wheel, scrubbing, and the BG menu.
 -- Measure the panel's own client area, including when the user sets a custom split.
-local fit = { slot=36, parts={}, rackW=926, rectW=926, rectH=260, editorMin=300 }
+local fit = { slot=36, parts={}, rackW=926, rectW=926, rectH=260, editorMin=300, stackMin=454 }
 function fit:part(sx,sy,sw,sh,x,y,w,h)
   local function X(a) return self.ox + floor(a*self.sx+.5) end
   local function Y(a) return self.oy + floor(a*self.s+.5) end
@@ -118,6 +118,20 @@ function fit:arrange(ww,hh,dock,ratio)
     self.parts[1]={0,0,513,28,0,0,w,h}
     table.insert(self.parts,2,{519,0,407,28,0,h,w,h})
   end
+  -- A side docker has room vertically. Give its four page keys a native
+  -- width row, independent of both the transport and the current page's zoom.
+  local rack=self.parts[#self.parts]
+  if self.sideTabs and rack[8]>=298 then
+    local tabs=self.sideTabs
+    tabs[6]=rack[6]
+    rack[6],rack[8]=rack[6]+tabs[4],rack[8]-tabs[4]
+    -- Leave the sampler its minimum canvas when this row just takes it
+    -- below the stack threshold. The physical height is still rack[8].
+    local canStack=(rack[8]+tabs[4])*max(480,tabs[3])>=self.stackMin*tabs[3]
+    self.rackH=min(self.rackH,canStack and max(self.stackMin,rack[8]) or rack[8])
+    rack[4]=self.rackH
+    table.insert(self.parts,#self.parts,tabs)
+  else self.sideTabs=nil end
   if ratio~=1 then
     for _,p in ipairs(self.parts) do
       for j=5,8 do p[j]=floor(p[j]*ratio+.5) end
@@ -157,6 +171,12 @@ function fit:layout(ww,hh,dock)
   -- Even in a narrow dock its text is rendered at the destination resolution.
   self.rackW=self.singlePage and self.rackH>=105 and max(w,926) or w
   sh=sh+(self.editor and max(self.editorMin,self.rackH) or self.rackH)
+  self.sideTabs=nil
+  if self.canDock and self.singlePage and not self.findAll and self.rackH>=298 and
+      (ww<720 or ww<900 and hh>ww*1.2) then
+    self.sideTabs={0,sh+4,ww,48,0,0,ww,48}
+    sh=sh+52
+  end
   if self.bw~=sw or self.bh~=sh then
     GFX.setimgdim(self.slot,sw,sh)
     self.bw,self.bh=sw,sh
@@ -2422,20 +2442,25 @@ local function loop()
       end
       if fit:rail(ww,hh,ratio,dock) then return end
       local editor=work.activeRack~=nil and compact
-      if fit.editor~=editor then fit.editor,fit.ww=editor,nil end
+      local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
+      local findAll=gs and gs.open or false
+      if fit.editor~=editor or fit.findAll~=findAll then
+        fit.editor,fit.findAll,fit.ww=editor,findAll,nil
+        work.rackNext=nil
+      end
       fit:arrange(ww,hh,compact,ratio)
       local pending=fit.keepBrowser
       if pending and (ww~=pending.w or hh~=pending.h or now>=pending.untilTime) then
         fit.keepBrowser=nil
+        local room=fit.sideTabs and fit.rackH or fit.parts[#fit.parts][8]/ratio
         if work.fileOpen and not fit.focused and (fit.rackH<105 or
-            (ww/ratio<720 and fit.parts[#fit.parts][8]/ratio<454)) then
+            (ww/ratio<720 and room<fit.stackMin)) then
           fit.wantFocus=true
           return
         end
       end
       work:sync(now,compact)
       if work.parkedRack then work:resumeRack() end
-      local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
       local audible=compact and fit.rackH>0 and
         ((gs and gs.open) or (fit.rackH>=105 and fit.rackW>=926 and work.fileOpen and not work.finderOpen))
       work:sampleTick(now,audible)

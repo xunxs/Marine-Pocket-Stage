@@ -200,7 +200,9 @@ local function sidebar(self,s,c)
     local text=cols==3 and v=="RECENT" and "LAST" or v
     local lit=style~="normal"
     if focus.flat(self,a,y,b,rowH-5,text,hints[i],"pad",lit,false,14,nil,style)==1 then return act(self,hold and "hold" or "mode",v) end
-    if rowH>=21 and b>=96 then modeIcon(i,a+8,y+(rowH-5)//2,lit) end
+    if rowH>=21 and b>=96 and (not fit.sideTabs or fit.sideTabs[3]>=480 and #text<=4) then
+      modeIcon(i,a+8,y+(rowH-5)//2,lit)
+    end
   end
   do
     local i=items
@@ -230,6 +232,7 @@ local function sidebar(self,s,c)
   if h+260-top>=29 then
     local status=s.mode=="HIST" and "OBSERVED PEAK / 10 HZ POLL"
       or string.format("%d live    /    %d tracks    /    %d clip",s.live,s.count,s.clips)
+    if fit.sideTabs and s.mode~="HIST" then status=string.format("%d live / %d clip",s.live,s.clips) end
     label(self,status,x+6,top,w-12,24,s.mode=="HIST" and 14 or 16,soft(),.5,true)
   end
 end
@@ -239,14 +242,14 @@ local function header(c,self)
   rect(x+2,262,w-4,62,c.stripe)
   focus.marquee(x+2,w-4)
   -- Reserve the same right margin as the pager for COMPACT.
-  local field=w-372-focus.compactSpace
+  local field=w-(fit.sideTabs and 296 or 372)-focus.compactSpace
   local k=focus.searchField(self,"finder",s.query,"Find tracks or #number...",x+6,field,"FIND TRACK / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return act(self,"search",nil,k==2) end
     return act(self,"edit")
   end
   local hw=activity.window()
-  k=button(self,x+field+12,265,66,25,hw>0 and ("HIST "..hw.."S") or "HIST OFF",
+  k=button(self,fit.sideTabs and 16 or x+field+12,265,fit.sideTabs and x-32 or 66,25,hw>0 and ("HIST "..hw.."S") or "HIST OFF",
     hw>0 and "HISTORY WINDOW / CLICK: 5 15 30 OFF / RIGHT: CLEAR" or "SIGNAL HISTORY OFF / CLICK: 5 15 30 SECONDS",
     hw>0 and "rose" or "light")
   if k then return act(self,"window",nil,k==2) end
@@ -340,7 +343,7 @@ local function draw(self,s,c)
   local ageShift=isHist and 46 or 0
   local meterN=clamp((w-370-ageShift)//24,12,46)
   local meterX=right-230-ageShift-meterN*6
-  local roleW=w>=540 and 72 or 0
+  local roleW=w>=540 and (not fit.sideTabs or fit.sideTabs[3]>=540) and 72 or 0
   local timeX,timeW=right-218,68
   local selectX=isHist and (right-268) or (right-150)
   local recording=(r.GetPlayState()&4)~=0

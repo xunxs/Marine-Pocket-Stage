@@ -293,6 +293,46 @@ end
     step()
     step()
     shot("chain")
+    # The four side-dock page keys occupy one physical row independent
+    # of the logical width used by the page, including a trackless chain.
+    p.resize(576,2015)
+    h.sel=None
+    step()
+    shot("portrait-empty")
+    assert pos("SELECT TRACK") and fit.sideTabs
+    h.sel=1
+    step()
+    def check_tabs():
+        labels=("TRACKS","FX RACK","ROUTING","SAMPLES")
+        centers=[pos(k) for k in labels]
+        assert len({y for _,y in centers})==1
+        assert centers[-1][0]-centers[0][0]>p.win_w*.68
+        assert all(a[5]>=38 for a in work.rackText.values() if a[1] in labels and a[10]=="tab")
+        return centers
+
+    for width,height in ((576,2015),(380,830),(580,1050)):
+        p.resize(width,height)
+        step()
+        centers=check_tabs()
+        assert pos("ADD FX >")[1]==pos("+ NEW RACK")[1]<pos("RACK PRESETS")[1]
+        assert pos("RACK PRESETS")[1]<pos("SELECT")[1]
+        if width==580: shot("portrait-chain")
+        tap("ADD FX >")
+        assert work.catalogOpen and check_tabs()==centers
+        side_back=pos("< CHAIN")
+        if width==580: shot("portrait-library")
+        tap("< CHAIN")
+        assert not work.catalogOpen
+        for name in ("TRACKS","ROUTING","SAMPLES","FX RACK"):
+            tap(name)
+            assert check_tabs()==centers
+            if width==580 and name!="FX RACK": shot("portrait-"+name.lower())
+            if name=="SAMPLES":
+                assert work.sampleStack and pos("Find samples...")[1]>centers[-1][1]
+        assert not h.writes and not h.adds and not h.undos
+    p.resize(1580,790)
+    step()
+    assert not fit.sideTabs
     tap("ADD FX >")
     back=pos("< CHAIN")
     shot("library")
@@ -302,6 +342,12 @@ end
     assert work.activeRack and h.undos==1,work.msg
     assert pos("< CHAIN")==back
     shot("rack")
+    p.resize(580,1050)
+    step()
+    assert pos("< CHAIN")==side_back and check_tabs()==centers
+    shot("portrait-rack")
+    p.resize(1580,790)
+    step()
     tap("+ FX")
     assert pos("< RACK")==back and work.activeRack.pick
     shot("pick")

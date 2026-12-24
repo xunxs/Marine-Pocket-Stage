@@ -83,15 +83,21 @@ end
 local sections={"TRACK FINDER","FX RACK","ROUTING","SAMPLES"}
 local names={"TRACKS","FX RACK","ROUTING","SAMPLES"}
 local function singleNav(self,current)
-  local w=(current=="SAMPLES" and self.sampleNavEnd or focus.toolLeft())-22
-  local start=13
+  local bar=fit.sideTabs
+  local left=bar and 8 or 13
+  local w=bar and bar[3]-2*left or (current=="SAMPLES" and self.sampleNavEnd or focus.toolLeft())-22
+  local start,y,h,gap=left,263,29,1
+  if bar then
+    focus.backdrop(bar[2],bar[3],bar[4])
+    y,h,gap=bar[2]+3,bar[4]-7,4
+  end
   local edges={.229,.486,.743,1}
   for i,id in ipairs(sections) do
     local x=start
-    start=13+floor(w*edges[i])
+    start=left+floor(w*edges[i])
     local selected=current==id
-    local k=focus.flat(self,x,263,start-x-1,29,names[i],"SHOW "..names[i],"tab",selected,
-      false,w<274 and 12 or 15,i,w>=326 and "icons")
+    local k=focus.flat(self,x,y,start-x-gap,h,names[i],"SHOW "..names[i],"tab",selected,
+      false,w<274 and 12 or 15,i,w>=(bar and 472 or 326) and "icons")
     if k==1 and not selected then
       switchTool(self,current,id)
       return
@@ -102,6 +108,9 @@ focus.singleNav=singleNav
 
 -- One destination key in the same slot on the library, editor and pickers.
 function focus.backKey(self,x,parent)
+  if fit.sideTabs then
+    return focus.button(self,16,263,focus.toolLeft()-32,29,"< "..parent,"RETURN TO "..parent,"mint",false,16)==1
+  end
   return focus.button(self,x+6,264,84,27,"< "..parent,"RETURN TO "..parent,"mint",false,15)==1
 end
 local function toolNav(self,current)
@@ -531,6 +540,10 @@ function work:rack(tr,now)
   if expanded and not (gs and gs.open or finder or addDrag) then
     edge[3],width,height=focus.sampleLayout(self,viewport,width,height)
     edge[4]=width-4
+  elseif fit.sideTabs and fxWide and not catalog and not finder and not (gs and gs.open) then
+    width=max(480,fit.sideTabs[3])
+    viewport[3]=width
+    self.sampleSplit=nil
   else self.sampleSplit=nil end
   if fxWide then edge[2],edge[3]=catalog and focus.toolLeft() or 10,width-4 end
   if finder then edge[1],edge[2]=focus.toolLeft(),width-4 end
@@ -596,7 +609,7 @@ function work:rack(tr,now)
     column(3,files and "SAMPLES" or "ROUTING")
   end
   if current=="SAMPLES" then focus.sampleGrip(self,line) end
-  if current and not (self.cargo and self.cargo.moved) then
+  if current and (fit.sideTabs or not (self.cargo and self.cargo.moved)) then
     toolNav(self,current)
   end
   -- Repaint after a gesture changes an index or a tab. Do not present an

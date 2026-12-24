@@ -213,13 +213,14 @@ local function header(c,self)
   rect(x+2,262,w-4,62,c.stripe)
   focus.marquee(x+2,w-4)
   if chainKey(self,x) then return true end
-  local search=w-300-89-focus.compactSpace
-  local k=focus.searchField(self,"fx_browser",s.query,"Find plug-ins...",x+95,search,"SEARCH / SHIFT: DIALOG")
+  local inset=fit.sideTabs and 6 or 95
+  local search=w-294-inset-focus.compactSpace
+  local k=focus.searchField(self,"fx_browser",s.query,"Find plug-ins...",x+inset,search,"SEARCH / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return action(self,"search",nil,k==2) end
     return action(self,"edit")
   end
-  local u=x+search+100
+  local u=x+inset+search+5
   if button(self,u,265,62,25,"RESET","CLEAR ALL FILTERS")==1 then return action(self,"clear") end
   if button(self,u+66,265,77,25,"REFRESH","RELOAD REAPER FX INDEX","normal")==1 then return action(self,"refresh") end
   for i=-1,1,2 do
@@ -254,7 +255,8 @@ local function presetHeader(c,self)
   rect(x+2,262,w-4,62,c.stripe)
   focus.marquee(x+2,w-4)
   if chainKey(self,x) then return true end
-  label(self,"FX CHAIN PRESETS  /  "..#names,x+96,265,w-276-focus.compactSpace,25,17,primary(),0,true)
+  local inset=fit.sideTabs and 8 or 96
+  label(self,"FX CHAIN PRESETS  /  "..#names,x+inset,265,w-180-inset-focus.compactSpace,25,17,primary(),0,true)
   if button(self,x+w-171-focus.compactSpace,265,96,25,"SAVE TARGET","SAVE TARGET TRACK CHAIN AS PRESET","normal")==1 then
     return action(self,"saveChain")
   end
@@ -364,19 +366,21 @@ local function draw(self,s,c)
     local chip=item.inst and accent() or soft()
     label(self,item.format,x+34,y,54,rh,14,chip,0,true,"lcd")
     local kindW=w>=810 and 104 or 0
-    local makerW=min(236,w//5)
-    local makerX=edge-112-kindW-makerW
+    local addW,menuW=fit.sideTabs and 92 or 65,fit.sideTabs and 44 or 30
+    local menuX=edge-addW-menuW-5
+    local makerW=fit.sideTabs and w//6 or min(236,w//5)
+    local makerX=menuX-12-kindW-makerW
     label(self,item.display,x+91,y,makerX-x-104,rh,sz,primary(),0,active)
     label(self,item.maker=="OTHER" and "" or item.maker,makerX,y,makerW-8,rh,max(14,sz-3),soft())
-    if kindW>0 then label(self,item.kind,edge-112-kindW,y,kindW-10,rh,0,chip,.5) end
+    if kindW>0 then label(self,item.kind,menuX-12-kindW,y,kindW-10,rh,0,chip,.5) end
     local bh=min(rh-4,30)
-    if button(self,edge-100,cy-bh//2,30,bh,"...","ADD TO / REMOVE FROM GROUP","light")==1 then
+    if button(self,menuX,cy-bh//2,menuW,bh,"...","ADD TO / REMOVE FROM GROUP","light")==1 then
       return action(self,"group",item)
     end
-    if button(self,edge-65,cy-bh//2,65,bh,"+ ADD","ADD TO TARGET TRACK",(hot or active) and "mint" or "normal",blocked,15)==1 then
+    if button(self,edge-addW,cy-bh//2,addW,bh,"+ ADD","ADD TO TARGET TRACK",(hot or active) and "mint" or "normal",blocked,15)==1 then
       return action(self,"add",{track=c.tr,item=item})
     end
-    if hot and self.x<edge-100 then
+    if hot and self.x<menuX then
       if self.right or starHot and self.left then return action(self,"star",item) end
       if self.left then action(self,"drag",item) end
     end

@@ -52,12 +52,13 @@ local function clearFilter(self,state,c)
   c:filter("query","")
 end
 
--- Two stable lines: workspace and list controls, then destination and actions.
+-- Side docks give presets a line of their own below the two primary actions.
 -- A blank chain gives the primary accent to the signal path instead.
 local function wideHeader(c,self)
   local state,tr=c.state,c.tr
-  local x,right=focus.toolLeft()+6,c.x+c.w
-  local h=c.top-301
+  local side=fit.sideTabs
+  local x,right=side and c.x+7 or focus.toolLeft()+6,c.x+c.w
+  local h=side and 38 or c.top-301
   local fs=h>=32 and 16 or 14
   local selected=#state.selected
   local filtered=state.mode or state.query~=""
@@ -89,17 +90,22 @@ local function wideHeader(c,self)
   if c.total<=c.rows then c:pager(self,0,0) end
   local y=296
   local title=tr and string.format("%02d  %s",get_tr_num(tr,"IP_TRACKNUMBER",0),self:trackLabel(tr)) or "Choose a track..."
+  if side then x=clamp(floor(right*.42),182,302) end
   local destW=x-26
   if focus.flat(self,16,y,destW,h,"","CHOOSE TARGET TRACK","switch")==1 then
     ui.hit(self,"FX_BROWSER","target");return true
   end
   rect(23,y+6,4,h-12,tr and get_track_color_rgb(tr) or PINK)
-  label(self,self.lock and "PIN" or "TARGET",34,y,56,h,12,c.dim,0,true,"lcd")
-  label(self,title,90,y,destW-86,h,fs,c.ink,0,true)
-  local scale=min(1.20,(right-x-44)/616)
+  local nameX=35
+  if not side or self.lock then
+    label(self,self.lock and "PIN" or "TARGET",34,y,56,h,12,c.dim,0,true,"lcd")
+    nameX=90
+  end
+  label(self,title,nameX,y,destW-nameX+4,h,fs,c.ink,0,true)
+  local scale=side and (right-x-18)/250 or min(1.20,(right-x-44)/616)
   local function action(name,bw,tip,color,off,primary)
     local width=floor(bw*scale)
-    local bh=primary and h or min(h,28)
+    local bh=(primary or side) and h or min(h,28)
     local textSize=primary and fs or (scale<1.07 and 13 or 14)
     local key
     if (color=="mint" or color=="indigo") and not off then key=button(self,x,y,width,bh,name,tip,color,false,textSize)
@@ -121,6 +127,10 @@ local function wideHeader(c,self)
   if action(rack,125,"GROUP SELECTED FX OR CREATE AN EMPTY RACK",selected>0 and "mint" or "indigo",blocked,true) then
     rackAction(self,state,tr,false);return true
   end
+  if side then
+    x,y,h=16,y+h+4,31
+    scale=(right-x-28)/366
+  end
   if action("RACK PRESETS",122,"LOAD A SAVED RACK","light",blocked) then
     rackAction(self,state,tr,true);return true
   end
@@ -140,6 +150,7 @@ end
 local function emptyChain(self,c,state,tr,filtered)
   local wide=c.fxWide
   local cy=c.top+c.available//2
+  if fit.sideTabs then cy=min(cy,c.top+154) end
   local cx=c.x+c.w//2
   local h=min(c.available-3,wide and 42 or 32)
   if h<21 then return c:empty(filtered and "NO MATCHES" or tr and "NO FX ON TRACK" or "SELECT A TRACK") end
@@ -184,7 +195,7 @@ local function draw(self,state,c)
   if c.fxWide then
     c.expanded,c.state,c.header,c.pager=true,state,wideHeader,focus.rackPager
     c.total,c.count=n,count
-    c.top=c.height>=145 and 337 or 326
+    c.top=fit.sideTabs and 374 or c.height>=145 and 337 or 326
     c.available=c.height-(c.top-260)-10
     c.rows=clamp(c.available//36,1,48)
     c.rowH=min(44,c.available//c.rows)

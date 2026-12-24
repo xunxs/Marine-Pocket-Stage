@@ -311,7 +311,7 @@ local function sidebarWide(self,s,c)
   if w<30 or h<24 then return false end
   focus.pane(x,y,w,h,true)
   local tr=c.tr
-  local top=y+40
+  local top=y+(fit.sideTabs and 10 or 40)
   if tr then
     local details=h>=138 or s.plan
     local src=get_track_color_rgb(tr) or PINK
@@ -343,12 +343,14 @@ local function sidebarWide(self,s,c)
   if tr and not s.plan then
     local by=top+(h>=138 and 6 or 0)
     local bh=min(32,y+h-by-3)
-    local bw=(w-22)//2
+    local stacked=fit.sideTabs and h>=180
+    local bw=stacked and w-16 or (w-22)//2
     if bh>=24 then
       if button(self,x+8,by,bw,bh,"SIDECHAIN","PREVIEW SIDECHAIN SEND","mint",false,15)==1 then
         ui.hit(self,"ROUTING_WIDE","newSidechain");return true
       end
-      if button(self,x+14+bw,by,bw,bh,"FX RETURN","PREVIEW FX RETURN TRACK","indigo",false,15)==1 then
+      if stacked then by=by+bh+6 end
+      if button(self,stacked and x+8 or x+14+bw,by,bw,bh,"FX RETURN","PREVIEW FX RETURN TRACK","indigo",false,15)==1 then
         ui.hit(self,"ROUTING_WIDE","newReturn");return true
       end
       top=by+43
@@ -356,7 +358,7 @@ local function sidebarWide(self,s,c)
     if y+h-top>=34 then
       rect(x+8,top,w-16,1,c.line)
       spr("spark",x+12,top+14,1,night.on and night.gold or RASPBERRY)
-      label(self,"Preview before applying",x+26,top+7,w-34,21,15,soft())
+      label(self,fit.sideTabs and "Preview first" or "Preview before applying",x+26,top+7,w-34,21,15,soft())
     end
     if y+h-top>=120 then
       local gap=min(31,(y+h-top-39)//3)

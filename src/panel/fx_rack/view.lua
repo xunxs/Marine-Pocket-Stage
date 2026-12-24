@@ -76,7 +76,7 @@ function R.draw(s,now)
   local Y=296
   local B=(s.pick and H or max(fit.editorMin,H))+252
   local body=s.pick and Y+5 or Y+47
-  local navX=self.singlePage and focus.toolLeft() or 10
+  local navX=self.singlePage and focus.toolLeft()-(fit.sideTabs and 95 or 0) or 10
   local L=10
   local X=min(map and 257 or 333,floor(W*(map and .21 or .25)))
   local Z=W-clamp(floor(W*.23),227,315)
@@ -110,7 +110,7 @@ function R.draw(s,now)
     panel(x,y,w,26,deep,active and rose or edge)
     frame(x+10,y+7,8,8,dim,1,2)
     for i=0,4 do rect(x+17+i,y+14+i,2,2,dim) end
-    txt(s,x+29,y-1,w-59,27,15,active and ink or dim)
+    txt(s,x+29,y-1,w-(fit.sideTabs and not active and 34 or 59),27,15,active and ink or dim)
     if active then txt("X",x+w-25,y,23,26,0,dim) end
   end
   local function slider(x,y,w,v,c,p,zero)

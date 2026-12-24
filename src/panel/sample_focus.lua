@@ -80,19 +80,23 @@ function work:drawRackText()
   if not self.rackText then return end
   local fontSize=self.rackFontSize or focus.sizes[self.sampleSize or 2]
   local viewport=fit.parts[#fit.parts]
-  local sx,sy=viewport[7]/viewport[3],viewport[8]/viewport[4]
-  local mainH,smallH=floor(10.2*sy+.5),max(9,floor(8.6*sy+.5))
+  local zoom=viewport[8]/viewport[4]
+  local mainH,smallH=floor(10.2*zoom+.5),max(9,floor(8.6*zoom+.5))
+  if fit.sideTabs then mainH,smallH=floor(12*zoom+.5),floor(10*zoom+.5) end
   if stamps.scale~=mainH then stamps={scale=mainH} end
   local last
   for _,a in ipairs(self.rackText) do
     local s,x,y,w,h,sz,c,align,bold=table.unpack(a,1,9)
-    local p=fit.navPart and y<296 and fit.navPart or viewport
+    local bar=fit.sideTabs and y>=fit.sideTabs[2] and fit.sideTabs
+    local p=bar or fit.navPart and y<296 and fit.navPart or viewport
+    local sx,sy=p[7]/p[3],p[8]/p[4]
     local role=a[10]
     local nav=role=="tab" and y<265
     local main=role=="pad" or role=="key" or nav
     local lcd=sz==0 or role and self.singlePage
     local height=main and mainH or smallH
-    if nav and fit.rackW<1120 then height=smallH end
+    if bar then height=floor(14*sy+.5)
+    elseif nav and fit.rackW<1120 then height=smallH end
     if fit.navPart and p==viewport and (y<p[2]-1 or y+h>p[2]+p[4]+1) then
       -- Text is drawn in physical coordinates, after the clipped blit.
     elseif self.cargo and self.cargo.moved and y<285 then
@@ -191,8 +195,9 @@ local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style)
     focus.cap(x,y+1,w-1,h-2,active and PINK or nil,pressed,hot)
     fg=active and DEEP or primary()
     if style=="icons" then
-      navIcon(icon,x+6,y+h//2-5+(pressed and 1 or 0),active and DEEP or night.on and ICE or INDIGO)
-      x,w=x+20,w-26
+      local pad=fit.sideTabs and clamp((w-95)//3,6,26) or 6
+      navIcon(icon,x+pad,y+h//2-5+(pressed and 1 or 0),active and DEEP or night.on and ICE or INDIGO)
+      x,w=x+pad+14,w-pad*2-14
     else x,w=x+2,w-5 end
     icon=nil
   elseif role=="pad" or role=="switch" or role=="warn" then
@@ -446,8 +451,8 @@ local panePrefs={}
 function focus.sampleLayout(self,p,width,height)
   local points=floor(p[7]/fit.ratio+.5)
   local narrow=max(480,points)
-  local tall=min(height,floor(p[8]*narrow/p[7]+.5))
-  local stack=self.singlePage and points<720 and tall>=454
+  local tall=fit.sideTabs and height or min(height,floor(p[8]*narrow/p[7]+.5))
+  local stack=self.singlePage and (points<720 or fit.sideTabs) and tall>=fit.stackMin
   local key,base,lo,hi,pos
   if stack then
     width,height=narrow,tall
@@ -879,7 +884,7 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   local edge=x+w-6-focus.compactSpace
   local below=self.sampleWrap and not stack
   local search=min(floor(w*.4),edge-x-(below and 270 or tight and 416 or 515))
-  local sx=stack and self.sampleNavEnd or edge-search
+  local sx=stack and (fit.sideTabs and x+6 or self.sampleNavEnd) or edge-search
   search=edge-sx
   -- The page controls sit by the range counter, outside the search editor.
   self.samplePageEdge,self.samplePageY=(self.sampleWrap and edge or sx)-4,below and mixY or pathY
