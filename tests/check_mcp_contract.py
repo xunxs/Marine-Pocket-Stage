@@ -97,6 +97,15 @@ def check_receipts():
     assert "supported unit" in hinted["next_step"]
     hinted = _error_next_step({"error": "DISCRETE_PARAM"})
     assert "read-only" in hinted["next_step"] and "value_normalized" in hinted["next_step"]
+    for code in ("ENUM_DISPLAY_REQUIRED", "ENUM_VALUE_UNKNOWN"):
+        hinted = _error_next_step(dict(error=code, options=["A", "B"]))
+        assert hinted["options"] == ["A", "B"] and "value_display" in hinted["next_step"]
+    host.data = dict(tracks=[])
+    args = dict(project_ref=project, fx_ref=fx)
+    invoke(host, "marine_fx_list", args)
+    assert host.last == f"fx {track} {fx} 0 32 -"
+    invoke(host, "marine_fx_list", dict(args, full=True))
+    assert host.last == f"fx {track} {fx} 0 32 - options"
 
 
 def check():
@@ -157,6 +166,7 @@ def check():
     assert "CURRENT fader" in gain_schema["properties"]["delta_db"]["description"]
     fx_schema = next(v for v in gain_description if v["properties"]["op"]["const"] == "fx.set_param")
     assert "value_normalized" in fx_schema["properties"]["value_display"]["description"]
+    assert "writable_enum" in fx_schema["properties"]["value_display"]["description"]
     assert "retry_after_ms" in next(t for t in tools if t.name == "marine_changes_status").description
     assert not Draft202012Validator(schemas["marine_fx_list"]).is_valid(dict(
         project_ref=project, track_refs=[track], limit=1))

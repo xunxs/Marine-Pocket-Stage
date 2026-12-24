@@ -209,3 +209,68 @@ assert "next_offset" not in tail and tail["tracks"][0]["sends"][0]["index"] == 5
 env.send.I_DSTCHAN = 4
 assert query(last)["error"] == "STALE_CURSOR"
 print("Stage 2: exact sends, conflicts, implicit expansion, parent cycles, guards, unavailable fields, 513 sends OK")
+
+# No vendor or known parameter name, and no setter in this host.
+lua.execute("""
+local r=reaper
+choices={"Warm","Cold","Bright"}
+control="Colour"
+automatable="1"
+function r.TrackFX_GetCount(t) return 1 end
+function r.TrackFX_GetFXGUID() return "{FEED}" end
+function r.TrackFX_GetFXName() return true,"Test" end
+function r.TrackFX_GetNamedConfigParm(t,i,k)
+  local value=({fx_name="Test",fx_ident="X",["param.0.automatable"]=automatable})[k]
+  return value~=nil,value
+end
+function r.TrackFX_GetOffline() return false end
+function r.TrackFX_GetEnabled() return true end
+function r.TrackFX_GetNumParams() return 1 end
+function r.TrackFX_GetParamIdent() return true,"choice" end
+function r.TrackFX_GetParamFromIdent(t,i,s) return s=="choice" and 0 or -1 end
+function r.TrackFX_GetParamName() return true,control end
+function r.TrackFX_GetParamNormalized() return 0 end
+function r.TrackFX_GetFormattedParamValue() return true,live or choices[1] end
+function r.TrackFX_GetParameterStepSizes() return true,detent or 1/(#choices-1),0,0,toggle end
+function r.TrackFX_FormatParamValueNormalized(t,i,k,x)
+  return true,choices[1+math.floor(x*(#choices-1)+.5)]
+end
+function r.GetFXEnvelope() return envelope end
+""")
+fx = a + "_fx_FEED"
+
+
+def choice(full=False):
+    data = query(f"fx {a} {fx} 0 1 -" + (" options" if full else ""))
+    return data["tracks"][0]["fx"][0]["parameters"][0]
+
+
+row = choice()
+assert row["writable_enum"] and "options" not in row and "blocked_reason" not in row
+op = f"u,{fx},{row['param_ref']},{b'cOLD'.hex()}"
+env.request = "0123456789abcdef 0 prepare " + op
+env.response = None
+lua.execute(action)
+proof, plan, _ = env.response.split("\n", 2)
+assert json.loads(plan)["changes"][0]["display_after"] == "Cold"
+env.choices[3] = "Soft"  # Only an unselected option changed.
+assert query(f"verify {proof} {op}")["error"] == "PLAN_CHANGED"
+for label in ("WARM", "Cold", "FactoryReset", " ", "z"*41, "D:/private/sample"):
+    env.choices[3] = label
+    assert choice()["blocked_reason"] == "ENUM_UNAVAILABLE" and "options" not in choice(True)
+env.choices = lua.table_from([f"Mode {i}" for i in range(32)])
+assert choice(True)["options"][17] == "Mode 17"
+assert abs(query(f"batch u,{fx},{row['param_ref']},{b'Mode 17'.hex()}")["changes"][0]["after"] - 17/31) < 1e-10
+env.choices[33] = "Mode 32"
+assert choice()["blocked_reason"] == "ENUM_UNAVAILABLE"
+env.choices = lua.table_from(["Off", "On"])
+env.toggle, env.detent = True, 0
+assert choice(True)["options"] == ["Off", "On"]
+for field, value, reason in (("automatable", "0", "DISCRETE_PARAM"), ("automatable", None, "DISCRETE_PARAM"),
+                             ("control", "Analyzer Freeze", "DISCRETE_PARAM"), ("control", "MIDIReset", "DISCRETE_PARAM"),
+                             ("envelope", True, "PARAM_CONTROLLED"), ("live", "On", "ENUM_UNAVAILABLE")):
+    previous = env[field]
+    env[field] = value
+    assert choice()["blocked_reason"] == reason, choice()
+    env[field] = previous
+print("Enums: step positions, changed options, ambiguous labels, actions and automation guards OK")

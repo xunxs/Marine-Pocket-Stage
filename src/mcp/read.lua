@@ -41,6 +41,14 @@ local function label(s)
   end
   return s
 end
+local function safe(s)
+  if not s or #s>256 or not utf8.len(s) or label(s)=="[hidden]" then return false end
+  for _,ch in utf8.codes(s) do
+    if ch<32 or (ch>=127 and ch<=159) or (ch>=0x2028 and ch<=0x202e)
+      or (ch>=0x2066 and ch<=0x2069) then return false end
+  end
+  return true
+end
 local function db(v)
   return v>0 and math.floor(2000*math.log(v,10)+.5)/100 or nil
 end
@@ -114,7 +122,7 @@ local function read()
     local _,file=r.EnumProjects(-1,"")
     result.saved=file~=nil and file~=""
     result.features=array()
-    for i,v in ipairs({"fx.installed","tempo.write","midi.cc","midi.transpose",
+    for i,v in ipairs({"fx.installed","fx.writable_enum","tempo.write","midi.cc","midi.transpose",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels"}) do result.features[i]=v end
     result.track_count=count
     result.playing=(state&1)~=0

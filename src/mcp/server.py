@@ -163,8 +163,8 @@ OPERATIONS = {
     "fx.set_param": operation({"fx_ref": ref("fx"), "param_ref": PARAM}, {
         "value_normalized": NORMAL, "range_normalized": array(NORMAL, 2, 2),
         "value_display": {"type": "string", "minLength": 1, "maxLength": 40,
-                          "description": "Exact display, e.g. -12 dB or 2.0 :1. If the host cannot resolve "
-                                       "the display unit, read marine_fx_list and retry with value_normalized."}},
+                          "description": "Exact display, e.g. -12 dB or 2.0 :1. For writable_enum use one option "
+                                       "by name, e.g. Low Cut. Only continuous controls allow value_normalized."}},
         oneOf=exclusive("value_normalized", "range_normalized", "value_display")),
     "item.insert_audio": operation({"track_ref": ref("target"), "start_ms": ref("ms"),
         "file": {"type": "string", "pattern": r"^[a-zA-Z0-9_-]{1,80}\.wav$",
@@ -244,7 +244,8 @@ TOOLS = [
     tool("marine_fx_list", "Read nested track FX with aliases, GUID-based references, offline and "
          f"bypass states. Pass track_refs (up to {MAX_FX_TRACKS}) for unpaged trees OR fx_ref for one instance's "
          "parameter page OR installed={} to search the local VST/VST3 catalog without loading. "
-         "Use plugin_ref with fx.add. For parameters use param_ref.", {
+         "Use plugin_ref with fx.add. For parameters use param_ref. writable_enum accepts value_display only. "
+         "Use full=true with fx_ref for options.", {
              "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_FX_TRACKS}, "fx_ref": FX, "installed": INSTALLED,
              "limit": {"type": "integer", "minimum": 1, "maximum": FX_PAGE},
              "cursor": CURSOR
@@ -621,7 +622,7 @@ def _request(bridge, name, args, full):
         if "fx_ref" in args:
             fx = args["fx_ref"]
             cmd = f"fx {fx.split('_fx_')[0]} {fx}"
-            return paged(bridge, ref, args, cmd + " {offset} {limit} {version}",
+            return paged(bridge, ref, args, cmd + " {offset} {limit} {version}" + (" options" if full else ""),
                          int(args.get("limit", 32)), cmd)
         return bridge.query(f"fx {refs}", ref)
     return {"error": "UNSUPPORTED_TOOL"}
@@ -672,6 +673,9 @@ def _connection(track):
 
 
 ERROR_NEXT_STEPS = {
+    "ENUM_VALUE_UNKNOWN": "Retry fx.set_param with value_display set to one of options. Match the whole name, ignoring ASCII case.",
+    "ENUM_DISPLAY_REQUIRED": "Replace value_normalized or range_normalized with value_display set to one of options.",
+    "ENUM_UNAVAILABLE": "The plug-in did not expose a reliable list of distinct options. Set this parameter in REAPER.",
     "BUSY": "Check the active task with marine_changes_status using its original key. Wait, or stop your own task with marine_changes_apply using its original plan_id, idempotency_key and stop=true.",
     "RENDERER_DIALOG_BLOCKED": "A dialog blocked loading the offline copy. Check missing FX, plug-in prompts and media in REAPER. Fix the issue, then preview a new plan.",
     "DISCRETE_PARAM": "This stepped control is read-only for both value_display and value_normalized. Use a continuous control or ask the user to set the switch in REAPER.",
@@ -695,7 +699,7 @@ def _error_next_step(data):
 
 
 def invoke(bridge, name, args):
-    # Output selection never enters the host protocol, evidence or idempotency key.
+    # Read queries can project fields. Output selection never changes write evidence or replay keys.
     args = args.copy()
     full = args.pop("full", False)
     if not full and name == "marine_tracks_list":

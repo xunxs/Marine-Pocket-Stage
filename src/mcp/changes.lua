@@ -68,14 +68,6 @@ local function rawName(t)
   check(ok and type(name)=="string","READ_UNAVAILABLE")
   return name
 end
-local function safe(s)
-  if not s or #s>256 or not utf8.len(s) or label(s)=="[hidden]" then return false end
-  for _,ch in utf8.codes(s) do
-    if ch<32 or (ch>=127 and ch<=159) or (ch>=0x2028 and ch<=0x202e)
-      or (ch>=0x2066 and ch<=0x2069) then return false end
-  end
-  return true
-end
 local function decode(s)
   check(#s>0 and #s%2==0 and #s<=512 and s:match("^%x+$"),"BAD_NAME")
   local name=s:gsub("%x%x",function(x) return string.char(tonumber(x,16)) end)
@@ -163,7 +155,7 @@ local function existingMatches(src,dst,idx,from,to,volume,mode,midi)
 end
 -- A stable FX reference binds the owning track and the exact plug-in GUID.
 -- Numeric indices are only used inside this synchronous Action.
-local function fxValue(step)
+local function fxValue(step,readback)
   local t,n=step.dst.t,step.node
   fxAvailable(t,n)
   if step.kind=="bypass" then
@@ -173,7 +165,7 @@ local function fxValue(step)
     return not r.TrackFX_GetEnabled(t,n.idx)
   end
   check(step.k<r.TrackFX_GetNumParams(t,n.idx),"STALE_PARAM")
-  local row=parameter(t,n,step.k)
+  local row=parameter(t,n,step.k,readback)
   check(not row.blocked_reason,row.blocked_reason)
   check(row.param_ref==step.param,"STALE_PARAM")
   return row.value_normalized,row
@@ -273,7 +265,22 @@ local function planFx(i,id,param,value,range,display)
   end
   local before,row=fxValue(step)
   step.before=before
-  if display then
+  if row and row.writable_enum then
+    local options=row.options
+    local choice
+    for j,s in ipairs(options) do
+      if display and s:lower()==display:lower() then choice=j;break end
+    end
+    if not choice then
+      error({error=display and "ENUM_VALUE_UNKNOWN" or "ENUM_DISPLAY_REQUIRED",
+        operation_index=i,param_ref=param,options=options},0)
+    end
+    step.enumBefore,step.enumAfter=row.display,options[choice]
+    step.enumMap=table.concat(options,"\n")
+    depend(step.enumMap)
+    value=(choice-1)/(#options-1)
+    step.after=value
+  elseif display then
     value=resolveNumeric(display,function(x) return fxDisplay(t,n,step.k,x) end,0,1)
     local want,unit=numericDisplay(display)
     local now,u=numericDisplay(row.display)
@@ -302,7 +309,7 @@ local function planFx(i,id,param,value,range,display)
     end
     item.param_ref=param
     item.name,item.unit=row.name,"normalized"
-    item.display_before,item.display_after=row.display,fxDisplay(t,n,step.k,value)
+    item.display_before,item.display_after=row.display,step.enumAfter or fxDisplay(t,n,step.k,value)
     depend(row.name);depend(item.display_before or "")
     if not range then depend(item.display_after or "") end
     if range and not proposing then
@@ -326,7 +333,9 @@ local function planFx(i,id,param,value,range,display)
     end
     summary=summary..(value and "  启用 → 旁通" or "  旁通 → 启用")
   end
-  if fxEqual(before,value) and (not range or proposing) then skipped[#skipped+1]=i;return end
+  local same=fxEqual(before,value)
+  if step.enumAfter then same=step.enumBefore==step.enumAfter end
+  if same and (not range or proposing) then skipped[#skipped+1]=i;return end
   if result.unchanged[2] then result.unchanged[2]="fx_structure" end
   add(kind,item,summary,step)
 end

@@ -35,8 +35,10 @@ local function setFx(step,value)
   return ok and changed and ended and closed
 end
 local function verifyFx(step)
-  local actual,row=fxValue(step)
-  check(fxEqual(actual,step.after),"FX_READBACK_FAILED")
+  local actual,row=fxValue(step,true)
+  if step.enumAfter then
+    check(row.writable_enum and row.display==step.enumAfter,"DISPLAY_READBACK_FAILED")
+  else check(fxEqual(actual,step.after),"FX_READBACK_FAILED") end
   if step.display then
     local v,u=numericDisplay(row.display)
     local want,unit=numericDisplay(step.display)
@@ -332,10 +334,15 @@ local function mutate(step)
     step.observed=actual
     return {op="track.set_gain",track_ref=o.actual,gain_db=db(actual)}
   elseif step.node then
-    check(fxEqual(fxValue(step),step.before),"PLAN_CHANGED")
+    local before,row=fxValue(step)
+    check(fxEqual(before,step.before),"PLAN_CHANGED")
+    if step.enumMap or (row and row.discrete) then
+      check(step.enumMap and row.display==step.enumBefore and row.options and
+        table.concat(row.options,"\n")==step.enumMap,"PLAN_CHANGED")
+    end
     remember(step)
     local ok=setFx(step,step.after)
-    step.observed=fxValue(step)
+    step.observed=fxValue(step,true)
     check(ok,"FX_WRITE_FAILED")
     return verifyFx(step)
   elseif step.kind=="rename" then
@@ -397,10 +404,14 @@ local function reverse(step)
     return now==step.before or (now==(step.observed or step.after) and
       r.SetMediaTrackInfo_Value(t,"D_VOL",step.before) and number(t,"D_VOL")==step.before)
   elseif step.node then
-    local now=fxValue(step)
-    if fxEqual(now,step.before) then return true end
+    local function restored(value,row)
+      if step.enumBefore then return row.writable_enum and row.display==step.enumBefore end
+      return fxEqual(value,step.before)
+    end
+    local now,row=fxValue(step,true)
+    if restored(now,row) then return true end
     if now~=step.observed then return false end
-    return setFx(step,step.before) and fxEqual(fxValue(step),step.before)
+    return setFx(step,step.before) and restored(fxValue(step,true))
   elseif step.kind=="main" then
     local now=number(t,"B_MAINSEND")
     return now==step.before or (now==step.after and r.SetMediaTrackInfo_Value(t,"B_MAINSEND",step.before)

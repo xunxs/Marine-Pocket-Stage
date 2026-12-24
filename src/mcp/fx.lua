@@ -165,7 +165,60 @@ local function resolveNumeric(text,format,lo,hi)
   if at(x)~=goal then error({error="DISPLAY_NOT_REPRESENTABLE",nearest=format(x)},0) end
   return x
 end
-local function parameter(t,n,k)
+-- Automatable parameters can still be commands. Veto these in either
+-- the control or its choices; never grant access based on an FX name.
+local commands={internal=true,bypass=true,freeze=true,reset=true,learn=true,clear=true,
+  trigger=true,randomize=true,record=true,load=true,save=true,preset=true,program=true,
+  delete=true,undo=true,redo=true,store=true,initialize=true,init=true,panic=true}
+local function commandLabel(s)
+  for word in s:gsub("(%u)(%u%l)","%1 %2"):gsub("(%l)(%u)","%1 %2"):lower():gmatch("%a+") do
+    if commands[word] then return true end
+  end
+end
+
+-- Probe only advertised detents. A malformed map must not look writable
+-- even on a compact page. No live parameter changes during discovery.
+local function enumOptions(t,n,k,step,toggle)
+  local intervals=toggle and 1 or math.floor(1/step+.5)
+  if intervals<1 or intervals>=32 or (not toggle and math.abs(step*intervals-1)>1e-6) then return end
+  local options,seen=array(),{}
+  for i=0,intervals do
+    local s=fxDisplay(t,n,k,i/intervals)
+    if not safe(s) or #s>40 or not s:find("%S") or seen[s:lower()] then return end
+    if commandLabel(s) then return end
+    seen[s:lower()]=true
+    options[i+1]=s
+  end
+  return options
+end
+local function inspectSteps(t,n,k,row,readback)
+  if not r.TrackFX_GetParameterStepSizes then return end
+  local known,step,_,_,toggle=r.TrackFX_GetParameterStepSizes(t,n.idx,k)
+  if not known or not (toggle or step>0) then return end
+  row.discrete=true
+  if row.blocked_reason then return end
+  if not safe(row.name) or commandLabel(row.name)
+      or tonumber(reader.fxGet(t,n.idx,"param."..k..".automatable"))~=1 then
+    row.blocked_reason="DISCRETE_PARAM"
+    return
+  end
+  local ok,text=r.TrackFX_GetFormattedParamValue(t,n.idx,k,"")
+  local actual=ok and safe(text) and text or nil
+  if readback then
+    -- A stale live label must not certify a write or its rollback. Allow
+    -- rounding within a detent when both host displays still agree.
+    if actual~=row.display then row.display=nil end
+  else
+    local options=actual and actual==row.display and enumOptions(t,n,k,step,toggle)
+    if not options or options[1+math.floor(row.value_normalized*(#options-1)+.5)]~=actual then
+      row.blocked_reason="ENUM_UNAVAILABLE"
+      return
+    end
+    row.options=options
+  end
+  row.writable_enum=true
+end
+local function parameter(t,n,k,readback)
   local binding=reader.fxBinding(t,n,k)
   local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
   local row={index=k,name=label(name),unit="normalized"}
@@ -193,13 +246,7 @@ local function parameter(t,n,k)
       row.blocked_reason="PROTECTED_PARAM"
     elseif not reader.fxParamSafe(t,n,k) then row.blocked_reason="PARAM_CONTROLLED"
     end
-    if r.TrackFX_GetParameterStepSizes then
-      local known,step,_,_,toggle=r.TrackFX_GetParameterStepSizes(t,n.idx,k)
-      if known and (toggle or step>0) then
-        row.discrete=true
-        row.blocked_reason=row.blocked_reason or "DISCRETE_PARAM"
-      end
-    end
+    inspectSteps(t,n,k,row,readback)
   end
   return row
 end
@@ -216,7 +263,7 @@ local function describeFx(row,t)
   local offset,limit=tonumber(a[6]),tonumber(a[7])
   local total=r.TrackFX_GetNumParams(t,n.idx)
   requireThat(offset and offset>=0 and offset<=total and limit and limit>=1 and limit<=64
-    and not a[9],"BAD_QUERY")
+    and (not a[9] or a[9]=="options") and not a[10],"BAD_QUERY")
   local token="f"..string.format("%016x",fold(fold(fold(5381,n.ref),n.ident),tostring(total)))
   requireThat((offset==0 and a[8]=="-") or a[8]==token,"STALE_CURSOR")
   local info=fxInfo(t,n)
@@ -224,7 +271,9 @@ local function describeFx(row,t)
   row.fx[1]=info
   info.parameters=array()
   for k=offset,math.min(total,offset+limit)-1 do
-    info.parameters[#info.parameters+1]=parameter(t,n,k)
+    local p=parameter(t,n,k)
+    if not a[9] then p.options=nil end
+    info.parameters[#info.parameters+1]=p
   end
   requireThat(total==r.TrackFX_GetNumParams(t,n.idx) and r.TrackFX_GetFXGUID(t,n.idx)==n.id,
               "SNAPSHOT_CHANGED")

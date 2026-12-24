@@ -27,9 +27,15 @@
 
 `track.set_gain` 的 `delta_db` 是加到当前推子位置的增量，不是绝对值。需要达到目标值时使用“目标值减当前值”。它与同轨 `post_fx` 放在一个试调任务中会收到 `POST_FX_EXCLUDES_FADER`。要测上游推子对下游总线的影响，可以选择下游总线。默认只回传指标。只有明确授权 `recipient="mcp_client"` 才能调用 `marine_audio_listen` 领取短片段。
 
-渲染状态带有 `retry_after_ms` 时，至少等待该时间再查询 `marine_changes_status`。输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。`value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
+渲染状态带有 `retry_after_ms` 时，至少等待该时间再查询 `marine_changes_status`。输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。连续参数的 `value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
 
 `max_rounds` 是上限。每轮比较 `audio.candidate` 与 `audio.baseline`，达到用户的目标即可 `select_round` 结束，不必跑满。比如目标为 RMS 增加 3 dB，第一轮测得差值已在容差内即可选第 1 轮。`compare_only` 保留原工程，`apply_selected` 才提交选中结果，`select_round=0` 保留基线。峰值和 RMS 不能代表听感。
+
+### 按插件显示的名称选择档位
+
+在 `marine_fx_list` 的参数页看到 `writable_enum:true` 就能直接用原有的 `fx.set_param`。例如要选低切，传 `"value_display":"Low Cut"`。英文大小写可不同，需写全名。可用 `fx_ref` 加 `full:true` 读取本页的 `options`。
+
+拼错时返回 `ENUM_VALUE_UNKNOWN`，传浮点值或范围时返回 `ENUM_DISPLAY_REQUIRED`。两者都会附带可选名称，改好后重新预览即可。带 `blocked_reason` 的档位仍只读。档位暂不支持包络编辑或连续范围试调。
 
 ### 让子轨只通过 Mix Bus 出声
 
