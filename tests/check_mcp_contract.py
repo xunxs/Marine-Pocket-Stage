@@ -95,6 +95,8 @@ def check_receipts():
     assert "value_normalized" in hinted["next_step"]
     hinted = _error_next_step({"error": "BAD_DISPLAY_VALUE"})
     assert "supported unit" in hinted["next_step"]
+    hinted = _error_next_step({"error": "DISCRETE_PARAM"})
+    assert "read-only" in hinted["next_step"] and "value_normalized" in hinted["next_step"]
 
 
 def check():

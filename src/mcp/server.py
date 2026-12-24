@@ -253,6 +253,7 @@ TOOLS = [
     tool("marine_audio_measure", "Measure track media before track FX and fader. Stereo 48 kHz, project "
          "milliseconds, sample peak and RMS in dBFS. No bus, instrument or live input inference. "
          "Only pre_fx here. Use scope.render for post_fx (before fader), post_fader or master. "
+         "Silent means only this window. Never delete a track based on sampled silence. "
          "Unavailable or failed reads are not silence.", {
              "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_AUDIO_TRACKS},
              "position": {"enum": ["pre_fx"]}, **WINDOW
@@ -671,6 +672,9 @@ def _connection(track):
 
 
 ERROR_NEXT_STEPS = {
+    "BUSY": "Check the active task with marine_changes_status using its original key. Wait, or stop your own task with marine_changes_apply using its original plan_id, idempotency_key and stop=true.",
+    "RENDERER_DIALOG_BLOCKED": "A dialog blocked loading the offline copy. Check missing FX, plug-in prompts and media in REAPER. Fix the issue, then preview a new plan.",
+    "DISCRETE_PARAM": "This stepped control is read-only for both value_display and value_normalized. Use a continuous control or ask the user to set the switch in REAPER.",
     "SAVE_PROJECT_FIRST": "Save the project in REAPER once, then check marine_project_get.saved before previewing again.",
     "POST_FX_EXCLUDES_FADER": "Use post_fader for this track, or master without track_ref.",
     "OUTPUT_EXISTS": "Choose a new stem and preview again. MARINE never overwrites an existing file.",

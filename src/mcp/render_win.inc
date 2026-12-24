@@ -45,11 +45,33 @@ static const char *saveSibling(const std::string &ops){
         return err;
     }catch(const fs::filesystem_error &){return "OUTPUT_FAILED";}
 }
+// Read just the host's search path, including custom -cfgfile profiles.
+// Preserve REAPER's original encoding and path order. Never import other settings,
+// startup actions or any path supplied by the client or the project.
+static std::string vstPaths(const fs::path &profile,const std::string &fallback){
+    const char *path=iniFile ? iniFile() : nullptr;
+    std::ifstream ini(path && *path ? fs::u8path(path) : profile/"reaper.ini");
+    bool reaper=false;
+    std::string line;
+    while(std::getline(ini,line)){
+        if(line.compare(0,3,"\xef\xbb\xbf")==0)line.erase(0,3);
+        if(!line.empty() && line.front()=='[')reaper=_stricmp(line.c_str(),"[reaper]")==0;
+        if(reaper && _strnicmp(line.c_str(),"vstpath64=",10)==0){
+            if(line.size()>10 && line.find_first_of("\r\0",0,2)==std::string::npos)return line.substr(10);
+            break;
+        }
+    }
+    return fallback;
+}
 struct Offline {
     fs::path root,output;
     std::vector<fs::path> tones;
     unsigned published=0;
     HANDLE process=nullptr,job=nullptr;
+    DWORD workerThread=0;
+    HWND dialog=nullptr;
+    ULONGLONG nextCheck=0,dialogSince=0;
+    bool loading=false;
     unsigned frames=0,start=0,number=0;
     std::string position,track,reply,values;
     bool share=false;
@@ -102,21 +124,22 @@ struct Offline {
         root=location;
         fs::create_directory(root/"Scripts");
         fs::copy_file(dir/"Render.lua",root/"Scripts"/"__startup.lua");
-        // Avoid initializing a second full resource tree. Only the host's
-        // installed stock FX and its local plug-in discovery cache are used.
+        // Pair the host's discovery cache with its own VST search paths.
         auto profile=fs::u8path(resource());
-        for(auto name:{"reaper-install-rev.txt","reaper-vstplugins64.ini","reaper-jsfx.ini"})
+        for(auto name:{"reaper-install-rev.txt","reaper-vstplugins64.ini","reaper-clap-win64.ini","reaper-jsfx.ini"})
             if(fs::is_regular_file(profile/name))fs::copy_file(profile/name,root/name);
         auto effects=exe.parent_path()/"InstallData"/"Effects";
         if(fs::is_directory(effects))fs::copy(effects,root/"Effects",fs::copy_options::recursive|fs::copy_options::skip_symlinks);
         auto cfg=root/"reaper.ini",snapshot=root/"snapshot.rpp";
         std::ofstream ini(cfg);
-        ini<<"[reaper]\nofflineinact=0\nvstpath64="<<(exe.parent_path()/"Plugins"/"FX").u8string()
+        const bool synth=ops.rfind("y,tone,",0)==0;
+        auto stock=(exe.parent_path()/"Plugins"/"FX").u8string();
+        ini<<"[reaper]\nofflineinact=0\nvstpath64="<<(synth ? stock : vstPaths(profile,stock))
            <<"\nvstfullstate=49989\nwnd_state=0\nwnd_x=-5100\nwnd_y=-3300\n"
              "[audioconfig]\nmode=4\nwaveout_srate=48000\nwaveout_nch_out=2\n";
         ini.close();
         if(!ini || !current() || (playState()&4))return false;
-        if(ops.rfind("y,tone,",0)==0){
+        if(synth){
             std::ofstream(snapshot)<<"<REAPER_PROJECT 0.1 \"7.86/x64\" 0\n>\n";
         }else saveCopy(bound,snapshot.u8string().c_str(),0);
         if(!current() || !fs::is_regular_file(snapshot) || fs::file_size(snapshot)>16*1024*1024)return false;
@@ -129,7 +152,7 @@ struct Offline {
         PROCESS_INFORMATION pi{};
         if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,CREATE_SUSPENDED,nullptr,
                            root.c_str(),&si,&pi))return false;
-        process=pi.hProcess;
+        process=pi.hProcess;workerThread=pi.dwThreadId;
         bool ok=AssignProcessToJobObject(job,process) && ResumeThread(pi.hThread)!=DWORD(-1);
         if(!ok)TerminateProcess(process,1);
         CloseHandle(pi.hThread);
@@ -147,6 +170,7 @@ struct Offline {
             request.close();
             if(!request)return false;
             fs::rename(root/"next.tmp",root/(prefix+".request"));
+            loading=tones.empty();dialog=nullptr;nextCheck=0;
             deadlineAt=GetTickCount64()+(output.empty()?30000:600000);
             p.result=R"({"state":"rendering","writes_performed":0,"round":)"+prefix+"}";
             return true;
@@ -158,13 +182,49 @@ struct Offline {
         if(track!="-")fields+=R"(,"track_ref":")"+track+"\"";
         return fields;
     }
+    // Only inspect this worker's UI thread while it opens the snapshot.
+    // The render progress window itself can be modal. Never click through
+    // warnings, infer failure from slow loading alone, or read window text.
+    bool loadBlocked(ULONGLONG now){
+        if(!loading || now<nextCheck)return false;
+        nextCheck=now+500;
+        auto request=root/(std::to_string(number)+".request");
+        if(GetFileAttributesW(request.c_str())==INVALID_FILE_ATTRIBUTES){
+            if(GetLastError()==ERROR_FILE_NOT_FOUND)loading=false;
+            return false;
+        }
+        HWND found=nullptr;
+        EnumThreadWindows(workerThread,[](HWND w,LPARAM out)->BOOL{
+            auto owner=GetWindow(w,GW_OWNER);
+            wchar_t type[32]{};
+            if(!owner || IsWindowEnabled(owner) || !IsWindowVisible(w) || !IsWindowEnabled(w) ||
+               !GetClassNameW(w,type,std::size(type)) || wcscmp(type,L"#32770"))return TRUE;
+            // REAPER's single-button MB uses IDCANCEL for its default OK
+            // button beside a static message. Ignore plain progress controls.
+            for(int id:{IDOK,IDYES,IDRETRY,IDCANCEL}){
+                auto button=GetDlgItem(w,id);
+                if(!button || !IsWindowVisible(button) || !IsWindowEnabled(button) ||
+                   !GetClassNameW(button,type,std::size(type)) || _wcsicmp(type,L"Button"))continue;
+                if(id==IDCANCEL && (!GetDlgItem(w,0xffff) ||
+                   (GetWindowLongW(button,GWL_STYLE)&BS_TYPEMASK)!=BS_DEFPUSHBUTTON))continue;
+                if(FindWindowExW(w,nullptr,L"msctls_progress32",nullptr))return TRUE;
+                *reinterpret_cast<HWND*>(out)=w;
+                return FALSE;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&found));
+        if(dialog!=found){dialog=found;dialogSince=now;}
+        return dialog && now-dialogSince>=5000;
+    }
     // Returns an empty string until the atomic handoff or a terminal error.
     std::string read(){
         if(WaitForSingleObject(process,0)!=WAIT_TIMEOUT)return "RENDERER_EXITED";
-        if(GetTickCount64()>=deadlineAt)return "RENDER_TIMEOUT";
+        auto now=GetTickCount64();
+        if(now>=deadlineAt)return "RENDER_TIMEOUT";
         auto path=root/(std::to_string(number)+".ready");
         std::ifstream file(path,std::ios::binary|std::ios::ate);
-        if(!file)return {};
+        if(!file)return loadBlocked(now) ? "RENDERER_DIALOG_BLOCKED" : "";
+        loading=false;
         auto size=file.tellg();file.seekg(0);
         if(size>0 && size<80){
             std::string code(size_t(size),' ');

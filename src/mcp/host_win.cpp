@@ -38,6 +38,7 @@ constexpr int deadline=2500;
 constexpr wchar_t className[]=L"MarineMCPReadOnlyDispatcher";
 static int (*reg)(const char *,void *);
 static const char *(*resource)();
+static const char *(*iniFile)();
 static void *(*project)(int,char*,int);
 static int (*playState)();
 static void (*projectName)(void*,char*,int);
@@ -446,6 +447,7 @@ static bool install(HINSTANCE instance,Host *h){
     installAudio(h);
     saveCopy=(decltype(saveCopy))h->get("Main_SaveProjectEx");
     resource=(decltype(resource))h->get("GetResourcePath");
+    iniFile=(decltype(iniFile))h->get("get_ini_file");
     project=(decltype(project))h->get("EnumProjects");
     playState=(decltype(playState))h->get("GetPlayState");
     addScript=(decltype(addScript))h->get("AddRemoveReaScript");

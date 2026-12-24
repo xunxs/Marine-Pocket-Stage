@@ -102,6 +102,9 @@ local function run(n,request)
   if n>0 then r.Main_openProject("noprompt:"..project) end
   local _,path=r.EnumProjects(-1,"")
   requireOK(path:gsub("\\","/")==project and r.GetPlayState()==0,"COPY_NOT_READY")
+  -- The host watches this file only until the snapshot opens, including
+  -- subsequent A/B rounds. Normal render progress dialogs are modal too.
+  requireOK(os.remove(root..n..".request"),"COPY_NOT_READY")
   local phase=request:match("^%S+ %S+ (%S+) ")
   local output=n==0 and phase=="commit" and request:find(" y,",1,true)
   requireOK(output or phase==(n==0 and "begin" or "trial"),"BAD_JOB")
@@ -175,7 +178,6 @@ local function poll()
   if not f then r.defer(poll);return end
   local request=f:read("*a")
   f:close()
-  os.remove(file..".request")
   local ok,res=pcall(run,round,request)
   if not ok then
     local code=type(res)=="table" and res.error or res

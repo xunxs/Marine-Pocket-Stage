@@ -5,6 +5,7 @@ from pathlib import Path
 import array
 import math
 import sys
+import tempfile
 from check_mcp import host, compile_host
 from check_mcp_writes import decide, reviewed_client
 
@@ -104,10 +105,41 @@ async def exercise(profile, qa, proc):
         assert (await call("project_get"))["name"] == "lab.rpp"
         pending = await plan(dict(output, stem="Abort"))
         req = dict(plan_id=pending["plan_id"], idempotency_key="stop")
-        assert (await call("changes_apply", **req))["state"] == "rendering"
+        started = await call("changes_apply", **req)
+        assert started["state"] == "rendering" and started["phase"] == "loading_snapshot"
+        root = profile / "Scripts/MarineMCP"
+        worker, = root.glob("Render-*")
+        def vst_paths(folder):
+            return next(line for line in (folder/"reaper.ini").read_bytes().splitlines()
+                        if line.startswith(b"vstpath64="))
+        assert vst_paths(worker) == vst_paths(profile) and b"Marine VST " in vst_paths(worker)
         stopped = await call("changes_apply", "CLIENT_STOPPED", **req, stop=True)
         assert stopped["state"] == "cancelled" and not (folder / "Media/Abort.wav").exists()
-        assert not list((profile / "Scripts/MarineMCP").glob("Render-*"))
+        assert not list(root.glob("Render-*"))
+
+        # Simulate a modal load warning in the disposable worker only. The
+        # parent must reject, release its slot and never publish a dry mix.
+        script = root / "Render.lua"
+        original = script.read_bytes()
+        blocked = await plan(dict(output, stem="Blocked"))
+        req = dict(plan_id=blocked["plan_id"], idempotency_key="blocked")
+        try:
+            script.write_bytes(b'reaper.MB("QA only", "Fixture warning", 0)\n' + original)
+            assert (await call("changes_apply", **req))["state"] == "rendering"
+        finally:
+            script.write_bytes(original)
+        mix_plan = await plan(output)
+        busy = await call("changes_apply", "BUSY", plan_id=mix_plan["plan_id"], idempotency_key="busy")
+        assert "stop=true" in busy["next_step"] and "marine_changes_status" in busy["next_step"]
+        for _ in range(100):
+            if not list(root.glob("Render-*")):
+                break
+            await asyncio.sleep(.2)
+        failed = await call("changes_status", "RENDERER_DIALOG_BLOCKED", idempotency_key="blocked")
+        assert failed["state"] == "rejected" and failed["writes_performed"] == 0 and failed["next_step"]
+        assert failed == await call("changes_apply", "RENDERER_DIALOG_BLOCKED", **req)
+        assert not list(root.glob("Render-*")) and not (folder/"Media/Blocked.wav").exists()
+        print("Worker search paths, modal warning, cleanup and replay OK")
         mix=await apply("mix",output)
         samples=check_wave(folder/"Media/Mix.wav",307200)
         for field,value in (("sample_peak_dbfs",max(map(abs,samples))),
@@ -147,5 +179,6 @@ if __name__ == "__main__":
     parser.add_argument("--dll", type=Path)
     parser.add_argument("--scan-cache", type=Path)
     args=parser.parse_args()
-    with host(args.reaper, args.dll or compile_host(), args.scan_cache, size=0) as values:
-        asyncio.run(exercise(*values))
+    with tempfile.TemporaryDirectory(prefix="Marine VST ") as vst:
+        with host(args.reaper, args.dll or compile_host(), args.scan_cache, size=0, vst_dir=Path(vst)) as values:
+            asyncio.run(exercise(*values))

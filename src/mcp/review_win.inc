@@ -38,6 +38,7 @@ static std::string extend(std::string json,const std::string &fields){
 static std::string linked(const std::string &id,const Plan &p){
     std::string projectField=p.result.find("\"project_ref\":")==std::string::npos ?
         "\"project_ref\":\"p_"+session+"\"," : "";
+    if(id==waiting && offline.loading)projectField+=R"("phase":"loading_snapshot",)";
     return extend(p.result,projectField+"\"plan_id\":\""+id+
                            "\",\"idempotency_key\":\""+p.key+"\"");
 }
@@ -114,7 +115,8 @@ static void countdown(){
     }
     auto end=plans.at(waiting).until,now=GetTickCount64();
     auto n=(end>now ? end-now+999 : 0)/1000;
-    auto suffix=!offline.reply.empty() ? L" 秒   ·   渲染中" : task.active ? L" 秒   ·   "+std::to_wstring(task.rounds.size())+L"/"+std::to_wstring(task.limit)+L" 轮" : L" 秒  ·  超时取消";
+    auto suffix=offline.loading ? L" 秒   ·   正在打开渲染副本" :
+        !offline.reply.empty() ? L" 秒   ·   渲染中" : task.active ? L" 秒   ·   "+std::to_wstring(task.rounds.size())+L"/"+std::to_wstring(task.limit)+L" 轮" : L" 秒  ·  超时取消";
     if(playState()!=0)audition.stop();
     reviewUI.label(13,L"剩余 "+std::to_wstring(n)+suffix);
 }
