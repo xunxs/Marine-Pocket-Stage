@@ -89,7 +89,10 @@ def check_files(out):
                 assert p.suffix not in (".reaperlangpack", ".reaperkeymap"), name
                 if p.suffix == ".ini":
                     assert b"langpack" not in z.read(name).lower(), name
-            assert b"MarinePocketStage_Night" in z.read(path.stem + "/Profile.ini")
+            profile = z.read(path.stem + "/Profile.ini")
+            assert b"MarinePocketStage_Night" in profile
+            assert b"dockermode14=1" in profile.splitlines()
+            assert b"dockheight_l=520" in profile.splitlines()
             base = path.stem + "/Profile/"
             deck = base + BASE.removeprefix("Profile/") + SCRIPT
             assert z.read(deck) == (DST / SCRIPT).read_bytes()

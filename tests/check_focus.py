@@ -218,6 +218,74 @@ def check_dock(p, step, click, shot):
         step()
         b=work.globalEntryBox
         assert b.x+b.w<=fit.bw//2-101
+    # Measured REAPER 7.86 client sizes, mixer next to the deck at startup.
+    p.rt.execute("""
+        function reaper.DockGetPosition(i) return i==14 and 1 or i==15 and 4 or 0 end
+    """)
+    for bottom,left in (((956,360),(515,986)),((1276,360),(493,1368))):
+        p.dockstate=513
+        p.resize(*bottom)
+        step()
+        p.dock_size=left
+        click(*key(True))
+        assert h.menu.endswith("|停靠到左侧") and p.dockstate==1+(14<<8)
+        assert work.sampleStack and fit.sideTabs and work.sample.path==selected
+        p.dock_size=bottom
+        click(*key(True))
+        assert h.menu.endswith("|停靠到底部") and p.dockstate==513
+        assert work.fileOpen and work.sample.path==selected
+
+    # Legacy profiles have no left slot. Cancel, busy slot, a closed tab and
+    # a saved custom splitter must not be mistaken for a fresh install.
+    cfg=Path(h.root)/"dock-test.ini"
+    cfg.write_text("[REAPER]\n",encoding="utf8")
+    h.ini=str(cfg)
+    p.rt.execute("""
+        H.oldMB,H.oldGet,H.oldSet=reaper.MB,reaper.GetExtState,reaper.SetExtState
+        function reaper.DockGetPosition(i) return i==15 and 4 or 0 end
+        function reaper.MB(msg,title,kind) H.dialog=kind;return H.answer end
+        function reaper.get_ini_file() return H.ini end
+        H.settings={}
+        function reaper.get_config_var_string(k) return H.settings[k]~=nil,H.settings[k] end
+        function reaper.set_config_var_string(k,v,persist)
+          assert(persist==3 and not H.settings[k])
+          H.settings[k]=v;return 3
+        end
+        function reaper.SetExtState(ns,k,v,persist)
+          if k=="openLeftOnce" then assert(persist);H.once=v else H.oldSet(ns,k,v,persist) end
+        end
+        function reaper.GetExtState(ns,k)
+          if k=="openLeftOnce" then return H.once or "" end
+          return H.oldGet(ns,k)
+        end
+    """)
+    h.answer=7
+    click(*key(True))
+    assert h.menu.endswith("|停靠到左侧…") and h.dialog==4 and p.dockstate==513
+    assert not h.once and not list(h.settings.items())
+    h.answer=6
+    h.settings.dockersel14="explorer"
+    click(*key(True))
+    assert h.dialog==0 and not h.once and not h.settings.dockermode14
+    h.settings.dockersel14=None
+    cfg.write_text("[REAPERdockpref]\nexplorer=0.6 14\n",encoding="utf8")
+    click(*key(True))
+    assert h.dialog==0 and not h.once and not h.settings.dockermode14
+    cfg.write_text("[REAPERdockpref]\nexplorer=0.6 0\n",encoding="utf8")
+    h.settings.dockheight_l="606"
+    click(*key(True))
+    assert h.dialog==4 and h.once=="1" and p.dockstate==0 and fit.returnDock==513
+    assert dict(h.settings.items())=={"dockermode14":"1","dockheight_l":"606"}
+    click(*key(True))
+    assert "下次启动时停靠到左侧" in h.menu and p.dockstate==0
+    p.dock_size=(1580,790)
+    click(*key())
+    assert p.dockstate==513 and work.sample.path==selected
+    p.rt.execute("""
+        reaper.MB,reaper.GetExtState,reaper.SetExtState=H.oldMB,H.oldGet,H.oldSet
+        reaper.get_config_var_string,reaper.set_config_var_string,reaper.get_ini_file=nil,nil,nil
+    """)
+    print("OK: 1080p/1440p left dock, return, legacy setup and protected preferences")
     p.dock_size=(1580,790)
     p.dockstate,p.force_dock,p.auto_dock=1,True,False
     assert not h.writes and not h.itemCount
