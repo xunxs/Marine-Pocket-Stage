@@ -62,7 +62,8 @@ async def exercise(profile, qa, proc, instrument=None):
         assert len(fx) == 1 and set(fx[0]) == {"name", "instrument", "format", "plugin_ref"}
         create = dict(op="track.create", local_ref="local_keys", name="Keys")
         load = dict(op="fx.add", track_ref="local_keys", plugin_ref=fx[0]["plugin_ref"])
-        await plan(create, dict(load, plugin_ref="v_"+"0"*16), error="STALE_PLUGIN")
+        stale = await plan(create, dict(load, plugin_ref="v_"+"0"*16), error="STALE_PLUGIN")
+        assert stale["writes_performed"] == 0 and "marine_fx_list" in stale["next_step"] and "installed=" in stale["next_step"]
         await plan(create, dict(load, plugin_ref="C:\\file.dll"), error="invalid")
         await plan(create, dict(load, plugin="ReaEQ"), error="invalid")
         print("Installed index, identity and paging OK", flush=True)

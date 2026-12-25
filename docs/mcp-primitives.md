@@ -33,6 +33,20 @@
 
 `max_rounds` 是上限。每轮比较 `audio.candidate` 与 `audio.baseline`，达到用户的目标即可 `select_round` 结束，不必跑满。比如目标为 RMS 增加 3 dB，第一轮测得差值已在容差内即可选第 1 轮。`compare_only` 保留原工程，`apply_selected` 才提交选中结果，`select_round=0` 保留基线。峰值和 RMS 不能代表听感。
 
+### 按名称查找插件参数
+
+当 `marine_project_get({"full":true})` 的 `features` 包含 `fx.param_search` 时，可以给 `marine_fx_list` 传入以下参数。用实际工程和实例引用替换示例值。
+
+```json
+{"project_ref":"…","fx_ref":"…","search":"cutoff"}
+```
+
+`search` 按 REAPER 显示的参数名做字面子串匹配，忽略英文字母大小写，支持中文。插件目录仍用 `installed.name_contains`。不知道参数名时可省略 `search` 浏览原列表。
+
+参数列表按插件原顺序排列，搜索和浏览都默认每页 32 项，`limit` 最大为 64。`total` 是命中数，`param_count` 是实例的参数总数。翻页时保留原搜索词，将 `next_cursor` 传给 `cursor`。搜索无匹配时返回空列表和 `next_step`，可以缩短关键词或省略 `search` 查看当前预设提供的参数。遇到同名参数时请核对原始 `index` 和当前值，写入仍须使用 `param_ref` 并遵守 `blocked_reason`。
+
+连续参数的 `value_display` 可以直接写成 `-3 dB`、`50 ms` 或 `45%`。数值解析兼容插件显示的窄不换行空格、不换行空格、细空格和数学减号 `−`。`display` 保留插件原文，`dB` 和 `dBTP` 仍严格区分。
+
 ### 按插件显示的名称选择档位
 
 在 `marine_fx_list` 的参数页看到 `writable_enum:true` 就能直接用原有的 `fx.set_param`。例如要选低切，传 `"value_display":"Low Cut"`。英文大小写可不同，需写全名。可用 `fx_ref` 加 `full:true` 读取本页的 `options`。

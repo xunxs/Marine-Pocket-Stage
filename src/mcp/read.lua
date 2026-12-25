@@ -122,7 +122,7 @@ local function read()
     local _,file=r.EnumProjects(-1,"")
     result.saved=file~=nil and file~=""
     result.features=array()
-    for i,v in ipairs({"fx.installed","fx.writable_enum","tempo.write","midi.cc","midi.transpose",
+    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","tempo.write","midi.cc","midi.transpose",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first"}) do result.features[i]=v end
     result.track_count=count

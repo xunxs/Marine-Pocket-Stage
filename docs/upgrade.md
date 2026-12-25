@@ -20,7 +20,7 @@
 
 全家桶首次联网运行根目录的 Setup_MCP.cmd。日常安装请按扩展包内 MCP.txt 的 AddOn 步骤操作。
 
-如果只更新原 5.0.1 全家桶或 MCP 1.1.0，请下载最新版 Windows MCP 扩展。等任务结束，关闭 REAPER 和 MCP 服务并备份后，从同一包的 Profile 按原路径替换 `UserPlugins\reaper_marine_read.dll` 和 `Scripts\MarineMCP` 里的 `Read.lua`、`Render.lua`、`server.py`。保留 Python 环境和连接配置。重启并选 READ，重连后用 `marine_project_get({"full":true})` 核对 `features` 包含 `project.save_first`。更早版本见扩展包内 MCP.txt。
+如果只更新原 5.0.1 全家桶或 MCP 1.1.0，请下载最新版 Windows MCP 扩展。等任务结束，关闭 REAPER 和 MCP 服务并备份后，从同一包的 Profile 按原路径替换 `UserPlugins\reaper_marine_read.dll` 和 `Scripts\MarineMCP` 里的 `Read.lua`、`Render.lua`、`server.py`。保留 Python 环境和连接配置。重启并选 READ，重连后用 `marine_project_get({"full":true})` 核对 `features` 包含 `fx.param_search`，且 `marine_fx_list` 提供 `search` 参数。更早版本见扩展包内 MCP.txt。
 
 ## 回退
 

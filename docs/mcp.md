@@ -9,7 +9,7 @@
 
 ## 已安装用户更新
 
-这次小更新沿用 MCP 1.1.0，支持首次保存、定位渲染失败的媒体片段和输入 `dBTP`。使用上一版 5.0.1 全家桶或 MCP 扩展的用户，只需下载上方 **MCP 扩展**，从同一个包替换下面 4 个文件。
+本次沿用 MCP 1.1.0，新增按名称搜索插件参数，改进中文单位、特殊空格、数学减号的识别和离线渲染弹窗提示。使用上一版 5.0.1 全家桶或 MCP 扩展的用户，只需下载上方 **MCP 扩展**，从同一个包替换下面 4 个文件。
 
 1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
 2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
@@ -19,7 +19,7 @@
    | `UserPlugins` | `reaper_marine_read.dll` |
    | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py` |
 
-3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `project.save_first`。如果预览工具里没有这项操作，请检查客户端使用的 `server.py` 路径并刷新工具列表。已正常连接的用户无需重新安装依赖。
+3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.param_search`，再检查 `marine_fx_list` 有 `search` 参数。若缺少其中一项，请核对客户端使用的 `server.py` 与 `--profile` 路径并刷新工具列表。已正常连接的用户无需重新安装依赖。
 
 更早的 1.1.0 用户若还没有 `fx.writable_enum`，请同时替换 `Scripts\MarineMCP\probe.py`。仍在用 5.0.0 掌机时，可从同一个包更新 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。
 
@@ -74,15 +74,17 @@
 
 本次更新默认精简回执，所有工具可加 `"full":true` 读取原字段。写入成功的默认回执保留关键引用、回读值，并给出 `verified_count` 与 `operation_counts`，省略重复计划和完整参数集合。纯建轨批次较大时只返回数量汇总，仍可用原 `idempotency_key` 调用 `marine_changes_status`，再传 `full:true` 读取完整 `verified`、`changes` 和 `local_refs`。浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。切勿为了查看结果重复提交。
 
-`track.set_gain.delta_db` 会加到当前推子位置。渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续参数显示值无法反求时从 `marine_fx_list` 读取 `value_normalized` 再提交。
+`track.set_gain.delta_db` 会加到当前推子位置。渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续旋钮显示“分贝”“毫秒”“赫兹”时，可直接传 `-18 dB`、`18 ms`、`12 kHz`。单位不明时，请先核实目标对应的 `value_normalized`，不要猜换算。
 
-参数页中标有 `writable_enum:true` 的档位可直接用 `value_display` 指定。给 `marine_fx_list` 传 `fx_ref` 和 `full:true` 可查看选项。遇到 `SESSION_LIMIT` 时先保存需要的回执，再切到 OFF，重新绑定同一工程并选择 ASK。重连后重新查询工程和对象引用，仅预览未完成的工作。
+给 `marine_fx_list` 传 `project_ref` 和 `fx_ref` 时可加 `"search":"freq"` [按名称查找插件参数](mcp-primitives.md#按名称查找插件参数)。默认每页 32 项，最多 64 项。核对返回的名称和当前值后再使用 `param_ref`。标有 `writable_enum:true` 的档位可直接用 `value_display` 指定，传 `full:true` 可查看选项。
+
+换工程或重新绑定后遇到 `STALE_PLUGIN`，用 `marine_project_get` 刷新工程引用，再用 `marine_fx_list` 传当前 `project_ref` 和 `installed={"name_contains":"插件名"}` 获取新的 `plugin_ref`，核对目标轨再预览。遇到 `SESSION_LIMIT` 时先保存需要的回执，再切到 OFF，重新绑定同一工程并选择 ASK。重连后重新查询工程和对象引用，仅预览未完成的工作。
 
 ## 排查与卸载
 
 - 找不到 Python 时安装 64 位 Python 3.12 并启用 Python Launcher。设置失败时检查写权限、路径长度和软件包下载连接。移动目录后请重新创建该目录内的 .venv，再运行 Setup 并更新客户端路径。
 - `NOT_BOUND` 时先在正确实例选 READ 或 ASK。`BINDING_CHANGED` 或工具列表未更新时重启该客户端的 MCP 进程。超时或回复不确定时先查询原请求状态，避免重复写入。
-- 遇到 `BUSY` 时查询正在执行的任务，原客户端可以用该任务的 `plan_id`、`idempotency_key` 和 `stop: true` 停止它。遇到 `RENDERER_DIALOG_BLOCKED` 时，离线副本已关闭，未导出音频。请在 REAPER 检查插件路径、授权提示和缺失媒体，解决后重新预览。
+- 遇到 `BUSY` 时查询正在执行的任务，原客户端可以用该任务的 `plan_id`、`idempotency_key` 和 `stop: true` 停止它。遇到 `RENDERER_DIALOG_BLOCKED` 时，离线副本已关闭，未导出音频。先看 `details.window_title`。若为 `VST Plug-in Scan`，`details.suspected_plugin` 可能给出正在扫描的插件文件名。请在 REAPER 检查扫描进度、授权提示和缺失媒体，处理后重新预览。
 - 停用时选 OFF，并在客户端移除 marine 项。独立版在备份自己的工程和媒体后即可移走。AddOn 退出目标 REAPER 后移除安装的 DLL 和 MarineMCP 目录，恢复原掌机脚本及先前备份。
 
 **开始前**　未保存工程可在停止走带后单独提交 `project.save_first`。当前标签将保存到本机录音目录下全新的 `<stem>/<stem>.rpp`。要指定位置，请先在 REAPER 中手动保存。Master FX 不开放写入。可以使用普通 Mix Bus 轨集中处理，添加发送后检查源轨直通，防止声音叠加。比较推子调整请用 `post_fader` 或 `master`。同轨 `post_fx` 位于推子前。

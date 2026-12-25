@@ -124,6 +124,16 @@ def check_receipts():
         assert all(s in result["next_step"] for s in ("256", "OFF", "ASK", "marine_project_get", "preview"))
     hinted = _error_next_step({"error": "DISPLAY_UNIT_UNAVAILABLE"})
     assert "value_normalized" in hinted["next_step"]
+    for full in (False, True):
+        host.data = dict(error="RENDERER_DIALOG_BLOCKED", state="rejected", writes_performed=0,
+                         details={"window_title": "VST Plug-in Scan", "suspected_plugin": "Delay.dll"})
+        rejected = _error_next_step(invoke(host, "marine_changes_status", dict(idempotency_key="scan", full=full)))
+        assert rejected["details"] == host.data["details"] and "activation" in rejected["next_step"]
+        host.data = dict(error="STALE_PLUGIN", operation_index=2, writes_performed=0)
+        stale = _error_next_step(invoke(host, "marine_changes_preview", dict(project_ref=project, full=full,
+                                operations=[dict(op="fx.add", track_ref=track, plugin_ref="v_"+"0"*16)])))
+        assert stale["operation_index"] == 2 and stale["writes_performed"] == 0
+        assert all(s in stale["next_step"] for s in ("marine_project_get", "marine_fx_list", "installed=", "plugin_ref"))
     hinted = _error_next_step({"error": "BAD_DISPLAY_VALUE"})
     assert "supported unit" in hinted["next_step"]
     hinted = _error_next_step({"error": "DISCRETE_PARAM"})
@@ -137,6 +147,22 @@ def check_receipts():
     assert host.last == f"fx {track} {fx} 0 32 -"
     invoke(host, "marine_fx_list", dict(args, full=True))
     assert host.last == f"fx {track} {fx} 0 32 - options"
+    term = "滤波 [A]+"
+    host.data = dict(tracks=[], next_offset=2, page_version="f"+"0"*16)
+    cursor = invoke(host, "marine_fx_list", dict(args, search=term, limit=2))["next_cursor"]
+    assert host.last == f"fx {track} {fx} 0 2 - - {term.encode().hex()}"
+    for changed in (args, dict(args, search="other")):
+        assert invoke(host, "marine_fx_list", dict(changed, cursor=cursor))["error"] == "STALE_CURSOR"
+    invoke(host, "marine_fx_list", dict(args, search=term, full=True, cursor=cursor))
+    assert host.last == f"fx {track} {fx} 2 32 f{'0'*16} options {term.encode().hex()}"
+    for full in (True, False):
+        host.data = dict(total=0)
+        empty = invoke(host, "marine_fx_list", dict(args, search=term, full=full))
+        assert empty["total"] == 0 and "omit search" in empty["next_step"] and "error" not in empty
+        host.data = dict(total=0)
+        assert "next_step" not in invoke(host, "marine_fx_list", args)
+        host.data = dict(total=1)
+        assert "next_step" not in invoke(host, "marine_fx_list", dict(args, search=term))
 
     class ShortApply:
         def __init__(self):
@@ -210,8 +236,13 @@ def check():
     assert "value_normalized" in fx_schema["properties"]["value_display"]["description"]
     assert "writable_enum" in fx_schema["properties"]["value_display"]["description"]
     assert "retry_after_ms" in next(t for t in tools if t.name == "marine_changes_status").description
-    assert not Draft202012Validator(schemas["marine_fx_list"]).is_valid(dict(
-        project_ref=project, track_refs=[track], limit=1))
+    listing = Draft202012Validator(schemas["marine_fx_list"])
+    assert listing.schema["properties"]["limit"]["default"] == 32
+    assert not listing.is_valid(dict(project_ref=project, track_refs=[track], limit=1))
+    listing.validate(dict(project_ref=project, fx_ref=fx, search="Cutoff", full=True, limit=2))
+    for invalid in (dict(track_refs=[track], search="x"), dict(installed={}, search="x"),
+                    dict(fx_ref=fx, search="  "), dict(fx_ref=fx, search="x"*129)):
+        assert not listing.is_valid(dict(project_ref=project, **invalid))
     assert not validator.is_valid(dict(project_ref=project, operations=[None]))
     cc = [dict(tick=0, controller=64, value=None)]
     validator.validate(request("item.edit", **item, cc=cc))

@@ -63,6 +63,15 @@ async def exercise(profile, qa, proc):
         tail = rest["tracks"][0]["fx"][0]["parameters"]
         assert len(tail)==page["total"]-2 and tail[0]["index"]==2 and not rest.get("next_cursor")
         await call("fx_list","STALE_CURSOR",project_ref=ref,fx_ref=other,cursor=page["next_cursor"])
+        assert "fx.param_search" in project["features"]
+        hit = await params(fx, search="thResHold")
+        assert hit["tracks"][0]["fx"][0]["parameters"] == [first] and hit["total"] == 1
+        miss = await params(fx, search=".*")
+        assert miss["total"] == 0 and not miss["tracks"][0]["fx"][0]["parameters"] and "next_cursor" not in miss
+        await call("fx_list", "STALE_CURSOR", project_ref=ref, fx_ref=fx, cursor=page["next_cursor"], search="th")
+        for invalid in (dict(track_refs=[ids[4]]), dict(installed={})):
+            bad = await call("fx_list", "INVALID_ARGUMENTS", project_ref=ref, search="th", **invalid)
+            assert "fx_ref" in bad["reason"]
         param = dict(op="fx.set_param",fx_ref=fx,param_ref=first["param_ref"],value_normalized=.4)
         await plan([dict(param,fx_ref=other)],"STALE_PARAM")
         await plan([dict(param,value_normalized=2)],"invalid")

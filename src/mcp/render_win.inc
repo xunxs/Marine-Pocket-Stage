@@ -226,9 +226,48 @@ struct Offline {
         if(track!="-")fields+=R"(,"track_ref":")"+track+"\"";
         return fields;
     }
+    // Run once on rejection, before dismiss() tears down the worker. Its fresh
+    // profile uses English. Never forward arbitrary captions or message bodies.
+    std::string blockedDetails() const{
+        std::string fields=R"("details":{"phase":"loading_snapshot")";
+        DWORD pid=0;
+        wchar_t title[96]{};
+        if(!dialog || GetWindowThreadProcessId(dialog,&pid)!=workerThread ||
+           pid!=GetProcessId(process) || !GetWindowTextW(dialog,title,std::size(title)))return fields+"}";
+        if(wcscmp(title,L"VST Plug-in Scan")){
+            for(auto known:{L"REAPER",L"Project Load Warning",L"Missing Files",L"ReaScript Error"})
+                if(!wcscmp(title,known))fields+=",\"window_title\":\""+std::string(known,known+wcslen(known))+"\"";
+            return fields+"}";
+        }
+        fields+=R"(,"window_title":"VST Plug-in Scan")";
+        // REAPER 7's scan warning has a dedicated read-only module field.
+        // Never fall back to a generic edit, a password or a search of all windows.
+        HWND moduleName=GetDlgItem(dialog,1007);
+        wchar_t type[16]{},name[512]{};
+        auto style=moduleName ? GetWindowLongW(moduleName,GWL_STYLE) : 0;
+        DWORD_PTR length=0;
+        if(!moduleName || GetWindowThreadProcessId(moduleName,nullptr)!=workerThread ||
+           !IsWindowVisible(moduleName) || (style&(ES_PASSWORD|ES_READONLY))!=ES_READONLY ||
+           !GetClassNameW(moduleName,type,std::size(type)) || _wcsicmp(type,L"Edit") ||
+           !SendMessageTimeoutW(moduleName,WM_GETTEXT,std::size(name),reinterpret_cast<LPARAM>(name),
+               SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_ERRORONEXIT,40,&length) ||
+           !length || length>=std::size(name)-1)return fields+"}";
+        std::wstring file(name,length);
+        file.erase(0,file.find_last_of(L"\\/")+1);
+        auto dot=file.rfind(L'.');
+        if(file.size()>128 || !dot || dot==std::wstring::npos ||
+           (_wcsicmp(file.c_str()+dot,L".dll") && _wcsicmp(file.c_str()+dot,L".vst3")))return fields+"}";
+        for(auto ch:file)
+            if(ch<32 || (ch>=127 && ch<=159) || wcschr(L"\"<>:|?*@",ch) ||
+               (ch>=0x200b && ch<=0x202e) || (ch>=0x2066 && ch<=0x2069))return fields+"}";
+        char utf8[512];
+        int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,file.data(),int(file.size()),utf8,sizeof(utf8),nullptr,nullptr);
+        if(size>0)fields+=",\"suspected_plugin\":\""+std::string(utf8,size)+"\"";
+        return fields+"}";
+    }
     // Only inspect this worker's UI thread while it opens the snapshot.
     // The render progress window itself can be modal. Never click through
-    // warnings, infer failure from slow loading alone, or read window text.
+    // warnings or infer failure from slow loading alone.
     bool loadBlocked(ULONGLONG now){
         if(!loading || now<nextCheck)return false;
         nextCheck=now+500;

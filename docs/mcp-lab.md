@@ -236,7 +236,7 @@ WAV 为 48 kHz 立体声浮点 32 位。渲染复用独立 REAPER 副本，保�
 ### 查询和定位
 
 1. 用 `marine_fx_list(project_ref, track_refs)` 读取最多 80 条轨道的 FX 树，容器和子项共用 512 个实例预算。沿 `parent_fx_ref` 了解层级。别名、原名、同级位置只用于辨认。写入使用 `fx_ref`，其中绑定当前会话、所属轨道和实例 GUID。
-2. 用同一工具传 `project_ref` 和一个 `fx_ref`，从 `tracks[0].fx[0].parameters` 读参数。每页默认 32 个，最多 64 个。下一页传回 `next_cursor`。切换实例时重读第一页。每次读取当前值，分页不冻结插件状态。
+2. 用同一工具传 `project_ref` 和一个 `fx_ref`，从 `tracks[0].fx[0].parameters` 读参数。可选 `search` 按名称做字面子串匹配，忽略 ASCII 大小写。查询时只扫描该实例的参数名，仅为当页命中项读取值和写入限制。`total` 为匹配数，`param_count` 保留完整数量。每页默认 32 个，最多 64 个。下一页保留搜索词，把 `next_cursor` 传给 `cursor`。切换实例、改词或遇到 `STALE_CURSOR` 时重读第一页。每次读取当前值，分页不冻结插件状态。
 3. `bypassed` 只表示实例自己的旁通。结合 `offline`、`chain_enabled` 和 `ancestors_enabled` 判断轨道或容器是否让它失效。`effective_enabled` 只综合这些开关，无法说明是否有信号或声音发生了什么变化。
 
 ### 预览和应用
@@ -258,7 +258,7 @@ WAV 为 48 kHz 立体声浮点 32 位。渲染复用独立 REAPER 副本，保�
 }
 ```
 
-- `fx.set_param` 调连续参数可用 `value_normalized`（0 到 1），也可用 `value_display`，例如 `"-6 dB"`、`"2 kHz"`、`"18 ms"` 或 `"2.0 :1"`。由宿主查询插件格式化结果并反求，预览期间不移动旋钮。单位不匹配、格式无法解析、检测到非单调或目标无法显示时拒绝。遇到这些错误时读取同一参数的 `value_normalized` 后重试，不要猜测换算。`display` 和预览的 `display_before`、`display_after` 来自插件或宿主提供的格式化接口。格式化不可用时不猜测单位或曲线。样例中 ReaComp 的 0.4 显示为 `-1.9 dB`，其他参数不可套用这个换算。
+- `fx.set_param` 调连续参数可用 `value_normalized`（0 到 1），也可用 `value_display`，例如 `"-6 dB"`、`"2 kHz"`、`"18 ms"` 或 `"2.0 :1"`。由宿主查询插件格式化结果并反求，预览期间不移动旋钮。中文显示的分贝、毫秒、秒、赫兹、千赫兹与对应英文单位共用校验，`display` 保留原文，`display_unit` 归一为 `db`、`ms`、`hz`。裸数字不推测单位，dB 与 dBTP 分开校验。单位不匹配、格式无法解析、检测到非单调或目标无法显示时拒绝。遇到这些错误时读取同一参数的 `value_normalized` 后重试，不要猜测换算。`display` 和预览的 `display_before`、`display_after` 来自插件或宿主提供的格式化接口。格式化不可用时不猜测单位或曲线。样例中 ReaComp 的 0.4 显示为 `-1.9 dB`，其他参数不可套用这个换算。
 - `param_ref` 绑定 FX 与参数身份。下标从 0 起，仅供展示。遇到 `blocked_reason` 时先查原因。已有包络、参数链接、调制、容器映射或不能可靠往返定位的参数受保护。旁通单独用 `fx.set_bypass`。不提供 Delta、内部混音控制或任意插件状态写入。
 - 离散参数只允许给 `writable_enum:true` 的目标传完整 `value_display`。要求宿主明确标记可自动化，报告开关或归一化区间内 2 至 32 个等距档位。按实际步长查询每个位置，名称须非空、至多 40 字节、忽略 ASCII 大小写后唯一，当前档位还须与实时显示一致。默认省略候选，`full:true` 返回 `options`。遇到歧义或映射不可靠时返回 `ENUM_UNAVAILABLE`。名称或候选中的 Freeze、Reset 等常见命令会被拦截。这层检查无法识别第三方插件的所有私有副作用，陌生插件先用工程副本验证。
 - 确认前和临写前都重新检查引用、原值、层级和相关开关。枚举的完整选项和顺序也参与复核。实例离线、同名替换、位置变化或用户手动调整会阻止旧方案覆盖新状态。全部目标已满足时直接结束。连续参数回读归一化值误差超过 `0.000001` 或枚举回读名称与目标不符时尝试逆序恢复。
@@ -340,7 +340,7 @@ result = await run_listen_adjust(
 
 离线副本从当前 REAPER 配置读取 `vstpath64`，配合本机的插件扫描缓存。路径不可用时只使用自带 FX 目录。纯采样合成无需搜索第三方 VST。客户端和工程都不能指定额外的搜索目录。
 
-打开快照时，`state: "rendering"` 附带 `phase: "loading_snapshot"`。若副本主线程上同一个标准模态确认框持续阻塞约 5 秒，任务返回 `RENDERER_DIALOG_BLOCKED`，关闭副本并释放写入权限。宿主不会代点确认。插件单纯加载缓慢、只有取消按钮的进度框及正常渲染窗口不触发这个判断。自绘窗口和其他线程的提示可能无法识别。遇到 `BUSY` 时查询原任务，必要时由原客户端用同一计划和幂等键传 `stop: true` 终止。
+打开快照时，`state: "rendering"` 附带 `phase: "loading_snapshot"`。若副本主线程上同一个标准模态确认框持续阻塞约 5 秒，任务返回 `RENDERER_DIALOG_BLOCKED`，关闭副本并释放写入权限。宿主不会代点确认。错误的 `details.phase` 为 `loading_snapshot`，识别出的宿主标题见 `window_title`。仅对阻塞的 `VST Plug-in Scan` 窗口尝试读取其只读模块栏，`suspected_plugin` 仅保留 DLL 或 VST3 文件名。此字段只作排查线索，不能证明插件需要激活。未知标题、正文、目录和不可靠的模块名不回传。插件单纯加载缓慢、只有取消按钮的进度框及正常渲染窗口不触发这个判断。自绘窗口和其他线程的提示可能无法识别。遇到 `BUSY` 时查询原任务，必要时由原客户端用同一计划和幂等键传 `stop: true` 终止。
 
 已在 Windows REAPER 7.86 x64 的独立配置下验证内置效果和含 FabFilter Pro-L 2、Pro-C 3、Pro-R 2 的 VST3 工程。A/B 每轮渲染最多等待 30 秒，本地文件导出最多等待 600 秒。快照文件上限 16 MiB，轨道状态合计上限 8 MiB。采样率固定为 48 kHz。外部文件、采样库与硬件不会随工程复制。其他第三方插件、外部文件原地替换、随机效果、长混响尾音、实时输入与超大工程仍需单独验证。片段从指定位置开始，较早的效果器历史可能与从头连续播放不同。
 
@@ -431,8 +431,8 @@ $deck = 'build\release\MARINE_5.0.1_Theme_Win64.zip'
 # 可选，需已安装 Pro-Q 4，另传 --khs-dir 指向含 kHs Distortion 的目录可跨厂商验证
 & $py tests/check_mcp_enum.py --reaper $exe
 & $py tests/check_mcp_arrange.py --reaper $exe
-& $py tests/check_mcp_envelopes.py --reaper $exe
-& $py tests/check_mcp_output.py --reaper $exe
+& $py tests/check_mcp_envelopes.py --reaper $exe  # 可加 --langpack 指定本地中文语言包
+& $py tests/check_mcp_output.py --reaper $exe  # 可加 --scan-warning 在隔离目录测试真实 VST 扫描弹窗
 & $py src/mcp/build_lab.py --empty --reaper $exe
 & $py tests/check_mcp_model.py
 & $py tests/check_mcp_writes.py --reaper $exe --expire

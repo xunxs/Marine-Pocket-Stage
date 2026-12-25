@@ -15,8 +15,13 @@ from bridge import Bridge
 
 
 @contextmanager
-def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None, unsaved=False):
+def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None, unsaved=False, langpack=None):
     profile = make_profile(dll, exe, cache, qa=True, tracks=size, audio=audio)
+    if langpack:
+        (profile / "LangPack").mkdir()
+        shutil.copyfile(langpack, profile / "LangPack" / langpack.name)
+        ini = profile / "reaper.ini"
+        ini.write_text(ini.read_text("utf8").replace("[reaper]", "[reaper]\nlangpack="+langpack.name), "utf8")
     if vst_dir:
         # Restrict external plug-in discovery to the fixture directory.
         ini = profile / "reaper.ini"
@@ -147,6 +152,8 @@ async def client(profile):
         print("FX metadata", [(f["name"],f.get("plugin_name")) for f in fx])
         assert len(fx)==2 and not fx[0]["enabled"] and all(f.get("alias")=="Lead" for f in fx)
         assert "ReaEQ" in fx[0]["plugin_name"] and "ReaComp" in fx[1]["plugin_name"]
+        params = await call("fx_list", project_ref=ref, fx_ref=fx[1]["fx_ref"], search="thresh")
+        assert params["total"] == 1 and params["tracks"][0]["fx"][0]["parameters"][0]["name"] == "Threshold"
 
         kick = one["tracks"][0]["track_ref"]
         orchestra = none["tracks"][0]["track_ref"]

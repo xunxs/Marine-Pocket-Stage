@@ -100,6 +100,10 @@ static void countdown(){
                     "\"files_created\":"+std::to_string(offline.published));
                 dismiss();return;
             }
+            if(state=="RENDERER_DIALOG_BLOCKED"){
+                plans.at(waiting).result=extend(failure(state.c_str()),offline.blockedDetails());
+                dismiss();return;
+            }
             if(state!="ready"){cancel(state.c_str(),"rejected");return;}
             auto &p=plans.at(waiting);
             auto result=extend(offline.reply,audition.summary);

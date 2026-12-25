@@ -69,6 +69,11 @@ async def exercise(profile, qa, proc, other=False):
             return dict(op="fx.set_param", fx_ref=fx, param_ref=param(name)["param_ref"], **kw)
 
         shape = "Type" if other else "Band 1 Shape"
+        for full, rows in ((False, before), (True, detail)):
+            page = await call("fx_list", project_ref=ref, fx_ref=fx, search=shape.lower(), full=full)
+            matches = [p for p in rows if shape.lower() in p["name"].lower()]
+            assert page["total"] == len(matches)
+            assert page["tracks"][0]["fx"][0]["parameters"] == matches[:32]
         options = param(shape)["options"]
         print(shape, options)
         for bad in (edit(shape, "HP"), edit(shape, value_normalized=.25)):
@@ -102,6 +107,21 @@ async def exercise(profile, qa, proc, other=False):
         qa("undoBatch")
         assert await params() == before
         print("All parameters restored by one undo after", actual)
+
+        if other:
+            # A real numeric control alongside the enum. Preserve the plug-in's
+            # formatting on reads, including the narrow space used by some builds.
+            drive = param("Drive")
+            assert drive["display_unit"] == "db"
+            await plan(edit("Drive", "+3 dBTP"), error="DISPLAY_UNIT_UNAVAILABLE")
+            assert (await plan(edit("Drive", "+3\u202fdB")))["state"] == "previewed"
+            batch = await commit(await plan(edit("Drive", "+3 dB")), "drive")
+            actual_drive = batch["verified"][0]["parameter"]["display"]
+            assert float(actual_drive.removesuffix("dB")) == 3
+            assert (await plan(edit("Drive", actual_drive)))["state"] == "already_satisfied"
+            qa("undoBatch")
+            assert await params() == before
+            print("Numeric Drive, formatted readback and one undo OK", repr(actual_drive))
 
         if not other:
             # Exercise every detent besides the initial label, in one batch.

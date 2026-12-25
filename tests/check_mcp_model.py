@@ -278,7 +278,8 @@ print("Enums: step positions, changed options, ambiguous labels, actions and aut
 lua.execute("""
 function reaper.TrackFX_GetParameterStepSizes() return false end
 function reaper.TrackFX_FormatParamValueNormalized(t,i,k,x)
-  return true,string.format("%+.2f ",20*x-10)..suffix
+  local number=string.format("%+.2f",20*x-10):gsub("^%-",minus or "-")
+  return true,number..(separator or " ")..suffix
 end
 function reaper.TrackFX_GetFormattedParamValue() return true,"-10.00 "..suffix end
 """)
@@ -295,3 +296,71 @@ assert display("-1 dbtp")["changes"][0]["display_after"] == "-1.00 dBTP"
 assert display("-1 dB")["error"] == "DISPLAY_UNIT_UNAVAILABLE"
 assert display("12 foounits")["error"] == "BAD_DISPLAY_VALUE"
 print("Numeric displays: signed gain, dBTP and distinct unit matching OK")
+env.minus = "\u2212"
+for space in ("\u202f", "\u00a0", "\u2009"):
+    env.separator = space
+    for unit in ("dB", "ms", "%", "dBTP"):
+        env.suffix = unit
+        assert choice()["display_unit"] == unit.lower()
+        assert choice()["display"] == f"−10.00{space}{unit}"
+        assert display(f"+3 {unit}")["changes"] == display(f"+3{space}{unit}")["changes"]
+        assert display(f"-2{unit}")["changes"] == display(f"−2{space}{unit}")["changes"]
+        assert display(f"−2{space}{unit}")["changes"][0]["display_after"] == f"−2.00{space}{unit}"
+    assert display(f"3{space}dB")["error"] == "DISPLAY_UNIT_UNAVAILABLE"
+    assert display(f"1{space}2 dBTP")["error"] == "BAD_DISPLAY_VALUE"
+env.separator = env.minus = None
+assert display("−2\u202fdBTP")["changes"] == display("-2 dBTP")["changes"]
+print("Unicode spaces and minus: input, plug-in ranges, preserved display and unit safety OK")
+for suffix, unit, goal in (("分贝", "db", "+3 dB"), ("分貝", "db", "+3 dB"),
+                           ("毫秒", "ms", "3 ms"), ("秒", "ms", "3000 ms"),
+                           ("赫兹", "hz", "3 Hz"), ("千赫茲", "hz", "3000 Hz"), ("％", "%", "3%")):
+    env.suffix = suffix
+    assert choice()["display_unit"] == unit
+    assert display(goal)["changes"] == display("3 " + suffix)["changes"]
+    assert display(goal)["changes"][0]["display_after"] == "+3.00 " + suffix
+    assert display("3 dBTP")["error"] == "DISPLAY_UNIT_UNAVAILABLE"
+for suffix in ("", "未知", "分贝峰值"):
+    env.suffix = suffix
+    assert display("3 dB")["error"] == "DISPLAY_UNIT_UNAVAILABLE"
+lua.execute("""
+local format=reaper.TrackFX_FormatParamValueNormalized
+function reaper.TrackFX_FormatParamValueNormalized(t,i,k,x)
+  if x==0 then return true,"-inf 分贝" end
+  return format(t,i,k,x)
+end
+""")
+env.suffix = "分贝"
+assert choice()["display"] == "-inf 分贝" and choice()["display_unit"] == "db"
+assert display("-inf dB")["error"] == "BAD_DISPLAY_VALUE"
+assert display("3 dB")["changes"][0]["display_after"] == "+3.00 分贝"
+print("Localized numeric labels, canonical units and rejection of missing/unknown units OK")
+
+# Filtering may read every name, but only the current page's values. The first
+# and last matches deliberately share a display name and have different IDs.
+lua.execute("""
+local r=reaper
+names={"Drive","滤波 [A]+","D:/private/cutoff","滤波 [A]+","Other"}
+valueReads=0
+function r.TrackFX_GetNumParams() return #names end
+function r.TrackFX_GetParamName(t,i,k) return true,names[k+1] end
+function r.TrackFX_GetParamIdent(t,i,k) return true,"id"..k end
+function r.TrackFX_GetParamFromIdent(t,i,key) return tonumber(key:match("^id(%d+)$")) or -1 end
+function r.TrackFX_GetParamNormalized(t,i,k) valueReads=valueReads+1;return k/10 end
+""")
+term = "滤波 [a]+".encode().hex()
+base = f"fx {a} {fx}"
+head = query(f"{base} 0 1 - - {term}")
+assert head["total"] == 2 and head["next_offset"] == 1 and env.valueReads == 1
+next_page = f"{base} 1 1 {head['page_version']} options {term}"
+tail = query(next_page)
+assert "next_offset" not in tail and env.valueReads == 2
+all_rows = query(f"{base} 0 5 -")["tracks"][0]["fx"][0]
+assert all_rows["param_count"] == 5
+for data, index in ((head, 1), (tail, 3)):
+    assert data["tracks"][0]["fx"][0]["parameters"] == [all_rows["parameters"][index]]
+assert query(f"{base} 0 1 - - {b'cutoff'.hex()}")["total"] == 0  # hidden path
+env.names[4] = "滤波 [A]+ renamed"
+assert query(next_page)["error"] == "STALE_CURSOR"
+env.names[4] = "Other"
+assert query(next_page)["error"] == "STALE_CURSOR" and env.valueReads == 7
+print("Parameter search: literal UTF-8, distinct refs, page budget, hidden names, stale cursors OK")

@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 import array
 import math
+import subprocess
 import sys
 import tempfile
 import wave
@@ -111,7 +112,7 @@ async def first_save(profile, qa, proc):
     assert proc.wait(timeout=8)==0
 
 
-async def exercise(profile, qa, proc):
+async def exercise(profile, qa, proc, scan_dir=None):
     folder = profile.parent
     assert folder.name.startswith("MCP-qa-")
     qa("review")
@@ -215,7 +216,7 @@ async def exercise(profile, qa, proc):
         blocked = await plan(dict(output, stem="Blocked"))
         req = dict(plan_id=blocked["plan_id"], idempotency_key="blocked")
         try:
-            script.write_bytes(b'reaper.MB("QA only", "Fixture warning", 0)\n' + original)
+            script.write_bytes(b'reaper.MB("private body", "C:/private/title", 0)\n' + original)
             assert (await call("changes_apply", **req))["state"] == "rendering"
         finally:
             script.write_bytes(original)
@@ -228,9 +229,31 @@ async def exercise(profile, qa, proc):
             await asyncio.sleep(.2)
         failed = await call("changes_status", "RENDERER_DIALOG_BLOCKED", idempotency_key="blocked")
         assert failed["state"] == "rejected" and failed["writes_performed"] == 0 and failed["next_step"]
+        assert failed["details"] == {"phase": "loading_snapshot"} and "private" not in str(failed)
         assert failed == await call("changes_apply", "RENDERER_DIALOG_BLOCKED", **req)
         assert not list(root.glob("Render-*")) and not (folder/"Media/Blocked.wav").exists()
         print("Worker search paths, modal warning, cleanup and replay OK")
+        if scan_dir:
+            # Delay discovery of a dummy module in the disposable worker's own VST path.
+            dummy = scan_dir / "Marine Test Delay.dll"
+            subprocess.run(["g++", "-shared", "-static", "-x", "c++", "-", "-o", dummy.name],
+                           cwd=scan_dir, check=True, input=b'#include <windows.h>\n'
+                           b'extern "C" __declspec(dllexport) void* VSTPluginMain(void*){Sleep(40000);return nullptr;}')
+            p = await plan(dict(output, stem="Scan"))
+            req = dict(plan_id=p["plan_id"], idempotency_key="scan")
+            assert (await call("changes_apply", **req))["state"] == "rendering"
+            for _ in range(170):
+                if not list(root.glob("Render-*")):
+                    break
+                await asyncio.sleep(.2)
+            fail = await call("changes_status", "RENDERER_DIALOG_BLOCKED", idempotency_key="scan")
+            assert fail["writes_performed"] == 0 and not (folder / "Media/Scan.wav").exists()
+            assert fail["details"] == dict(phase="loading_snapshot", window_title="VST Plug-in Scan",
+                                            suspected_plugin=dummy.name), fail
+            assert "activation" in fail["next_step"] and str(scan_dir) not in str(fail)
+            assert fail == await call("changes_apply", "RENDERER_DIALOG_BLOCKED", **req, full=True)
+            dummy.unlink()
+            print("Real REAPER scan dialog, filename only, replay OK", fail["details"])
         mix=await apply("mix",output)
         samples=check_wave(folder/"Media/Mix.wav",307200)
         for field,value in (("sample_peak_dbfs",max(map(abs,samples))),
@@ -269,10 +292,11 @@ if __name__ == "__main__":
     parser.add_argument("--reaper", type=Path, required=True)
     parser.add_argument("--dll", type=Path)
     parser.add_argument("--scan-cache", type=Path)
+    parser.add_argument("--scan-warning", action="store_true", help="Exercise the real VST scan warning with a slow dummy DLL.")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="Marine VST ") as vst:
         dll = args.dll or compile_host()
         with host(args.reaper, dll, args.scan_cache, size=0, vst_dir=Path(vst), unsaved=True) as values:
             asyncio.run(first_save(*values))
         with host(args.reaper, dll, args.scan_cache, size=0, vst_dir=Path(vst)) as values:
-            asyncio.run(exercise(*values))
+            asyncio.run(exercise(*values, scan_dir=Path(vst) if args.scan_warning else None))

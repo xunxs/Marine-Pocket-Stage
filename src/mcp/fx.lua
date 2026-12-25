@@ -103,14 +103,26 @@ local function fxDisplay(t,n,k,v)
   if ok and text and text~="" and #text<=256 then return label(text) end
 end
 -- Ask the plug-in about hypothetical values. Never move a live knob to probe it.
+-- Match explicit unit labels only. A bare number doesn't establish a scale.
+local displayUnits={["分贝"]="db",["分貝"]="db",["毫秒"]="ms",["秒"]="s",
+  ["赫兹"]="hz",["赫茲"]="hz",["千赫兹"]="khz",["千赫茲"]="khz",["％"]="%"}
 local function numericDisplay(text)
   if not text then return end
-  local value,unit=text:lower():match("^%s*([+%-]?%d+%.?%d*)%s*(.-)%s*$")
-  if not value then return end
+  -- Match typographic spaces and the Unicode minus on both sides of numeric
+  -- comparisons. Leave the original plug-in display and enum labels intact.
+  if text:find("[\x80-\xFF]") then
+    text=text:gsub("\u{202F}"," "):gsub("\u{00A0}"," "):gsub("\u{2009}"," "):gsub("\u{2212}","-")
+  end
+  text=text:lower()
+  local value,unit=text:match("^%s*([+%-]?%d+%.?%d*)%s*(.-)%s*$")
+  -- A floor such as "-inf 分贝" still names its unit, but is never a numeric target.
+  unit=unit or text:match("^%s*[+%-]?inf%s+(%S+)%s*$")
+  if not unit then return end
   local v=tonumber(value)
   unit=unit:gsub("%s+","")
-  if unit=="khz" then return v*1000,"hz" end
-  if unit=="s" or unit=="sec" then return v*1000,"ms" end
+  unit=displayUnits[unit] or unit
+  if unit=="khz" then return v and v*1000,"hz" end
+  if unit=="s" or unit=="sec" then return v and v*1000,"ms" end
   if unit==":1" then return v,"ratio" end
   if unit=="" or unit=="hz" or unit=="ms" or unit=="db" or unit=="dbtp" or
       unit=="%" or unit=="cents" or unit=="8n" then
@@ -262,21 +274,40 @@ local function describeFx(row,t)
   local n=resolveFx(t,a[5])
   fxAvailable(t,n)
   local offset,limit=tonumber(a[6]),tonumber(a[7])
-  local total=r.TrackFX_GetNumParams(t,n.idx)
-  requireThat(offset and offset>=0 and offset<=total and limit and limit>=1 and limit<=64
-    and (not a[9] or a[9]=="options") and not a[10],"BAD_QUERY")
-  local token="f"..string.format("%016x",fold(fold(fold(5381,n.ref),n.ident),tostring(total)))
-  requireThat((offset==0 and a[8]=="-") or a[8]==token,"STALE_CURSOR")
+  local count=r.TrackFX_GetNumParams(t,n.idx)
+  local term=unpackName(a[10])
+  requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=64
+    and (not a[9] or a[9]=="options" or (a[9]=="-" and term)) and not a[11],"BAD_QUERY")
+  local hash=fold(fold(fold(5381,n.ref),n.ident),tostring(count))
+  local total,page=count,{}
+  if term then
+    -- Only inspect visible names. Keep at most one page of host indices and
+    -- invalidate the cursor if a preset changes matching names or their order.
+    hash,total=fold(hash,term),0
+    for k=0,count-1 do
+      local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
+      name=label(name)
+      if name:lower():find(term,1,true) then
+        if total>=offset and #page<limit then page[#page+1]=k end
+        hash=fold(fold(hash,tostring(k)),name)
+        total=total+1
+      end
+    end
+  else
+    for k=offset,math.min(count,offset+limit)-1 do page[#page+1]=k end
+  end
+  local token="f"..string.format("%016x",hash)
+  requireThat(offset<=total and ((offset==0 and a[8]=="-") or a[8]==token),"STALE_CURSOR")
   local info=fxInfo(t,n)
   row.fx=array()
   row.fx[1]=info
   info.parameters=array()
-  for k=offset,math.min(total,offset+limit)-1 do
+  for _,k in ipairs(page) do
     local p=parameter(t,n,k)
-    if not a[9] then p.options=nil end
+    if a[9]~="options" then p.options=nil end
     info.parameters[#info.parameters+1]=p
   end
-  requireThat(total==r.TrackFX_GetNumParams(t,n.idx) and r.TrackFX_GetFXGUID(t,n.idx)==n.id,
+  requireThat(count==r.TrackFX_GetNumParams(t,n.idx) and r.TrackFX_GetFXGUID(t,n.idx)==n.id,
               "SNAPSHOT_CHANGED")
   result.total=total
   if offset+limit<total then result.next_offset=offset+limit;result.page_version=token end

@@ -44,12 +44,20 @@ async def exercise(profile, qa, proc):
         gain = await parameter(fx, 1)
         freq = await parameter(fx, 0)
         attack = await parameter(comp, 2)
+        threshold = await parameter(comp, 0)
+        lowpass = await parameter(comp, 6)
+        params = (await call("fx_list", project_ref=ref, fx_ref=comp["fx_ref"]))["tracks"][0]["fx"][0]["parameters"]
+        assert [params[i].get("display_unit") for i in (0, 2, 6)] == ["db", "ms", "hz"], params[:7]
         knob = dict(op="fx.set_param", **gain, value_display="-6 dB")
         await plan(dict(knob,value_display="2 ms"),error="DISPLAY_UNIT_UNAVAILABLE")
         await plan(dict(knob,value_display="90 dB"),error="DISPLAY_OUT_OF_RANGE")
         tuned = await apply("display", knob, dict(op="fx.set_param", **freq, value_display="2 kHz"),
-                            dict(op="fx.set_param", **attack, value_display="18 ms"))
+                            dict(op="fx.set_param", **attack, value_display="18 ms"),
+                            dict(op="fx.set_param", **threshold, value_display="-18 dB"),
+                            dict(op="fx.set_param", **lowpass, value_display="12 kHz"))
         print("Display units", [p["parameter"]["display"] for p in tuned])
+        assert abs(tuned[3]["parameter"]["value_normalized"] - 10**(-18/20)/2) < .001
+        await plan(dict(op="fx.set_param", **threshold, value_display="18 ms"), error="DISPLAY_UNIT_UNAVAILABLE")
         vol = dict(lane="volume", track_ref=track, start_ms=0, end_ms=2000)
         pan = dict(vol,lane="pan")
         eq = dict(lane="fx", start_ms=0, end_ms=2000, **gain)
@@ -128,6 +136,7 @@ if __name__ == "__main__":
     parser.add_argument("--reaper", type=Path, required=True)
     parser.add_argument("--dll", type=Path)
     parser.add_argument("--scan-cache", type=Path)
+    parser.add_argument("--langpack", type=Path, help="Test a local REAPER language pack in the isolated profile.")
     args = parser.parse_args()
-    with host(args.reaper, args.dll or compile_host(), args.scan_cache, size=8) as values:
+    with host(args.reaper, args.dll or compile_host(), args.scan_cache, size=8, langpack=args.langpack) as values:
         asyncio.run(exercise(*values))
