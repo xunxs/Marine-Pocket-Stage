@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import struct
+import time
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -565,6 +566,8 @@ def _request(bridge, name, args, full):
             else:
                 return {"error": "BAD_QUERY"}
         data = bridge.query(cmd)
+        if apply:
+            data = _settle_short_apply(bridge, data, key)
         if "error" in data and "state" not in data:
             data["state"] = "unknown"
         return data
@@ -648,6 +651,14 @@ def _brief(data, name, args):
             if not data.get(field):
                 omit.add(field)
         if data.get("state") == "applied" and data.get("verified"):
+            # Keep one small readback row per operation. Large parameter metadata,
+            # duplicate change plans and host-only diagnostics remain available
+            # through full=true on the original idempotency key.
+            out_verified = [_compact_verified(row) for row in data["verified"]]
+            data = dict(data)
+            data["verified"] = out_verified
+            data["verified_count"] = len(out_verified)
+            data["operation_counts"] = _operation_counts(out_verified)
             # verified already contains each created track's local_ref and stable track_ref.
             omit.update(("changes", "local_refs"))
             if data.get("writes_performed") == data.get("write_steps"):
@@ -658,10 +669,72 @@ def _brief(data, name, args):
             changes = data.get("changes", [])
             if changes and all(c.get("op") == "track.create" for c in changes):
                 omit.add("confirmation_text")
+                if len(changes) > 8:
+                    data = dict(data)
+                    data["changes_count"] = len(changes)
+                    data["operation_counts"] = _operation_counts(changes)
+                    omit.add("changes")
     out = {k: v for k, v in data.items() if k not in omit}
     if name == "marine_routing_get" and "destination_pair_first" in args:
         out["tracks"] = [_connection(t) for t in data["tracks"]]
     return out
+
+
+_VERIFIED_KEYS = {
+    "op", "track_ref", "track_number", "track_name", "local_ref", "name",
+    "parent_ref", "parent_local_ref", "channels", "color_rgb", "fx_ref",
+    "plugin", "plugin_ref", "param_ref", "gain_db", "value", "value_db",
+    "value_normalized", "value_display", "bypassed", "effective_enabled",
+    "enabled", "source_ref", "destination_ref", "source_first",
+    "destination_first", "destination_channel_count", "position", "send_midi",
+    "item_ref", "item_version", "region", "number", "start_ms",
+    "end_ms", "stem", "path", "sample_peak_dbfs", "rms_dbfs", "note_count",
+    "cc_count", "field", "undo_label"
+}
+
+
+def _compact_verified(row):
+    """Keep operation identity and the small readback facts an agent can act on."""
+    if not isinstance(row, dict):
+        return row
+    out = {key: value for key, value in row.items() if key in _VERIFIED_KEYS}
+    parameter = row.get("parameter")
+    if isinstance(parameter, dict):
+        keep = ("display", "value_normalized", "value_raw", "writable_enum", "discrete")
+        small = {key: parameter[key] for key in keep if key in parameter}
+        if small:
+            out["parameter"] = small
+    send = row.get("send")
+    if isinstance(send, dict):
+        keep = ("source_first", "destination_first", "source_count", "destination_count",
+                "position", "mode", "mode_id", "gain_db", "midi_enabled", "muted")
+        small = {key: send[key] for key in keep if key in send}
+        if small:
+            out["send"] = small
+    return out
+
+
+def _operation_counts(rows):
+    counts = {}
+    for row in rows:
+        op = row.get("op") if isinstance(row, dict) else None
+        if op:
+            counts[op] = counts.get(op, 0) + 1
+    return counts
+
+
+def _settle_short_apply(bridge, data, key):
+    """Collapse a short REAPER defer into the apply response when it is done."""
+    if not isinstance(data, dict) or data.get("state") != "running":
+        return data
+    # Three bounded checks remove the common apply -> status round trip without
+    # holding a render or plug-in load open. Long work remains asynchronous.
+    for delay in (0.008, 0.016, 0.032):
+        time.sleep(delay)
+        settled = bridge.query(f"status {key}")
+        if not isinstance(settled, dict) or settled.get("state") != "running":
+            return settled
+    return data
 
 
 def _connection(track):

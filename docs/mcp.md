@@ -72,7 +72,7 @@
 
 1.1.0 还支持按引用加载已扫描的 VST/VST3、批量更新速度与拍号、编辑 MIDI CC 和播放移调、分批删除、设置父轨或主输出直通、批量生成采样，以及在导出后读取峰值、RMS 和超限警告。连接后检查 `marine_project_get({"full":true})` 的 `features` 判断当前服务支持哪些增量能力。
 
-本次更新默认精简回执，所有工具可加 `"full":true` 读取原字段。浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。写入后用原 `idempotency_key` 调用 `marine_changes_status` 取详情，切勿为了查看结果重复提交。
+本次更新默认精简回执，所有工具可加 `"full":true` 读取原字段。写入成功的默认回执保留关键引用、回读值，并给出 `verified_count` 与 `operation_counts`，省略重复计划和完整参数集合。纯建轨批次较大时只返回数量汇总，仍可用原 `idempotency_key` 调用 `marine_changes_status`，再传 `full:true` 读取完整 `verified`、`changes` 和 `local_refs`。浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。切勿为了查看结果重复提交。
 
 `track.set_gain.delta_db` 会加到当前推子位置。渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续参数显示值无法反求时从 `marine_fx_list` 读取 `value_normalized` 再提交。
 

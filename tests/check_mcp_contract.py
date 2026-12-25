@@ -7,7 +7,7 @@ from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/mcp"))
-from server import catalog_for, invoke, _error_next_step
+from server import catalog_for, invoke, _error_next_step, _settle_short_apply
 
 project = "p_" + "a"*32
 track = "t_" + "b"*12 + "_" + "A"*32
@@ -83,8 +83,24 @@ def check_receipts():
     short = invoke(host, "marine_changes_status", args)
     assert short["warnings"] == host.data["warnings"] and short["skipped"] == [1]
     assert "write_steps" not in short and "changes" not in short
+    host.data["verified"] = [{"op": "track.create", "local_ref": "local_bus", "track_ref": "t_bus",
+                              "name": "Bus", "parameter": {"display": "0 dB", "options": ["x"]},
+                              "send": {"source_first": 1, "destination_first": 3,
+                                        "peer": {"name": "large"}, "mode": "post_fader"}}]
+    compact = invoke(host, "marine_changes_status", args)
+    assert compact["verified_count"] == 1 and compact["operation_counts"] == {"track.create": 1}
+    assert compact["verified"][0]["local_ref"] == "local_bus"
+    assert compact["verified"][0]["parameter"] == {"display": "0 dB"}
+    assert "peer" not in compact["verified"][0]["send"]
+    assert invoke(host, "marine_changes_status", dict(args, full=True))["verified"][0]["parameter"]["options"] == ["x"]
     assert invoke(host, "marine_changes_status", dict(args, full=True)) == host.data
     assert host.last == "status check" and host.data["changes"] == [1]
+    host.data = dict(state="previewed", changes=[{"op": "track.create", "name": str(i)} for i in range(12)],
+                     writes_performed=0, preview_only=True)
+    preview = invoke(host, "marine_changes_preview", {"project_ref": project, "operations": []})
+    assert preview["changes_count"] == 12 and preview["operation_counts"] == {"track.create": 12}
+    assert "changes" not in preview and "changes" in invoke(
+        host, "marine_changes_preview", {"project_ref": project, "operations": [], "full": True})
     host.data = dict(state="rendering", writes_performed=0, round=1)
     rendering = invoke(host, "marine_changes_status", args)
     assert rendering["retry_after_ms"] == 2000
@@ -121,6 +137,17 @@ def check_receipts():
     assert host.last == f"fx {track} {fx} 0 32 -"
     invoke(host, "marine_fx_list", dict(args, full=True))
     assert host.last == f"fx {track} {fx} 0 32 - options"
+
+    class ShortApply:
+        def __init__(self):
+            self.states = [{"state": "running"}, {"state": "applied", "verified": []}]
+
+        def query(self, command):
+            assert command == "status short-key"
+            return self.states.pop(0)
+
+    settled = _settle_short_apply(ShortApply(), {"state": "running"}, "short-key")
+    assert settled["state"] == "applied"
 
 
 def check():

@@ -8,7 +8,7 @@
 
 - `marine_tracks_list` 默认或 `fields:[]` 只列轨号和名称。按 `name_contains` 搜索自动附带 `track_ref`，同名时按需加 `parent_name`。批量操作传 `"fields":["track_ref","gain_db"]` 等所需字段。需要全部属性时用 `full:true` 并省略 `fields`。不要用轨号代替引用。
 - 精确查一对声道时，`marine_routing_get` 返回连接结论和匹配的发送。检查父轨、主发送和其他路由时用 `full:true`。
-- 预览保留变更、非空警告和跳过项。纯建轨的文字清单按需读取。写入成功从 `verified` 取新引用。用原请求键调用 `marine_changes_status` 并传 `full:true` 查看完整回执，包括 `local_refs`。不要为查详情重提写入。错误保留原信息。
+- 预览保留变更、非空警告和跳过项。较大的纯建轨批次默认返回 `changes_count` 与 `operation_counts`，文字清单按需读取。短写入会直接返回最终状态，较长写入仍按状态查询。写入成功从精简 `verified` 取新引用，并查看 `verified_count` 与 `operation_counts`。用原请求键调用 `marine_changes_status` 并传 `full:true` 查看完整回执，包括 `local_refs`。不要为查详情重提写入。错误保留原信息。
 
 ## 第一轮调用前
 
