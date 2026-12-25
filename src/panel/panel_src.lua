@@ -142,8 +142,7 @@ end
 function fit:layout(ww,hh,dock)
   self.parts={}
   self.drag=nil
-  -- Width decides whether the controls have to wrap. A tall mixer alone
-  -- must never force a wide deck through the narrow layout.
+  -- Measure workspace capacity at the normal deck scale first.
   local narrow=dock and ww<926 and ww*260<hh*926
   local w,h=926,260
   if not dock then w,h=W,H
@@ -154,7 +153,18 @@ function fit:layout(ww,hh,dock)
     if ww*260<hh*926 and k>=1 and k<1.13 then k=1 end
     w=clamp(floor(ww/k+.5),926,8192)
   end
-  local tail=(narrow and w<812) and max(0,w-744) or 0
+  local spare=dock and floor(hh*w/ww+.5)-h or 0
+  local rackMin=self.singlePage and 105 or 80
+  -- Use the whole mixer row when the workspace cannot open yet. Reflow
+  -- at the new logical width without moving the workspace breakpoint.
+  local fillDeck=self.canDock and not self.focused and spare>0 and spare<rackMin
+  if fillDeck then
+    w=clamp(floor(ww*h/hh+.5),672,w)
+    narrow=w<926
+  end
+  -- Keep the portrait aligned by moving tempo under it on a short row.
+  local stacked=w<812 or (fillDeck and w<886)
+  local tail=stacked and max(0,w-744) or 0
   self.extra=dock and max(tail,w-926) or 0
   self.middle=tail>0 and 0 or floor(self.extra*.55+.5)
   self.side=self.extra-self.middle
@@ -162,12 +172,11 @@ function fit:layout(ww,hh,dock)
   self.shortTitle=self.canDock and self.singlePage and sw<1000
   -- The second section lives on the same source surface as the controls.
   -- Keep the same aspect ratio above it, including for Retina hit testing.
-  local spare=dock and floor(hh*w/ww+.5)-h or 0
   -- The deck header stays anchored. Only the workspace gains height; all
   -- existing pages keep their logical origin, text pass and hit rectangles.
   local headerH=min(hh,max(1,floor(ww*28/w+.5)))
   if self.focused then spare=max(105,floor((hh-headerH)*w/ww+.5)) end
-  self.rackH=spare>=(self.singlePage and 105 or 80) and min(spare,1600) or 0
+  self.rackH=spare>=rackMin and min(spare,1600) or 0
   -- The lower workspace has an independent horizontal coordinate map.
   -- Even in a narrow dock its text is rendered at the destination resolution.
   self.rackW=self.singlePage and self.rackH>=105 and max(w,926) or w
@@ -184,12 +193,12 @@ function fit:layout(ww,hh,dock)
   end
   local s=min(ww/w,hh/h)
   -- Keep near-native resolutions on the original pixel grid.
-  if s>=1 and s<1.13 then s=1 end
+  if not fillDeck and s>=1 and s<1.13 then s=1 end
   self.s=s
   self.sx=narrow and ww/w or s
   self.ox,self.oy=floor((ww-floor(w*s+.5))/2),floor((hh-floor(h*s+.5))/2)
   if narrow then self.ox=0 end
-  if self.rackH>0 then self.oy=0 end
+  if self.canDock or self.rackH>0 then self.oy=0 end
   self.rectW,self.rectH=w,h
   self.meter=436+self.middle
   self.tabW=nil
@@ -200,7 +209,7 @@ function fit:layout(ww,hh,dock)
   if not narrow or w==926 then
     if dock then
       local paintedH=min(hh,floor(ww*h/w+.5))
-      self.ox,self.oy=0,self.rackH>0 and 0 or floor((hh-paintedH)/2)
+      self.ox,self.oy=0,(self.canDock or self.rackH>0) and 0 or floor((hh-paintedH)/2)
       self.parts[1]={0,0,w,h,0,self.oy,ww,paintedH}
       if self.rackH>0 then self.parts[2]={0,h,w,self.rackH,0,paintedH,ww,hh-paintedH} end
     else
@@ -219,7 +228,6 @@ function fit:layout(ww,hh,dock)
     self:part(title,0,926+tail-controls-title,28,title,0,w-title-controls,28)
     self:part(926+tail-controls,0,controls,28,w-controls,0)
   end
-  local stacked=w<812
   local left=stacked and clamp(122+floor((w-672)*.38),122,148) or max(144,w-706)
   local right=w-270-tail
   local portrait=right-left-224+(stacked and 10 or -100)

@@ -9,7 +9,7 @@
 
 ## 已安装用户更新
 
-**只修复掌机左侧停靠**　退出 REAPER 并备份后，将扩展包 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 替换到现有资源目录的 `Scripts/MarineVSTAGE` 中。无需替换下面的 MCP 文件。
+**只更新掌机布局**　修复混音台最低时的顶栏空隙和左侧停靠。退出 REAPER 并备份后，将扩展包 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 替换到现有资源目录的 `Scripts/MarineVSTAGE` 中。无需替换下面的 MCP 文件。
 
 **更新 MCP 参数搜索**　沿用 MCP 1.1.0，支持按名称搜索插件参数，改进中文单位、特殊空格、数学减号的识别和离线渲染弹窗提示。尚未安装此功能的用户可下载上方 **MCP 扩展**，从同一个包替换下面 4 个文件。
 

@@ -360,6 +360,27 @@ end
 
     step()
     step()
+    # Minimum mixer row with either an even split or mixer-first sizing.
+    # Exercise the normal deck, the wrapped tempo controls and the rack edge.
+    for width,height in ((1913,390),(1389,390),(1276,390),(956,360),(1913,499)):
+        p.resize(width,height)
+        step()
+        top=fit.parts[1]
+        assert fit.rackH==0 and (top[5],top[6],top[7])==(0,0,width)
+        assert abs(max(a[6]+a[8] for a in fit.parts.values())-height)<=1
+        for x,y in ((fit.bw//2,12),(280,140),(600+fit.middle,135),(300,230)):
+            a,b=fit.point(fit,x,y)
+            p.set_state(mx=a,my=b)
+            u,v=fit.mouse(fit)
+            assert abs(x-u)<1.1 and abs(y-v)<1.1,(width,height,x,y,u,v)
+    for width,height in ((956,390),(1913,502)):
+        p.resize(width,height)
+        step()
+        top,rack=fit.parts[1],fit.parts[2]
+        assert fit.rackH>=105 and top[6]==0 and top[8]==rack[6]
+        assert rack[6]+rack[8]==height
+    p.resize(1580,790)
+    step()
     shot("chain")
     # The four side-dock page keys occupy one physical row independent
     # of the logical width used by the page, including a trackless chain.
