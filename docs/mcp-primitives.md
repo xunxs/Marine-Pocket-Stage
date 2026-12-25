@@ -4,7 +4,7 @@
 
 ## 默认回执和详情
 
-同为 1.1.0 时，可调用 `marine_project_get({"full":true})` 检查 `features` 中是否有 `fx.writable_enum`。所有工具都支持可选的 `"full":true`，只改变返回字段。旧客户端依赖原回执时在请求顶层传入，不放进单项操作。列表的筛选和分页仍生效。
+同为 1.1.0 时，可调用 `marine_project_get({"full":true})` 检查 `features`。首次保存对应 `project.save_first`，可写档位对应 `fx.writable_enum`。所有工具都支持可选的 `"full":true`，只改变返回字段。旧客户端依赖原回执时在请求顶层传入，不放进单项操作。列表的筛选和分页仍生效。
 
 - `marine_tracks_list` 默认或 `fields:[]` 只列轨号和名称。按 `name_contains` 搜索自动附带 `track_ref`，同名时按需加 `parent_name`。批量操作传 `"fields":["track_ref","gain_db"]` 等所需字段。需要全部属性时用 `full:true` 并省略 `fields`。不要用轨号代替引用。
 - 精确查一对声道时，`marine_routing_get` 返回连接结论和匹配的发送。检查父轨、主发送和其他路由时用 `full:true`。

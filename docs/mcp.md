@@ -9,7 +9,7 @@
 
 ## 已安装用户更新
 
-上方链接为 Pocket Stage 5.0.1 正式版。首次保存、渲染源定位和 dBTP 支持目前仅在本地实验包中提供。试用时请从同一份实验包同步更新下表中的扩展和脚本。仅从掌机 5.0.0 升级至正式版 5.0.1 时只需替换掌机脚本。
+这次小更新沿用 MCP 1.1.0，支持首次保存、定位渲染失败的媒体片段和输入 `dBTP`。使用上一版 5.0.1 全家桶或 MCP 扩展的用户，只需下载上方 **MCP 扩展**，从同一个包替换下面 4 个文件。
 
 1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
 2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
@@ -17,10 +17,11 @@
    | 资源目录下的位置 | 更新内容 |
    | --- | --- |
    | `UserPlugins` | `reaper_marine_read.dll` |
-   | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py`、`probe.py` |
-   | `Scripts\MarineVSTAGE` | 已装 5.0.0 掌机的用户可替换 `MARINE_VSTAGE_Panel.lua`，获得竖排浮窗和小窗专注布局 |
+   | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py` |
 
-3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.writable_enum`，首次保存实验包还应含 `project.save_first`。遇到版本不一致时先核对上表，尤其是 DLL 和两份 Lua。已正常连接的用户无需重新安装依赖。
+3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `project.save_first`。如果预览工具里没有这项操作，请检查客户端使用的 `server.py` 路径并刷新工具列表。已正常连接的用户无需重新安装依赖。
+
+更早的 1.1.0 用户若还没有 `fx.writable_enum`，请同时替换 `Scripts\MarineMCP\probe.py`。仍在用 5.0.0 掌机时，可从同一个包更新 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。
 
 ## Full 快速连接
 

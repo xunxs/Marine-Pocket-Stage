@@ -6,7 +6,7 @@
 
 如果已装 Pocket Stage 5.0.0，退出 REAPER 并备份后，从任一新版包的 `Profile/Scripts/MarineVSTAGE` 取出 `MARINE_VSTAGE_Panel.lua`，只替换资源目录下 `Scripts/MarineVSTAGE` 中的同名文件。全家桶和独立版的资源目录就是各自的 `Profile`。保留原素材、键位和工程。重开掌机，点顶栏双翼左边的小窗图标试用竖排布局。
 
-已完成上次 MCP 1.1.0 更新的用户无需重装服务。更早的 MCP 安装可参照[更新清单](mcp.md#已安装用户更新)核对。
+只用 5.0.1 主题和掌机时，无需为 MCP 小更新重新安装。已安装 MCP 或全家桶的用户按下方 Windows MCP 步骤更新。
 
 ## 日常 REAPER
 
@@ -18,7 +18,9 @@
 
 ## Windows MCP
 
-全家桶首次联网运行根目录的 Setup_MCP.cmd。日常安装或只更新 MCP 请按扩展包内 MCP.txt 的 AddOn 步骤，配套替换 DLL、脚本和掌机入口。重新生成客户端连接配置，保留其他服务。重启并在目标工程选 READ，核对轨道数和速度后再按需授权。请勿同时连接新旧两个 MARINE 服务。
+全家桶首次联网运行根目录的 Setup_MCP.cmd。日常安装请按扩展包内 MCP.txt 的 AddOn 步骤操作。
+
+如果只更新原 5.0.1 全家桶或 MCP 1.1.0，请下载最新版 Windows MCP 扩展。等任务结束，关闭 REAPER 和 MCP 服务并备份后，从同一包的 Profile 按原路径替换 `UserPlugins\reaper_marine_read.dll` 和 `Scripts\MarineMCP` 里的 `Read.lua`、`Render.lua`、`server.py`。保留 Python 环境和连接配置。重启并选 READ，重连后用 `marine_project_get({"full":true})` 核对 `features` 包含 `project.save_first`。更早版本见扩展包内 MCP.txt。
 
 ## 回退
 
