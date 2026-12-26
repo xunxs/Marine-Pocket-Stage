@@ -785,6 +785,17 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert h.undo == 0
     step(sidechain_x, btn_y, 0, ch=27)
 
+    # A live send still needs its destination channels if cleanup fails.
+    fresh()
+    p.rt.execute("H.fail.setSend='I_MIDIFLAGS';H.fail.removeSend=true")
+    open_sidechain()
+    click(*confirm_xy)
+    assert work.msg == "SEND CLEANUP INCOMPLETE" and h.undo == 1
+    assert len(h.tr[1].sends) == 1 and h.tr[2].I_NCHAN == 4
+    p.rt.execute("H.undoLast()")
+    step(sidechain_x, btn_y, 0, ch=27)
+    assert len(h.tr[1].sends) == 0 and h.tr[2].I_NCHAN == 2
+
     # New FX return track failures remove the created track and send.
     fresh()
 

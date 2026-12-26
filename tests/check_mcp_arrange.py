@@ -128,6 +128,8 @@ async def exercise(profile, qa, proc):
         assert changed["name"] == "Short" and changed["gain_db"] == -4.5 and changed["muted"]
         await plan(rep, error="ITEM_CHANGED")
         await call("timeline_get", "STALE_CURSOR", project_ref=ref, cursor=page["next_cursor"])
+        await call("timeline_get", "STALE_CURSOR", project_ref=ref, view="notes", item_ref=clip["item_ref"],
+                   cursor=notes["next_cursor"])
         qa("undoBatch")
         assert (await timeline(view="notes", item_ref=clip["item_ref"]))["total"] == 8192
         assert (await timeline(track_ref=target))["items"][0]["length_ms"] == 4000

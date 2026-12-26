@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -27,9 +28,25 @@ def bake_review_art():
     (BUILD / "mcp_art.h").write_text(data, "ascii")
 
 
+def rack_output():
+    """Take the JSFX and its relative name from the two sources used by Pocket Stage."""
+    panel = ROOT / "src/panel"
+    model = (panel / "read_model.lua").read_text("utf8")
+    engine = (panel / "fx_rack/engine.lua").read_text("utf8")
+    name = re.search(r'file="(MarinePocketStage/\w+\.jsfx)"', model)
+    source = re.search(r"R\.source=\[=\[(.*?)\]=\]", engine, re.S)
+    if not name or not source:
+        raise ValueError("Missing Pocket Stage rack output")
+    return name[1], source[1]
+
+
 def compile_host(bench=False):
     BUILD.mkdir(exist_ok=True)
     bake_review_art()
+    name, source = rack_output()
+    (BUILD / "mcp_rack.h").write_text(
+        f"static constexpr char rackPath[] = {json.dumps(name)};\n"
+        f"static constexpr char rackSource[] = {json.dumps(source)};\n", "ascii")
     dll = BUILD / ("bench_read.dll" if bench else "reaper_marine_read.dll")
     subprocess.run(["g++", "-Ibuild", "-std=c++17", "-O2", "-Wall", "-Wextra", "-static", "-shared",
                     "-s", "-Wl,--no-insert-timestamp", "-DUNICODE", "-D_UNICODE", *(["-DMARINE_BENCH"] if bench else []),

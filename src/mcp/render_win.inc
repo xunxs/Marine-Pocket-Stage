@@ -1,6 +1,17 @@
 // Only an approved, bounded task owns a renderer. The worker never reads a
 // pipe or accepts paths, actions or source code from the client.
 namespace fs=std::filesystem;
+#include "mcp_rack.h"
+static bool usesRack(const Plan &p){
+    return p.evidence.size()>=5 && p.evidence.compare(p.evidence.size()-5,5,"_rack")==0;
+}
+static bool rackMatches() try {
+    auto path=fs::u8path(resource())/"Effects"/rackPath;
+    if(!fs::is_regular_file(path) || fs::file_size(path)!=sizeof(rackSource)-1)return false;
+    std::ifstream file(path,std::ios::binary);
+    char body[sizeof(rackSource)];
+    return file.read(body,sizeof(body)-1) && !std::memcmp(body,rackSource,sizeof(body)-1);
+}catch(const fs::filesystem_error &){return false;}
 static void (*saveCopy)(void*,const char*,int);
 // File operations get a basename only. Resolve the parent from the current
 // bound tab on the UI thread and publish without replacing existing files.
@@ -132,7 +143,8 @@ struct Offline {
         }
         *this=Offline{};
     }
-    bool open(const std::string &ops){
+    bool open(const Plan &p){
+        const auto &ops=p.ops;
         if(!saveCopy && ops.rfind("y,tone,",0)!=0)return false;
         if(ops.rfind("y,",0)==0){
             std::istringstream input(ops);
@@ -174,6 +186,15 @@ struct Offline {
             if(fs::is_regular_file(profile/name))fs::copy_file(profile/name,root/name);
         auto effects=exe.parent_path()/"InstallData"/"Effects";
         if(fs::is_directory(effects))fs::copy(effects,root/"Effects",fs::copy_options::recursive|fs::copy_options::skip_symlinks);
+        if(usesRack(p)){
+            // Stage only the built-in JSFX. Never import the user's Effects tree.
+            auto dst=root/"Effects"/rackPath;
+            fs::create_directories(dst.parent_path());
+            std::ofstream out(dst,std::ios::binary);
+            out.write(rackSource,sizeof(rackSource)-1);
+            out.close();
+            if(!out)return false;
+        }
         auto cfg=root/"reaper.ini",snapshot=root/"snapshot.rpp";
         std::ofstream ini(cfg);
         const bool synth=ops.rfind("y,tone,",0)==0;
@@ -204,7 +225,7 @@ struct Offline {
     }
     bool queue(Plan &p,unsigned round,const std::string &v,const std::string &result){
         try{
-            if(!round && !open(p.ops))return false;
+            if(!round && !open(p))return false;
             number=round;values=v;reply=result;
             auto prefix=std::to_string(number);
             std::ofstream request(root/"next.tmp",std::ios::binary);

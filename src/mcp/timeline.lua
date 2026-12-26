@@ -1,32 +1,41 @@
 -- Track and item GUIDs identify the object. A version protects its contents
 -- between reading it and submitting an edit, independently of selection.
-local function itemRef(it)
+local function itemGuid(it)
   local ok,g=r.GetSetMediaItemInfo_String(it,"GUID","",false)
   requireThat(ok and #g>0,"ITEM_UNAVAILABLE")
-  return ref(r.GetMediaItemTrack(it)).."_i_"..g:gsub("[{}%-]","")
+  return (g:gsub("[{}%-]",""))
+end
+local function itemRef(it)
+  return ref(r.GetMediaItemTrack(it)).."_i_"..itemGuid(it)
 end
 local function itemVersion(it)
   local ok,s=r.GetItemStateChunk(it,"",false)
   requireThat(ok and #s<=4*1024*1024,"ITEM_UNAVAILABLE")
   return string.format("%016x",fold(5381,(s:gsub("\n%s*SEL [^\n]*","")))),s
 end
+-- Used only by this Action's read/preflight. Never reuse a handle at commit.
+local itemsByTrack={}
 local function findItem(id)
   local tr=id:match("^(t_%x+_%x+)_i_%x+$")
-  local found
-  for i=0,count-1 do
-    local t=r.GetTrack(proj,i)
-    if ref(t)==tr then
-      for j=0,r.CountTrackMediaItems(t)-1 do
-        local it=r.GetTrackMediaItem(t,j)
-        if itemRef(it)==id then
-          requireThat(not found,"AMBIGUOUS_ITEM")
-          found=it
+  requireThat(tr,"STALE_ITEM")
+  local items=itemsByTrack[tr]
+  if not items then
+    items={}
+    itemsByTrack[tr]=items
+    for i=0,count-1 do
+      local t=r.GetTrack(proj,i)
+      if ref(t)==tr then
+        for j=0,r.CountTrackMediaItems(t)-1 do
+          local it=r.GetTrackMediaItem(t,j)
+          local key=tr.."_i_"..itemGuid(it)
+          items[key]=items[key]==nil and it or false
         end
       end
     end
   end
-  requireThat(found,"STALE_ITEM")
-  return found
+  requireThat(items[id]~=false,"AMBIGUOUS_ITEM")
+  requireThat(items[id],"STALE_ITEM")
+  return items[id]
 end
 local function itemInfo(it)
   local take=r.GetActiveTake(it)
@@ -69,20 +78,29 @@ if op=="timeline" then
   local view,id,offset,limit,token=a[4],a[5],tonumber(a[6]),tonumber(a[7]),a[8]
   requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=128
     and token and not a[9],"BAD_QUERY")
-  local tag="i"..string.format("%016x",fold(fold(fold(5381,view),id),revision))
-  requireThat(token==tag or (offset==0 and token=="-"),"STALE_CURSOR")
+  local hash=fold(fold(5381,view),id)
   local out,total=array(),0
   result.tracks=nil
   result[view]=out
   if view=="items" then
     local match=id=="-"
+    local paged=token~="-" or (id=="-" and r.CountMediaItems(proj)>limit)
     for i=0,count-1 do
       local t=r.GetTrack(proj,i)
       if id=="-" or ref(t)==id then
         match=true
         local n=r.CountTrackMediaItems(t)
-        for j=math.max(0,offset-total),math.min(n,offset+limit-total)-1 do
-          out[#out+1]=itemInfo(r.GetTrackMediaItem(t,j))
+        -- Only membership, order and bounds affect the item cursor. Read
+        -- chunks, take metadata and note counts only for the requested rows.
+        local stamp=paged or n>limit
+        if stamp and n>0 then hash=fold(hash,ref(t)) end
+        for j=0,n-1 do
+          local it=r.GetTrackMediaItem(t,j)
+          if stamp then
+            hash=fold(fold(hash,itemGuid(it)),string.pack("dd",
+              r.GetMediaItemInfo_Value(it,"D_POSITION"),r.GetMediaItemInfo_Value(it,"D_LENGTH")))
+          end
+          if total+j>=offset and #out<limit then out[#out+1]=itemInfo(it) end
         end
         total=total+n
       end
@@ -112,19 +130,30 @@ if op=="timeline" then
     end
   elseif view=="tempo" and id=="-" then
     local version,points,initial=tempoIO.read()
+    hash=fold(hash,version)
     result.tempo_version,result.initial=version,initial
     total=#points
     for j=offset+1,math.min(total,offset+limit) do out[#out+1]=points[j] end
   elseif view=="markers" and id=="-" then
     local _,m,n=r.CountProjectMarkers(proj)
     total=m+n
-    for j=offset,math.min(total,offset+limit)-1 do
+    for j=0,total-1 do
       local ok,region,s,e,name,index=r.EnumProjectMarkers3(proj,j)
       requireThat(ok~=0,"MARKER_UNAVAILABLE")
-      out[#out+1]={number=index,name=label(name),kind=region and "region" or "marker",
-                   start_ms=s*1000,end_ms=region and e*1000 or nil}
+      if total>limit or token~="-" then
+        hash=fold(fold(hash,string.pack("jBdd",index,region and 1 or 0,s,region and e or 0)),name)
+      end
+      if j>=offset and #out<limit then
+        out[#out+1]={number=index,name=label(name),kind=region and "region" or "marker",
+                     start_ms=s*1000,end_ms=region and e*1000 or nil}
+      end
     end
   else requireThat(false,"BAD_QUERY") end
+  if result.item and (total>limit or token~="-") then
+    hash=fold(fold(hash,result.item.item_version),tempoIO.read())
+  end
+  local tag="i"..string.format("%016x",hash)
+  requireThat(token==tag or (offset==0 and token=="-"),"STALE_CURSOR")
   requireThat(offset<=total,"BAD_OFFSET")
   requireThat("r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
   result.total=total

@@ -698,7 +698,9 @@ _VERIFIED_KEYS = {
     "destination_first", "destination_channel_count", "position", "send_midi",
     "item_ref", "item_version", "region", "number", "start_ms",
     "end_ms", "stem", "path", "sample_peak_dbfs", "rms_dbfs", "note_count",
-    "cc_count", "cc_changes", "field", "undo_label"
+    "cc_count", "cc_changes", "field", "undo_label", "length_ms", "muted",
+    "start_seconds", "length_seconds", "transpose_semitones", "active",
+    "tempo_version", "updated", "total", "tempo_bpm", "numerator", "denominator"
 }
 
 
@@ -709,10 +711,16 @@ def _compact_verified(row):
     out = {key: value for key, value in row.items() if key in _VERIFIED_KEYS}
     parameter = row.get("parameter")
     if isinstance(parameter, dict):
-        keep = ("display", "value_normalized", "value_raw", "writable_enum", "discrete")
+        keep = ("param_ref", "display", "value_normalized", "value_raw", "writable_enum", "discrete")
         small = {key: parameter[key] for key in keep if key in parameter}
         if small:
             out["parameter"] = small
+    target = row.get("target")
+    if isinstance(target, dict) and row.get("op") in ("envelope.write", "envelope.clear"):
+        keep = ("lane", "track_ref", "fx_ref", "param_ref", "start_ms", "end_ms", "unit")
+        out["target"] = {key: target[key] for key in keep if key in target}
+        if isinstance(row.get("points"), list):
+            out["point_count"] = len(row["points"])
     send = row.get("send")
     if isinstance(send, dict):
         keep = ("source_first", "destination_first", "source_count", "destination_count",
@@ -758,6 +766,8 @@ def _connection(track):
 
 
 ERROR_NEXT_STEPS = {
+    "STALE_CURSOR": "Read the first page again without cursor. Keep the same filters and use the new next_cursor.",
+    "RACK_OUTPUT_UNAVAILABLE": "The MIX+ output JSFX is missing or differs from this build. Check the Pocket Stage and MCP versions and the installed Rack Output before rendering again.",
     "STALE_PLUGIN": "Refresh project_ref with marine_project_get. Call marine_fx_list with that project_ref and "
                     "installed={} (filter by name_contains) for a fresh plugin_ref. Verify the plug-in and track before previewing fx.add again.",
     "SESSION_LIMIT": "This REAPER binding has used all 256 idempotency keys. Save needed receipts, then ask the user "

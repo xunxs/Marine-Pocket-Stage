@@ -10,6 +10,8 @@
 - 精确查一对声道时，`marine_routing_get` 返回连接结论和匹配的发送。检查父轨、主发送和其他路由时用 `full:true`。
 - 预览保留变更、非空警告和跳过项。较大的纯建轨批次默认返回 `changes_count` 与 `operation_counts`，文字清单按需读取。短写入会直接返回最终状态，较长写入仍按状态查询。写入成功从精简 `verified` 取新引用，并查看 `verified_count` 与 `operation_counts`。用原请求键调用 `marine_changes_status` 并传 `full:true` 查看完整回执，包括 `local_refs`。不要为查详情重提写入。错误保留原信息。
 
+同一批里有两个同名旋钮时，按 `verified[].parameter.param_ref` 区分它们。包络回执保留 `target`、`active` 和区间内的 `point_count`，逐点结果可从完整回执读取。片段编辑保留起点、长度、静音与移调读数，速度图写入返回新的 `tempo_version`。
+
 ## 第一轮调用前
 
 调用 `marine_project_get({})`，核对工程和授权。普通批次最多 32 个操作，纯改名最多 80 个。桥接请求按编码后字节计，普通 16 KiB，含 MIDI 的大请求 256 KiB，响应上限 512 KiB。超过时按完整操作拆批。每批分别校验并产生自己的撤销点。
@@ -17,6 +19,8 @@
 `marine_changes_preview` 返回的计划可在 600 秒内首次提交。申请提交后，ASK 确认窗口另计 120 秒。获准的试调任务沿用 `duration_seconds` 的 5 至 600 秒时限。延长预览时间不会跳过提交前的目标校验。遇到 `PLAN_CHANGED` 或 `PLAN_EXPIRED`，重新读取、预览和提交。ASK 每批只确认一次。AUTO 沿用用户在本次工程绑定上的授权。
 
 每次工程绑定保留 256 个已受理的幂等键。遇到 `SESSION_LIMIT`，本次提交没有写入，旧键仍可查询。先保存需要的回执和进度，再请用户在 REAPER 中切到 MCP OFF，重新绑定同一工程并选择 ASK。重连客户端后用 `marine_project_get` 核对工程，重新获取轨道、FX 等引用，只预览尚未完成的操作。单独重启客户端不会清空额度。
+
+翻页时保留原筛选条件。片段列表按轨道、片段顺序、位置和长度核对，单独调整推子不会打断翻页。音符和 CC 还会检查片段与速度图版本。参数列表会检查名称和标识。收到 `STALE_CURSOR` 时去掉游标，从第一页重新读取。各页显示的是本次读取的属性。
 
 ### 推子与测量位置
 
@@ -67,6 +71,8 @@
 
 `routing.set_main_send` 控制 `B_MAINSEND`。普通轨直达 Master，文件夹内子轨直达父轨。关闭它可能造成静音，先确认替代路径能出声。`routing.add_send` 的 `position` 默认 `post_fader_post_pan`，也接受 `pre_fx`、`post_fx`。默认 `send_midi=false`，传 `true` 时开启 MIDI。源轨必须已有对应声道，目标要扩声道时显式传 `allow_channel_expansion=true`。相同映射与现状不符时报 `SEND_CONFLICT`，需要先核对。完成后回读 `main_send` 和发送列表。
 
+预览按操作顺序判断反馈。例如要从文件夹父轨发送给子轨，先关闭子轨直达父轨的输出，再添加发送。顺序颠倒会在第一步触发 `FEEDBACK_BLOCKED`。如果执行失败且无法唯一确认新增的发送，MARINE 会保留现场并报告 `partial`。此时检查 `remaining_steps`，再用 `marine_routing_get` 核对主发送和具体声道。
+
 ### 清理试搭内容
 
 停止播放后，在 `operations` 里提交同一种删除，最多 32 项。与其他写入分批。预览会列出影响范围，执行成功后可在 REAPER 里一次撤销。本操作保留磁盘媒体。
@@ -88,6 +94,8 @@
 `project.save_copy` 只保存副本。把 1 至 8 条 `media.synthesize` 放进同一批，每条的 `stem` 必须互异，忽略大小写。一次确认后由同一后台实例生成。成功后用下一批 `item.insert_audio` 放置到轨道。`project.render` 和 `project.save_copy` 仍各自单独提交。输出不覆盖已有文件，也不进入工程撤销栈。若返回 `OUTPUT_PARTIAL`，按 `files_created` 核对已发布的前几项。
 
 渲染预检遇到 `SOURCE_UNAVAILABLE` 时，先用返回的 `track_ref` 调 `marine_timeline_get(view="items")`，按 `item_ref` 和 `start_ms` 找到片段并核对音源。优先恢复媒体链接，保留剪辑和包络。连续参数接受 `+3 dB` 和 `-1 dBTP`，单位需匹配插件显示，dB 与 dBTP 分开核对。
+
+工程使用 MIX+ 输出级时，离线试调和 `project.render` 的临时副本会带上掌机配套的 Rack Output。若收到 `RACK_OUTPUT_UNAVAILABLE`，检查掌机与 MCP 是否配套，并核对 REAPER 资源目录下的 `Effects/MarinePocketStage/RackOutput_v1.jsfx`。文件缺失或内容不同都会停止本次操作，用户文件保持原样。
 
 `project.render` 回执的 `audio.sample_peak_dbfs` 为采样峰值，`audio.rms_dbfs` 为双声道所有样本的均方根，静音值为 `null`。当 `audio.over_0_dbfs=true` 时，`warnings` 含 `SAMPLE_PEAK_OVER_0_DBFS`。浮点 WAV 仍然导出，不自动限幅或归一化。交付前可调整总线再复测。这两个读数不测真峰值或 LUFS。
 

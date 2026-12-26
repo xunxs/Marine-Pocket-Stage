@@ -56,6 +56,8 @@ async def exercise(profile, qa, proc):
                             dict(op="fx.set_param", **threshold, value_display="-18 dB"),
                             dict(op="fx.set_param", **lowpass, value_display="12 kHz"))
         print("Display units", [p["parameter"]["display"] for p in tuned])
+        assert [p["parameter"]["param_ref"] for p in tuned] == [
+            knob["param_ref"] for knob in (gain, freq, attack, threshold, lowpass)]
         assert abs(tuned[3]["parameter"]["value_normalized"] - 10**(-18/20)/2) < .001
         await plan(dict(op="fx.set_param", **threshold, value_display="18 ms"), error="DISPLAY_UNIT_UNAVAILABLE")
         vol = dict(lane="volume", track_ref=track, start_ms=0, end_ms=2000)
@@ -87,7 +89,11 @@ async def exercise(profile, qa, proc):
             print("Failed third operation restored track and FX envelopes")
         finally:
             action.write_bytes(source)
-        await apply("all", v, p, f)
+        small = await apply("all", v, p, f)
+        detail = await call("changes_status", idempotency_key="all", full=True)
+        for lane, row, full in zip((vol, pan, eq), small, detail["verified"], strict=True):
+            assert lane.items() <= row["target"].items() and row["active"]
+            assert row["point_count"] == len(full["points"]) == 4 and "points" not in row
         original = [await read(lane) for lane in (vol, pan, eq)]
         for reply in original:
             assert reply["total"] == 4 and reply["target"]["active"]

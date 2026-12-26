@@ -171,10 +171,17 @@ env.tracks[2].parent = env.tracks[3]
 cycle = preview(src=c, dst=a)
 assert cycle["error"] == "FEEDBACK_BLOCKED"
 assert [t["track_ref"] for t in cycle["conflict_path"]] == [c,a,b,c]
+disable = f"h,{b},0"
+to_child = f"s,{c},{b},1,1,0"
+assert query(f"batch {disable} {to_child}")["state"] == "previewed"
+assert query(f"batch {to_child} {disable}")["error"] == "FEEDBACK_BLOCKED"
+assert query(f"batch {disable} s,{c},{a},1,1,0")["state"] == "previewed"
+assert query(f"batch {disable} s,{c},{a},1,1,0 s,{b},{c},1,1,0")["error"] == "FEEDBACK_BLOCKED"
 parent_only = query("tracks 0 3 - - parent_name")["tracks"][1]
 assert parent_only["parent_name"] == env.tracks[3].name and "parent_ref" not in parent_only
 env.tracks[2].B_MAINSEND = 0
 assert preview(src=c, dst=a)["state"] == "previewed"
+assert query(f"batch h,{b},1 {to_child}")["error"] == "FEEDBACK_BLOCKED"
 
 for field in ("D_VOL", "B_MUTE"):
     env.unavailable = field
@@ -364,3 +371,157 @@ assert query(next_page)["error"] == "STALE_CURSOR"
 env.names[4] = "Other"
 assert query(next_page)["error"] == "STALE_CURSOR" and env.valueReads == 7
 print("Parameter search: literal UTF-8, distinct refs, page budget, hidden names, stale cursors OK")
+env.names[4] = "滤波 [A]+"
+unfiltered = query(f"{base} 0 1 -")
+more = f"{base} 1 1 {unfiltered['page_version']}"
+assert query(more)["total"] == 5
+env.names[5] = "Drive 2"
+assert query(more)["error"] == "STALE_CURSOR"
+env.names[5] = "Other"
+lua.execute("""
+function reaper.TrackFX_GetParamIdent(t,i,k) return true,"id"..(k==3 and 1 or k==1 and 3 or k) end
+""")
+assert query(more)["error"] == query(next_page)["error"] == "STALE_CURSOR"
+assert env.valueReads == 9
+
+# A send index is only a location. Fail after configuration, including a
+# reordering where that same location still points at the same peer.
+lua.execute("""
+local r=reaper
+function r.ValidatePtr2(proj,t) return true end
+function r.Undo_BeginBlock2() end
+function r.Undo_EndBlock2() end
+function r.Undo_CanUndo2() return "" end
+function r.PreventUIRefresh() end
+function r.TrackList_AdjustWindows() end
+function r.UpdateArrange() end
+function r.GetTrackNumSends(t,cat)
+  return (t==tracks[1] and cat==0 or t==tracks[2] and cat==-1) and #sends or 0
+end
+function r.GetTrackSendInfo_Value(t,cat,i,k) return sends[i+1][k] or 0 end
+function r.SetTrackSendInfo_Value(t,cat,i,k,v) sends[i+1][k]=v;return true end
+function r.CreateTrackSend(src,dst)
+  sends[#sends+1]={I_SRCCHAN=0,I_DSTCHAN=0,I_SENDMODE=0,B_MUTE=0,I_MIDIFLAGS=31,D_VOL=1,P_DESTTRACK=dst,owner="new"}
+  return #sends-1
+end
+function r.RemoveTrackSend(t,cat,i)
+  if fault=="refuse" then return false end
+  removed=table.remove(sends,i+1).owner
+  return true
+end
+local get=r.GetSetMediaTrackInfo_String
+function r.GetSetMediaTrackInfo_String(t,k,v,set)
+  if set then
+    if fault=="reorder" then sends[1],sends[2]=sends[2],sends[1] end
+    if fault=="edit" then sends[2].D_VOL=.5 end
+    if fault=="pan" then sends[2].D_PAN=.4 end
+    if fault=="original" then sends[1].B_MUTE=1 end
+    if fault=="ambiguous" then sends[1].I_DSTCHAN=2 end
+    return false
+  end
+  return get(t,k,v,set)
+end
+function r.SetMediaTrackInfo_Value(t,k,v) t[k]=v;return true end
+send.owner="original"
+send.I_DSTCHAN=0
+tracks[2].parent=nil
+tracks[2].B_MAINSEND=1
+""")
+
+
+def transaction(ops):
+    env.request = "0123456789abcdef 0 prepare " + ops
+    env.response = None
+    lua.execute(action)
+    proof, body, summary = env.response.split("\n", 2)
+    assert json.loads(body)["state"] == "previewed" and summary
+    return query("commit " + proof + " " + ops)
+
+
+for fault in ("normal", "reorder", "edit", "pan", "original", "ambiguous"):
+    env.fault = fault
+    lua.execute('sends={send};removed=nil;send.I_DSTCHAN=0;send.B_MUTE=0')
+    done = transaction(f"s,{a},{b},1,3,0 n,{c},74657374")
+    assert done["error"] == "TRACK_NAME_FAILED", done
+    if fault in ("normal", "reorder"):
+        assert done["state"] == "rolled_back" and env.removed == "new", (fault, done, env.removed)
+        assert len(env.sends) == 1 and env.sends[1].owner == "original"
+    else:
+        assert done["state"] == "partial" and done["remaining_steps"] == [1]
+        assert len(env.sends) == 2 and env.removed is None
+lua.execute('tracks[2].parent=tracks[1]; sends={};fault="refuse"')
+done = transaction(f"h,{b},0 s,{a},{b},1,3,0 n,{c},74657374")
+assert done["state"] == "partial" and env.tracks[2].B_MAINSEND == 0, done
+assert done["remaining_steps"] == [2, 1]
+print("Send recovery: reordered, manually edited, ambiguous and failed cleanup without feedback OK")
+
+# Keep revision and count constant while crossing a page boundary.
+lua.execute(r"""
+local r=reaper
+function r.CountTrackMediaItems(t) return t==tracks[1] and #clips or 0 end
+function r.GetTrackMediaItem(t,j) lookups=lookups+1;return clips[j+1] end
+function r.CountMediaItems() return #clips end
+function r.GetMediaItem(_,j) return clips[j+1] end
+function r.GetMediaItemTrack() return tracks[1] end
+function r.GetSetMediaItemInfo_String(it) return true,it.guid end
+function r.GetMediaItemInfo_Value(it,k) return ({D_LENGTH=1,D_POSITION=it.position,D_VOL=1})[k] or 0 end
+function r.GetMediaItemTakeInfo_Value(it,k) return k=="D_PLAYRATE" and 1 or 0 end
+function r.GetSetMediaItemTakeInfo_String(it) return true,"test" end
+function r.GetActiveTake(it) return it end
+function r.GetTake(it) return it end
+function r.CountTakes() return 1 end
+function r.TakeIsMIDI() return true end
+function r.GetMediaItemTake_Source(t) return t end
+function r.GetMediaSourceFileName() return "" end
+function r.MIDI_CountEvts(it) return true,0,0,0 end
+function r.TimeMap2_timeToQN(_,s) return s*2 end
+function r.GetItemStateChunk(it) chunks=chunks+1;return true,it.chunk end
+function generate(n)
+  clips={};chunks=0;lookups=0
+  for i=1,n do
+    local g=string.format("{%032X}",i)
+    clips[i]={position=i*2,guid=g,chunk="<ITEM\nNAME TEST\nPOOLEDEVTS "..g.."\n>\n"}
+  end
+end
+""")
+env.generate(4)
+page = query("timeline items - 0 2 -")
+assert env.chunks == 2
+filtered = query(f"timeline items {a} 0 2 -")
+tail = "timeline items - 2 2 " + page["page_version"]
+env.rev += 1  # unrelated edit
+assert query(tail)["items"][0]["item_ref"].endswith("3")
+env.rev -= 1
+lua.execute("clips[1],clips[3]=clips[3],clips[1];clips[1].position,clips[3].position=clips[3].position,clips[1].position")
+assert query(tail)["error"] == "STALE_CURSOR"
+assert query(f"timeline items {a} 2 2 " + filtered["page_version"])["error"] == "STALE_CURSOR"
+lua.execute("""
+markers={"A","B","C"}
+function reaper.CountProjectMarkers() return #markers,#markers,0 end
+function reaper.EnumProjectMarkers3(_,i) return 1,false,i,0,markers[i+1],string.byte(markers[i+1]),0 end
+""")
+page = query("timeline markers - 0 2 -")
+lua.execute("markers[1],markers[3]=markers[3],markers[1]")
+assert query("timeline markers - 2 2 " + page["page_version"])["error"] == "STALE_CURSOR"
+print("Timeline: same-counter replacement, marker order and unrelated changes OK")
+
+env.generate(1000)
+rows = query("timeline items - 0 32 -")["items"]
+ops = " ".join(f"e,{x['item_ref']},{x['item_version']},-,-,-,-,-,cc,-,00000000004000" for x in rows)
+env.chunks = env.lookups = 0
+plan = query("batch " + ops)
+assert plan["state"] == "previewed" and len(plan["changes"]) == 32, plan
+print("32 CC patches / 1000 items:", env.chunks, "state reads,", env.lookups, "track item lookups")
+assert env.chunks <= 1064 and env.lookups <= 1000
+lua.execute("clips[1000].chunk=clips[1].chunk")
+assert query("batch " + ops)["error"] == "SHARED_MIDI_SOURCE"
+env.generate(1000)
+lua.execute(r"""
+clips[1000].chunk=clips[1000].chunk.."\nPOOLEDEVTS "..clips[10].guid:lower().."\n"
+function reaper.CountTakes(it) return it==clips[1000] and 2 or 1 end
+function reaper.GetTake(it,i) return it==clips[1000] and i==0 and "audio" or it end
+function reaper.TakeIsMIDI(take) return take~="audio" end
+""")
+assert query("batch " + ops)["error"] == "SHARED_MIDI_SOURCE"
+lua.execute("clips[500].guid=clips[2].guid")
+assert query("batch " + ops)["error"] == "AMBIGUOUS_ITEM"

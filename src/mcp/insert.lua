@@ -67,25 +67,35 @@ local function parseNotes(data,len)
   return notes
 end
 
--- Reject shared or external MIDI instead of changing other items implicitly.
-local function checkMidiSource(it,take)
-  local _,chunk=itemVersion(it)
-  local pool=chunk:match("\n%s*POOLEDEVTS%s+({[%x%-]+})")
-  check(pool and r.GetMediaSourceFileName(r.GetMediaItemTake_Source(take),"")=="" and
-    r.GetMediaItemTakeInfo_Value(take,"D_STARTOFFS")==0 and
-    r.GetMediaItemTakeInfo_Value(take,"D_PLAYRATE")==1,"UNSUPPORTED_MIDI_SOURCE")
+-- One scan per preflight, including inactive takes. Retain only pool IDs
+-- and their owners, never event chunks or a cache across Actions.
+local pools,owners
+local function indexMidiPools()
+  pools,owners={},{}
   for i=0,r.CountMediaItems(proj)-1 do
     local other=r.GetMediaItem(proj,i)
-    if other~=it then
-      for j=0,r.CountTakes(other)-1 do
-        if r.TakeIsMIDI(r.GetTake(other,j)) then
-          local ok,s=r.GetItemStateChunk(other,"",false)
-          check(ok and not s:find(pool,1,true),"SHARED_MIDI_SOURCE")
-          break
+    for j=0,r.CountTakes(other)-1 do
+      if r.TakeIsMIDI(r.GetTake(other,j)) then
+        local ok,s=r.GetItemStateChunk(other,"",false)
+        check(ok,"SHARED_MIDI_SOURCE")
+        for guid in s:gmatch("\n%s*POOLEDEVTS%s+({[%x%-]+})") do
+          local pool=guid:upper()
+          pools[other]=pools[other]==nil and pool or false
+          owners[pool]=owners[pool]==nil and other or false
         end
+        break
       end
     end
   end
+end
+local function checkMidiSource(it,take)
+  check(r.GetMediaSourceFileName(r.GetMediaItemTake_Source(take),"")=="" and
+    r.GetMediaItemTakeInfo_Value(take,"D_STARTOFFS")==0 and
+    r.GetMediaItemTakeInfo_Value(take,"D_PLAYRATE")==1,"UNSUPPORTED_MIDI_SOURCE")
+  if not pools then indexMidiPools() end
+  local pool=pools[it]
+  check(pool,"UNSUPPORTED_MIDI_SOURCE")
+  check(owners[pool]==it,"SHARED_MIDI_SOURCE")
 end
 local ccCount=0
 local function midiOptions(body,step,item,len)

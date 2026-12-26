@@ -362,16 +362,16 @@ local function mutate(step)
   check(not reader.sendError(src,t,{srcChan=step.from-1,dstChan=step.to-1,number=number}),"PLAN_CHANGED")
   step.count=r.GetTrackNumSends(src,0)
   uncertain=true
-  step.idx=writer.addSend(src,t)
+  step.idx,step.guard=writer.addSend(src,t)
   if not step.idx and r.GetTrackNumSends(src,0)==step.count then uncertain=false end
   check(step.idx,"SEND_FAILED")
   remember(step)
   uncertain=false
-  local err=writer.configure(src,step.idx,step.from-1,step.to-1,step.mode,not step.midi,true)
+  local err=writer.configure(src,step.idx,step.from-1,step.to-1,step.mode,not step.midi,true,step.guard)
   if err then error({error=(err:gsub(" ","_"))},0) end
-  if step.midi then check(r.SetTrackSendInfo_Value(src,0,step.idx,"I_MIDIFLAGS",0),"SEND_MAPPING_FAILED") end
+  if step.midi then check(writer.setSend(src,step.idx,step.guard,"I_MIDIFLAGS",0),"SEND_MAPPING_FAILED") end
   if step.volume~=1 then
-    check(r.SetTrackSendInfo_Value(src,0,step.idx,"D_VOL",step.volume),"SEND_LEVEL_FAILED")
+    check(writer.setSend(src,step.idx,step.guard,"D_VOL",step.volume),"SEND_LEVEL_FAILED")
   end
   local ok,item=existingMatches(src,t,step.idx,step.from,step.to,step.volume,step.mode,step.midi)
   check(ok,"SEND_READBACK_FAILED")
@@ -414,14 +414,12 @@ local function reverse(step)
     return setFx(step,step.before) and restored(fxValue(step,true))
   elseif step.kind=="main" then
     local now=number(t,"B_MAINSEND")
+    local parent=r.GetParentTrack(t)
+    if now==0 and step.before==1 and parent and reader.feedbackPath(t,parent,number) then return false end
     return now==step.before or (now==step.after and r.SetMediaTrackInfo_Value(t,"B_MAINSEND",step.before)
       and number(t,"B_MAINSEND")==step.before)
   elseif step.kind=="send" then
-    if not valid(step.src) then return false end
-    local src=step.src.t
-    if r.GetTrackNumSends(src,0)~=step.count+1
-      or r.GetTrackSendInfo_Value(src,0,step.idx,"P_DESTTRACK")~=t then return false end
-    return r.RemoveTrackSend(src,0,step.idx) and r.GetTrackNumSends(src,0)==step.count
+    return valid(step.src) and writer.removeCreatedSend(step.src.t,t,step.guard)
   elseif step.kind=="expand" then
     local now=number(t,"I_NCHAN")
     if r.GetTrackNumSends(t,-1)~=step.receives then return false end

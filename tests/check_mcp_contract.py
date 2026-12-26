@@ -95,6 +95,20 @@ def check_receipts():
     assert invoke(host, "marine_changes_status", dict(args, full=True))["verified"][0]["parameter"]["options"] == ["x"]
     assert invoke(host, "marine_changes_status", dict(args, full=True)) == host.data
     assert host.last == "status check" and host.data["changes"] == [1]
+    # Preserve target identity even when two knobs show the same value.
+    knobs = [dict(op="fx.set_param", fx_ref=fx, parameter=dict(
+        param_ref="k%d_" % i + "a"*16, name="Level", index=i, value_normalized=.5, display="0 dB"))
+        for i in (1, 2)]
+    rows = [*knobs, dict(op="item.edit", **item, length_ms=500, muted=False, transpose_semitones=-12),
+            dict(op="envelope.write", target=dict(**lane, unit="db", active=False), active=True,
+                 points=[dict(time_ms=10, value=-1)]),
+            dict(op="tempo.write", tempo_version="a"*16, updated=1, total=3)]
+    host.data = dict(state="applied", verified=rows)
+    result = invoke(host, "marine_changes_status", args)["verified"]
+    assert [r["parameter"]["param_ref"] for r in result[:2]] == [r["parameter"]["param_ref"] for r in knobs]
+    assert result[2] == rows[2] and result[4] == rows[4]
+    assert result[3] == dict(op="envelope.write", target=dict(**lane, unit="db"), active=True, point_count=1)
+    assert invoke(host, "marine_changes_status", dict(args, full=True))["verified"] == rows
     host.data = dict(state="previewed", changes=[{"op": "track.create", "name": str(i)} for i in range(12)],
                      writes_performed=0, preview_only=True)
     preview = invoke(host, "marine_changes_preview", {"project_ref": project, "operations": []})

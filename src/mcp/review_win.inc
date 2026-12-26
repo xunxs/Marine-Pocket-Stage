@@ -180,6 +180,7 @@ static bool showReview(const std::string &id,ULONG caller,const std::string &sum
 // Called with the dispatch/reentrancy guard held, for both approval modes.
 static void executeReviewed(){
     auto &p=plans.at(waiting);
+    if(usesRack(p) && !rackMatches()){cancel("RACK_OUTPUT_UNAVAILABLE","rejected");return;}
     if(p.ops.rfind("y,",0)==0){
         auto checked=invokeLua("commit "+p.evidence+" "+p.ops);
         if(checked.find(R"("state":"file_ready")")==std::string::npos){
@@ -337,6 +338,10 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         if(round>task.limit)return failure("ROUND_LIMIT");
         if(round!=task.rounds.size()+1)return failure("ROUND_SEQUENCE");
     }
+    if(usesRack(p) && !rackMatches()){
+        cancel("RACK_OUTPUT_UNAVAILABLE","rejected");
+        return linked(id,p);
+    }
     auto trial=invokeLua("trial "+p.evidence+" "+values+" "+p.ops);
     if(!stillValid())return linked(id,p);
     if(trial.find("\"state\":\"candidate\"")==std::string::npos){
@@ -424,7 +429,9 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(plans.size()-keys.size()>=64)return failure("TOO_MANY_PREVIEWS");
         auto id="plan_"+nonce();
         if(id.size()!=37 || plans.count(id))return failure("PLAN_UNAVAILABLE");
-        plans.emplace(id,Plan{args,evidence,"","",now+ttl*1000});
+        Plan plan{args,evidence,"","",now+ttl*1000};
+        if(usesRack(plan) && !rackMatches())return failure("RACK_OUTPUT_UNAVAILABLE");
+        plans.emplace(id,std::move(plan));
         auto mode=autoApprove ? "automatic" : "required";
         return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl)+",\"review_seconds\":"+std::to_string(reviewSeconds));
     }
@@ -456,6 +463,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(keys.size()>=256)return failure("SESSION_LIMIT");
     p.key=key;keys.emplace(key,id);
     if(GetTickCount64()>=p.until)p.result=failure("PLAN_EXPIRED","expired");
+    else if(usesRack(p) && !rackMatches())p.result=failure("RACK_OUTPUT_UNAVAILABLE");
     else{
         std::string evidence,summary;
         p.result=invokeLua("verify "+p.evidence+" "+p.ops);

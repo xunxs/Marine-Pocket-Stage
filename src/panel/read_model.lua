@@ -94,8 +94,10 @@ local function feedbackPath(src,dst,number,graph)
       if not d and number then error({error="ROUTE_UNAVAILABLE"},0) end
       visit(t,d)
     end
-    if not virtual and r.GetParentTrack and (number or get_tr_num)(t,"B_MAINSEND",0)>0 then
-      visit(t,r.GetParentTrack(t))
+    if not virtual and r.GetParentTrack then
+      local main=graph and graph.main and graph.main[t]
+      if main==nil then main=(number or get_tr_num)(t,"B_MAINSEND",0) end
+      if main>0 then visit(t,r.GetParentTrack(t)) end
     end
   end
 end

@@ -38,6 +38,37 @@ local function run(cmd)
   elseif cmd=="review" then action("REVIEW")
   elseif cmd=="auto" then action("AUTO")
   elseif cmd=="autoState" then return tostring(r.GetToggleCommandState(r.NamedCommandLookup("_MARINE_MCP_AUTO")))
+  elseif cmd=="midiBatch" then
+    assert(r.CountTracks(0)==0)
+    r.InsertTrackAtIndex(0,false)
+    local t=r.GetTrack(0,0)
+    for i=0,999 do
+      local it=assert(r.CreateNewMIDIItemInProj(t,i,i+.5,false))
+      assert(r.SetMediaItemInfo_Value(it,"B_LOOPSRC",0))
+    end
+    assert(r.CountMediaItems(0)==1000)
+    r.Undo_OnStateChangeEx2(0,"Fixture: 1000 independent MIDI items",-1,-1)
+  elseif cmd=="mixPlus" then
+    -- Use the deck's own nested containers and installer in this QA profile.
+    local panel=root.."../../../src/panel/"
+    local proj=r.EnumProjects(-1,"")
+    local work={proj=proj,readModel=assert(loadfile(panel.."read_model.lua"))(),
+      same=function() return r.EnumProjects(-1,"")==proj end,
+      validTrack=function(_,t) return r.ValidatePtr2(proj,t,"MediaTrack*") end,
+      notice=function(_,msg) error(msg) end}
+    local env=setmetatable({r=r,work=work},{__index=_G})
+    assert(loadfile(panel.."fx_rack/engine.lua","t",env))()
+    local kick=r.GetTrack(0,1)
+    local R=work.fxRack
+    local s=R.new(kick)
+    assert(R.change(s,"QA",function() s.root=R.group(s,"",{},"Test") end))
+    assert(R.enableMixer(s,s.root))
+    local i=R.at(s,s.root).kids[1].trim.idx
+    assert(r.TrackFX_SetParam(kick,i,0,-6))
+    r.TrackFX_EndParamEdit(kick,i,0)
+    local ok,id=r.TrackFX_GetNamedConfigParm(kick,i,"fx_ident")
+    assert(ok)
+    return id
   elseif cmd=="renderSetup" then
     local kick,folder,master=r.GetTrack(0,1),r.GetTrack(0,0),r.GetMasterTrack(0)
     r.SetMediaTrackInfo_Value(master,"B_MUTE",0)

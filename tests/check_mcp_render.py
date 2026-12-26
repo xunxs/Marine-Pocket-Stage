@@ -12,7 +12,58 @@ import wave
 import win32gui
 from check_mcp import Bridge, compile_host, host
 from check_mcp_writes import review, reviewed_client
-from build_lab import make_lab
+from build_lab import make_lab, rack_output as rack_asset
+
+
+async def rack_output(profile, qa, proc):
+    """A user-profile JSFX must have the same gain in the disposable copy."""
+    assert profile.parent.name.startswith("MCP-qa-")
+    name, source = rack_asset()
+    jsfx = profile / "Effects" / name
+    print("MIX+ output", qa("mixPlus"))
+    assert jsfx.read_bytes() == source.encode()
+    await asyncio.sleep(1.5)
+    qa("save")
+    qa("review")
+    qa("auto")
+    async with reviewed_client(profile) as call:
+        async def run(req):
+            result = await call("changes_apply", **req)
+            for _ in range(110):
+                if result["state"] != "rendering":
+                    break
+                await asyncio.sleep(.3)
+                result = await call("changes_status", idempotency_key=req["idempotency_key"])
+            return result
+
+        ref = (await call("project_get"))["project_ref"]
+        kick = (await call("tracks_list", project_ref=ref, name_contains="Kick"))["tracks"][0]["track_ref"]
+        render = dict(position="post_fx", track_ref=kick, start_ms=125, duration_ms=500)
+        scope = dict(max_rounds=0, duration_seconds=60, delivery="compare_only", render=render)
+        plan = await call("changes_preview", project_ref=ref, operations=[], scope=scope)
+        req = dict(plan_id=plan["plan_id"], idempotency_key="rack")
+        result = await run(req)
+        assert result["state"] == "authorized", result
+        peak = result["audio"]["baseline"]["sample_peak_dbfs"]
+        assert abs(peak - (20 * math.log10(.25) - 6)) < .005, peak
+        assert (await call("changes_apply", **req, select_round=0))["state"] == "compared"
+        output = dict(op="project.render", stem="RackCheck", **render)
+        plan = await call("changes_preview", project_ref=ref, operations=[output])
+        result = await run(dict(plan_id=plan["plan_id"], idempotency_key="rack_export"))
+        assert result["state"] == "exported" and (profile.parent / "Media/RackCheck.wav").is_file(), result
+        assert abs(result["audio"]["sample_peak_dbfs"] - peak) < .005
+        plan = await call("changes_preview", project_ref=ref, operations=[], scope=scope)
+        jsfx.write_bytes(source.encode() + b"\n// modified in QA only\n")
+        rejected = await call("changes_apply", "RACK_OUTPUT_UNAVAILABLE",
+                              plan_id=plan["plan_id"], idempotency_key="changed")
+        assert rejected["writes_performed"] == 0 and not review(proc.pid)
+        failed = await call("changes_preview", "RACK_OUTPUT_UNAVAILABLE", project_ref=ref, operations=[], scope=scope)
+        assert failed["writes_performed"] == 0 and failed["next_step"]
+        assert not list((profile / "Scripts/MarineMCP").glob("Render-*"))
+        print("MIX+ output verified at", peak, "dBFS")
+    qa("save")
+    qa("exit")
+    assert proc.wait(timeout=8) == 0
 
 
 async def exercise(profile, qa, proc):
@@ -190,6 +241,9 @@ if __name__ == "__main__":
     parser.add_argument("--demo",action="store_true")
     args=parser.parse_args()
     dll=args.dll or compile_host()
+    if not args.demo:
+        with host(args.reaper,dll,args.scan_cache,size=7,audio=True) as env:
+            asyncio.run(rack_output(*env))
     with host(args.reaper,dll,args.scan_cache,size=7,audio=True) as env:
         if args.demo:
             profile,qa,proc=env

@@ -87,9 +87,12 @@ async def exercise(profile, qa, proc, instrument=None):
         assert offset["tempo"][0]["tempo_bpm"] == start["initial"]["tempo_bpm"]
         qa("undoBatch")
         qa("auto")
-        await commit("clock", clock, ask=True)
+        receipt = (await commit("clock", clock, ask=True))[0]
         qa("auto")
         now = await timeline("tempo")
+        assert receipt["tempo_version"] == now["tempo_version"] and receipt["updated"] == len(points)
+        tempo_page = await timeline("tempo", limit=2)
+        assert (await timeline("tempo", cursor=tempo_page["next_cursor"]))["tempo"] == now["tempo"][2:]
         assert now["tempo"][4]["bar"] == 77 and now["tempo"][5]["bar"] == 78
         assert all(dict(row, **p) == row for p, row in zip(points, now["tempo"], strict=True))
         await plan(clock, error="TEMPO_CHANGED")
@@ -98,6 +101,7 @@ async def exercise(profile, qa, proc, instrument=None):
                                                                       dict(tick=8640, tempo_bpm=104)])
         await fault("tempo_fail", update)
         await commit("retime", update)
+        await timeline("tempo", "STALE_CURSOR", cursor=tempo_page["next_cursor"])
         later = await timeline("tempo")
         assert later["tempo"][0]["numerator"] == 6 and later["tempo"][3]["tick"] == 8640
         qa("undoBatch")
@@ -135,7 +139,9 @@ async def exercise(profile, qa, proc, instrument=None):
                     cc=[dict(cc[0], value=120), dict(cc[1], value=None), dict(cc[1], tick=1440)])
         await fault("midi_fail", edit)
         assert (await timeline("cc", **item))["cc"] == before["cc"]
-        await commit("edit", edit)
+        receipt = (await commit("edit", edit))[0]
+        assert receipt["transpose_semitones"] == -3
+        await timeline("cc", "STALE_CURSOR", cursor=page["next_cursor"], **item)
         after = await timeline("cc", **item)
         assert after["item"]["transpose_semitones"] == -3
         assert sorted((a["tick"], a["channel"], a["value"]) for a in after["cc"]) == [(0,1,120),(0,3,12),(1440,1,0)]
@@ -157,6 +163,18 @@ async def exercise(profile, qa, proc, instrument=None):
         qa("undoBatch")
         assert (await call("project_get"))["track_count"] == 0
         print("Load + insert, CC patch, non-destructive transpose, 1500 CC, status, fault rollback, undo OK")
+        qa("midiBatch", timeout=30)
+        clips = (await timeline("items", limit=32))["items"]
+        edits = [dict(op="item.edit", item_ref=it["item_ref"], item_version=it["item_version"],
+                      cc=[dict(tick=0, controller=11, value=70)]) for it in clips]
+        receipts = await commit("midi_batch", *edits)
+        assert len(receipts) == 32 and all(r["cc_changes"] == 1 for r in receipts)
+        for it in (clips[0], clips[-1]):
+            assert (await timeline("cc", item_ref=it["item_ref"]))["cc"][0]["value"] == 70
+        qa("undoBatch")
+        assert (await timeline("items", limit=1))["total"] == 1000
+        assert (await timeline("cc", item_ref=clips[-1]["item_ref"]))["total"] == 0
+        print("32 independent CC edits on 1000 items, one undo OK")
     qa("auto")
     qa("save")
     qa("exit")

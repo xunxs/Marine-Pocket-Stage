@@ -44,6 +44,22 @@ async def exercise(profile, qa, proc):
         async def chain():
             return (await call("fx_list", project_ref=ref, track_refs=[src]))["tracks"][0]["fx"]
 
+        tree = await apply("tree", dict(op="track.create", name="Bus", local_ref="local_bus"),
+                           dict(op="track.create", name="Child", local_ref="local_child",
+                                parent_local_ref="local_bus"))
+        src, parent = tree["local_refs"]["local_child"], tree["local_refs"]["local_bus"]
+        disable = dict(op="routing.set_main_send", track_ref=src, enabled=False)
+        down = dict(op="routing.add_send", source_ref=parent, destination_ref=src,
+                    source_channels=[1, 2], destination_channels=[1, 2])
+        await plan(down, disable, error="FEEDBACK_BLOCKED")
+        await apply("parent_to_child", disable, down)
+        assert not (await routes())["main_send"]
+        await plan(dict(disable, enabled=True), error="FEEDBACK_BLOCKED")
+        qa("undoBatch")
+        assert (await routes())["main_send"]
+        qa("undoBatch")
+        assert (await call("project_get"))["track_count"] == 0
+
         make = [dict(op="track.create", name=f"Part {i}", local_ref=f"local_{i}") for i in range(20)]
         ids = (await apply("create", *make))["local_refs"]
         src, bus = ids["local_0"], ids["local_1"]

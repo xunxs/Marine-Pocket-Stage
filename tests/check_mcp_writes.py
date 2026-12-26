@@ -159,7 +159,16 @@ async def exercise(profile, qa, proc, *, expire=False):
         assert qa("facts") == f"{len(rows)+1}|弦乐组|3|4"
         assert "local_refs" not in done and "changes" not in done
         detail = await call("changes_status", idempotency_key="one", full=True)
-        assert detail["verified"] == done["verified"] and detail["changes"] == p["changes"]
+        assert detail["changes"] == p["changes"]
+        assert len(detail["verified"]) == len(done["verified"]) == 6
+        for full_row, short_row in zip(detail["verified"], done["verified"], strict=True):
+            if "send" in full_row:
+                assert short_row["source_ref"] == full_row["source_ref"]
+                assert short_row["destination_ref"] == full_row["send"]["peer"]["track_ref"]
+                assert "peer" not in short_row["send"] and "index" not in short_row["send"]
+                assert short_row["send"].items() <= full_row["send"].items()
+            else:
+                assert full_row == short_row
         bus = detail["local_refs"]["local_bus"]
         assert done["verified"][0]["track_ref"] == bus
         focused = await call("routing_get", track_name="Kick", destination_name="Bass", destination_pair_first=3)
@@ -192,6 +201,25 @@ async def exercise(profile, qa, proc, *, expire=False):
         finally:
             action.write_text(original,"utf8")
         print("Injected send failure after creation: reverse compensation, channels and names restored")
+
+        # Give recovery a stale slot pointing to the original 3/4 send to
+        # this same peer. The 1/2 send has different level and MIDI flags.
+        initial = await call("routing_get", project_ref=ref, track_refs=[kick], direction="sends")
+        try:
+            needle = 'check(ok,"SEND_READBACK_FAILED")'
+            assert original.count(needle) == 1
+            action.write_text(original.replace(needle, needle +
+                '\n  step.idx=1-step.idx\n  error({error="STALE_SLOT"},0)'), "utf8")
+            p = await plan([dict(send(bass),destination_channels=[1,2],gain_db=-6,send_midi=True)])
+            await apply(p, "stale_slot")
+            decide(proc)
+            failed = await status("stale_slot", "STALE_SLOT")
+            assert failed["state"] == "rolled_back", failed
+            current = await call("routing_get", project_ref=ref, track_refs=[kick], direction="sends")
+            assert current["tracks"][0]["sends"] == initial["tracks"][0]["sends"]
+        finally:
+            action.write_text(original, "utf8")
+        print("Stale slot, same peer: original 3/4 send preserved")
 
         # If new media appeared, do not delete that track to make rollback look complete.
         try:

@@ -48,7 +48,7 @@ if #a-first>=32 then
   for i=first,#a do requireThat(a[i]:sub(1,2)=="n,","BAD_BATCH_SIZE") end
 end
 local objects,byTrack,known={},{},{}
-local graph={edges={},virtual={}}
+local graph={edges={},virtual={},main={}}
 local steps,notes,dependencies,seen={},{},{},{}
 local changes,skipped=array(),array()
 result.tracks=nil
@@ -115,6 +115,7 @@ local function caption(o)
   local tag=o.new and o.id or string.format("#%d",o.row.number)
   return tag.." "..encode(o.display)
 end
+local needsRack=false
 local function inspectRender(native)
   if native.track_ref then
     local source=target(native.track_ref)
@@ -128,6 +129,7 @@ local function inspectRender(native)
     depend(reader.guid(t));depend(r.TrackFX_GetCount(t))
     for _,node in ipairs(fxTree(t).order) do
       fxAvailable(t,node)
+      if node.kind=="trim" then needsRack=true end
       depend(node.ident);depend(node.id);depend(r.TrackFX_GetEnabled(t,node.idx))
     end
     for j=0,r.CountTrackMediaItems(t)-1 do
@@ -509,9 +511,10 @@ for k=first,#a do
       local parent=not src.new and r.GetParentTrack(src.t)
       if parent and after==1 then
         check(not reader.feedbackPath(src.t,parent,number,graph),"FEEDBACK_BLOCKED")
-        graph.edges[src.t]=graph.edges[src.t] or {}
-        table.insert(graph.edges[src.t],parent)
       end
+      -- Only subsequent steps see this change. A later disable cannot
+      -- justify a feedback loop earlier in the same batch.
+      graph.main[src.t]=after
       result.unchanged[1]="hardware_outputs"
       add("main",{op="routing.set_main_send",track_ref=id,parent_ref=src.row.parent_ref,
           before=before==1,enabled=after==1},
@@ -603,6 +606,8 @@ if native then
   else
     local tag=renderStamp()
     if exporting then tag=string.format("%016x",fold(fold(5381,tag),exporting)) end
+    -- Private dependency marker for the host, never a caller-provided path.
+    if needsRack then tag=tag.."_rack" end
     if checking and expected:match("^([^_]+)_")==evidence and expected~=evidence.."_"..tag then
       return reject("SOURCE_CHANGED")
     end

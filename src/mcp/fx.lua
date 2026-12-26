@@ -280,16 +280,18 @@ local function describeFx(row,t)
     and (not a[9] or a[9]=="options" or (a[9]=="-" and term)) and not a[11],"BAD_QUERY")
   local hash=fold(fold(fold(5381,n.ref),n.ident),tostring(count))
   local total,page=count,{}
-  if term then
-    -- Only inspect visible names. Keep at most one page of host indices and
-    -- invalidate the cursor if a preset changes matching names or their order.
-    hash,total=fold(hash,term),0
+  if term or count>limit or a[8]~="-" then
+    -- A preset may replace or reorder controls without changing the count.
+    -- Read identity only for matching slots, values only for the current page.
+    if term then hash=fold(hash,term) end
+    total=0
     for k=0,count-1 do
       local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
       name=label(name)
-      if name:lower():find(term,1,true) then
+      if not term or name:lower():find(term,1,true) then
         if total>=offset and #page<limit then page[#page+1]=k end
-        hash=fold(fold(hash,tostring(k)),name)
+        local ok,key=r.TrackFX_GetParamIdent(t,n.idx,k,"")
+        hash=fold(fold(fold(hash,tostring(k)),name),ok and key or "")
         total=total+1
       end
     end

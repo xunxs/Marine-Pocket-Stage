@@ -228,7 +228,7 @@ function work:confirmRoutePlan(plan)
   local src=plan.src
   local side=plan.kind=="sidechain"
   local dst=plan.dst
-  local newTr,createdSend,oldNchan
+  local newTr,createdSend,guard,oldNchan
   local changedChan=false
   local fail
   local current,required=planChannels(self,plan)
@@ -251,19 +251,26 @@ function work:confirmRoutePlan(plan)
     if not work.writeModel.channels(dst,required) then fail="CHANNEL WRITE FAILED" end
   end
   if not fail then
-    createdSend=work.writeModel.addSend(src,dst)
+    createdSend,guard=work.writeModel.addSend(src,dst)
     if not createdSend then fail="SEND FAILED" end
   end
   if not fail then
     local dstChan=side and (plan.dstChan or 2) or 0
     local srcChan=side and (plan.srcChan or 0) or 0
-    fail=work.writeModel.configure(src,createdSend,srcChan,dstChan,plan.mode or 0,side)
+    fail=work.writeModel.configure(src,createdSend,srcChan,dstChan,plan.mode or 0,side,false,guard)
     if not fail and side and floor(tonumber(get_tr_num(dst,"I_NCHAN",2)) or 0)<dstChan+2 then
       fail="CHANNEL WRITE FAILED"
     end
   end
   if fail then
-    if createdSend and r.RemoveTrackSend then pcall(r.RemoveTrackSend,src,0,createdSend) end
+    if guard then
+      local ok,removed=pcall(work.writeModel.removeCreatedSend,src,dst,guard)
+      if not ok or not removed then
+        if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Incomplete send",-1,-1) end
+        if r.UpdateArrange then pcall(r.UpdateArrange) end
+        return nil,"SEND CLEANUP INCOMPLETE"
+      end
+    end
     if changedChan and oldNchan and r.SetMediaTrackInfo_Value then
       pcall(r.SetMediaTrackInfo_Value,dst,"I_NCHAN",oldNchan)
     end
