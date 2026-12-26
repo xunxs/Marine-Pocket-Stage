@@ -9,9 +9,9 @@
 
 ## 已安装用户更新
 
-**只更新掌机布局**　修复混音台最低时的顶栏空隙和左侧停靠。退出 REAPER 并备份后，将扩展包 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 替换到现有资源目录的 `Scripts/MarineVSTAGE` 中。无需替换下面的 MCP 文件。
+**只更新掌机**　退出 REAPER 并备份后，将扩展包 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 替换到现有资源目录的 `Scripts/MarineVSTAGE` 中。包含发送恢复保护、混音台最低高度布局和左侧停靠修复。
 
-**更新 MCP 参数搜索**　沿用 MCP 1.1.0，支持按名称搜索插件参数，改进中文单位、特殊空格、数学减号的识别和离线渲染弹窗提示。尚未安装此功能的用户可下载上方 **MCP 扩展**，从同一个包替换下面 4 个文件。
+**更新 MCP 1.1.0**　即使已有参数搜索，也请从同一份最新 **MCP 扩展** 更新下表的 4 个 MCP 文件。使用掌机时一并替换掌机脚本。本次修订加快了大型插件翻页和批量 MIDI 预览，补强了参数与时间线的分页校验、发送恢复和 MIX+ 离线渲染检查。
 
 1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
 2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
@@ -20,10 +20,11 @@
    | --- | --- |
    | `UserPlugins` | `reaper_marine_read.dll` |
    | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py` |
+   | `Scripts\MarineVSTAGE`（使用掌机时） | `MARINE_VSTAGE_Panel.lua` |
 
 3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认 `features` 含 `fx.param_search`，再检查 `marine_fx_list` 有 `search` 参数。若缺少其中一项，请核对客户端使用的 `server.py` 与 `--profile` 路径并刷新工具列表。已正常连接的用户无需重新安装依赖。
 
-更早的 1.1.0 用户若还没有 `fx.writable_enum`，请同时替换 `Scripts\MarineMCP\probe.py`。仍在用 5.0.0 掌机时，可从同一个包更新 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。
+`fx.param_search` 只能确认已支持搜索。本次沿用版本号，核对修订时请比对安装文件和最新包中对应文件的 SHA-256。更早的 1.1.0 用户若还没有 `fx.writable_enum`，请同时替换 `Scripts\MarineMCP\probe.py`。
 
 ## Full 快速连接
 
