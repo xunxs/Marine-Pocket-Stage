@@ -116,10 +116,27 @@ async def client(profile):
         assert project["read_only"] and not project["writes"] and project["name"] == "lab.rpp"
         ref = project["project_ref"]
         assert len(project["capabilities"]) == 8 and "marine_changes_preview" in project["capabilities"]
+        assert project["saved"] and isinstance(project["dirty"], bool)
+        limits = project["limits"]
+        pages = {
+            "tracks_list": ("tracks_page", {}),
+            "envelope_get": ("envelope_page", dict(lane="volume", track_ref=one["tracks"][0]["track_ref"],
+                                                   start_ms=0, end_ms=1000)),
+            "timeline_get": ("timeline_page", {}),
+            "routing_get": ("routing_page", dict(track_refs=[one["tracks"][0]["track_ref"]], direction="sends")),
+            "fx_list": ("fx_installed_page", dict(installed={})),
+        }
+        for name, (field, args) in pages.items():
+            maximum = limits[field]
+            schema = next(t.inputSchema for t in tools if t.name == "marine_" + name)
+            assert maximum == schema["properties"]["limit"]["maximum"]
+            await call(name, project_ref=ref, limit=maximum, **args)
+            invalid = await call(name, "INVALID_ARGUMENTS", project_ref=ref, limit=maximum+1, **args)
+            assert invalid["path"] == ["limit"] and str(maximum) in invalid["next_step"]
+        print("READ paging limits: published schema, project limits, max accepted and max+1 rejected OK")
         await call("project_get", "invalid", confirmed=True)
         await call("changes_apply", "READ_ONLY", plan_id="plan_" + "0"*32, idempotency_key="no_write")
         await call("tracks_list", "PROJECT_CHANGED", project_ref="p_" + "0"*32)
-        await call("tracks_list", "invalid", project_ref=ref, limit=257)
         cursor = (await call("tracks_list", project_ref=ref, limit=2, fields=[]))["next_cursor"]
         page2 = await call("tracks_list", project_ref=ref, cursor=cursor, limit=2, fields=[])
         assert page2["tracks"][0]["number"] == 3 and set(page2["tracks"][0]) == {"name", "number"}
@@ -164,6 +181,8 @@ async def client(profile):
         query = dict(project_ref=ref, track_refs=woodwinds, direction="sends", limit=1)
         first = await call("routing_get", **query)
         second = await call("routing_get", **query, cursor=first["next_cursor"])
+        assert second == await call("routing_get", project_ref=ref, track_refs=woodwinds, direction="sends",
+                                    cursor=first["next_cursor"])
         assert first["total"] == second["total"] == 2 and "next_cursor" not in second
         sends = [p["tracks"][0]["sends"][0] for p in (first, second)]
         assert [s["index"] for s in sends] == [0, 1]

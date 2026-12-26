@@ -12,6 +12,24 @@
 
 同一批里有两个同名旋钮时，按 `verified[].parameter.param_ref` 区分它们。包络回执保留 `target`、`active` 和区间内的 `point_count`，逐点结果可从完整回执读取。片段编辑保留起点、长度、静音与移调读数，速度图写入返回新的 `tempo_version`。
 
+## 工程状态与分页
+
+`marine_project_get` 的默认和完整回执都保留 `saved`，表示当前工程已有文件路径。本次修订另返回 `dirty`，表示 REAPER 当前是否把工程标为已修改。两项可以同时为真，例如打开已有工程后又编辑了片段。即使创建再删除一条轨道，宿主也可能保留修改标记。两个字段都不比较内存与磁盘内容，不能据此决定放弃修改。旧版缺少 `dirty` 时，修改状态未知。
+
+`marine_project_get({"full":true})` 返回的 `limits` 按工具列出每页上限。兼容字段 `page=256` 和 `routes_or_fx=512` 仍保留。请以对应工具的 `limit` 定义为准。
+
+| 查询 | 默认页长 | 上限 | 对应的 limits 字段 |
+| --- | ---: | ---: | --- |
+| `marine_tracks_list` | 64 | 256 | `tracks_page` |
+| `marine_envelope_get` | 128 | 256 | `envelope_page` |
+| `marine_timeline_get` | 64 | 128 | `timeline_page` |
+| `marine_routing_get` | 仅传游标时 128 | 512 | `routing_page` |
+| `marine_fx_list` 参数或已扫描插件 | 32 | 64 | `fx_param_page`、`fx_installed_page` |
+
+路由查询省略 `limit` 和 `cursor` 时不分页。分页时指定一条轨道和单个方向，去掉目标筛选。使用 `track_refs` 读取 FX 树时不接受分页参数。
+
+遇到过期引用时，先看错误回执里的 `state` 和 `next_step`。例如预览因 `ITEM_CHANGED` 被拒绝，用 `marine_timeline_get` 的 `view=items` 找到原 `item_ref`，核对变化后再决定是否用新的 `item_version` 重新预览。找不到原对象或有多个候选时停下核实。若写入状态为 `partial` 或 `unknown`，先核对回执和工程现场，不要重放原请求。
+
 ## 第一轮调用前
 
 调用 `marine_project_get({})`，核对工程和授权。普通批次最多 32 个操作，纯改名最多 80 个。桥接请求按编码后字节计，普通 16 KiB，含 MIDI 的大请求 256 KiB，响应上限 512 KiB。超过时按完整操作拆批。每批分别校验并产生自己的撤销点。
@@ -109,7 +127,7 @@
 
 1. Full 目录首次运行 `Setup_MCP.cmd`。用同目录的 `Start.cmd` 打开独立工作区，在掌机为目标工程选择 READ。没有掌机时，在 REAPER 动作列表选择 MARINE MCP 的只读绑定动作。
 2. 支持 stdio 的客户端只需导入生成的 `client.json` 中的 `mcpServers.marine`。使用 [Codex 的 TOML 配置](https://developers.openai.com/codex/mcp/) 时可合并 `client.toml` 的服务条目。保留其他条目。已有同名服务指向别处时，请使用不同名称。移动工作区后重新运行设置并更新客户端路径。
-3. 重新加载 MCP，调用 `marine_project_get({})`。核对当前工程的速度、拍号、轨道数和 `permissions`。需要详情时加 `"full":true` 读取 `features`、`limits`、`saved` 和 `master_fx_writable`，按本次绑定判断可用能力。权限仍以当前会话的工具列表为准。
+3. 重新加载 MCP，调用 `marine_project_get({})`。核对当前工程的速度、拍号、轨道数、`saved`、`dirty` 和 `permissions`。需要详情时加 `"full":true` 读取 `features` 和 `limits`，按本次绑定判断可用能力。权限仍以当前会话的工具列表为准。
 4. 未绑定、绑定已变更或宿主忙时先看 `error` 和 `next_step`。`Check_MCP.cmd` 可验证本地通道。换工程或改绑后请重新连接、获取引用。无需写入任何东西来测试连通性。
 
 ### 当前 agent 没有预注册工具

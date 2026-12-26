@@ -28,7 +28,7 @@ async def first_save(profile, qa, proc):
     qa("review")
     async with reviewed_client(profile) as call:
         project = await call("project_get")
-        assert not project["saved"]
+        assert not project["saved"] and isinstance(project["dirty"], bool)
         ref = project["project_ref"]
         first = dict(op="project.save_first", stem="First")
         copy = dict(op="project.save_copy", stem="Copy")
@@ -49,6 +49,8 @@ async def first_save(profile, qa, proc):
         qa("auto")
         marker = await plan(dict(op="region.add", name="BeforeSave", start_ms=0, end_ms=1000))
         await call("changes_apply", plan_id=marker["plan_id"], idempotency_key="marker")
+        modified = await call("project_get", full=True)
+        assert not modified["saved"] and modified["dirty"] is True
         await call("changes_apply", "PLAN_CHANGED", plan_id=stale["plan_id"], idempotency_key="stale")
         qa("auto")
         for key in ("decline", "taken", "save"):
@@ -72,6 +74,8 @@ async def first_save(profile, qa, proc):
         assert await call("changes_apply", **req) == receipt
         project = await call("project_get")
         assert project["saved"] and project["name"] == "First.rpp" and project["project_ref"] == ref
+        assert project["dirty"] is False
+        saved_bytes = target.read_bytes()
         await plan(first, error="PROJECT_ALREADY_SAVED")
         missing = await plan(*insert, error="SOURCE_UNAVAILABLE")
         assert "Media" in missing["next_step"] and "item_ref" not in missing
@@ -87,6 +91,11 @@ async def first_save(profile, qa, proc):
             wav.writeframes(bytes(48000))
         p = await plan(*insert)
         assert (await call("changes_apply", plan_id=p["plan_id"], idempotency_key="insert"))["state"]=="applied"
+        for full in (False, True):
+            edited = await call("project_get", full=full)
+            assert edited["saved"] is True and edited["dirty"] is True
+        assert target.read_bytes() == saved_bytes
+        print("saved/dirty: new modified false/true, saved true/false, edited true/true with unchanged RPP OK")
         p = await plan(dict(op="project.render", stem="SilenceCheck", duration_ms=500))
         result = await call("changes_apply", plan_id=p["plan_id"], idempotency_key="render")
         for _ in range(300):
@@ -183,6 +192,7 @@ async def exercise(profile, qa, proc, scan_dir=None):
                 break
         partial = await call("changes_status","OUTPUT_PARTIAL",idempotency_key="collision")
         assert partial["state"]=="partial" and partial["files_created"]==1
+        assert "Do not replay" in partial["next_step"] and "output files" in partial["next_step"]
         assert partial==await call("changes_apply","OUTPUT_PARTIAL",**req)
         check_wave(folder/"Media/Race0.wav",24000)
         assert (folder/"Media/Race1.wav").read_bytes()==b"reserved"

@@ -124,6 +124,24 @@ def check_receipts():
     assert "new stem" in hinted["next_step"]
     hint = _error_next_step({"error": "SAVE_PROJECT_FIRST"})["next_step"]
     assert "project.save_first" in hint and "marine_project_get.saved" in hint
+    for code, key in (
+        ("ITEM_CHANGED", "item_version"), ("STALE_ITEM", "item_ref"), ("STALE_CURSOR", "next_cursor"),
+        ("TRACK_CHANGED", "selected"), ("STALE_TARGET", "local_ref"), ("STALE_SEND", "marine_routing_get"),
+        ("STALE_FX", "fx_ref"), ("STALE_PARAM", "param_ref"), ("STALE_REGION", "view=markers"),
+        ("REGION_CHANGED", "view=markers"), ("TEMPO_CHANGED", "tempo_version"), ("PLAN_CHANGED", "preview"),
+    ):
+        original = dict(error=code, state="rejected", operation_index=3, writes_performed=0)
+        result = _error_next_step(original)
+        assert key in result["next_step"] and "next_step" not in original
+        assert result == dict(original, next_step=result["next_step"])
+        supplied = dict(original, next_step="Specific host guidance")
+        assert _error_next_step(supplied)["next_step"] == "Specific host guidance"
+    for state in ("partial", "unknown"):
+        evidence = dict(error="ITEM_CHANGED", state=state, remaining_steps=[1])
+        hint = _error_next_step(evidence)
+        assert hint["remaining_steps"] == [1] and "Do not replay" in hint["next_step"]
+        assert "preview" not in hint["next_step"]
+    assert "open tab" in _error_next_step(dict(error="FIRST_SAVE_UNVERIFIED", state="unknown"))["next_step"]
     for full in (False, True):
         host.data = dict(error="SOURCE_UNAVAILABLE", state="rejected", track_ref=track,
                          item_ref="i_test", item_name="Cellos", start_ms=1500, writes_performed=0)
@@ -215,6 +233,25 @@ def check():
     tags = [v["properties"]["op"]["const"] for v in variants]
     assert len(tags) == len(set(tags)) and set(tags) == examples.keys()
     limits = info["limits"]
+    assert limits["page"] == 256 and limits["routes_or_fx"] == 512
+    assert limits["fx_installed_page"] == limits["fx_param_page"] == 64
+    for name, key, default, maximum in (
+        ("marine_tracks_list", "tracks_page", 64, 256),
+        ("marine_envelope_get", "envelope_page", 128, 256),
+        ("marine_timeline_get", "timeline_page", 64, 128),
+        ("marine_routing_get", "routing_page", 128, 512),
+        ("marine_fx_list", "fx_param_page", 32, 64),
+    ):
+        page = schemas[name]["properties"]["limit"]
+        assert page["minimum"] == 1 and page["maximum"] == limits[key] == maximum
+        if name == "marine_routing_get":
+            assert "default" not in page
+        else:
+            assert page["default"] == default
+        description = next(t.description for t in tools if t.name == name)
+        assert f"{default}, max {maximum}" in description
+    project_help = next(t.description for t in tools if t.name == "marine_project_get")
+    assert "file path" in project_help and "dirty" in project_help
     assert ops["maxItems"] == limits["rename_operations"]
     assert schema["$defs"]["notes"]["maxItems"] == limits["midi_notes"]
     assert schema["$defs"]["cc"]["maxItems"] == limits["midi_cc"]

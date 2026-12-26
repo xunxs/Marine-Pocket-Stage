@@ -19,6 +19,12 @@ async def exercise(profile, qa, proc):
     async with reviewed_client(profile) as call:
         project = await call("project_get")
         ref = project["project_ref"]
+        assert "limits" not in project
+        limits = (await call("project_get", full=True))["limits"]
+        assert limits["page"] == 256 and limits["timeline_page"] == 128
+        invalid = await call("timeline_get", "INVALID_ARGUMENTS", project_ref=ref, limit=limits["page"])
+        assert invalid["path"] == ["limit"] and invalid["reason"] == "maximum"
+        assert "128" in invalid["next_step"] and "marine_timeline_get" in invalid["next_step"]
         assert project["tempo_bpm"] > 0 and project["time_signature"]["denominator"] > 0
         assert project["length_seconds"] == project["position_qn"] == 0
 
@@ -61,6 +67,11 @@ async def exercise(profile, qa, proc):
         qa("undoBatch")
         after = await tracks()
         assert after == before, (len(after), [(a,b) for a,b in zip(before, after) if a!=b])
+        missing = await call("timeline_get", "STALE_ITEM", project_ref=ref, view="notes",
+                             item_ref=result["verified"][2]["item_ref"])
+        assert "view=items" in missing["next_step"]
+        gone = await call("timeline_get", "STALE_TARGET", project_ref=ref, track_ref=live[-1]["track_ref"])
+        assert "marine_tracks_list" in gone["next_step"]
         assert (await plan(audio))["state"] == "previewed"
         child = dict(create, name="Child", local_ref="local_child", parent_local_ref="local_keys", color_rgb="76A6F2")
         await plan(child, error="INVALID_FOLDER_PARENT")
@@ -115,7 +126,7 @@ async def exercise(profile, qa, proc):
         assert page["total"] == 2 and page["items"][0]["kind"] == "audio"
         clip = (await timeline(limit=1, cursor=page["next_cursor"]))["items"][0]
         assert clip["item_ref"] == inserted["item_ref"] and clip["note_count"] == len(seq)
-        notes = await timeline(view="notes", item_ref=clip["item_ref"], limit=128)
+        notes = await timeline(view="notes", item_ref=clip["item_ref"], limit=limits["timeline_page"])
         assert notes["notes"] == seq[:128]
         assert (await timeline(view="notes", item_ref=clip["item_ref"], cursor=notes["next_cursor"]))["notes"] == seq[128:192]
         rep = dict(op="item.replace_midi", item_ref=clip["item_ref"], item_version=clip["item_version"], notes=midi["notes"])
@@ -126,10 +137,20 @@ async def exercise(profile, qa, proc):
         qa("checkCC")
         assert replaced["note_count"] == 3 and changed["start_ms"] == 500 and changed["length_ms"] == 1500
         assert changed["name"] == "Short" and changed["gain_db"] == -4.5 and changed["muted"]
-        await plan(rep, error="ITEM_CHANGED")
-        await call("timeline_get", "STALE_CURSOR", project_ref=ref, cursor=page["next_cursor"])
+        before_rejection = qa("state")
+        for full in (False, True):
+            rejected = await call("changes_preview", "ITEM_CHANGED", project_ref=ref, operations=[rep], full=full)
+            assert rejected["state"] == "rejected" and rejected["writes_performed"] == 0
+            assert all(k in rejected["next_step"] for k in ("marine_timeline_get", "item_version", "item_ref"))
+        stale = await call("timeline_get", "STALE_CURSOR", project_ref=ref, cursor=page["next_cursor"])
+        assert "without cursor" in stale["next_step"]
         await call("timeline_get", "STALE_CURSOR", project_ref=ref, view="notes", item_ref=clip["item_ref"],
                    cursor=notes["next_cursor"])
+        refreshed, = (await timeline(view="items", track_ref=clip["track_ref"]))["items"]
+        assert refreshed["item_ref"] == clip["item_ref"] and refreshed["item_version"] == replaced["item_version"]
+        assert (await plan(dict(rep, item_version=refreshed["item_version"])))["state"] == "previewed"
+        assert qa("state") == before_rejection
+        print("timeline 256 rejected with max 128, stale item/track/cursor, item_version refresh and zero writes OK")
         qa("undoBatch")
         assert (await timeline(view="notes", item_ref=clip["item_ref"]))["total"] == 8192
         assert (await timeline(track_ref=target))["items"][0]["length_ms"] == 4000

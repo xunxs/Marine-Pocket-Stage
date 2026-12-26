@@ -121,6 +121,7 @@ local function read()
     result.name=label(name)
     local _,file=r.EnumProjects(-1,"")
     result.saved=file~=nil and file~=""
+    result.dirty=r.IsProjectDirty(proj)~=0
     result.features=array()
     for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","tempo.write","midi.cc","midi.transpose",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",

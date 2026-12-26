@@ -93,8 +93,11 @@ async def exercise(profile, qa, proc):
         for invalid in (dict(track_refs=[ids[4]]), dict(installed={})):
             bad = await call("fx_list", "INVALID_ARGUMENTS", project_ref=ref, search="th", **invalid)
             assert "fx_ref" in bad["reason"]
+        bad = await call("fx_list", "INVALID_ARGUMENTS", project_ref=ref, track_refs=[ids[4]], limit=65)
+        assert "not track_refs" in bad["reason"] and "next_step" not in bad
         param = dict(op="fx.set_param",fx_ref=fx,param_ref=first["param_ref"],value_normalized=.4)
-        await plan([dict(param,fx_ref=other)],"STALE_PARAM")
+        stale = await plan([dict(param,fx_ref=other)],"STALE_PARAM")
+        assert "param_ref" in stale["next_step"] and "marine_fx_list" in stale["next_step"]
         await plan([dict(param,value_normalized=2)],"invalid")
         await plan([dict(param,unit="dB")],"invalid")
         await plan([dict(param,param_ref=tail[-3]["param_ref"])],"USE_FX_BYPASS")
@@ -192,7 +195,8 @@ async def exercise(profile, qa, proc):
         qa("fxOnline")
         pending=await plan([bypass(original)])
         qa("fxReplace")
-        await call("changes_apply","STALE_FX",plan_id=pending["plan_id"],idempotency_key="replace")
+        stale = await call("changes_apply","STALE_FX",plan_id=pending["plan_id"],idempotency_key="replace")
+        assert "track_refs" in stale["next_step"] and "marine_fx_list" in stale["next_step"]
         assert not review(proc.pid)
         await submit(await plan(mixed),"move","PLAN_CHANGED","fxMove")
         new_tree=await tree(4)

@@ -49,9 +49,10 @@ WINDOW = {"start_ms": START, "duration_ms": LENGTH}
 BATCH, RENAMES = 32, 80
 MAX_NOTES, MAX_CC, MAX_TEMPO, MAX_POINTS = 8192, 4096, 256, 256
 MAX_RENDER_MS = 1800000
-MAX_FX_TRACKS, FX_PAGE, MAX_AUDIO_TRACKS = 80, 64, 4
-FX_PAGE_DEFAULT = 32
-MAX_PAGE, MAX_ROUTES, NAME_BYTES = 256, 512, 256
+MAX_FX_TRACKS, MAX_AUDIO_TRACKS, NAME_BYTES = 80, 4, 256
+MAX_PAGE, MAX_ROUTES, MAX_TIMELINE, FX_PAGE = 256, 512, 128, 64
+TRACKS_DEFAULT, TIMELINE_DEFAULT, FX_PAGE_DEFAULT = 64, 64, 32
+ENVELOPE_DEFAULT, ROUTING_DEFAULT = 128, 128
 
 
 def fields(required, properties, **rules):
@@ -203,6 +204,13 @@ FIELDS = ["track_ref", "parent_name", "parent_ref", "channels", "muted", "solo",
 
 
 def tool(name, description, props, required=(), *, writes=False, **schema):
+    if "limit" in props:
+        limit = props["limit"]
+        if name == "marine_routing_get":
+            # A schema default could turn an unpaged connection check into an invalid paged query.
+            description += f" Unpaged unless limit or cursor is set. Cursor alone uses {ROUTING_DEFAULT}, max {limit['maximum']}."
+        else:
+            description += f" Page limit defaults to {limit['default']}, max {limit['maximum']}."
     return types.Tool(
         name=name, description=description,
         annotations=types.ToolAnnotations(readOnlyHint=not writes, destructiveHint=writes,
@@ -211,24 +219,27 @@ def tool(name, description, props, required=(), *, writes=False, **schema):
 
 
 TOOLS = [
-    tool("marine_project_get", "Check binding, permissions, saved status, transport, tempo, meter and length. full=true adds features, capabilities and limits.", {}),
+    tool("marine_project_get", "Check binding, permissions, transport, tempo, meter and length. saved means the project has a file path. "
+         "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {}),
     tool("marine_tracks_list", "Search by literal name substring. Keep filter and project when paging. "
          'Default: number (1-based) and name. name_contains includes track_ref. For bulk edits request fields=["track_ref"]. '
          "Use parent_name to resolve duplicates. full=true restores original fields.", {
              "project_ref": PROJECT, "name_contains": NAME,
              "fields": {"type": "array", "items": {"enum": FIELDS}, "uniqueItems": True},
-             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": 64},
+             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": TRACKS_DEFAULT},
              "cursor": CURSOR
          }, ["project_ref"]),
     tool("marine_envelope_get", "Read base points in [start_ms,end_ms). Volume dB or native pan -1..1 requires "
          "track_ref. FX requires fx_ref and param_ref and returns raw values plus display when supported. "
          "Automation items are separate and block writes.", {
-             "project_ref": PROJECT, **LANE, "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE}, "cursor": CURSOR
+             "project_ref": PROJECT, **LANE,
+             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": ENVELOPE_DEFAULT}, "cursor": CURSOR
          }, ["project_ref", "lane", "start_ms", "end_ms"], **LANE_RULE),
     tool("marine_timeline_get", "Page items (optionally by track), markers/regions, tempo and meter, or MIDI notes/cc of one item_ref. "
          "Times in ms. At 960 ticks/quarter, tempo ticks are absolute, notes and CC relative to the clip. Use fresh versions for edits.", {
              "project_ref": PROJECT, "view": {"enum": ["items", "markers", "notes", "cc", "tempo"], "default": "items"},
-             "track_ref": TRACK, "item_ref": DEFS["item"], "limit": {"type": "integer", "minimum": 1, "maximum": 128},
+             "track_ref": TRACK, "item_ref": DEFS["item"],
+             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
          }, ["project_ref"]),
     tool("marine_routing_get", "Read direct sends/receives by track_refs or one exact track_name. "
@@ -274,7 +285,7 @@ TOOLS = [
          "Envelope [start_ms,end_ms), absolute points with outgoing shapes. "
          "Run initialize (empty project), tempo.write, save_first, save_copy and render separately. "
          "Batch 1-8 media.synthesize only, unique stems. Check exported audio.sample_peak_dbfs/rms_dbfs and warnings. "
-         "Master FX cannot be edited. If unsaved, use project.save_first before file operations. Sibling RPP or Media/<stem>.wav (48 kHz stereo), no overwrite. "
+         "Master FX cannot be edited. If saved=false, use project.save_first before file operations. Sibling RPP or Media/<stem>.wav (48 kHz stereo), no overwrite. "
          "If a file already exists, choose a new stem and preview again; MARINE never overwrites output. "
          "Delete while stopped in same-operation batches. One undo. Review contents; partial requires inspection. "
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
@@ -539,6 +550,8 @@ def _request(bridge, name, args, full):
             result.update(permissions=permissions, auto_approve=automatic, master_fx_writable=False,
                           capabilities=[t.name for t in tools], confirmation_required=enabled and not automatic,
                           limits={"page": MAX_PAGE, "tracks_per_request": REFS["maxItems"], "routes_or_fx": MAX_ROUTES,
+                                  "tracks_page": MAX_PAGE, "envelope_page": MAX_PAGE, "timeline_page": MAX_TIMELINE,
+                                  "routing_page": MAX_ROUTES, "fx_installed_page": FX_PAGE,
                                   "audio_tracks": MAX_AUDIO_TRACKS, "audio_ms": LENGTH["maximum"], "rounds": ROUND["maximum"],
                                   "task_seconds": SCOPE["properties"]["duration_seconds"]["maximum"],
                                   "synth_files": 8, "preview_operations": BATCH, "rename_operations": RENAMES, "fx_tracks": MAX_FX_TRACKS,
@@ -579,18 +592,18 @@ def _request(bridge, name, args, full):
         return preview(bridge, ref, args)
     if name == "marine_envelope_get":
         cmd = "envelope " + lane_spec(args)
-        return paged(bridge, ref, args, cmd + " {offset} {limit} {version}", int(args.get("limit", 128)), cmd)
+        return paged(bridge, ref, args, cmd + " {offset} {limit} {version}", int(args.get("limit", ENVELOPE_DEFAULT)), cmd)
     if name == "marine_timeline_get":
         view = args.get("view", "items")
         if ("item_ref" in args) != (view in ("notes", "cc")) or ("track_ref" in args and view != "items"):
             return {"error": "BAD_TARGETS"}
         cmd = f"timeline {view} {args.get('track_ref') or args.get('item_ref') or '-'}"
-        return paged(bridge, ref, args, cmd + " {offset} {limit} {version}", int(args.get("limit", 64)), cmd)
+        return paged(bridge, ref, args, cmd + " {offset} {limit} {version}", int(args.get("limit", TIMELINE_DEFAULT)), cmd)
     if name == "marine_tracks_list":
         needle = name_arg(args.get("name_contains", ""))
         fields_arg = (",".join(args["fields"]) or "identity") if "fields" in args else "-"
         data = paged(bridge, ref, args, "tracks {offset} {limit} " + needle + " {version} " + fields_arg,
-                     int(args.get("limit", 64)), "tracks:" + needle)
+                     int(args.get("limit", TRACKS_DEFAULT)), "tracks:" + needle)
         if "fields" in args and "tracks" in data:
             wanted = set(args["fields"]) | {"name", "number"}
             if full or needle != "-":
@@ -618,7 +631,7 @@ def _request(bridge, name, args, full):
             if len(args.get("track_refs", [])) != 1 or direction == "both" or first:
                 return {"error": "PAGE_REQUIRES_ONE_TRACK_AND_DIRECTION"}
             return paged(bridge, ref, args, cmd + " {offset} {limit} {version}",
-                         int(args.get("limit", 128)), cmd)
+                         int(args.get("limit", ROUTING_DEFAULT)), cmd)
         data = bridge.query(cmd, ref)
         if "error" in data and first:
             data["connection"] = "unknown"
@@ -767,6 +780,17 @@ def _connection(track):
 
 ERROR_NEXT_STEPS = {
     "STALE_CURSOR": "Read the first page again without cursor. Keep the same filters and use the new next_cursor.",
+    "ITEM_CHANGED": "Read marine_timeline_get with view=items. Check changes to the same item_ref. Preview with its current item_version only if the edit still applies.",
+    "STALE_ITEM": "Read marine_timeline_get with view=items. Verify the intended clip before using its item_ref and item_version. Stop if missing or ambiguous.",
+    "TRACK_CHANGED": 'Read marine_tracks_list with fields=["track_ref","selected"]. Verify the intended track and selection before continuing.',
+    "STALE_TARGET": 'Verify track_ref with marine_tracks_list and fields=["track_ref"]. For local_ref, put track.create earlier in the same batch. Never substitute by name alone.',
+    "STALE_FX": "Read marine_fx_list with track_refs. Verify the same FX instance before using its fx_ref. Stop if it was replaced.",
+    "STALE_PARAM": "Read marine_fx_list with fx_ref. Verify the parameter name and range before using a fresh param_ref in a new preview.",
+    "STALE_SEND": "Read marine_routing_get for the source track. Verify the destination and channel pairs before previewing removal again.",
+    "STALE_REGION": "Read marine_timeline_get with view=markers. Verify the region still exists before previewing removal again.",
+    "REGION_CHANGED": "Read marine_timeline_get with view=markers. Check the region number, name and range before previewing removal again.",
+    "TEMPO_CHANGED": "Read marine_timeline_get with view=tempo. Review the tempo map and preview with the current tempo_version only if the edit still applies.",
+    "PLAN_CHANGED": "Review the affected targets and preview remaining changes again. Do not resubmit the old plan.",
     "RACK_OUTPUT_UNAVAILABLE": "The MIX+ output JSFX is missing or differs from this build. Check the Pocket Stage and MCP versions and the installed Rack Output before rendering again.",
     "STALE_PLUGIN": "Refresh project_ref with marine_project_get. Call marine_fx_list with that project_ref and "
                     "installed={} (filter by name_contains) for a fresh plugin_ref. Verify the plug-in and track before previewing fx.add again.",
@@ -806,8 +830,11 @@ def _error_next_step(data):
         if data.get("error") == "SOURCE_UNAVAILABLE" and data.get("track_ref"):
             hint = ("Read marine_timeline_get with view=items and this track_ref. Match the item_ref or start_ms, "
                     "then check the source in REAPER. Relink media before retrying. Do not delete the item.")
-        if hint:
-            data["next_step"] = hint
+        # A stale reference may surface after earlier steps have already run.
+        if data.get("state") in ("partial", "unknown") and data.get("error") != "FIRST_SAVE_UNVERIFIED":
+            hint = "Do not replay this request. Check the receipt, the live project in REAPER and any output files to confirm what changed."
+        if hint and not data.get("next_step"):
+            return {**data, "next_step": hint}
     return data
 
 
@@ -869,6 +896,8 @@ async def run(profile):
             elif name == "marine_fx_list" and "track_refs" in args and ("limit" in args or "cursor" in args):
                 reason = "Pagination requires fx_ref or installed, not track_refs"
             error = {"error": "INVALID_ARGUMENTS", "path": path, "reason": reason}
+            if path == ["limit"] and reason in ("minimum", "maximum", "type"):
+                error["next_step"] = f"Use an integer limit from {err.schema['minimum']} to {err.schema['maximum']} for {name}."
             if name == "marine_changes_preview":
                 error.update(state="rejected", writes_performed=0)
             return error

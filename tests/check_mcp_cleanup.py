@@ -10,7 +10,11 @@ async def exercise(profile, qa, proc):
     assert profile.parent.name.startswith("MCP-qa-")
     qa("review")
     async with reviewed_client(profile) as call:
-        ref = (await call("project_get"))["project_ref"]
+        baseline = await call("project_get")
+        assert baseline["saved"] and baseline["track_count"] == 0
+        ref = baseline["project_ref"]
+        source = profile.parent / "lab.rpp"
+        saved_bytes = source.read_bytes()
 
         async def plan(*ops, error=None):
             return await call("changes_preview", error, project_ref=ref, operations=ops)
@@ -126,13 +130,18 @@ async def exercise(profile, qa, proc):
         await plan(*deletes,deletes[0],error="DUPLICATE_OPERATION")
         stale = await plan(*deletes)
         await apply("after_preview",dict(op="track.set_gain",track_ref=src,delta_db=-2))
-        await call("changes_apply","PLAN_CHANGED",plan_id=stale["plan_id"],idempotency_key="stale")
+        rejected = await call("changes_apply","PLAN_CHANGED",plan_id=stale["plan_id"],idempotency_key="stale")
+        assert "Do not resubmit" in rejected["next_step"]
         assert (await call("project_get"))["track_count"]==20
         qa("undoBatch")
         await apply("reject",*deletes,deny=True)
         assert (await call("project_get"))["track_count"]==20
         await apply("tracks",*deletes)
-        assert (await call("project_get"))["track_count"]==0
+        empty = await call("project_get")
+        assert empty["track_count"] == 0 and not await timeline("items")
+        assert empty["saved"] is True and empty["dirty"] is True
+        assert source.read_bytes() == saved_bytes
+        print("All 20 tracks deleted, zero items, saved=true, dirty=true, original RPP unchanged")
         qa("undoBatch")
         assert (await call("project_get"))["track_count"]==20
         assert len(await chain())==2 and len(await timeline("items"))==1 and len((await routes())["sends"])==1
