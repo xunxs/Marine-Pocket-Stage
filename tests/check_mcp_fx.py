@@ -62,6 +62,27 @@ async def exercise(profile, qa, proc):
         rest = await params(fx,cursor=page["next_cursor"])
         tail = rest["tracks"][0]["fx"][0]["parameters"]
         assert len(tail)==page["total"]-2 and tail[0]["index"]==2 and not rest.get("next_cursor")
+        # Cross the native/Lua boundary in both directions on the same nested FX.
+        # Fail if we accidentally time/test two copies of the fallback.
+        action = profile / "Scripts/MarineMCP/Read.lua"
+        source = action.read_bytes()
+        entry = b"if r.MarineRead_ParamPage and"
+        scanned = b"if total>=0 then"
+        assert source.count(entry) == source.count(scanned) == 1
+        try:
+            action.write_bytes(source.replace(scanned, b'assert(total>=0,"native scan unavailable")\n    ' + scanned))
+            native = await params(fx, limit=2)
+            filtered = await params(fx, limit=1, search="E")
+            assert native == page and filtered["total"] > 1
+            action.write_bytes(source.replace(entry, b"if false and"))
+            assert await params(fx, limit=2) == native
+            assert await params(fx, cursor=native["next_cursor"]) == rest
+            assert await params(fx, limit=1, search="E") == filtered
+            more = await params(fx, search="E", cursor=filtered["next_cursor"])
+        finally:
+            action.write_bytes(source)
+        assert await params(fx, search="E", cursor=filtered["next_cursor"]) == more
+        print("Native and Lua FX pages, searches and continuation tokens agree")
         await call("fx_list","STALE_CURSOR",project_ref=ref,fx_ref=other,cursor=page["next_cursor"])
         assert "fx.param_search" in project["features"]
         hit = await params(fx, search="thResHold")

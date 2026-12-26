@@ -51,6 +51,7 @@ tracks={a,b,c}
 send={I_SRCCHAN=0,I_DSTCHAN=2,I_SENDMODE=0,B_MUTE=0,I_MIDIFLAGS=31,D_VOL=1,P_DESTTRACK=b}
 function r.MarineRead_Claim() local q=request;request=nil;return q end
 function r.MarineRead_Reply(value) assert(not response);response=value end
+r.MarineRead_ParamPage=false -- exercise legacy hosts and fallback first
 function r.defer(fn) fn() end
 function r.set_action_options(flags) assert(flags==3) end
 function r.time_precise() return 0 end
@@ -375,6 +376,21 @@ env.names[4] = "滤波 [A]+"
 unfiltered = query(f"{base} 0 1 -")
 more = f"{base} 1 1 {unfiltered['page_version']}"
 assert query(more)["total"] == 5
+lua.execute("""
+function reaper.MarineRead_ParamPage(t,idx,count,offset,limit,term,seed,buf)
+  assert(count==5 and offset==1 and limit==1 and #seed==16 and buf=="")
+  return nativeCount,nativePage
+end
+""")
+env.nativeCount, env.nativePage = 5, unfiltered["page_version"][1:] + " 1"
+assert query(more)["tracks"][0]["fx"][0]["parameters"] == [all_rows["parameters"][1]]
+env.nativePage = "0"*16 + " 1"
+assert query(more)["error"] == "STALE_CURSOR"
+for bad_page in ("bad", "0"*16, "0"*16 + " 5", "0"*16 + " 1 1"):
+    env.nativePage = bad_page
+    assert query(more)["error"] == "SNAPSHOT_CHANGED"
+assert env.valueReads == 10
+env.nativeCount, env.nativePage = -1, ""  # native reader declined, still validate via Lua
 env.names[5] = "Drive 2"
 assert query(more)["error"] == "STALE_CURSOR"
 env.names[5] = "Other"
@@ -382,7 +398,7 @@ lua.execute("""
 function reaper.TrackFX_GetParamIdent(t,i,k) return true,"id"..(k==3 and 1 or k==1 and 3 or k) end
 """)
 assert query(more)["error"] == query(next_page)["error"] == "STALE_CURSOR"
-assert env.valueReads == 9
+assert env.valueReads == 10
 
 # A send index is only a location. Fail after configuration, including a
 # reordering where that same location still points at the same peer.

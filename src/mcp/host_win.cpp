@@ -5,6 +5,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <mmsystem.h>
+#include <charconv>
+#include <cstdint>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -215,6 +217,7 @@ static char claimDef[]="const char*\0\0\0Claim the fixed MARINE Action payload.\
 static char replyDef[]="void\0const char*\0result\0Return a result for this MARINE invocation.\0";
 
 #include "audio_win.inc"
+#include "param_page_win.inc"
 
 static std::string invokeLua(const std::string &command){
     if(!current())return "{\"error\":\"PROJECT_CHANGED\"}";
@@ -439,6 +442,8 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"API_MarineRead_Claim",(void*)claim},{"APIvararg_MarineRead_Claim",(void*)claimArgs},
     {"APIdef_MarineRead_Claim",claimDef},{"API_MarineRead_Reply",(void*)reply},
     {"APIvararg_MarineRead_Reply",(void*)replyArgs},{"APIdef_MarineRead_Reply",replyDef},
+    {"API_MarineRead_ParamPage",(void*)paramPage},{"APIvararg_MarineRead_ParamPage",(void*)paramPageArgs},
+    {"APIdef_MarineRead_ParamPage",paramPageDef},
     {"hookcommand",(void*)command},{"toggleaction",(void*)state},
     {"projectconfig",&observer}
 };
@@ -446,6 +451,7 @@ static size_t registered=0,hotkeys=0;
 static bool install(HINSTANCE instance,Host *h){
     reg=h->reg; mainWindow=h->main; module=instance; uiThread=GetCurrentThreadId();
     installAudio(h);
+    installParamPage(h);
     saveCopy=(decltype(saveCopy))h->get("Main_SaveProjectEx");
     resource=(decltype(resource))h->get("GetResourcePath");
     iniFile=(decltype(iniFile))h->get("get_ini_file");

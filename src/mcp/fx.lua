@@ -264,6 +264,40 @@ local function parameter(t,n,k,readback)
   return row
 end
 
+-- The optional native scan returns the same stamp and ordered indices as
+-- the Lua loop. Fall back for older hosts and names requiring redaction.
+local function scanParams(t,n,count,offset,limit,term,hash)
+  if term then hash=fold(hash,term) end
+  local page={}
+  if r.MarineRead_ParamPage and not (term and term:find("\0",1,true)) then
+    local total,encoded=r.MarineRead_ParamPage(t,n.idx,count,offset,limit,term or "",
+                                              string.format("%016x",hash),"")
+    if total>=0 then
+      local stamp=encoded:sub(1,16)
+      requireThat(#stamp==16 and stamp:match("^%x+$") and total<=count,"SNAPSHOT_CHANGED")
+      for index in encoded:sub(17):gmatch(" (%d+)") do
+        local k=tonumber(index)
+        requireThat(k<count and k>(page[#page] or -1),"SNAPSHOT_CHANGED")
+        page[#page+1]=k
+      end
+      requireThat(#page==math.max(0,math.min(limit,total-offset)),"SNAPSHOT_CHANGED")
+      return total,page,"f"..stamp
+    end
+  end
+  local total=0
+  for k=0,count-1 do
+    local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
+    name=label(name)
+    if not term or name:lower():find(term,1,true) then
+      if total>=offset and #page<limit then page[#page+1]=k end
+      local ok,key=r.TrackFX_GetParamIdent(t,n.idx,k,"")
+      hash=fold(fold(fold(hash,tostring(k)),name),ok and key or "")
+      total=total+1
+    end
+  end
+  return total,page,string.format("f%016x",hash)
+end
+
 local function describeFx(row,t)
   local s=fxTree(t)
   if not a[5] then
@@ -278,28 +312,17 @@ local function describeFx(row,t)
   local term=unpackName(a[10])
   requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=64
     and (not a[9] or a[9]=="options" or (a[9]=="-" and term)) and not a[11],"BAD_QUERY")
-  local hash=fold(fold(fold(5381,n.ref),n.ident),tostring(count))
-  local total,page=count,{}
+  requireThat(offset<=count,"STALE_CURSOR")
+  local total,page,token=count,{}
   if term or count>limit or a[8]~="-" then
     -- A preset may replace or reorder controls without changing the count.
     -- Read identity only for matching slots, values only for the current page.
-    if term then hash=fold(hash,term) end
-    total=0
-    for k=0,count-1 do
-      local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
-      name=label(name)
-      if not term or name:lower():find(term,1,true) then
-        if total>=offset and #page<limit then page[#page+1]=k end
-        local ok,key=r.TrackFX_GetParamIdent(t,n.idx,k,"")
-        hash=fold(fold(fold(hash,tostring(k)),name),ok and key or "")
-        total=total+1
-      end
-    end
+    local hash=fold(fold(fold(5381,n.ref),n.ident),tostring(count))
+    total,page,token=scanParams(t,n,count,offset,limit,term,hash)
   else
     for k=offset,math.min(count,offset+limit)-1 do page[#page+1]=k end
   end
-  local token="f"..string.format("%016x",hash)
-  requireThat(offset<=total and ((offset==0 and a[8]=="-") or a[8]==token),"STALE_CURSOR")
+  requireThat(offset<=total and ((offset==0 and a[8]=="-") or (token and a[8]==token)),"STALE_CURSOR")
   local info=fxInfo(t,n)
   row.fx=array()
   row.fx[1]=info
