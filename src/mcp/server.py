@@ -781,6 +781,10 @@ def _connection(track):
 ERROR_NEXT_STEPS = {
     "STALE_CURSOR": "Read the first page again without cursor. Keep the same filters and use the new next_cursor.",
     "ITEM_CHANGED": "Read marine_timeline_get with view=items. Check changes to the same item_ref. Preview with its current item_version only if the edit still applies.",
+    "ITEM_OVERLAP": "Read marine_timeline_get with view=items for existing clips. Include planned clips on the same track "
+                    "in this batch. Preview again with a non-overlapping range in ms or ticks if it fits the edit.",
+    "DUPLICATE_OPERATION": "Check this batch for repeated or conflicting operations on the same target. "
+                           "Resolve conflicts and preview again. If intent is unclear, ask before choosing a value.",
     "STALE_ITEM": "Read marine_timeline_get with view=items. Verify the intended clip before using its item_ref and item_version. Stop if missing or ambiguous.",
     "TRACK_CHANGED": 'Read marine_tracks_list with fields=["track_ref","selected"]. Verify the intended track and selection before continuing.',
     "STALE_TARGET": 'Verify track_ref with marine_tracks_list and fields=["track_ref"]. For local_ref, put track.create earlier in the same batch. Never substitute by name alone.',

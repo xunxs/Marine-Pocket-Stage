@@ -101,7 +101,12 @@ async def exercise(profile, qa, proc):
         await plan([dict(param,value_normalized=2)],"invalid")
         await plan([dict(param,unit="dB")],"invalid")
         await plan([dict(param,param_ref=tail[-3]["param_ref"])],"USE_FX_BYPASS")
-        await plan([param,param],"DUPLICATE_OPERATION")
+        for duplicate in (param, dict(param, value_normalized=.6)):
+            rejected = await plan([param, duplicate], "DUPLICATE_OPERATION")
+            assert rejected["state"] == "rejected" and rejected["writes_performed"] == 0
+            assert all(k in rejected["next_step"] for k in ("conflicting", "same target", "preview"))
+        assert (await plan([param]))["state"] == "previewed"
+        print("Duplicate and conflicting FX writes rejected, single-parameter preview accepted")
         await plan([bypass(fx)]*33,"BAD_BATCH_SIZE")
         assert qa("state")==before and not review(proc.pid)
         print("Nested aliases, units, page identity, read-only state, parameter and batch limits OK")

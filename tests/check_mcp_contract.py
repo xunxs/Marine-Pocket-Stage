@@ -126,6 +126,7 @@ def check_receipts():
     assert "project.save_first" in hint and "marine_project_get.saved" in hint
     for code, key in (
         ("ITEM_CHANGED", "item_version"), ("STALE_ITEM", "item_ref"), ("STALE_CURSOR", "next_cursor"),
+        ("ITEM_OVERLAP", "view=items"), ("DUPLICATE_OPERATION", "conflicting"),
         ("TRACK_CHANGED", "selected"), ("STALE_TARGET", "local_ref"), ("STALE_SEND", "marine_routing_get"),
         ("STALE_FX", "fx_ref"), ("STALE_PARAM", "param_ref"), ("STALE_REGION", "view=markers"),
         ("REGION_CHANGED", "view=markers"), ("TEMPO_CHANGED", "tempo_version"), ("PLAN_CHANGED", "preview"),
@@ -136,11 +137,12 @@ def check_receipts():
         assert result == dict(original, next_step=result["next_step"])
         supplied = dict(original, next_step="Specific host guidance")
         assert _error_next_step(supplied)["next_step"] == "Specific host guidance"
-    for state in ("partial", "unknown"):
-        evidence = dict(error="ITEM_CHANGED", state=state, remaining_steps=[1])
-        hint = _error_next_step(evidence)
-        assert hint["remaining_steps"] == [1] and "Do not replay" in hint["next_step"]
-        assert "preview" not in hint["next_step"]
+    for code in ("ITEM_CHANGED", "ITEM_OVERLAP", "DUPLICATE_OPERATION"):
+        for state in ("partial", "unknown"):
+            evidence = dict(error=code, state=state, remaining_steps=[1])
+            hint = _error_next_step(evidence)
+            assert hint["remaining_steps"] == [1] and "Do not replay" in hint["next_step"]
+            assert "preview" not in hint["next_step"]
     assert "open tab" in _error_next_step(dict(error="FIRST_SAVE_UNVERIFIED", state="unknown"))["next_step"]
     for full in (False, True):
         host.data = dict(error="SOURCE_UNAVAILABLE", state="rejected", track_ref=track,

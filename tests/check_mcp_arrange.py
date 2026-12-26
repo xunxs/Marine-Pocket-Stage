@@ -48,7 +48,9 @@ async def exercise(profile, qa, proc):
         await plan(dict(audio, file="nul.wav"), error="INVALID_MEDIA_NAME")
         await plan(dict(audio, file="missing.wav"), error="SOURCE_UNAVAILABLE")
         await plan(dict(instrument, plugin="arbitrary.dll"), error="invalid")
-        await plan(audio, dict(audio, start_ms=3999), error="ITEM_OVERLAP")
+        conflict = await plan(audio, dict(audio, start_ms=3999), error="ITEM_OVERLAP")
+        assert conflict["state"] == "rejected" and conflict["writes_performed"] == 0
+        assert all(k in conflict["next_step"] for k in ("same track", "batch", "ms or ticks"))
         await plan(create, dict(midi, notes=[note, note]), error="NOTE_OVERLAP")
         await plan(create, dict(midi, length_ticks=120), error="INVALID_NOTE")
         await plan(create, dict(send, gain_db=2), error="invalid")
@@ -63,7 +65,12 @@ async def exercise(profile, qa, proc):
         live = await tracks()
         assert live[-1]["fx_count"] == live[-1]["item_count"] == 1 and live[5]["item_count"] == 2
         assert (await call("project_get"))["length_seconds"] >= 8
-        await plan(audio, error="ITEM_OVERLAP")
+        existing = await call("changes_preview", "ITEM_OVERLAP", project_ref=ref, operations=[audio], full=True)
+        assert existing["writes_performed"] == 0 and "marine_timeline_get" in existing["next_step"]
+        clips = (await call("timeline_get", project_ref=ref, view="items", track_ref=target))["items"]
+        end = max(c["start_ms"] + c["length_ms"] for c in clips)
+        assert end == 8000 and (await plan(dict(audio, start_ms=end)))["state"] == "previewed"
+        print("Overlap in batch and against existing clips rejected with zero writes, adjacent range accepted")
         qa("undoBatch")
         after = await tracks()
         assert after == before, (len(after), [(a,b) for a,b in zip(before, after) if a!=b])

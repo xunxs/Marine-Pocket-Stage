@@ -127,7 +127,8 @@ async def exercise(profile, qa, proc):
         qa("undoBatch")
         assert len(await chain())==2
         deletes = [dict(op="track.delete",track_ref=ids[f"local_{i}"]) for i in range(20)]
-        await plan(*deletes,deletes[0],error="DUPLICATE_OPERATION")
+        repeated = await plan(*deletes, deletes[0], error="DUPLICATE_OPERATION")
+        assert repeated["writes_performed"] == 0 and "same target" in repeated["next_step"]
         stale = await plan(*deletes)
         await apply("after_preview",dict(op="track.set_gain",track_ref=src,delta_db=-2))
         rejected = await call("changes_apply","PLAN_CHANGED",plan_id=stale["plan_id"],idempotency_key="stale")
