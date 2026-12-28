@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.1 · Windows x64
+# MARINE MCP 1.3.0-preview.2 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
@@ -52,7 +52,7 @@
 | OFF | 关闭连接，取消待确认及运行中的任务 |
 | READ | 查询与预览，不能写入 |
 | ASK | 每批或每个授权范围只确认一次，可拒绝或终止 |
-| AUTO | 本次打开的工程完全授权。通过校验后自动执行，含写入、生成文件、渲染和请求短 WAV。切回 ASK 可终止自动任务 |
+| AUTO | 本次打开的工程完全授权。通过校验后自动执行，含写入、生成文件、渲染和请求短 WAV。使用临时 B 仍需本机确认。切回 ASK 可终止自动任务 |
 | LOST | 绑定已失效，请重新选择工程和模式，并让客户端重连 |
 
 权限属于当前工程绑定，适用于同一 Windows 用户下能访问会话的本机程序。只在信任这些程序时开启 AUTO。收起掌机或重启客户端不会撤销授权。断开、重载工程或退出 REAPER 后需重新授权。切换读写工具集或重新绑定后请重连。掌机菜单的“连接状态 / 查看当前任务”可找回待确认窗口。
@@ -62,7 +62,7 @@
 ## 可以做什么
 
 - 选中几个片段后，可以问“这几段的起音对齐了吗”。READ 下用 `marine_project_get({"context":["selected_items","time_selection"]})` 获取片段引用和时间选区。把其中的 MIDI 片段引用传给 `marine_timeline_get` 的 `item_refs` 即可合查。还可以单查[循环范围、光标、聚焦插件或最近动过的参数](mcp-primitives.md#读取当前选择光标和-fx)。选择不会授予修改权限。
-- **掌机开着临时试听时**，MCP 可能拿到和耳机里不同的版本。IN MIX 的 B 在 APPLY 前不会进入试听或导出，MATCH 补偿也不会写入。机架临时独听的电平可能进入文件，临时循环可能进入工程副本。交付正常混音前先结束临时独听和比较，核对范围，再发起新预览。详见[试听与快照](mcp-primitives.md#单次试听)。
+- **掌机正在试听 B 时**，请说明要用工程原声（`source="project"`）还是当前候选（`source="in_mix"`）。B 经本机确认后才会在临时副本中使用，保留当时的对齐与实际 MATCH 增益。不会自动 APPLY 或取消。机架临时独听、按住独听或 DRY 时暂停音频交付与保存。临时循环只拦工程保存。恢复后重新预览。详见[试听与快照](mcp-primitives.md#单次试听)。
 - 在 READ 下，`marine_audio_measure` 只测轨道效果器和推子前的媒体。每批最多四轨，每轨独立计时 300 毫秒。按原顺序查看 `audio.stems` 中的 `valid`、`state` 和 `reason`。当 `audio.partial` 为真时，`audio.failed_count` 给出错误轨数，`audio.failures` 把每条失败轨的引用对应到具体原因。`audio.retryable_track_refs` 只列出可重试的轨道。无媒体和乐器前的 MIDI 不计入错误。只有 `silent` 表示本窗样本全为零。要听乐器或效果器的输出，可授权[单次试听](mcp-primitives.md#单次试听)或使用 `scope.render` 比较多个版本。
 - 查询轨道、文件夹、路由、FX、参数、时间线、MIDI 和基础包络。可批量建轨、改名、建立发送、添加内置 FX、设置旁通和调整参数。
 - `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。

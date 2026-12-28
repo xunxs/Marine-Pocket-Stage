@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.1 · 操作与限制
+# MARINE MCP 1.3.0-preview.2 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -108,10 +108,6 @@
 
 ### 单次试听
 
-**先分清正在听的版本。** 在掌机 IN MIX 里试听 B 时，MCP 从工程副本取得的仍是 A。仅在决定替换片段时才点 APPLY，替换后也不会带上 MATCH 的临时增益。要回到原声并结束临时循环，请点 CANCEL。
-
-机架 LISTEN 和临时 SOLO 会改变实际分支电平，可能进入试听、导出和 `project.save_copy`。临时循环、重复开关和选区也可能随副本保存。要交付普通混音，请先结束临时独听，核对电平和范围，再发起预览。快照生成后才松手，已提交的单文件任务可能仍按原快照交付，多目标任务也可能因 `SOURCE_CHANGED` 停止。先核对回执和实际文件。
-
 只听工程开头两秒，可向 `marine_changes_preview` 传入下列内容。请使用本次连接的 `project_ref`。
 
 ```json
@@ -124,13 +120,36 @@
 - `master` 取主控。单轨或总线可选 `post_fx`（整条 FX 链后、推子前）或 `post_fader`（推子后），同时给出 `track_ref`。乐器后面还有效果器时，`post_fx` 包含这些处理。时长 20 至 4000 ms。
 - 从音符中途起渲可能重新触发乐器。若音符在 500 ms 开始，可用 `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` 从 470 ms 起渲，只取 510 至 574 ms。按音符起点和前段声音对效果器的影响选择预热时长。默认 0，最多为 4000 和 `start_ms` 中较小的值。预热不计入指标和交付。
 - 默认 `recipient:"local"`，只回传指标。授权后在 REAPER 的任务窗口点 **播放片段**，听完点 **结束试听**。请先调低监听音量。要把片段发给客户端，预览前在 `listen` 里写 `"recipient":"mcp_client"`。客户端可能将音频交给云端服务。
-- 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。ASK 等待确认，AUTO 沿用当前绑定的授权。若审批或渲染仍在进行，按 `next_step` 用原计划原键继续。丢答先查原键状态。READ 只能预览。
+- 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。以预览的 `confirmation` 为准，`required` 需要本机确认。若审批或渲染仍在进行，按 `next_step` 用原计划原键继续。丢答先查原键状态。READ 只能预览。
 - 只需指标时，保留本机接收。到 `authorized` 后读 `audio.baseline`，可由原客户端用原计划和原键向 `marine_changes_apply` 加传 `"select_round":0` 收尾，无需播放。若还要在本机听，请先听完，收尾会停止播放。
 - 授权分享后，用原计划和原键继续执行。普通 `apply` 取片并关闭任务时会附上 WAV。显式提交 `select_round:0` 只结束任务，不取音频。查状态、重放及 `marine_audio_listen` 均不能再次领取这份片段。结束后丢失的 WAV 需重新预览。拿到指标或收到文件都不能证明模型已经听过音频。
 
 核对时间时，片段第 0 帧对应 `audio.start_ms`。第 `i` 帧的工程秒数为 `audio.start_ms / 1000 + i / audio.sample_rate_hz`。预热已裁掉，插件报告的 `pdc_samples` 也不能直接当作起音偏移。整窗峰值和 RMS 无法定位某一帧。
 
 `listen` 单独使用，不与 `operations` 或 `scope` 混用。需要对比和试调时，仍可用上面的多轮接口。
+
+#### 掌机正在比较 A 和 B
+
+配套的 Windows 预览版支持按次选择来源。平常省略 `source` 即可。掌机正在播放未应用的 B 时，省略来源会得到 `DECK_COMPARE_ACTIVE`。向 `listen`、指定取音位置的 `scope.render` 或 `project.render` 加上以下一个字段即可，同遍分轨共用这次选择。
+
+| 目标 | 字段 | 核对要点 |
+| --- | --- | --- |
+| 取工程原声 A | `"source":"project"` | 排除 B。只改 B 的 MATCH 不影响 A |
+| 取当前临时 B | `"source":"in_mix"` | 在渲染副本复现当前偏移、速率、音高模式和实际临时增益。只在这份计划中生效 |
+
+B 可以来自工程外，所以每份 B 计划都要在 REAPER 确认一次，包括 AUTO。先看本机确认窗里的取音位置、时间、对齐、临时增益和接收方。B 只能由掌机选取，客户端无法指定路径。取 B 不会自动 APPLY，切回 A 或取消比较也由用户决定。仍在试调期间请保持 B 可用。失去 B、文件身份无法核对或对齐发生变化时，不会用 A 补交。查看 `window.source`、`audio.source` 或分轨回执的 `source` 确认来源。
+
+`marine_audio_measure` 取轨道 FX 前的工程素材。在涉及 B 的轨道和时间窗里，请显式用 `"source":"project"` 量 A。其他轨或不重叠的时间窗照常读取。想听含 B 的效果后声音，可在 `listen` 中选 `in_mix` 和实际取音位置。
+
+| 回执 | 含义 |
+| --- | --- |
+| `DECK_COMPARE_REQUIRED` / `DECK_SOURCE_UNAVAILABLE` | 没有活动 B，或无法核对原生来源与文件。请核对掌机和配套版本 |
+| `DECK_MONITOR_ACTIVE` | 机架 LISTEN、临时 SOLO、按住轨道独听或 DRY 正在改变混音。等用户结束临时监听后再预览。MIX+ 持久 S 和普通手调保留 |
+| `DECK_LOOP_ACTIVE` | 临时循环会进入工程文件。固定时间段的试听和导出仍可用 |
+| `DECK_RESTORE_PENDING` | 有相关状态尚未确认恢复。先核对掌机与宿主，不要自动重试或替用户改回 |
+| `SOURCE_CHANGED` / `PLAN_CHANGED` | 已核准的来源或依赖发生变化。先用原键核对任务和已交付文件，再按实际需要重新预览 |
+
+`project.save_first` 和 `project.save_copy` 都不接收 `source`。临时 B、独听或临时循环仍在时不写文件。仅切回 A 可能还留有临时循环。保存会分别核对时间选区、循环范围和重复开关，保留用户手动接管的值。REAPER 自带保存和导出命令不经过这些检查。
 
 ### 按名称查找插件参数
 

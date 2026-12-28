@@ -58,13 +58,15 @@ With current references, preview mixed operations directly via `marine_changes_p
 
 For review in ASK, submit the preview’s `plan_id` and a unique `idempotency_key` once via `marine_changes_apply`. Stay connected. Check the project, bridge PID and changes in REAPER. **应用这批修改** approves edits, **授权此范围** authorizes a scope, **生成本地文件** creates files and **授权并允许发送音频** allows audio sharing. Decline with **拒绝** or close the pending prompt.
 
-**AUTO** preapproves validated edits, renders and WAV requests for all clients on this project binding. Pending reviews remain open. Returning to ASK stops active automatic tasks.
+**AUTO** preapproves validated edits, renders and WAV requests for all clients on this project binding. An unapplied IN MIX source needs a separate local decision for each plan. Pending reviews remain open. Returning to ASK stops active automatic tasks.
 
 When inserting or replacing all MIDI notes, set each note’s `channel` from 1 to 16. Omitting it writes channel 1, even when replacing a multichannel part. To change a single note, use a local note edit. For `item.insert_audio`, give a path relative to a saved project's `Media` folder, such as `鼓组/Kit A/Kick 01.wav`. Extra sampler folders remain sampler-only.
 
 ## Listen once
 
-**Check what will reach the file.** In IN MIX, the panel can play B while MCP still hears and exports A. APPLY replaces the source and leaves out the temporary MATCH gain. CANCEL restores A and ends the comparison. Rack LISTEN and temporary SOLO can affect the actual mix, including saved copies. Copies may also retain temporary loop points, repeat and time selection. For the usual mix, end temporary monitoring and check the levels and range before previewing. Releasing a button after the snapshot may leave a single-file job unchanged or cause a multi-target job to stop with `SOURCE_CHANGED`.
+**Choose the source while B is active.** In the matching Windows preview, set `source` on `listen`, a positioned `scope.render` or `project.render` (once for all targets). Choose `project` for the original A or `in_mix` for the current temporary B with its alignment and actual MATCH trim. Omitting the choice while B is active gives `DECK_COMPARE_ACTIVE`. Otherwise existing calls work unchanged. Since B may come from outside the project, even AUTO requests local approval. The client cannot supply a path. Taking B never applies the replacement. For an overlapping pre-FX measurement only `source="project"` is available.
+
+Temporary LISTEN, SOLO and held DRY block offline audio and project saves until restored. Manual settings and persistent MIX+ S remain valid. Temporary loops block project saves only. Both save operations check time selection, loop range and repeat separately. If the source changes during rendering, check the original key and any delivered files. Multi-file output can stop after a completed prefix. These checks do not intercept REAPER's own file commands.
 
 For two seconds from the master, pass this to `marine_changes_preview` with your current project reference.
 
