@@ -48,6 +48,15 @@ POSITIONS = ["post_fx", "post_fader", "master"]
 LANE = {"lane": {"enum": ["volume", "pan", "fx"]}, "track_ref": TRACK, "fx_ref": FX, "param_ref": PARAM,
         "start_ms": START, "end_ms": START}
 WINDOW = {"start_ms": START, "duration_ms": LENGTH}
+SOURCE_CODES = {"project": "p", "in_mix": "b"}
+SOURCE_HELP = ("Confirm each plan's source. Use project (A, usual approval) or in_mix "
+               "(unapplied B with matching and alignment, possibly external). B is never written back to the project. "
+               "in_mix needs local approval even in AUTO and cannot fall back to A if B stops.")
+SOURCE = {"enum": list(SOURCE_CODES), "description": "Optional unless temporary B is active. " + SOURCE_HELP}
+MEASURE_SOURCE = ("While temporary B is active, use source=project for A. For in_mix use marine_changes_preview "
+                  "with listen and a rendered position. No pre_fx measurement of B.")
+SOURCE_BUILD = ("Check the requested source and use matching MARINE extension and MCP service builds. "
+                "Do not retry without the source.")
 BATCH, RENAMES = 32, 80
 MAX_NOTES, MAX_CC, MAX_TEMPO, MAX_POINTS = 8192, 4096, 256, 256
 DENSE_POINTS = 4096
@@ -152,7 +161,7 @@ LAYER = fields(["wave", "hz"], {
     "decay_ms": {"type": "number", "minimum": 1, "maximum": 4000},
     "gain_db": {"type": "number", "minimum": -96, "maximum": 0},
     "pan": {"type": "number", "minimum": -1, "maximum": 1}})
-RENDER = fields(WINDOW, {**WINDOW,
+RENDER = fields(WINDOW, {**WINDOW, "source": SOURCE,
                          "position": {"enum": POSITIONS,
                                       "description": "post_fx is after the full track FX chain and before the fader."},
                          "track_ref": ref("track"),
@@ -160,7 +169,7 @@ RENDER = fields(WINDOW, {**WINDOW,
                                          "description": "Local warm-up, excluded from metrics and WAV. Requires position. "
                                                         "Cannot exceed start_ms. Starting mid-note may retrigger MIDI."},
                          "recipient": {"enum": ["local", "mcp_client"], "default": "local"}},
-                oneOf=[{"not": {"anyOf": exclusive("position", "track_ref", "recipient", "pre_roll_ms")}},
+                oneOf=[{"not": {"anyOf": exclusive("position", "track_ref", "recipient", "pre_roll_ms", "source")}},
                        {"required": ["position"], "properties": {"position": {"const": "master"}},
                         "not": {"required": ["track_ref"]}},
                        {"required": ["position", "track_ref"],
@@ -322,11 +331,12 @@ OPERATIONS = {
         description="Stopped, saved=false only. Bind the current tab to a NEW <stem>/<stem>.rpp in REAPER's recording directory."),
     "project.save_copy": operation({"stem": ref("stem")}),
     "project.render": operation({}, {"stem": ref("stem"), "position": {"enum": POSITIONS}, "track_ref": ref("track"),
+        "source": SOURCE,
         "start_ms": ref("ms"), "duration_ms": {**LENGTH, "maximum": MAX_RENDER_MS}, "targets": RENDER_TARGETS},
         oneOf=[{"required": ["stem"], "not": {"required": ["targets"]}},
                {"required": ["targets"], "not": {"anyOf": exclusive("stem", "position", "track_ref")}}],
         description="Standalone. One stem (default master) or targets. Local Media/<stem>.wav, stereo 48 kHz float32. "
-                    "Defaults to start 0 ms through project end. No pre-roll or added tail."),
+                    "One source for all targets. Defaults to start 0 ms through project end. No pre-roll or added tail."),
     "media.synthesize": operation({"stem": ref("stem"), "duration_ms": LENGTH, "layers": array(LAYER, 8)}),
 }
 for tag, spec in OPERATIONS.items():
@@ -475,7 +485,7 @@ TOOLS = [
          "Check audio.stems. If audio.partial, see audio.failures for each track_ref and reason. "
          "Only retry tracks in audio.retryable_track_refs. Missing data does not mean silence.", {
              "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_AUDIO_TRACKS},
-             "position": {"enum": ["pre_fx"]}, **WINDOW
+             "position": {"enum": ["pre_fx"]}, "source": {"const": "project", "description": MEASURE_SOURCE}, **WINDOW
          }, ["project_ref", "track_refs", "position", "start_ms", "duration_ms"]),
     tool(PREVIEW,
          f"Preview only. Up to {BATCH} operations or {RENAMES} renames. Use local_ref for new tracks. "
@@ -494,7 +504,8 @@ TOOLS = [
          "Ranges need scope. Only apply_selected writes fixed edits. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. For one clip provide listen instead of operations and scope. "
-         "WAV only with explicit recipient=mcp_client and approval.", {
+         "WAV only with explicit recipient=mcp_client and approval. "
+         "source applies to listen, scope.render with position and project.render.", {
              **PLAN_FIELDS, "scope": SCOPE, "listen": LISTEN,
              "operations": array({"type": "object", "anyOf": list(OPERATIONS.values())}, RENAMES, 0),
          }, ["project_ref"], **PLAN_FORM, **{"$defs": DEFS}),
@@ -507,7 +518,8 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values require continuous controls. Use display text for named options. "
     "replace_midi replaces all notes, edit_notes patches. Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
-    "Ranges need scope. For one clip use listen instead of operations and scope. WAV requires recipient=mcp_client and approval.", {
+    "Ranges need scope. For one clip use listen instead of operations and scope. WAV requires recipient=mcp_client and approval. "
+    "source applies to listen, scope.render with position and project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
         "operations": array({"type": "object", "required": ["op"], "additionalProperties": True,
                              "properties": {"op": {"enum": list(OPERATIONS)}}}, RENAMES, 0),
@@ -524,6 +536,7 @@ REVIEW_TOOLS = [
          "Check marine_changes_status (optional wait_ms) for awaiting_confirmation, running (including plug-in loading) or rendering. "
          "When a rendering response includes retry_after_ms, wait at least that long before polling again. "
          "For listen, follow next_step. Only apply can return its authorized WAV. File plans finish as exported. "
+         "in_mix requires local approval even in AUTO. Keep the approved source for every round. "
          "For authorized or candidate comparisons, pass just one of proposal (rounds from 1, "
          "values in range order), select_round (0 keeps original) or stop (cancel). Only REAPER users can enable auto-approval.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
@@ -704,6 +717,8 @@ def packed(values):
 
 def listen(bridge, args, *, single=False):
     """Join bounded local pipe replies. Never forward file headers, metadata or paths."""
+    if "source" in args:
+        return {"error": "INVALID_ARGUMENTS", "path": ["source"], "reason": "The approved plan fixes the source."}
     pcm = bytearray()
     n = int(args["round"])
     prefix = f"{args['plan_id']} {args['idempotency_key']} {n}"
@@ -722,7 +737,8 @@ def listen(bridge, args, *, single=False):
         payload = data.pop("pcm16", None)
         frames, duration = data.get("frames"), data.get("duration_ms")
         gain = data.get("monitor_gain_db")
-        if (type(duration) is not int or not LENGTH["minimum"] <= duration <= LENGTH["maximum"] or
+        if (("source" in data and data["source"] not in SOURCE["enum"]) or
+                type(duration) is not int or not LENGTH["minimum"] <= duration <= LENGTH["maximum"] or
                 type(frames) is not int or frames != duration*48 or
                 data.get("sample_rate_hz") != 48000 or data.get("channels") != 2 or
                 type(gain) not in (int, float) or not math.isfinite(gain) or gain > 0):
@@ -823,6 +839,9 @@ def _render_targets_error(index, op):
                                   "Only post_fader tracks can share a pass with master.")
     refs, stems = set(), set()
     for j, target in enumerate(targets):
+        if "source" in target:
+            return _step_error(index, "INVALID_ARGUMENTS", "targets", j, "source",
+                               reason="Choose one source on project.render for the entire group.")
         track = target.get("track_ref", "-").lower()
         stem = target["stem"].lower()
         if track in refs:
@@ -842,7 +861,32 @@ def _render_targets_error(index, op):
         return _step_error(index, "BAD_WINDOW", "duration_ms", reason=_render_window_reason(len(targets)))
 
 
+def _source_receipt(data, requested, kind):
+    """Check the host's own evidence before projecting a reply. Never infer a source from the request."""
+    if "error" in data:
+        if data["error"] in ("BAD_SCOPE", "BAD_RENDER_TARGET", "BAD_QUERY"):
+            data.setdefault("next_step", SOURCE_BUILD)
+        return data
+    window = data.get("window")
+    if kind == "measure":
+        evidence = [window, data.get("audio")]
+    elif kind == "scope":
+        scope = data.get("scope")
+        evidence = [window, scope.get("render") if isinstance(scope, dict) else None]
+    else:
+        changes = data.get("changes")
+        change = changes[0] if isinstance(changes, list) and changes else None
+        evidence = [row for row in (window, change) if isinstance(row, dict) and "source" in row]
+    if (not evidence or any(not isinstance(row, dict) or row.get("source") != requested for row in evidence)
+            or (requested == "in_mix" and "plan_id" in data and data.get("confirmation") != "required")):
+        return {"error": "INVALID_RESPONSE", "next_step": SOURCE_BUILD}
+    return data
+
+
 def preview(bridge, ref, args):
+    if "source" in args:
+        return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0, "path": ["source"],
+                "reason": "Set source on listen, scope.render with position or project.render."}
     single = "listen" in args
     if single:
         if "operations" in args or "scope" in args:
@@ -853,6 +897,8 @@ def preview(bridge, ref, args):
     if len(args["operations"]) > BATCH and any(op["op"] != "track.rename" for op in args["operations"]):
         return {"error": "BAD_BATCH_SIZE", "state": "rejected", "writes_performed": 0}
     parts = ["audition" if single else "batch"]
+    requested_source = None
+    suffix = ""
     dense_bytes = 0
     note_count = sum(len(op.get("notes", [])) + len(op.get("edits", [])) for op in args["operations"]
                      if op["op"] != "item.edit_pitch_bend")
@@ -866,13 +912,20 @@ def preview(bridge, ref, args):
     if "scope" in args:
         q = args["scope"]
         w = q.get("render", {})
+        if "source" in q or ("source" in w and (w["source"] not in SOURCE["enum"] or w.get("position") not in POSITIONS)):
+            return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
+                    "path": ["listen", "source"] if single else ["scope", "render", "source"],
+                    "reason": "Set source on a render with position. " + SOURCE_HELP}
+        if "source" in w:
+            requested_source = w["source"]
+            suffix = "," + SOURCE_CODES[requested_source]
         if not args["operations"] and q["delivery"] == "compare_only" and q["max_rounds"] == 0 and "position" not in w:
             missing = "position" if w else "render with start_ms, duration_ms and position"
             return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                     "path": ["scope", "render", "position"] if w else ["scope", "render"],
                     "reason": "Missing " + missing + ". " + TAP_HELP}
         parts.append(f"q,{int(q['max_rounds'])},{int(q['duration_seconds'])},"
-                     f"{int(q['delivery'] == 'apply_selected')},{int(w.get('start_ms', 0))},{int(w.get('duration_ms', 0))}")
+                     f"{int(q['delivery'] == 'apply_selected')},{int(w.get('start_ms', 0))},{int(w.get('duration_ms', 0))}{suffix}")
         if "position" in w:
             lead = int(w.get("pre_roll_ms", 0))
             if lead > w["start_ms"]:
@@ -883,6 +936,14 @@ def preview(bridge, ref, args):
             warm = f"{lead}," if lead else ""
             parts.append(f"r,{w['position']},{w.get('track_ref', '-')},{warm}{int(w.get('recipient') == 'mcp_client')}")
     for i, op in enumerate(args["operations"], 1):
+        if (op["op"] == "project.render" and ("source" in op or requested_source is not None)
+                and (len(args["operations"]) != 1 or "scope" in args)):
+            return _step_error(i, "STANDALONE_OUTPUT_REQUIRED", "source")
+        if "source" in op:
+            if op["op"] != "project.render" or op["source"] not in SOURCE["enum"]:
+                return _step_error(i, "INVALID_ARGUMENTS", "source", reason="Only project.render takes source. " + SOURCE_HELP)
+            requested_source = op["source"]
+            suffix = "," + SOURCE_CODES[requested_source]
         if op["op"] == "track.create":
             local = op.get("local_ref", f"local_{i}")
             extra = ""
@@ -913,10 +974,10 @@ def preview(bridge, ref, args):
             if error:
                 return error
             targets = ",".join(f"{t['stem']},{t['position']},{t.get('track_ref','-')}" for t in op["targets"])
-            parts.append(f"y,stems,{int(op.get('start_ms',0))},{int(op.get('duration_ms',0))},{targets}")
+            parts.append(f"y,stems,{int(op.get('start_ms',0))},{int(op.get('duration_ms',0))},{targets}{suffix}")
         elif op["op"] == "project.render":
             parts.append(f"y,render,{op['stem']},{op.get('position','master')},{op.get('track_ref','-')},"
-                         f"{int(op.get('start_ms',0))},{int(op.get('duration_ms',0))}")
+                         f"{int(op.get('start_ms',0))},{int(op.get('duration_ms',0))}{suffix}")
         elif op["op"] == "media.synthesize":
             duration = int(op["duration_ms"])
             layers = []
@@ -1058,8 +1119,13 @@ def preview(bridge, ref, args):
                 "request_bytes": size, "max_request_bytes": limit,
                 "next_step": "Shorten text or preview independent edits separately. Keep dependent operations and local_refs together."}
     data = bridge.query(command, ref)
-    if single and data.get("error") == "BAD_QUERY":
+    if requested_source:
+        data = _source_receipt(data, requested_source, "scope" if "scope" in args else "export")
+    elif single and data.get("error") == "BAD_QUERY":
         data["next_step"] = "Check that the MARINE extension and MCP service are from the same build."
+    elif data.get("error") == "DECK_COMPARE_ACTIVE" and any(op["op"] in ("project.save_first", "project.save_copy")
+                                                            for op in args["operations"]):
+        data.setdefault("next_step", "Temporary B is active. Saves do not accept source. Wait for the user to finish comparing.")
     if "error" in data:
         # The binding is checked again after exchange. Even NOT_BOUND may mean a lost reply.
         uncertain = data["error"] in ("NOT_BOUND", "BINDING_CHANGED", "HOST_BUSY", "HOST_UNAVAILABLE",
@@ -1273,7 +1339,15 @@ def _request(bridge, name, args, full, deadline=None):
     if name == "marine_audio_listen":
         return listen(bridge, args)
     if name == "marine_audio_measure":
-        data = bridge.query(f"measure {refs} {args['position']} {int(args['start_ms'])} {int(args['duration_ms'])}", ref)
+        if "source" in args and args["source"] != "project":
+            return {"error": "INVALID_ARGUMENTS", "path": ["source"], "reason": "Only project is supported here.",
+                    "next_step": MEASURE_SOURCE}
+        suffix = " p" if "source" in args else ""
+        data = bridge.query(f"measure {refs} {args['position']} {int(args['start_ms'])} {int(args['duration_ms'])}{suffix}", ref)
+        if suffix:
+            data = _source_receipt(data, args["source"], "measure")
+        if data.get("error") == "DECK_COMPARE_ACTIVE":
+            data.setdefault("next_step", MEASURE_SOURCE)
         if "error" in data or "failed_count" not in data.get("audio", {}):
             return data
         # Show the complete failure set before long per-track measurements.
@@ -1413,6 +1487,8 @@ def _compact_verified(row):
     if not isinstance(row, dict):
         return row
     out = {key: value for key, value in row.items() if key in _VERIFIED_KEYS}
+    if row.get("op") == "project.render" and row.get("source") in SOURCE["enum"]:
+        out["source"] = row["source"]
     if row.get("op") == "item.insert_audio":
         out.update({k: row[k] for k in ("file", "sha256") if k in row})
     if row.get("op") == "track.set_gain":
@@ -1489,7 +1565,13 @@ ERROR_NEXT_STEPS = {
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
     "NOTE_OVERLAP": "Check exact PPQ endpoints at this channel and pitch and adjust the intended edits.",
-    "SOURCE_CHANGED": "Check media, routing and plug-in state in REAPER. Discard this comparison. If the source keeps changing, stop and report it.",
+    "DECK_COMPARE_ACTIVE": "Temporary B is active. " + SOURCE_HELP + " Saves do not accept source.",
+    "DECK_COMPARE_REQUIRED": "in_mix needs an active temporary B. Ask the user to check B in REAPER. Never substitute project.",
+    "DECK_SOURCE_UNAVAILABLE": "Cannot verify the requested deck source. Ask the user to check it in REAPER. Do not switch sources.",
+    "DECK_MONITOR_ACTIVE": "Wait for the user to finish temporary deck solo or release DRY. Ordinary manual settings are unaffected.",
+    "DECK_LOOP_ACTIVE": "A temporary deck loop is active. Wait for the user to finish. Keep the project's manual ranges and repeat setting.",
+    "DECK_RESTORE_PENDING": "Deck state is unresolved. Ask the user to check restoration in REAPER before continuing.",
+    "SOURCE_CHANGED": "Check the chosen A/B source, media, routing and plug-in state in REAPER. Confirm the intended source before a fresh preview. If it keeps changing, stop and report it.",
     "STALE_CURSOR": "Read the first page again without cursor. Keep the same filters and use the new next_cursor.",
     "ITEM_CHANGED": "Read marine_timeline_get with view=items. Check changes to the same item_ref. Preview with its current item_version only if the edit still applies.",
     "INVALID_SOURCE_BOUNDS": "Check source_offset_ms + length_ms * play_rate against source_length_ms (marine_timeline_get, full=true). No automatic trimming or looping.",
@@ -1699,7 +1781,7 @@ _LOCAL_LISTEN = ("Metrics in audio.baseline. No WAV sent. Use 播放片段 in RE
                  "For metrics only, the same client can close via marine_changes_apply with the original "
                  "plan_id, idempotency_key and select_round=0.")
 _CONTINUE_LISTEN = "Continue this listen with marine_changes_apply using only the same plan_id and idempotency_key."
-_LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz")
+_LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz", "source")
 
 
 async def _deliver_listen(bridge, args, data):
@@ -1750,6 +1832,8 @@ async def _deliver_listen(bridge, args, data):
         return unknown()
     target = scope.get("render")
     if (not isinstance(target, dict) or target.get("position") not in POSITIONS
+            or ("source" in target and target["source"] not in SOURCE["enum"])
+            or ("source" in audio and audio["source"] not in SOURCE["enum"])
             or any(target.get(k) != audio.get(k) for k in _LISTEN_POINT)):
         return unknown()
     if target.get("recipient") == "local":
@@ -1861,6 +1945,9 @@ def _argument_error(name, args, err):
         reason = "Provide operations with optional scope, or listen alone."
     if name == PREVIEW and path == ["listen", "position"]:
         reason += ". " + TAP_HELP
+    if name == PREVIEW and path == ["scope", "render"] and isinstance(value, dict) and "source" in value and "position" not in value:
+        path.append("position")
+        reason = "source requires position. " + TAP_HELP
     if name == "marine_audio_measure" and path == ["position"]:
         reason = MEASURE_HELP
     elif name == "marine_fx_list" and "search" in args and "fx_ref" not in args:
@@ -1870,6 +1957,16 @@ def _argument_error(name, args, err):
     elif name == "marine_fx_list" and "track_refs" in args and ("limit" in args or "cursor" in args):
         reason = "Pagination requires fx_ref or installed, not track_refs"
     error = {"error": "INVALID_ARGUMENTS", "path": path, "reason": reason}
+    if path[-1:] == ["source"]:
+        if name == "marine_audio_measure":
+            error.update(reason="Only project is supported here.", next_step=MEASURE_SOURCE)
+        elif name == PREVIEW:
+            if path[2:3] == ["targets"]:
+                error["reason"] = "Choose one source on project.render for the entire group."
+            elif err.validator == "additionalProperties":
+                error["reason"] = "Set source only on listen, scope.render with position or project.render."
+            else:
+                error.update(reason="Use project or in_mix.", next_step=SOURCE_HELP)
     if (reason == "maxItems" and path[-1:] == ["points"] and isinstance(item, dict)
             and item.get("op") == "envelope.write"):
         error.update(operation_index=path[1]+1, max_points=err.validator_value,
