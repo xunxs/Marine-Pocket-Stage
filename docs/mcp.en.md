@@ -31,6 +31,8 @@ In READ mode, `marine_audio_measure` measures media before track effects and the
 
 ## Read the current selection, cursors and FX
 
+Keep the DLL, Lua actions and Python service on the same build. If the host reports `project.context` but the client rejects `context`, check the server path and refresh the client’s tool list.
+
 With `project.context` in the full project reply’s `features`, try `marine_project_get({"context":["selected_items","time_selection"]})` in READ. Choose any nonempty subset below without duplicates. Combine it with `definitions` or `full` as needed. Only requested fields appear under `context`. A missing feature or `PROJECT_CONTEXT_UNAVAILABLE` means the selection is unknown.
 
 - `time_selection` and `loop_range` give independent `start_seconds` and `end_seconds`. An `active` range has positive length regardless of the repeat switch.
@@ -61,6 +63,8 @@ For review in ASK, submit the preview’s `plan_id` and a unique `idempotency_ke
 When inserting or replacing all MIDI notes, set each note’s `channel` from 1 to 16. Omitting it writes channel 1, even when replacing a multichannel part. To change a single note, use a local note edit. For `item.insert_audio`, give a path relative to a saved project's `Media` folder, such as `鼓组/Kit A/Kick 01.wav`. Extra sampler folders remain sampler-only.
 
 ## Listen once
+
+**Check what will reach the file.** In IN MIX, the panel can play B while MCP still hears and exports A. APPLY replaces the source and leaves out the temporary MATCH gain. CANCEL restores A and ends the comparison. Rack LISTEN and temporary SOLO can affect the actual mix, including saved copies. Copies may also retain temporary loop points, repeat and time selection. For the usual mix, end temporary monitoring and check the levels and range before previewing. Releasing a button after the snapshot may leave a single-file job unchanged or cause a multi-target job to stop with `SOURCE_CHANGED`.
 
 For two seconds from the master, pass this to `marine_changes_preview` with your current project reference.
 

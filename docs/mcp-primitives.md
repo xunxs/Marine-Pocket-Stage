@@ -1,4 +1,4 @@
-# MARINE MCP 1.2.0 · 操作与限制
+# MARINE MCP 1.3.0-preview.1 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -107,6 +107,10 @@
 `max_rounds` 是上限。每轮比较 `audio.candidate` 与 `audio.baseline`，达到用户的目标即可 `select_round` 结束，不必跑满。比如目标为 RMS 增加 3 dB，第一轮测得差值已在容差内即可选第 1 轮。`compare_only` 保留原工程，`apply_selected` 才提交选中结果，`select_round=0` 保留基线。峰值和 RMS 不能代表听感。
 
 ### 单次试听
+
+**先分清正在听的版本。** 在掌机 IN MIX 里试听 B 时，MCP 从工程副本取得的仍是 A。仅在决定替换片段时才点 APPLY，替换后也不会带上 MATCH 的临时增益。要回到原声并结束临时循环，请点 CANCEL。
+
+机架 LISTEN 和临时 SOLO 会改变实际分支电平，可能进入试听、导出和 `project.save_copy`。临时循环、重复开关和选区也可能随副本保存。要交付普通混音，请先结束临时独听，核对电平和范围，再发起预览。快照生成后才松手，已提交的单文件任务可能仍按原快照交付，多目标任务也可能因 `SOURCE_CHANGED` 停止。先核对回执和实际文件。
 
 只听工程开头两秒，可向 `marine_changes_preview` 传入下列内容。请使用本次连接的 `project_ref`。
 

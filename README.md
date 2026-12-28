@@ -2,7 +2,7 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0-preview.1 · MARINE MCP 1.2.0**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.2.0-preview.2 · MARINE MCP 1.3.0-preview.1**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -15,7 +15,9 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 听到一声鼓，想知道是哪条轨？打开 **TRACKS → LIVE**，按住耳机图标就能单独听它。想看它送去了哪里，点同一行的 **I/O**。
 
-**本地易读性预览**　日夜轨道名都靠左，调音台和 MASTER 的标题半粗居中。竖屏掌机与调音台按键放大了。轨道很多时，可在 REAPER 的布局菜单选 [Quiet - 静海](docs/guide.md#静海布局)。默认布局保留爱心推子。下方下载链接指向已发布的正式版。
+**本地预览**　用 [IN MIX → TRANS](docs/guide.md#替换策略与临时循环) 比较打击乐，掌机会按源采样率找起音。在 TRANS 上按住 Shift 滚动，每格微调 1 毫秒。Windows 用户还可以直接选中几个片段，让 AI [核对这一组选区](docs/mcp-primitives.md#读取当前选择光标和-fx)的 MIDI 和时间。下方下载链接仍指向已发布的正式版。
+
+日夜轨道名都靠左，调音台和 MASTER 的标题半粗居中。竖屏掌机与调音台按键放大了。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留默认的爱心推子。
 
 <a name="本地预览选包"></a>
 

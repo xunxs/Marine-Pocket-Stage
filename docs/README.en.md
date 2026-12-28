@@ -11,7 +11,9 @@
 
 [Day · HOT DEBUT !!!](images/pocket/day.png) · [Night · MIDNIGHT](images/pocket/night.png)
 
-**Local readability preview** · Track names align left in both themes. Mixer titles use centered semibold text. The mixer and portrait panel have larger controls. Choose **Quiet - 静海** in REAPER's layout menu for simpler tracks and faders. Select the default layout to bring back the hearts. The downloads below are for the published release.
+**Local preview** · **IN MIX → TRANS** now aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. The downloads below are for the published release.
+
+Track names align left in both themes. Mixer titles use centered semibold text. The mixer and portrait panel have larger controls. Choose **Quiet - 静海** for the mixer alone to keep the hearts on the track panel.
 
 ## Choose a package
 

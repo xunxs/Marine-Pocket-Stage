@@ -95,6 +95,7 @@ python -m pip install -r requirements-dev.txt
 & $py tests/check_compare.py
 & $py tests/check_compare_match.py
 & $py tests/check_compare_apply.py
+& $py tests/check_compare_transient.py
 & $py tests/check.py
 & $py tests/check_sample_index.py
 & $py tests/check_sample_browse.py

@@ -452,6 +452,11 @@ if ((Get-FileHash -LiteralPath $deck).Hash -ne $theme.sha256) { throw 'Theme ZIP
 & $py src/mcp/build_lab.py --reaper $exe --audio-demo
 & $py src/mcp/build_lab.py --reaper $exe --audio-demo --deck $deck
 & $py tests/check_mcp_deck.py
+& $py tests/check_mcp_context.py
+& $py tests/check_mcp_midi_batch.py
+& $py tests/check_mcp_midi_time.py
+& $py tests/check_mcp_fx_latency.py
+& $py tests/check_mcp_probe.py
 & $py tests/check_mcp_access.py --reaper $exe --deck $deck
 & $py tests/check_mcp_audio.py --reaper $exe
 & $py tests/check_mcp_render.py --reaper $exe --demo

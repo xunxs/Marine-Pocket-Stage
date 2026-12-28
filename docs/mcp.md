@@ -1,4 +1,4 @@
-# MARINE MCP 1.2.0 · Windows x64
+# MARINE MCP 1.3.0-preview.1 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
@@ -10,7 +10,7 @@
 
 ## 已安装用户更新
 
-新旧版本包含不同的原生模块、Lua 动作和服务文件。建议把 Full 解压到新目录，保留旧目录和客户端配置以便回退。要更新现有配置，请按以下步骤操作。
+新旧版本包含不同的原生模块、Lua 动作和服务文件。建议把 Full 解压到新目录，保留旧目录和客户端配置以便回退。如果工程详情显示 `project.context`，但客户端拒绝 `context` 参数，请检查是否仍在运行旧的 Python 服务或使用旧工具目录。要更新现有配置，请按以下步骤操作。
 
 1. 等待当前任务结束，记录原路径，退出目标 REAPER 和 MCP 服务，备份资源目录与客户端配置。
 2. 按下方 AddOn 步骤安装同一次构建的 DLL 和完整 `Scripts\MarineMCP` 目录。无需掌机时跳过掌机脚本。要配合掌机，请使用同一构建的 Theme。逐项核对旧客户端路径、启动参数和 Python 环境。
@@ -61,6 +61,8 @@
 
 ## 可以做什么
 
+- 选中几个片段后，可以问“这几段的起音对齐了吗”。READ 下用 `marine_project_get({"context":["selected_items","time_selection"]})` 获取片段引用和时间选区。把其中的 MIDI 片段引用传给 `marine_timeline_get` 的 `item_refs` 即可合查。还可以单查[循环范围、光标、聚焦插件或最近动过的参数](mcp-primitives.md#读取当前选择光标和-fx)。选择不会授予修改权限。
+- **掌机开着临时试听时**，MCP 可能拿到和耳机里不同的版本。IN MIX 的 B 在 APPLY 前不会进入试听或导出，MATCH 补偿也不会写入。机架临时独听的电平可能进入文件，临时循环可能进入工程副本。交付正常混音前先结束临时独听和比较，核对范围，再发起新预览。详见[试听与快照](mcp-primitives.md#单次试听)。
 - 在 READ 下，`marine_audio_measure` 只测轨道效果器和推子前的媒体。每批最多四轨，每轨独立计时 300 毫秒。按原顺序查看 `audio.stems` 中的 `valid`、`state` 和 `reason`。当 `audio.partial` 为真时，`audio.failed_count` 给出错误轨数，`audio.failures` 把每条失败轨的引用对应到具体原因。`audio.retryable_track_refs` 只列出可重试的轨道。无媒体和乐器前的 MIDI 不计入错误。只有 `silent` 表示本窗样本全为零。要听乐器或效果器的输出，可授权[单次试听](mcp-primitives.md#单次试听)或使用 `scope.render` 比较多个版本。
 - 查询轨道、文件夹、路由、FX、参数、时间线、MIDI 和基础包络。可批量建轨、改名、建立发送、添加内置 FX、设置旁通和调整参数。
 - `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。
