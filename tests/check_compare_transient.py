@@ -14,7 +14,8 @@ function r.GetMediaSourceSampleRate(path) return H.files[path].rate end
 function r.GetMediaSourceNumChannels(path) return H.files[path].channels end
 function r.PCM_Source_GetPeaks(path,rate,at,ch,n,other,buf)
   local f=H.files[path]
-  local fine=rate==f.rate
+  local tail=rate==2*f.rate and n==2
+  local fine=rate==f.rate or tail
   if fine then
     H.calls=H.calls+1
     H.frames=H.frames+n
@@ -35,6 +36,10 @@ function r.PCM_Source_GetPeaks(path,rate,at,ch,n,other,buf)
   end
   if fine and f.fail=="nan" then buf[size+1]=0/0 end
   if fine and f.fail=="short" then return n-1 end
+  if fine and not tail and f.fail=="eof" and at*f.rate+n>=f.dur*f.rate-1e-7 then
+    if n>1 then return n-1 end
+    for i=1,2*size do buf[i]=0 end
+  end
   return n | (fine and (1<<20) or 0)
 end
 function H.setup(a,b)
@@ -200,6 +205,22 @@ def run(folder):
             setup(bad, tone)
             assert trans().mode == "keep" and h.work.msg == reason
     print("silence / incomplete / decoder returns zero / NaN / exception, A and B errors refused")
+
+    # 7.86 can omit the very last frame at source rate, even when it
+    # reports one empty bin for a one-frame request. Do not lose a wrap
+    # or invent a transient when the missing bin cannot be recovered.
+    setup(file("A", (12192, 1, .3), dur=.4, fail="eof"),
+          file("B", (17232, 1, .4), dur=.4), D_STARTOFFS=.3, D_LENGTH=1., B_LOOPSRC=1)
+    m = trans()
+    assert m.mode == "transient" and abs(m.plan.anchor - .354) < 1e-9, h.work.msg
+    assert abs(m.plan.offset - .005) < 1e-9
+    for frames in (8192, 8193, 19200):
+        setup(sound, file("last", (frames-1, 2, -.25), dur=frames/48000, channels=2, fail="eof"))
+        m = trans()
+        assert m.mode == "transient" and m.plan.candidateTransient == (frames-1)/48000
+    setup(sound, file("quiet", dur=.4, fail="eof"))
+    assert trans().mode == "keep" and h.work.msg == "NO TRANSIENT"
+    print("terminal frame, lone last bin, silent suffix and first A hit after the loop seam")
 
     # A newly identified B can be heard with MATCH. Editing or replacing
     # its onset before APPLY must never write the stale plan.

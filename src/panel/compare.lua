@@ -140,18 +140,26 @@ end
 local function readBlock(j)
   if j.remaining<=0 then error("TRANS SCAN LIMIT",0) end
   local ch,n=j.ch,min(8192,j.limit-j.pos,j.remaining)
-  local buf=r.new_array(2*n*ch)
-  local count=r.PCM_Source_GetPeaks(j.src,j.rate,j.pos/j.rate,ch,n,0,buf)&0xfffff
-  if count<=0 or count>n then error(j.sample.wave and "TRANS READ FAILED" or "NO WAVEFORM",0) end
-  -- REAPER can omit the final frame. A hit in the returned prefix is
-  -- still conclusive. Never count an unread suffix as silence.
+  -- At native rate 7.86 can omit the last frame or report one empty
+  -- bin there. If only that frame remains, request two half-frame bins
+  -- from its exact position and inspect the first (on-grid) bin only.
+  local eof=j.pos+n>=j.dur*j.rate-1e-7
+  local tail=eof and n==1
+  local bins=tail and 2 or n
+  local buf=r.new_array(2*bins*ch)
+  local count=r.PCM_Source_GetPeaks(j.src,tail and j.rate*2 or j.rate,j.pos/j.rate,ch,bins,0,buf)&0xfffff
+  if count<=0 or count>bins then error(j.sample.wave and "TRANS READ FAILED" or "NO WAVEFORM",0) end
+  if tail then
+    if count~=2 then error("TRANS READ INCOMPLETE",0) end
+    count=1
+  end
   for i=1,count*ch do
-    local hi,lo=abs(buf[i]),abs(buf[n*ch+i])
+    local hi,lo=abs(buf[i]),abs(buf[bins*ch+i])
     if not (hi<math.huge and lo<math.huge) then error("TRANS READ FAILED",0) end
     if hi>=TRANSIENT_AMP or lo>=TRANSIENT_AMP then return j.base+(j.pos+(i-1)//ch)/j.rate end
   end
-  if count~=n or (n==1 and j.pos+1>=j.dur*j.rate-1e-7) then error("TRANS READ INCOMPLETE",0) end
-  j.pos,j.remaining=j.pos+n,j.remaining-n
+  if count~=n and not (eof and count==n-1) then error("TRANS READ INCOMPLETE",0) end
+  j.pos,j.remaining=j.pos+count,j.remaining-count
 end
 -- REAPER's array decoder runs on the main Lua state. Yield to the next
 -- panel tick between blocks instead of decoding a long file in one call.
