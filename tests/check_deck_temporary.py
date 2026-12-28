@@ -456,6 +456,173 @@ def exercise(root):
     """)
     print("[identity] inherited check protected, replaced project master at same pointer never written")
 
+    # A second temporary owner must not look like the user's takeover of
+    # the first. The second gesture will restore the first unresolved value.
+    p, q = panel(), panel(True)
+    p.rt.execute("""
+      local w=H.work
+      H.openMix()
+      local set=reaper.GetSet_LoopTimeRange2
+      function reaper.GetSet_LoopTimeRange2(proj,write,...)
+        if not write then return set(proj,write,...) end
+      end
+      w:cancelMix()
+      H.expect(nil,"check")
+      reaper.GetSet_LoopTimeRange2=set
+      H.item.D_POSITION=20
+      H.openMix()
+      assert(H.ranges.A.a==20 and H.ranges.A.b==22)
+      H.canvas.tempTick(1)
+      H.during=H.read()
+      w:cancelMix()
+      H.canvas.tempTick(2)
+      assert(H.ranges.A.a==10 and H.ranges.A.b==12 and H.ranges.A.on==1)
+    """)
+    q.rt.execute("""
+      local R,s=H.rack()
+      assert(R.monitor(s,"Main",false,3))
+      H.reject="Wet"
+      assert(not R.unlisten(s))
+      H.expect("check")
+      H.reject=nil
+      R.focus(s,"Verb")
+      assert(R.monitor(s,"Wet",true,3))
+      assert(H.node("Wet").wet==.25)
+      H.canvas.tempTick(1)
+      H.during=H.read()
+      assert(R.unlisten(s))
+      H.canvas.tempTick(2)
+      assert(H.node("Wet").wet==0)
+    """)
+    print(f"[second IN MIX] after refusal [10,12,1], during [20,22,1] {p.H.during!r}, "
+          f"after [10,12,1] {p.H.read()!r}")
+    print(f"[second RACK] after refusal Wet=0, during Wet=.25 {q.H.during!r}, "
+          f"after Wet=0 {q.H.read()!r}")
+    parked = panel()
+    parked.rt.execute("""
+      local w=H.work
+      H.openMix()
+      H.ps=4
+      H.canvas.cleanup()
+      H.canvas.tempTick(24)
+      H.expect(nil,"pending")
+      -- Stop and press IN MIX before the parked-loop poll is due.
+      H.ps=0
+      H.canvas.tempTick(24.01)
+      H.item.D_POSITION=20
+      H.openMix()
+      H.canvas.tempTick(24.12)
+      w:cancelMix()
+      H.canvas.tempTick(24.25)
+      H.after={H.ranges.A.a,H.ranges.A.b,H.ranges.A.on}
+    """)
+    print(f"[parked] initial [1,3,0], mix 10-12, stopped then mix 20-22, "
+          f"released {list(parked.H.after.values())} {parked.H.read()!r}")
+    assert list(parked.H.after.values()) == [1, 3, 0] and not parked.H.read()
+    p.rt.execute("""
+      H.expect(nil,"check")
+      H.ranges.A={a=1,b=3,on=0}
+      H.canvas.tempTick(3)
+      H.expect()
+    """)
+    q.rt.execute("""
+      H.expect("check")
+      H.node("Wet").wet=.56
+      H.canvas.tempTick(3)
+      H.expect()
+      assert(H.node("Wet").wet==.56)
+    """)
+    print("[second gesture] old check survives re-audition, real restoration and takeover still release")
+
+    p = panel()
+    p.rt.execute("""
+      local w=H.work
+      local set=reaper.GetSet_LoopTimeRange2
+      function reaper.GetSet_LoopTimeRange2(proj,write,...)
+        if not write or not H.refuse then return set(proj,write,...) end
+      end
+      for i=1,2 do
+        H.item.D_POSITION=10*i
+        H.openMix()
+        H.refuse=true
+        w:cancelMix()
+        H.refuse=false
+        H.canvas.tempTick(i)
+        H.expect(nil,"check")
+      end
+      -- Resolving the most recent refusal must not clear its predecessor.
+      H.ranges.A={a=10,b=12,on=1}
+      H.canvas.tempTick(3)
+      H.canvas.tempTick(4)
+      H.expect(nil,"check")
+      w.liveRegion=function(_,v) return v end
+      w:loopSection({a=32,b=34,num=3})
+      H.canvas.tempTick(5)
+      H.exit()
+      H.expect(nil,"check")
+      assert(H.ranges.A.a==10 and H.ranges.A.b==12)
+    """)
+    print("[stacked refusals] earlier unresolved loop survives second failed restore, SEG and normal exit")
+
+    for manual in (False, True):
+        p = panel()
+        p.H.manual = manual
+        p.rt.execute("""
+          local w=H.work
+          local seg={a=32,b=34,num=3}
+          w.liveRegion=function(_,v) return v end
+          function reaper.GetPlayStateEx(proj) return proj=="A" and H.recordA or 0 end
+          H.openMix()
+          H.ps,H.recordA=4,4
+          H.canvas.cleanup()
+          H.canvas.tempTick(12)
+          H.project,H.ps="B",0
+          w:sync(12.01,true)
+          w:loopSection(seg)
+          H.expect(nil,"seg")
+          H.expect(nil,"pending",nil,"A")
+          assert(H.ranges.A.a==10)
+          w:restoreSectionLoop()
+          assert(H.ranges.B.a==20 and H.ranges.B.b==22 and H.ranges.B.on==1)
+          H.project,H.recordA="A",0
+          if H.manual then H.ranges.A={a=1,b=8,on=0} end
+          w:sync(12.02,true)
+          w:loopSection(seg)
+          H.expect(nil,"seg")
+          w:restoreSectionLoop()
+          H.expect()
+          assert(not w.parkedLoops)
+          assert(H.ranges.A.a==1 and H.ranges.A.b==(H.manual and 8 or 3) and H.ranges.A.on==0)
+        """)
+    print("[tabs] SEG in another tab, immediate SEG after returning, original and manual ranges preserved")
+
+    p = panel()
+    p.set_state(cap=1)
+    p.rt.execute("""
+      local w=H.work
+      local a,b=H.tr[1],{ID="b",IP_TRACKNUMBER=2,I_SOLO=0,I_AUTOMODE=0}
+      a.I_SOLO,H.tr[2]=0,b
+      local s={tracks={{tr=a,id=a.ID,index=0},{tr=b,id=b.ID,index=1}}}
+      H.activity.listen(w,s,s.tracks[1])
+      local set=reaper.SetMediaTrackInfo_Value
+      function reaper.SetMediaTrackInfo_Value() return false end
+      w:endTrackListen()
+      H.expect("check")
+      reaper.SetMediaTrackInfo_Value=set
+      H.activity.listen(w,s,s.tracks[2])
+      assert(a.I_SOLO==0 and b.I_SOLO==2)
+      H.canvas.tempTick(1)
+      w:endTrackListen()
+      H.canvas.tempTick(2)
+      H.expect("check")
+      assert(a.I_SOLO==2 and b.I_SOLO==0)
+      a.I_SOLO=1
+      H.canvas.tempTick(3)
+      H.expect()
+      assert(a.I_SOLO==1)
+    """)
+    print("[track SOLO] failed release, switch listener, restore borrowed state and honor manual solo")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:

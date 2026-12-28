@@ -672,6 +672,7 @@ function work:beginCompareLoop(m)
   if not m or not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx then return end
   local P,L=itemPosition(m.item),itemLength(m.item)
   if not (L>0) then return end
+  self:resumeLoop()
   if self.loopTemp and self.restoreSectionLoop then self:restoreSectionLoop(true) end
   if self.loopTemp then m.loopBlocked=true;return end
   local a,b,on=0,0,0

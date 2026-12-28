@@ -37,8 +37,10 @@ local function group(proj)
 end
 local function publish(g)
   local f={table.unpack(g.base)}
+  g.latest={}
   for o,t in pairs(g.owners) do
     local i=t.index
+    if not g.latest[i] or t.order>g.latest[i].order then g.latest[i]=t end
     if f[i]~="check" and (f[i]~="pending" or t.state=="check") then
       f[i]=t.state
       if i==1 then
@@ -66,7 +68,11 @@ function work:temporary(o,field,state,verify)
     if not g then return end
     o.tempGroup=g
   end
-  local t=g.owners[o] or {index=fields[field]}
+  local t=g.owners[o]
+  if not t then
+    g.order=(g.order or 0)+1
+    t={index=fields[field],order=g.order}
+  end
   if state=="pending" and t.state==state then return end
   checks[o]=verify
   if state then
@@ -103,13 +109,20 @@ function canvas.tempTick(now)
     nextPark=now+.08
     local loops=work.parkedLoops
     work.parkedLoops=nil
-    for t in pairs(loops) do work:restoreProjectLoop(t) end
+    for _,t in pairs(loops) do work:restoreProjectLoop(t) end
   end
   if not next(checks) or now<nextCheck then return end
   nextCheck=now+.25
   for o,verify in pairs(checks) do
-    local ok,gone=pcall(verify,o)
-    if ok and gone then work:temporary(o) end
+    -- A newer audition may be borrowing the unresolved value and will
+    -- put it back on release. Only then can we test the previous owner.
+    -- B has an independent native token, so it can be checked directly.
+    local g=o.tempGroup
+    local t=g.owners[o]
+    if t.index==fields.audio or g.latest[t.index]==t then
+      local ok,gone=pcall(verify,o)
+      if ok and gone then work:temporary(o) end
+    end
   end
 end
 function canvas.tempExit()
@@ -586,7 +599,7 @@ function work:restoreProjectLoop(t)
   if (r.GetPlayStateEx and r.GetPlayStateEx(t.proj) or r.GetPlayState())&4~=0 then
     self:temporary(t,"loop","pending")
     self.parkedLoops=self.parkedLoops or {}
-    self.parkedLoops[t]=true
+    self.parkedLoops[t.proj]=t
     return
   end
   local function write()
@@ -598,9 +611,22 @@ function work:restoreProjectLoop(t)
   if r.Undo_EndBlock2 then pcall(r.Undo_EndBlock2,t.proj,"MARINE - RESTORE LOOP",-1) end
   self:loopReadback(t,self:range(t.proj))
 end
+-- A press just after recording stops may arrive before the next hidden
+-- deck poll. Resolve this project's parked loop before capturing a new one.
+function work:resumeLoop()
+  if self.compareLoop then self:compareLoopTick() end
+  local parked=self.parkedLoops
+  local t=parked and parked[self.proj]
+  if t then
+    parked[self.proj]=nil
+    if not next(parked) then self.parkedLoops=nil end
+    self:restoreProjectLoop(t)
+  end
+end
 function work:loopSection(region,st)
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
   if not self:same() then return end
+  self:resumeLoop()
   self:checkSectionLoop()
   local v=region
   if v then
