@@ -1,6 +1,6 @@
 # MARINE // POCKET STAGE · macOS
 
-这份说明供已有 Mac 包参考。本地预览没有配套的同源 Mac 构建和实机结论。
+Mac 提供 `Theme_macOS`，包含日夜主题和掌机。请先安装 REAPER 7 Universal，完整解压后双击 `Start.command`。Full 和 MCP AddOn 仅适用于 Windows x64。
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 
@@ -12,13 +12,15 @@ Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起
 
 快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
 
-适用于 Apple 芯片与 Intel Mac。请先从 https://www.reaper.fm/download.php 安装 REAPER 7 的 macOS Universal 版。包中不含 REAPER 程序、许可证或 Windows 插件。
+REAPER 7 Universal 可从 https://www.reaper.fm/download.php 获取。包中不含 REAPER 程序、许可证或 Windows 插件。
 
 ## 从旧版升级
 
 日常 REAPER 请先备份资源目录，再运行主题包的 Install.lua，保存工作后重启。未选择自动启动时，请从动作列表运行 MARINE_VSTAGE_Panel.lua。独立配置请解压到新目录，保留旧配置与工程。
 
-掌机快捷键、试听、拖放预览和编排壁纸共用一个扩展，适用于 macOS 11 及以上的 Apple 芯片和 Intel 64 位设备。扩展为临时签名，未经 Apple 公证。本轮未在 Mac 版 REAPER 内实测。
+掌机快捷键、试听、拖放预览和编排壁纸共用一个扩展。该扩展面向 macOS 11 及以上版本，包含 Apple 芯片和 Intel 64 位两种架构，使用临时签名，未经 Apple 公证。壁纸仍为实验功能。
+
+在 Apple 芯片和 Intel Mac 上，用 REAPER 7.86 独立配置检查启动、六页绘制、日夜切换、掌机收放和测试音电平。未测试实体声卡和中文输入法。
 
 ## 昼夜切换
 

@@ -1,6 +1,6 @@
-# MARINE 5.1.0-preview.4 · 安装到正在使用的 REAPER 7
+# MARINE 5.1.0 · 安装到正在使用的 REAPER 7
 
-**只试主题和掌机**　把整个 ZIP 解压到新的可写目录，双击 `Start.cmd`。这会打开独立配置，不用运行 `Install.lua`。
+**只试主题和掌机**　把对应平台的主题包完整解压到新的可写目录。Windows 双击 `Start.cmd`，Mac 双击 `Start.command`。这会打开独立配置，不用运行 `Install.lua`。
 
 **要安装到当前 REAPER**　下方的 `Install.lua` 会写入当前资源目录。选“是”和“否”都会安装，选“取消”才会退出。
 
@@ -26,7 +26,7 @@ Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。
 
 快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
 
-已经拖入夜间主题，却只看到轨道卡片？直接运行本包的 Install.lua 即可补齐组件，无需先卸载主题。请用 Windows x64 或 macOS 对应的 主题包。
+已经拖入夜间主题，却只看到轨道卡片？直接运行本包的 Install.lua 即可补齐组件，无需先卸载主题。请按平台选择 `Theme_Win64` 或 `Theme_macOS`。
 
 ## 保留自己的工作区
 
@@ -34,7 +34,7 @@ Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。
 
 Windows x64 包含编排背景、标尺横幅和混音台分栏模块。检查掌机上沿 BG 菜单，开启星空标尺并选择 10% 底图。安装器保留已有的 BG 设置。工程有标记或变速点时，标尺装饰会简化。若 BG 菜单缺失，请检查资源目录的 Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll 是否完整。含非英文字符的路径加载失败时，掌机会调用系统 Windows PowerShell 转换本机文件路径后重试。若仍无法加载，可在纯英文路径下启动独立配置。
 
-Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。这些说明仅适用于已有的 Mac 包。当前本地预览尚缺同一提交的 Mac 原生构建和实机验证。
+Mac 版包含实验性壁纸扩展 UserPlugins/reaper_marine_canvas.dylib，适用于 macOS 11 及以上。保存工作后重启 REAPER 一次，运行掌机并点上沿 BG 选择透明度。若显示 GLOW 或 ART，说明扩展尚未加载。扩展未经过 Apple 公证，请查看系统提示和当前资源目录。BG FILE? 表示缺图，BG WAIT 表示未找到可用的编排视图。独立配置的启动与排查见 Mac 主题包内的 Portable.txt。
 
 若要更换独立配置的存放位置，请在新位置重新解压原包，再单独迁移需要的个人设置。
 

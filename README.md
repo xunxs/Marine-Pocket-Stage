@@ -1,8 +1,8 @@
 # MARINE // POCKET STAGE
 
-[English](docs/README.en.md)　·　[选包与启动](#本地预览选包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
+[English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.1.0-preview.4 · MARINE MCP 1.2.0-preview.4**　｜　REAPER 7 · Windows x64 本地预览
+**Pocket Stage 5.1.0 · MARINE MCP 1.2.0**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -15,21 +15,24 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 听到一声鼓，想知道是哪条轨？打开 **TRACKS → LIVE**，按住耳机图标就能单独听它。想看它送去了哪里，点同一行的 **I/O**。
 
-## 本地预览选包
+<a name="本地预览选包"></a>
 
-先装好 64 位 [REAPER 7](https://www.reaper.fm/download.php)。只用主题和掌机无需 Python，也无需连接 AI。
+## 选择安装包
+
+先装好 [REAPER 7](https://www.reaper.fm/download.php)，再到 [GitHub 下载页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.1.0) 的 **Assets** 按文件名末尾选择 ZIP。只用主题和掌机无需 Python，也无需连接 AI。
 
 | 选择 | 包含内容 |
 | --- | --- |
-| **`Full_Win64`** | 同时试用主题、掌机和 MCP。约 12 MB，包含离线图文手册 `Guide.html` |
-| `Theme_Win64` | 只用日夜主题和掌机 |
-| `AddOn_Win64` | 给已有的 Windows 测试配置添加 MCP。按[安装说明](docs/mcp.md#addon-安装)复制文件后，在目标配置运行设置脚本 |
+| **`Full_Win64`** | Windows x64 全家桶，含日夜主题、掌机和可选的 MCP，无需另下 AddOn |
+| `Theme_Win64` | Windows x64 日夜主题和掌机，可独立启动或装到日常 REAPER |
+| `AddOn_Win64` | 为已有的 Windows x64 配置添加 MCP。按[安装说明](docs/mcp.md#addon-安装)复制文件后，在目标配置运行设置脚本 |
+| `Theme_macOS` | Mac 日夜主题和掌机。使用 macOS 11 或以上版本和 REAPER 7 Universal，详见 [Mac 启动说明](docs/macos.md) |
 
-**第一次打开**　把 Full 或 Theme 完整解压到新的可写目录，双击 **`Start.cmd`**。它会用独立的 `Profile` 打开空白工作区。试用时跳过 `Install.lua`。
+**第一次打开**　把 Full 或 Theme 完整解压到新的可写目录。Windows 双击 **`Start.cmd`**，Mac 双击 **`Start.command`**。启动器会用独立的 `Profile` 打开空白工作区。试用时跳过 `Install.lua`。双击 `Guide.html` 可离线看图文手册。
 
-新建两条轨，在 **TRACKS** 中点轨名，REAPER 会跟着选中对应的轨道。回到主窗口按 `Ctrl+Shift+P`，可以收起或唤回掌机。
+新建两条轨，在 **TRACKS** 中点轨名，REAPER 会跟着选中对应的轨道。要收起或唤回掌机，回到主窗口，在 Windows 按 `Ctrl+Shift+P`，在 Mac 按 `⌘+Shift+P`。
 
-GitHub 主分支提供预览源码，当前预览尚未发布安装包。已有 Windows 测试包的用户请使用与 `BUILD.json` 放在一起的成品 ZIP。三包共用文件名中的 `R` 加 16 位构建号，摘要见 `SHA256SUMS.txt`。[核对版本](docs/versions.md) · [启动与升级](#启动与升级) · [回退](docs/upgrade.md) · [已发布版本](https://github.com/xunxs/Marine-Pocket-Stage/releases)
+这四个 ZIP 共用文件名中的 `R` 加 16 位构建号。可在 `BUILD.json` 核对版本，在 `SHA256SUMS.txt` 核对整包摘要。[核对版本](docs/versions.md) · [启动与升级](#启动与升级) · [回退](docs/upgrade.md) · [已发布版本](https://github.com/xunxs/Marine-Pocket-Stage/releases)
 
 ## 工作区功能
 
@@ -44,7 +47,7 @@ GitHub 主分支提供预览源码，当前预览尚未发布安装包。已有 
 
 [TRACKS](#tracks-轨道) · [FX RACK](#fx-rack-插件编组) · [ROUTING](#routing-路由) · [SAMPLES](#samples-采样库)
 
-依次是轨道、机架、路由和采样页。点图放大，点页名查看操作。日间的 **NIGHT** 和夜间的 **DAY** 都表示点下去会切到哪一套配色。演示图来自掌机 28 和本次 Windows 预览的隔离测试，部分电平、时间和播放状态使用模拟数据。包内不含示例工程或歌曲。
+依次是轨道、机架、路由和采样页。点图放大，点页名查看操作。日间的 **NIGHT** 和夜间的 **DAY** 都表示点下去会切到哪一套配色。演示图来自掌机 28 和 Windows 版发布前的测试工程，部分电平、时间和播放状态使用模拟数据。包内不含示例工程或歌曲。
 
 **查找**　掌机有焦点时按 `/`，可同时查轨道、插件和采样。方向键只预选。选中插件时，按 `Enter` 会把它加到目标轨，先核对 **TARGET**。[查看 FIND ALL](#跨栏查找)
 
@@ -56,7 +59,7 @@ GitHub 主分支提供预览源码，当前预览尚未发布安装包。已有 
 
 **用户决定目标和授权，模型选择处理方法，MARINE 负责执行和核对。** 例如，你可以要求“把主唱推子设为 −6 dB，保留发送电平”，先看预览，再决定是否执行。[三条设计哲学](docs/mcp-architecture.md#三条设计哲学)
 
-用 Full 时，准备 64 位 Python 3.11 或更高版本（推荐 3.12）。首次设置时，联网运行全家桶根目录的 `Setup_MCP.cmd`，等到显示 **Ready**。切到目标工程，在掌机顶栏选 **MCP OFF → READ**，把解压目录和这句话交给本地客户端。
+MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高版本（推荐 3.12）。首次设置时，联网运行全家桶根目录的 `Setup_MCP.cmd`，等到显示 **Ready**。切到目标工程，在掌机顶栏选 **MCP OFF → READ**，把解压目录和这句话交给本地客户端。
 
 > 请按这个目录里的 AGENTS.md 接入 MARINE，保留已有配置，再只读查询当前工程的速度、拍号和轨道数。
 
@@ -88,7 +91,7 @@ GitHub 主分支提供预览源码，当前预览尚未发布安装包。已有 
 
 | 想做什么 | 在哪里找 |
 | --- | --- |
-| 安装、升级、单独换皮肤 | [选择安装包](#本地预览选包) · [启动与升级](#启动与升级) |
+| 安装、升级、单独换皮肤 | [选择安装包](#选择安装包) · [启动与升级](#启动与升级) |
 | 找到推子、插入效果、发送和原生播放条 | [编排区与轨道卡片](#编排区与轨道卡片) · [调音台与总线](#调音台与总线) · [原生走带](#原生走带) |
 | 看清音符、拍线、三连音和控制器 | [钢琴窗与量化网格](#钢琴窗与量化网格) |
 | 切换日夜、调壁纸、保留背景 | [外观与壁纸](#外观与壁纸) · [停靠与浮窗](#停靠与浮窗) |
@@ -107,17 +110,17 @@ GitHub 主分支提供预览源码，当前预览尚未发布安装包。已有 
 
 ## 启动与升级
 
-**先试独立工作区**　把 Windows 主题包或全家桶完整解压到新的可写目录，双击 `Start.cmd`。打开空白工作区后，先核对音频设备和插件路径。需要测试自己的素材时，用工程副本。原来的 REAPER 仍使用日常配置。
+**先试独立工作区**　把对应平台的主题包或 Windows 全家桶完整解压到新的可写目录。Windows 双击 `Start.cmd`，Mac 双击 `Start.command`。打开空白工作区后，先核对音频设备和插件路径。需要测试自己的素材时，用工程副本。原来的 REAPER 仍使用日常配置。
 
 **从旧版迁移**　先保存工程，备份设置、预设和旧目录。用新包重新解压，按[升级与回退](docs/upgrade.md)迁移键位和预设。保留各自的 `Profile`，避免把旧的脚本和原生模块带入新目录。已有 MCP 连接需要核对启动路径。
 
-**可选安装到日常 REAPER**　这一步仅适用于 `Theme_Win64`。只试独立版可跳过。
+**可选安装到日常 REAPER**　请用 `Theme_Win64` 或 `Theme_macOS`。只试独立版可跳过。
 
 1. 完整解压主题包，保留 `Install.lua` 旁边的 `Profile` 文件夹。打开目标 REAPER，停止播放或录音。若旧掌机正在运行，先按住 Shift 点掌机画面内的 **×** 彻底退出。
 2. 在 **动作 → 显示动作列表 → 新建动作 → 加载 ReaScript** 选择 `Install.lua`，再选中脚本点 **运行**。英文界面为 **Actions → Show action list → New action → Load ReaScript → Run**。
 3. “是”和“否”都会安装并打开夜场主题与掌机。“是”还会启用随 MARINE 主题启动掌机，“否”保留原启动方式。选“取消”退出安装。保存工作，完整退出并重开一次 REAPER，加载快捷键和采样试听扩展。之后切换日夜无需重启。
 
-[Windows 独立版](docs/windows.md) · [安装到现有配置](docs/native.md) · [升级与回退](docs/upgrade.md) · [既有 Mac 包参考](docs/macos.md)
+[Windows 独立版](docs/windows.md) · [安装到现有配置](docs/native.md) · [升级与回退](docs/upgrade.md) · [Mac 启动与安装](docs/macos.md)
 
 **只换外观**　同一份源码内可查看[日间主题](themes/MarinePocketStage.ReaperThemeZip)和[夜间主题](themes/MarinePocketStage_Night.ReaperThemeZip)。在本次解压的 Theme 或 Full 中，它们位于 `Profile/ColorThemes`。只换主题文件时，掌机、试听和编排区壁纸保持原状。[取出五张壁纸](docs/wallpapers.md)
 
@@ -255,7 +258,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 - **BG**　调整编排区壁纸。日间可选四张图，强度为 17%、28%、39% 或关闭。夜间可选 6%、10%、15% 或关闭，默认 10%。右击 BG 在日间轮换图片，在夜间轮换强度。
 - **DEBUT / HERO**　左屏点 DEBUT 看动画。点 HERO 或屏幕切到图库，再点可逐张浏览。横向掌机中间的走带插画可以单独点按切换，右击在日间回到上一张，在夜间恢复持麦原图。
 - **Windows**　BG 菜单还能开关星空标尺、静态玻璃高光和“宽屏优先显示混音台”。工程有标记或变速点时标尺装饰会简化。系统菜单与第三方插件可能保留自己的配色。更改 REAPER 实验性深色界面设置后需重启一次。
-- **Mac 既有版本**　保留原生标尺。实验性扩展负责壁纸与掌机快捷键。[历史 Mac 包说明](docs/macos.md)
+- **Mac**　沿用原生标尺。壁纸为实验功能，和掌机快捷键共用一个扩展。[Mac 包说明](docs/macos.md)
 
 ## 停靠与浮窗
 
@@ -542,16 +545,16 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 
 | 遇到的情况 | 可以这样处理 |
 | --- | --- |
-| 只剩主题，没有掌机或壁纸 | 用同一构建的 `Theme_Win64` 包[补装主题组件](docs/native.md)，重开 REAPER。确认当前是 MARINE 主题，打开掌机，在 **BG** 中选择强度 |
+| 只剩主题，没有掌机或壁纸 | 用对应平台的 `Theme_Win64` 或 `Theme_macOS` [补装主题组件](docs/native.md)，重开 REAPER。确认当前是 MARINE 主题，打开掌机，在 **BG** 中选择强度 |
 | 快捷键没有反应 | 点主窗口，搜索 `MARINE: Show/hide Pocket Stage`。若动作存在，检查按键冲突。若找不到，检查 `UserPlugins` 后重启，也可从动作列表运行 `MARINE_VSTAGE_Panel.lua` |
 | 想让掌机消失，保留壁纸 | 点普通 **×** 隐藏。按住 Shift 点画面内的 **×** 会退出脚本，壁纸也会消失 |
 | 只看得到走带，找不到轨道和采样 | 点掌机顶栏中央的双翼，或向上拉高停靠区。要跨页搜索，在掌机里按 `/` |
 | 日间或夜间音符颜色不同 | 先检查 **颜色映射 → 力度** 和外部色图。打开[钢琴窗说明](#钢琴窗与量化网格)逐项对照 |
 | Mac 上显示 **BG FILE?** 或 **BG WAIT** | 前者请核对五张图片，后者请打开可见的编排区。详见[壁纸排查](docs/wallpapers.md) |
 
-**验证范围**　此预览按 Windows x64 验收。历史 Mac 说明适用于已有版本，尚不能据此确认当前源码的 Intel 和 Apple 芯片模块或实机行为。
+**平台差异**　Mac 仅提供 Theme，扩展未经 Apple 公证。MCP、星空标尺、自动调整混音台分隔线和平滑滚轮仅适用于 Windows x64。在 Apple 芯片和 Intel Mac 上，用 REAPER 7.86 独立配置检查启动、六页绘制、日夜切换、掌机收放和测试音电平。未测试实体声卡和中文输入法。
 
-[本地预览选包](#本地预览选包) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md)
+[返回选包与启动](#选择安装包) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md)
 
 ## 源码与反馈
 

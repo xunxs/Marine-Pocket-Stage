@@ -1,16 +1,16 @@
-# MARINE MCP 1.2.0-preview.4 · Windows x64
+# MARINE MCP 1.2.0 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
-- **Full 全家桶** 含日夜主题、掌机与 MCP。完整解压到新的 Windows 测试目录，双击 `Start.cmd`，从空白工作区开始。
-- **AddOn 扩展** 为已有的 Windows 测试配置接入 MCP。没有掌机时可从动作列表选择权限。要配合掌机，先确认同一构建的主题模块齐全。
-- 本地预览的 ZIP 和解压目录含有 `R` 加 16 位字符。安装后可用记事本打开资源目录下 `Scripts/MarineMCP/MARINE_BUILD.json`，查看 `revision` 和完整提交。主题的同名记录在 `Scripts/MarineVSTAGE`。它们说明组件来源，是否被后来替换还需核对文件摘要。
+- **Full 全家桶** 含日夜主题、掌机与 MCP。完整解压到新的可写目录，双击 `Start.cmd`，从空白工作区开始。
+- **AddOn 扩展** 为已有的 Windows x64 配置接入 MCP。没有掌机时可从动作列表选择权限。要配合掌机，先确认同一构建的主题模块齐全。
+- ZIP 文件名和解压目录名中都有 `R` 加 16 位构建号。安装后可用记事本打开资源目录下 `Scripts/MarineMCP/MARINE_BUILD.json`，查看 `revision` 和完整提交。主题的同名记录在 `Scripts/MarineVSTAGE`。它们说明组件来源，是否被后来替换还需核对文件摘要。
 
 包根目录的 `LICENSE` 适用于 MARINE 自有代码。素材、内嵌字形和第三方组件的范围见同目录 `NOTICE.md`。
 
 ## 已安装用户更新
 
-新旧版本包含不同的原生模块、Lua 动作和服务文件。推荐在新目录试用完整 Full，保留旧目录、连接和个人配置以便回退。需要在测试配置里更换时，请按以下步骤操作。
+新旧版本包含不同的原生模块、Lua 动作和服务文件。建议把 Full 解压到新目录，保留旧目录和客户端配置以便回退。要更新现有配置，请按以下步骤操作。
 
 1. 等待当前任务结束，记录原路径，退出目标 REAPER 和 MCP 服务，备份资源目录与客户端配置。
 2. 按下方 AddOn 步骤安装同一次构建的 DLL 和完整 `Scripts\MarineMCP` 目录。无需掌机时跳过掌机脚本。要配合掌机，请使用同一构建的 Theme。逐项核对旧客户端路径、启动参数和 Python 环境。
@@ -33,7 +33,7 @@
 ## AddOn 安装
 
 1. 在目标 REAPER 的 Options 菜单选择 Show REAPER resource path，记下打开的资源目录。独立版使用自己的 `Profile`。保存工作并退出这个实例。
-2. 已装掌机时，先备份原有的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。如果已安装其他 MCP 试用版，把旧的 `Scripts\MarineMCP` 和 `UserPlugins\reaper_marine_read.dll` 也移到备份目录。
+2. 已装掌机时，先备份原有的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。如果已安装旧版 MARINE MCP，把旧的 `Scripts\MarineMCP` 和 `UserPlugins\reaper_marine_read.dll` 也移到备份目录。
 3. 目标资源目录缺少 `UserPlugins` 或 `Scripts` 时，请先创建对应文件夹。复制包内 `Profile\UserPlugins\reaper_marine_read.dll` 到目标的 `UserPlugins`，复制整个 `Profile\Scripts\MarineMCP` 到目标的 `Scripts`。没有掌机时继续第 4 步。已装同一构建的主题和掌机时核对同路径的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`，保留原有 assets。其他版本的掌机须先用配套主题包升级。不要覆盖整个资源目录。
 4. 在**目标资源目录**内双击 `Scripts\MarineMCP\Setup_MCP.cmd`，完成后重启该实例。请从这里运行设置和检查脚本，直接运行解压目录中的副本会把客户端指向解压目录。扩展不改键位。
 

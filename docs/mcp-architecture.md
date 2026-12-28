@@ -1,6 +1,6 @@
 # MARINE // Pocket Stage 的 MCP 架构与开发方向
 
-> **设计文档。** 本文保留从 4.9.2 Preview 开始的设计取舍和后续方向。Windows 可选扩展 MARINE MCP 已实现工程查询、受控写入、范围授权、音频测量、包络和本地导出。实际支持范围以[当前预览说明](mcp.md)、[工具定义](../src/mcp/server.py)和[接口与测试记录](mcp-lab.md)为准。后文的示意报文和未来目标不构成当前版本承诺。
+> **设计文档。** 本文保留从 4.9.2 Preview 开始的设计取舍和后续方向。Windows 可选扩展 MARINE MCP 已实现工程查询、受控写入、范围授权、音频测量、包络和本地导出。实际支持范围以[当前版本说明](mcp.md)、[工具定义](../src/mcp/server.py)和[接口与测试记录](mcp-lab.md)为准。后文的示意报文和未来目标不构成当前版本承诺。
 
 这里的 MCP 指 Model Context Protocol。下文用“调音台”指 REAPER 的 Mixer Control Panel，避免两个缩写混淆。
 

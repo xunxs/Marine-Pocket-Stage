@@ -2,7 +2,7 @@
 
 [Packages](README.en.md#choose-a-package) · [First connection](#first-connection) · [Recovery](#recovery)
 
-Your client launches a local Python server over **stdio**. REAPER 7 x64 controls access through matching native and Lua components. Remote HTTP serving and OAuth are outside this preview.
+Your client launches a local Python server over **stdio**. REAPER 7 x64 controls access through matching native and Lua components. MARINE MCP does not support remote HTTP connections or OAuth.
 
 Other programs under your Windows account may access the session. Keep session files private. Clients may forward results to cloud models. Sharing WAV clips requires authorization and `scope.render.recipient` set to `mcp_client`.
 

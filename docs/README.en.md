@@ -2,7 +2,7 @@
 
 [简体中文](../README.md) · [Packages](#choose-a-package) · [Try the panel](#try-the-panel) · [Connect AI](#connect-ai) · [MIT](../LICENSE) · [Asset notices](../NOTICE.md)
 
-**Day and night themes for REAPER 7, with a dockable pixel-art panel.** This [local preview](../README.md#本地预览选包) is for Windows x64. The themes and panel work without Python or AI.
+**Day and night themes for REAPER 7, with a dockable pixel-art panel.** Use the themes and panel on [Windows x64 or macOS](../README.md#选择安装包) without Python or AI. MCP is optional on Windows.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/pocket/night.png">
@@ -13,23 +13,28 @@
 
 ## Choose a package
 
-Install [REAPER 7 for Windows x64](https://www.reaper.fm/download.php) first. The main branch is a source preview. For downloads, see [public releases](https://github.com/xunxs/Marine-Pocket-Stage/releases). If you have the Windows test build, use the ZIPs provided alongside `BUILD.json`.
+Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [release page](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.1.0) and choose a ZIP by its filename ending under **Assets**. Use REAPER 7 Universal on Mac.
 
 | Package | What you get |
 | --- | --- |
-| **`Full_Win64`** | Both themes, the panel and optional MCP. About 12 MB, including the offline manual (`Guide.html`). |
-| `Theme_Win64` | Both themes and the panel. |
-| `AddOn_Win64` | MCP for an existing Windows test profile. [Install in the target profile](mcp.en.md#addon) before running setup. |
+| **`Full_Win64`** | Both themes, the panel and optional MCP on Windows x64. No separate AddOn needed. |
+| `Theme_Win64` | Both themes and the panel for Windows x64. |
+| `AddOn_Win64` | MCP for an existing Windows x64 profile. [Install in the target profile](mcp.en.md#addon) before running setup. |
+| `Theme_macOS` | Both themes and the panel for macOS 11 or later. [Mac setup in Chinese](macos.md). |
 
-Full already includes MCP. The three ZIP names share a build ID starting with `R`. Check it against `BUILD.json` and verify the downloads against `SHA256SUMS.txt`. The [root README](../README.md) lists the panel and MCP versions.
+The four ZIPs in this [release](https://github.com/xunxs/Marine-Pocket-Stage/releases) share a build ID starting with `R`. Check it against `BUILD.json` and verify the downloads against `SHA256SUMS.txt`. The [root README](../README.md) lists the panel and MCP versions.
 
 ## Try the panel
 
-Extract Full or Theme into a new writable folder. Double-click **`Start.cmd`** to open REAPER in a separate `Profile`. Skip `Install.lua` for a trial. Check audio and plug-in settings before opening a project copy.
+Extract Full or Theme into a new writable folder. Double-click **`Start.cmd`** on Windows or **`Start.command`** on Mac to open REAPER in a separate `Profile`. Skip `Install.lua` for a trial. Check audio and plug-in settings before opening a project copy. Open `Guide.html` for the offline manual in Chinese.
+
+**Upgrading?** Back up your projects, REAPER resource folder and client settings. Keep the old `Profile` separate. To update your regular REAPER installation, run `Install.lua` from the matching Theme package via the action list and restart REAPER. Update MCP components together and check your client paths.
+
+The Mac package includes an experimental wallpaper feature. Its extension is not notarized by Apple. Mac tests use an isolated REAPER 7.86 profile on Apple silicon and Intel to check startup, all six tabs, theme switching, hiding and reopening the panel, and the measured level of a test tone. Physical audio interfaces and Chinese input methods are outside that scope. MCP and smooth wheel scrolling are available only on Windows x64.
 
 1. Create two tracks in the blank project. Click a name in **TRACKS** to select that track in REAPER.
 2. Click the wings in the top bar to give the current tool the whole window. Click again to bring the transport back. Use the small window icon next to the wings for a vertical layout.
-3. Switch between **DAY** and **NIGHT**. The button names the theme you will switch to. In REAPER’s main window, press **Ctrl+Shift+P** to hide or restore the panel.
+3. Switch between **DAY** and **NIGHT**. The button names the theme you will switch to. In REAPER’s main window, press **Ctrl+Shift+P** on Windows or **⌘+Shift+P** on Mac to hide or restore the panel.
 
 <p align="center">
   <a href="images/pocket/tracks.png"><picture><source media="(min-width: 920px)" srcset="images/pocket/tracks.png" width="208"><img src="images/pocket/tracks.png" width="156" alt="TRACKS · Track list with Kick selected"></picture></a>
@@ -40,7 +45,7 @@ Extract Full or Theme into a new writable folder. Double-click **`Start.cmd`** t
 
 [TRACKS](../README.md#tracks-轨道) · [FX RACK](../README.md#fx-rack-插件编组) · [ROUTING](../README.md#routing-路由) · [SAMPLES](../README.md#samples-采样库)
 
-Open an image at full size, or use the links above for detailed controls in Chinese. The examples use Pocket Stage revision 28 and Windows preview test fixtures. Some meters and transport states are simulated. The packages contain no demo project or music.
+Open an image at full size, or use the links above for detailed controls in Chinese. The screenshots come from Pocket Stage revision 28 and pre-release test projects on Windows. Some meters and transport states are simulated. The packages contain no demo project or music.
 
 **Find a sound.** With the panel focused, press `/` to search across tracks, plug-ins and samples. Use the arrow keys to highlight results. On a plug-in, `Enter` adds it to the track shown under **TARGET**. In **SAMPLES**, use **+ KEEP** to put up to six choices in **BASKET**.
 
@@ -50,7 +55,7 @@ Open an image at full size, or use the links above for detailed controls in Chin
 
 ## Connect AI
 
-Start with read-only access. With Full, run `Setup_MCP.cmd` from the extracted root using 64-bit Python 3.11 or newer (3.12 recommended). Setup needs internet access. When it says **Ready**, select your project and choose **MCP OFF → READ** in the top bar. Follow the [client setup instructions](mcp.en.md#first-connection).
+On Windows x64, start with read-only access. With Full, run `Setup_MCP.cmd` from the extracted root using 64-bit Python 3.11 or newer (3.12 recommended). Setup needs internet access. When it says **Ready**, select your project and choose **MCP OFF → READ** in the top bar. Follow the [client setup instructions](mcp.en.md#first-connection).
 
 Try asking for the project tempo, time signature and track count. To review edits, switch to **ASK**, reconnect your client and inspect the preview before approving it. Hiding the panel leaves access active. Select **OFF** to disconnect and cancel pending or running tasks. A client may forward project data to a cloud model.
 
