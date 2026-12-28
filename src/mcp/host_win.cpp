@@ -44,6 +44,7 @@ constexpr size_t maxRequest=256*1024, maxReply=512*1024;
 constexpr int deadline=2500;
 constexpr wchar_t className[]=L"MarineMCPReadOnlyDispatcher";
 static int (*reg)(const char *,void *);
+static void *(*lookup)(const char *);
 static const char *(*resource)();
 static const char *(*iniFile)();
 static void *(*project)(int,char*,int);
@@ -269,6 +270,25 @@ static void *replyArgs(void **args,int n){if(n==1)reply((const char*)args[0]);re
 static char claimDef[]="const char*\0\0\0Claim the fixed MARINE Action payload.\0";
 static char replyDef[]="void\0const char*\0result\0Return a result for this MARINE invocation.\0";
 
+// Resolve at use, since the optional Deck extension can load after the MCP.
+// Only the active fixed Action gets a boolean. No path crosses that boundary.
+using DeckSource=const char *(*)(const char *);
+static DeckSource deckSource(){
+    return reinterpret_cast<DeckSource>(lookup("MarineDeck_RenderSourceV1"));
+}
+static std::string deckState(){
+    auto read=reinterpret_cast<const char *(*)()>(lookup("MarineDeck_CompareState"));
+    const char *value=read ? read() : "";
+    return value ? value : "?";
+}
+static bool inMix(){
+    if(GetCurrentThreadId()!=uiThread || !active || !taken || !current())return false;
+    auto source=deckSource();
+    return source && source(deckState().c_str());
+}
+static void *inMixArgs(void**,int n){return reinterpret_cast<void*>(intptr_t(n==0 && inMix()));}
+static char inMixDef[]="bool\0\0\0Can the current IN MIX source be validated for an approved offline copy?\0";
+
 static ULONGLONG audioMicros(){
     using namespace std::chrono;
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
@@ -324,10 +344,13 @@ static std::string measure(uint64_t id,const std::string &cmd,ULONG caller,ULONG
         measurement.stopAt=stopAt;
         measurement.revision=audioRevision(bound);
         measurement.transport=playState();
+        measurement.compare=deckState();
         measurement.reply=handle(cmd,caller);
         if(measurement.reply.rfind("@pcm ",0)!=0)return std::move(measurement.reply);
     }
     auto result=audioReply(cmd,measurement.reply,&measurement);
+    if((cmd.size()<2 || cmd.compare(cmd.size()-2,2," p")!=0) &&
+        measurement.compare!=deckState())return failure("SOURCE_CHANGED");
     // Timer 1 belongs to the sample picker. A low-priority timer lets input
     // and repaint messages run before resuming the same pipe request.
     if(result.empty() && !timerMode && !SetTimer(dispatchWindow,id+1,USER_TIMER_MINIMUM,nullptr))return busyError;
@@ -572,12 +595,15 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"APIdef_MarineRead_ParamPage",paramPageDef},
     {"API_MarineRead_Sample",(void*)sample::read},{"APIvararg_MarineRead_Sample",(void*)sample::args},
     {"APIdef_MarineRead_Sample",sample::def},
+    {"API_MarineRead_InMix",(void*)inMix},{"APIvararg_MarineRead_InMix",(void*)inMixArgs},
+    {"APIdef_MarineRead_InMix",inMixDef},
     {"hookcommand",(void*)command},{"toggleaction",(void*)state},
     {"projectconfig",&observer}
 };
 static size_t registered=0,hotkeys=0;
 static bool install(HINSTANCE instance,Host *h){
     reg=h->reg; mainWindow=h->main; module=instance; uiThread=GetCurrentThreadId();
+    lookup=h->get;
     audioTrackGuid=(decltype(audioTrackGuid))h->get("GetTrackGUID");
     installAudio(h);
     installParamPage(h);

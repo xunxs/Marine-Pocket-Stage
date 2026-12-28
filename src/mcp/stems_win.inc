@@ -15,7 +15,7 @@ struct StemDelivery {
     std::vector<Item> items;
     std::vector<sample::Object> parents;
     fs::path media,rpp;
-    std::string header,identity;
+    std::string header,identity,source;
     unsigned start=0,frames=0,staged=0,delivered=0;
     bool verified=false;
 
@@ -26,6 +26,10 @@ struct StemDelivery {
         std::string part;
         if(!std::getline(request,part,',') || !std::getline(request,part,','))return false;
         while(std::getline(request,part,',')){
+            if(request.eof() && (part=="p" || part=="b")){
+                source=part=="p" ? "project" : "in_mix";
+                break;
+            }
             auto &item=items.emplace_back();
             item.name=part+".wav";
             // Output stems are single ASCII names. Sampler paths may have subfolders.
@@ -204,6 +208,9 @@ struct StemDelivery {
     }
     std::string receipt(bool pending,bool running=false) const{
         std::string fields=R"("files_created":)"+std::to_string(delivered)+R"(,"files":[)";
+        // A stopped group can have a delivered prefix and no longer carry
+        // the preview window. Keep its source even in partial receipts.
+        if(!source.empty())fields=R"("source":")"+source+"\","+fields;
         unsigned index=0;
         for(const auto &item:items){
             if(index)fields+=",";
@@ -214,7 +221,9 @@ struct StemDelivery {
                 auto db=[](double x){return x>0 ? std::to_string(20*std::log10(x)) : std::string("null");};
                 fields+=R"(,"start_frame":)"+std::to_string(start)+R"(,"frames":)"+std::to_string(frames)+
                     R"(,"audio":{"sample_peak_dbfs":)"+db(item.peak)+R"(,"rms_dbfs":)"+db(item.rms)+
-                    R"(,"over_0_dbfs":)"+(item.peak>1?"true":"false")+"}";
+                    R"(,"over_0_dbfs":)"+(item.peak>1?"true":"false");
+                if(!source.empty())fields+=R"(,"source":")"+source+"\"";
+                fields+="}";
             }
             if(!running && !item.temp.empty()){
                 pending=true;

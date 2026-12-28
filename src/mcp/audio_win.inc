@@ -69,7 +69,7 @@ struct Measurement {
     ULONGLONG stopAt=0;
     int revision=0,transport=0;
     size_t done=0,failed=0;
-    std::string reply,items,retry;
+    std::string reply,items,retry,compare;
     const char *aborted=nullptr;
     const char *check(){
         if(aborted)return aborted;
@@ -188,6 +188,7 @@ static std::string audioReply(const std::string &cmd,const std::string &reply,Me
     json.pop_back();
     auto summary=R"("audio":{"stems":[)"+items+"]";
     if(batch){
+        if(cmd.size()>2 && cmd.compare(cmd.size()-2,2," p")==0)summary+=R"(,"source":"project")";
         summary+=std::string(R"(,"partial":)")+(batch->failed ? "true" : "false")+
                  R"(,"failed_count":)"+std::to_string(batch->failed)+
                  R"(,"retryable_track_refs":[)"+batch->retry+"]";

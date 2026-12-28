@@ -7,7 +7,7 @@
 namespace mix = marine_compare;
 using namespace marine_preview;
 static int alive, project, item, take, transport;
-static bool fail, render;
+static bool fail, render, otherTab;
 static PCM_source *source;
 static char saved;
 
@@ -132,7 +132,7 @@ int main() {
             return new Signal(p,1.0,1.0,1.0);
         return nullptr;
     };
-    mix::current=[](int n,char *,int)->void *{return n==-1 || render ? &project : nullptr;};
+    mix::current=[](int n,char *,int)->void *{return (n==-1 && !otherTab) || render ? &project : nullptr;};
     mix::count=[](void *){return 1;};
     mix::selected=[](void *,int)->void *{return &item;};
     mix::activeTake=[](void *)->void *{return &take;};
@@ -160,6 +160,23 @@ int main() {
         source->GetSamples(&block);
         assert(sample==.2);
     }
+    // A status reader must not own, renew or restore the comparison.
+    assert(!std::strcmp(mix::compareState(),"?")); // missing take identity
+    static constexpr char guid[]="{12345678-1234-5678-9ABC-DEF012345678}";
+    mix::takeString=[](void *t,const char *key,char *text,bool set) {
+        assert(t==&take && !std::strcmp(key,"GUID") && !set);
+        std::memcpy(text,guid,sizeof(guid));
+        return true;
+    };
+    auto snapshot=[&](int id,const char *mapping) {
+        const auto prev=mix::seen;
+        assert(mix::compareState()==std::to_string(id)+mapping+"|48000|2|"+guid);
+        assert(mix::seen==prev);
+    };
+    snapshot(token,"|0|0|100000|-1");
+    otherTab=true;
+    assert(!*mix::compareState() && mix::live.load()==source);
+    otherTab=false;
     fail=true;
     assert(mix::compare("B",token,1)==-1 && alive==2);
     fail=false;
@@ -228,9 +245,13 @@ int main() {
         assert(mix::trimSet(tk,-1200)==-1200);
         if (reason==0) transport=4;
         if (reason==1) render=true;
-        if (reason==2) mix::seen-=std::chrono::seconds(5);
+        if (reason==2) {
+            mix::seen-=std::chrono::seconds(5);
+            snapshot(tk,"|-1200|0|100000|-1");
+        }
         mix::watch();
         assert(source==original && alive==1);
+        assert(!*mix::compareState());
         transport=0;render=false;
     }
     // Removing the item while trimmed frees the Trial without leaking trim.
@@ -286,6 +307,7 @@ int main() {
     checkFrames(1.995-2./48000,0.,.5); // the seam falls within the block
     assert(source->GetLength()==2.);
     assert(mix::alignSet(aligned,-5000,100000,513)==0);
+    snapshot(aligned,"|0|-5000|100000|513");
     checkFrames(.005-2./48000,0.,.5);
     checkFrames(0.,0.,0.);
     // A one-frame delta can round either way in the microsecond API.
@@ -356,6 +378,7 @@ int main() {
     assert(lastShift && std::fabs(lastShift->shift-1.25)<1e-9);
     // Trim still applies after the mapping, before track FX.
     assert(mix::trimSet(synced,-1200)==-1200);
+    snapshot(synced,"|-1200|0|125000|0");
     mb.time_s=0; mb.samples_out=0; blockBuf[0]=0;
     source->GetSamples(&mb);
     assert(std::abs(blockBuf[0]-.5*std::pow(10.,-1200./2000.))<1e-9);

@@ -46,6 +46,7 @@ end
 local function requireThat(ok,code)
   if not ok then error({error=code},0) end
 end
+--@@TEMPORARY@@
 local function label(s)
   if not s or s:find("[A-Za-z]:[/\\]") or s:match("^/") or s:match("^\\\\") then
     return "[hidden]"
@@ -317,9 +318,11 @@ local function read()
     end
 
     if op=="measure" then
-      requireThat(not a[8] and (a[5]=="pre_fx" or a[5]=="post_fx" or a[5]=="post_fader"),"BAD_QUERY")
+      requireThat(not a[9] and (not a[8] or a[8]=="p")
+        and (a[5]=="pre_fx" or a[5]=="post_fx" or a[5]=="post_fader"),"BAD_QUERY")
       result.window=window(a[6],a[7])
       result.window.position=a[5]
+      reader.measureSource(proj,result.window,a[8],targets,ref)
     end
     local function describe(id)
       local t=targets[id]

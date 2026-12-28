@@ -1,5 +1,9 @@
 -- No write API. Model only the bits of REAPER touched by the read Action.
-local r={MarineRead_ParamPage=false}
+local r={MarineRead_ParamPage=false,MarineDeck_CompareState=false,MarineRead_InMix=false}
+function r.GetExtState(section,key)
+  assert(section=="MarinePocketStage" and key:match("^tempV1:"))
+  return ""
+end
 reaper=setmetatable(r,{__index=function(_,k) error("unexpected API "..k) end})
 local project,tracks,master,voice,fault
 local function guid(n) return string.format("{%032X}",n) end

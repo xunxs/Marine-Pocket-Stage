@@ -146,6 +146,26 @@ static void deliverStems(const std::string &state){
         p.result=extend(R"({"state":"rendering","writes_performed":0})",group.receipt(false,true));
     }
 }
+// A ready worker result is still private. Reuse the same non-writing proof
+// used for approval, so a newer audition, FX edit or temporary solo cannot
+// publish a stale file. A selection or loop alone is not an audio dependency.
+static bool currentAudio(){
+    if(!stillValid())return false;
+    auto &p=plans.at(waiting);
+    if(usesRack(p) && !rackMatches()){cancel("RACK_OUTPUT_UNAVAILABLE","rejected");return false;}
+    const bool file=!offline.output.empty();
+    const auto phase=file ? "commit " : offline.number ? "trial " : "begin ";
+    const auto expected=file ? R"("state":"file_ready")" :
+                     offline.number ? R"("state":"candidate")" : R"("state":"authorized")";
+    auto checked=invokeLua(phase+p.evidence+" "+(offline.number ? offline.values+" " : "")+p.ops);
+    if(!stillValid())return false;
+    if(checked.find(expected)==checked.npos){
+        cancel(file && checked.find(R"("error":"OUTPUT_EXISTS")")!=checked.npos ?
+               "OUTPUT_EXISTS" : "SOURCE_CHANGED","rejected");
+        return false;
+    }
+    return true;
+}
 static void countdown(){
     if(!stillValid())return;
     reviewUI.refresh();
@@ -154,6 +174,13 @@ static void countdown(){
         try{
             state=offline.read();
             if(state=="stage" || state=="deliver"){deliverStems(state);return;}
+            if(state=="single" || state=="ready"){
+                if(!currentAudio())return;
+                if(state=="single"){
+                    if(auto err=publish(offline.root/"output.wav",offline.output)){cancel(err,"rejected");return;}
+                    state="published";
+                }
+            }
         }catch(const fs::filesystem_error &){cancel("OUTPUT_FAILED","rejected");return;}
         if(!state.empty()){
             if(state=="published"){fileDone(plans.at(waiting),offline.reply);return;}
@@ -242,10 +269,13 @@ static bool showReview(const std::string &id,ULONG caller,const std::string &sum
                         scoped ? L"授权此范围" : output ? L"生成本地文件" : L"应用这批修改",3);
     if(!approveButton || !clockLabel || !SetTimer(reviewWindow,1,180,nullptr))return false;
     countdown();
-    if(!reviewWindow || !reviewUI.show(!autoApprove))return false;
+    // The user may only be trying an out-of-project file. AUTO for the
+    // project never implicitly includes that uncommitted source.
+    const bool automatic=autoApprove && !usesMix(plans.at(id));
+    if(!reviewWindow || !reviewUI.show(!automatic))return false;
     // A scoped task still needs the existing timer and A/B controls. Keep the
     // window hidden until the user asks for status. Never bypass Lua checks.
-    if(autoApprove && stillValid())executeReviewed();
+    if(automatic && stillValid())executeReviewed();
     return true;
 }
 // Called with the dispatch/reentrancy guard held, for both approval modes.
@@ -271,7 +301,9 @@ static void executeReviewed(){
                 }catch(const fs::filesystem_error &){cancel("OUTPUT_UNAVAILABLE","rejected");return;}
                 if(!stillValid())return;
             }
-            if(!offline.queue(p,0,"",checked)){cancel("RENDERER_UNAVAILABLE","rejected");return;}
+            if(!offline.queue(p,0,"",checked)){
+                cancel(usesMix(p) ? "DECK_SOURCE_UNAVAILABLE" : "RENDERER_UNAVAILABLE","rejected");return;
+            }
             task.active=true;p.until=GetTickCount64()+600000;
             ShowWindow(approveButton,SW_HIDE);
             SetWindowTextW(GetDlgItem(reviewWindow,2),L"终止任务");
@@ -292,7 +324,7 @@ static void executeReviewed(){
             else if(stillValid()){
                 task.limit=rounds;task.write=write;task.active=true;
                 if(native && !offline.queue(p,0,"",p.result)){
-                    cancel("RENDERER_UNAVAILABLE","rejected");
+                    cancel(usesMix(p) ? "DECK_SOURCE_UNAVAILABLE" : "RENDERER_UNAVAILABLE","rejected");
                     return;
                 }
                 p.until=GetTickCount64()+1000*seconds;
@@ -414,6 +446,7 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         // Keeping the baseline ends any active scope without running the writer.
         if(verb!="select")return failure("UNKNOWN_ROUND");
         const bool release=p.listenOnce && offline.share;
+        if(release && !currentAudio())return linked(id,p);
         finishComparison(p);
         // Only the caller that actually closed this live share may attach
         // its WAV. Never store this flag in a replayable status receipt.
@@ -474,6 +507,9 @@ static std::string clip(const std::string &args,ULONG caller,bool binary,bool si
        plans.at(id).key!=key || !offline.share || plans.at(id).listenOnce!=single)return failure("AUDIO_NOT_AUTHORIZED");
     if(!offline.reply.empty())return failure("RENDER_PENDING");
     if(round && round!=task.rounds.size())return failure("ROUND_UNAVAILABLE");
+    // A one-shot WAV stays private in the adapter until select 0 checks the
+    // complete clip. Normal multi-part fetches have no such final handshake.
+    if(!single && !currentAudio())return linked(id,plans.at(id));
     auto &s=round ? audition.candidate : audition.baseline;
     const size_t count=rate*2*(binary?2:1);
     size_t start=part*count;
@@ -548,7 +584,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
         Plan plan{args,evidence,"","",now+ttl*1000,single};
         if(usesRack(plan) && !rackMatches())return failure("RACK_OUTPUT_UNAVAILABLE");
         plans.emplace(id,std::move(plan));
-        auto mode=autoApprove ? "automatic" : "required";
+        auto mode=autoApprove && !usesMix(plans.at(id)) ? "automatic" : "required";
         if(single)res=extend(res,R"("listen_once":true)");
         return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl)+",\"review_seconds\":"+std::to_string(reviewSeconds));
     }

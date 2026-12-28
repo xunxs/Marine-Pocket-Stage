@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <new>
+#include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 #include "deck_preview.h"
 
@@ -33,8 +36,10 @@ static PCM_source *(*sourceOf)(void *);
 static bool (*setSource)(void *,PCM_source *);
 static double (*takeInfo)(void *,const char *);
 static double (*itemInfo)(void *,const char *);
+static bool (*takeString)(void *,const char *,char *,bool);
 static void (*refresh)(void *);
 static int (*registration)(const char *,void *);
+static bool watching=false;
 
 // M03 candidate audition mapping: the host still reads the take at its own
 // offset/rate, while this wrapper maps that source time to the candidate:
@@ -72,6 +77,11 @@ public:
     std::atomic<int> trim{0};
     std::atomic<Align *> align{nullptr};
     std::vector<Align *> aligns;
+#ifdef _WIN32
+    // Only an explicitly approved offline audition may reopen this source.
+    // A live comparison still works when there is no stable file on disk.
+    BY_HANDLE_FILE_INFORMATION identity{};
+#endif
     Trial(void *p,void *i,void *t,PCM_source *a,PCM_source *b):
         project(p),item(i),take(t),original(a),trial(b) {}
     ~Trial() override {
@@ -336,6 +346,54 @@ static bool same(Trial *s) {
         count(s->project)==1 && selected(s->project,0)==s->item &&
         activeTake(s->item)==s->take && attached(s);
 }
+// Read-only, current project only. No heartbeat, selection, path or restore.
+// Serialize the mapping actually used by the audio thread, not a UI setting.
+static const char *compareState() {
+    auto *s=live.load();
+    if (!s || current(-1,nullptr,0)!=s->project) return "";
+    if (!attached(s) || !s->original) return "?";
+    char guid[64]{};
+    if (!takeString || !takeString(s->take,"GUID",guid,false) || std::strlen(guid)!=38) return "?";
+    auto *a=s->align.load(std::memory_order_acquire);
+    const int flags=a ? int(a->preserve)+(a->sync ? ALIGN_SYNC : a->transient ? ALIGN_TRANSIENT : 0) : -1;
+    static char value[192];
+    std::snprintf(value,sizeof(value),"%d|%d|%d|%d|%d|%.17g|%d|%s",sequence,
+        s->trim.load(),a ? int(std::lround(a->delta*1e6)) : 0,
+        a ? int(std::lround(a->rate*100000)) : 100000,flags,
+        s->original->GetSampleRate(),s->original->GetNumChannels(),guid);
+    return value;
+}
+#ifdef _WIN32
+static bool fileInfo(const char *file,BY_HANDLE_FILE_INFORMATION &v) {
+    if (!file || !*file) return false;
+    int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,file,-1,nullptr,0);
+    if (n<4 || n>32767) return false;
+    std::wstring path(n,L'\0');
+    if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,file,-1,path.data(),n) ||
+        path[1]!=L':' || (path[2]!=L'\\' && path[2]!=L'/')) return false;
+    HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                         nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (h==INVALID_HANDLE_VALUE) return false;
+    bool ok=GetFileInformationByHandle(h,&v) && (v.nFileSizeLow || v.nFileSizeHigh)
+        && (v.nFileIndexHigh || v.nFileIndexLow) && !(v.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY);
+    CloseHandle(h);
+    return ok;
+}
+// Native host-to-host only. No ReaScript binding, caller-provided path, or
+// client-visible location. The bridge pins the file while the worker reads it.
+static const char *renderSource(const char *expected) {
+    auto *s=live.load();
+    if (!expected || !s || !same(s) || std::strcmp(expected,compareState()) || *expected=='?') return nullptr;
+    const char *file=s->trial->GetFileName();
+    BY_HANDLE_FILE_INFORMATION v{};
+    const auto &old=s->identity;
+    if (!fileInfo(file,v) || v.dwVolumeSerialNumber!=old.dwVolumeSerialNumber ||
+        v.nFileIndexHigh!=old.nFileIndexHigh || v.nFileIndexLow!=old.nFileIndexLow ||
+        v.nFileSizeHigh!=old.nFileSizeHigh || v.nFileSizeLow!=old.nFileSizeLow ||
+        CompareFileTime(&v.ftLastWriteTime,&old.ftLastWriteTime)) return nullptr;
+    return file;
+}
+#endif
 static void watch() {
     auto *s=live.load();
     if (s && (!same(s) || Clock::now()-seen>std::chrono::seconds(3))) restore(s);
@@ -357,12 +415,19 @@ static int compare(const char *file,int token,int operation) {
     auto *a=s ? s->original : t ? sourceOf(t) : nullptr;
     if (!a || !a->GetFileName() || !*a->GetFileName() || a->GetSource() ||
         !a->IsAvailable() || a->GetSampleRate()<=0) return -1;
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION identity{};
+    if (!fileInfo(file,identity)) identity={};
+#endif
     auto *b=openFile(file);
     if (!b) return -1;
     if (!b->IsAvailable() || b->GetSampleRate()<=0 || b->GetLength()<=0 ||
         b->GetNumChannels()<1 || b->GetNumChannels()>2) { destroy(b); return -1; }
     auto *next=new(std::nothrow) Trial(p,i,t,a,b);
     if (!next) { destroy(b); return -1; }
+#ifdef _WIN32
+    next->identity=identity;
+#endif
     if (!setSource(t,next)) { next->original=nullptr; delete next; return -1; }
     if (s) { s->original=nullptr; delete s; }
     live.store(next);
@@ -437,6 +502,9 @@ static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
     s->align.store(a,std::memory_order_release);
     return 0;
 }
+static void *invokeState(void **,int n) {
+    return (void *)(n==0 ? compareState() : "?");
+}
 static void *invoke(void **v,int n) {
     auto integer=[&](int i){return static_cast<int>(reinterpret_cast<intptr_t>(v[i]));};
     int result=n==3 ? compare(static_cast<const char *>(v[0]),integer(1),integer(2)) : -1;
@@ -461,10 +529,18 @@ static char desc[]="int\0const char*,int,int\0file,token,operation\0Compare audi
 static char levelDesc[]="int\0const char*,int,int\0file,start_ms,window_ms\0Pre-FX source RMS in centi-dBFS for a fixed window from start_ms. -32768 error, -32767 silence.";
 static char trimDesc[]="int\0int,int\0token,centi_db\0Set temporary candidate-only audition trim (-4800..1200 centi-dB) on the current comparison, before track FX. Never saved. -32768 on error.";
 static char alignDesc[]="int\0int,int,int,int\0token,delta_us,rate_x100000,preserve\0Map the live comparison Trial: candidate time = (take source time + delta) * rate. Preserve 0/1 changes/keeps pitch. Add 256 for SYNC with zero take pitch or 512 for TRANS at unity rate with source looping respected. Probe 0,0,0,256 or 0,0,0,512 returns 1 when supported. Never saved. 0 or -32768.";
+static char stateDesc[]="const char*\0\0\0Read current IN MIX source and mapping without renewing it. Empty if none, ? if uncertain. No file paths.";
 static void shutdown() {
     if (!registration) return;
     if (auto *s=live.load()) restore(s);
-    registration("-timer",(void *)watch);
+    if (watching) registration("-timer",(void *)watch);
+    watching=false;
+    registration("-APIdef_MarineDeck_CompareState",stateDesc);
+    registration("-APIvararg_MarineDeck_CompareState",(void *)invokeState);
+    registration("-API_MarineDeck_CompareState",(void *)compareState);
+#ifdef _WIN32
+    registration("-API_MarineDeck_RenderSourceV1",(void *)renderSource);
+#endif
     registration("-APIdef_MarineDeck_Compare",desc);
     registration("-APIvararg_MarineDeck_Compare",(void *)invoke);
     registration("-API_MarineDeck_Compare",(void *)compare);
@@ -479,7 +555,7 @@ static void shutdown() {
     registration("-API_MarineDeck_CompareAlign",(void *)alignSet);
     registration=nullptr;
 }
-static void setup(int (*add)(const char *,void *),void *(*get)(const char *)) {
+static void setup(int (*add)(const char *,void *),void *(*get)(const char *),bool renderer=false) {
     if (!marine_preview::reg || registration) return;
 #define MIX_FN(name,api) if (!(name=reinterpret_cast<decltype(name)>(get(api)))) return
     MIX_FN(current,"EnumProjects");
@@ -494,8 +570,16 @@ static void setup(int (*add)(const char *,void *),void *(*get)(const char *)) {
 #undef MIX_FN
     takeInfo=reinterpret_cast<decltype(takeInfo)>(get("GetMediaItemTakeInfo_Value"));
     itemInfo=reinterpret_cast<decltype(itemInfo)>(get("GetMediaItemInfo_Value"));
+    takeString=reinterpret_cast<decltype(takeString)>(get("GetSetMediaItemTakeInfo_String"));
     registration=add;
-    if (!add("timer",(void *)watch) || !add("API_MarineDeck_Compare",(void *)compare) ||
+    watching=!renderer && add("timer",(void *)watch);
+    if ((!renderer && !watching) || !add("API_MarineDeck_Compare",(void *)compare) ||
+        !add("API_MarineDeck_CompareState",(void *)compareState) ||
+        !add("APIvararg_MarineDeck_CompareState",(void *)invokeState) ||
+        !add("APIdef_MarineDeck_CompareState",stateDesc) ||
+#ifdef _WIN32
+        !add("API_MarineDeck_RenderSourceV1",(void *)renderSource) ||
+#endif
         !add("APIvararg_MarineDeck_Compare",(void *)invoke) ||
         !add("APIdef_MarineDeck_Compare",desc) ||
         !add("API_MarineDeck_CompareLevel",(void *)levelOf) ||

@@ -5,6 +5,11 @@ namespace fs=std::filesystem;
 static bool usesRack(const Plan &p){
     return p.evidence.size()>=5 && p.evidence.compare(p.evidence.size()-5,5,"_rack")==0;
 }
+// Only the host planner writes this private suffix. Never parse client names
+// or review text to decide whether a B source requires local permission.
+static bool usesMix(const Plan &p){
+    return p.evidence.find("_deckb")!=std::string::npos;
+}
 static bool rackMatches() try {
     auto path=fs::u8path(resource())/"Effects"/rackPath;
     if(!fs::is_regular_file(path) || fs::file_size(path)!=sizeof(rackSource)-1)return false;
@@ -121,6 +126,7 @@ static std::string vstPaths(const fs::path &profile,const std::string &fallback)
 #include "stems_win.inc"
 struct Offline {
     StemDelivery stems;
+    sample::Handle sourceFile{nullptr,CloseHandle};
     bool received=false;
     fs::path root,output;
     std::vector<fs::path> tones;
@@ -131,7 +137,7 @@ struct Offline {
     ULONGLONG nextCheck=0,dialogSince=0;
     bool loading=false;
     unsigned frames=0,start=0,number=0,preRoll=0;
-    std::string position,track,reply,values;
+    std::string position,track,reply,values,source;
     bool share=false;
     ULONGLONG deadlineAt=0;
 
@@ -151,8 +157,41 @@ struct Offline {
         *this=Offline{};
         return clean;
     }
+    bool stageMix(const Plan &p,const fs::path &profile){
+        auto get=deckSource();
+        auto first=p.evidence.find("_deckb")+6;
+        auto state=p.evidence.substr(first,p.evidence.find('_',first)-first);
+        const char *file=get ? get(state.c_str()) : nullptr;
+        if(!file || !*file)return false;
+        std::string path=file;
+        HANDLE h=CreateFileW(wide(path).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+                             OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(h==INVALID_HANDLE_VALUE)return false;
+        sourceFile.reset(h);
+        file=get(state.c_str()); // recheck the live identity after pinning
+        if(!file || file!=path || GetFileType(h)!=FILE_TYPE_DISK)return false;
+        // Copy only the exact loaded Pocket Stage binary. The worker invokes
+        // the very same PCM mapping, not an approximation using take volume.
+        HMODULE deck=nullptr;
+        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(get),&deck))return false;
+        wchar_t dll[32768];
+        DWORD len=GetModuleFileNameW(deck,dll,std::size(dll));
+        const fs::path expected=profile/"UserPlugins"/"reaper_marine_deck.dll";
+        if(!len || len>=std::size(dll) || !fs::equivalent(dll,expected) ||
+           !fs::create_directory(root/"UserPlugins"))return false;
+        fs::copy_file(dll,root/"UserPlugins"/"reaper_marine_in_mix.dll");
+        // The worker profile is private and short-lived like the RPP itself.
+        // Neither the source name nor any path is in the command or reply.
+        std::ofstream meta(root/"mix",std::ios::binary);
+        meta<<path;
+        meta.close();
+        return !!meta;
+    }
     bool open(const Plan &p){
         const auto &ops=p.ops;
+        if(usesMix(p))source="in_mix";
+        else if(p.evidence.find("_deckp")!=p.evidence.npos)source="project";
         if(!saveCopy && ops.rfind("y,tone,",0)!=0)return false;
         if(!stems.items.empty()){
             output=stems.media;
@@ -198,6 +237,7 @@ struct Offline {
         fs::copy_file(dir/"Render.lua",root/"Scripts"/"__startup.lua");
         // Pair the host's discovery cache with its own VST search paths.
         auto profile=fs::u8path(resource());
+        if(usesMix(p) && !stageMix(p,profile))return false;
         for(auto name:{"reaper-install-rev.txt","reaper-vstplugins64.ini","reaper-clap-win64.ini","reaper-jsfx.ini"})
             if(fs::is_regular_file(profile/name))fs::copy_file(profile/name,root/name);
         // Multi-plugin modules also need the host's per-module list of class IDs.
@@ -266,6 +306,7 @@ struct Offline {
             R"(,"duration_ms":)"+std::to_string(frames/48)+R"(,"channels":2,"sample_rate_hz":48000)";
         if(preRoll)fields+=R"(,"pre_roll_ms":)"+std::to_string(preRoll);
         if(track!="-")fields+=R"(,"track_ref":")"+track+"\"";
+        if(!source.empty())fields+=R"(,"source":")"+source+"\"";
         return fields;
     }
     // Run once on rejection, before dismiss() tears down the worker. Its fresh
@@ -380,9 +421,10 @@ struct Offline {
                 if(peak>1)reply.replace(warnings,emptyWarnings.size(),R"("warnings":["SAMPLE_PEAK_OVER_0_DBFS"])");
                 reply.pop_back();
                 reply+=R"(,"audio":{"sample_peak_dbfs":)"+db(peak)+R"(,"rms_dbfs":)"+db(rms)+
-                       R"(,"over_0_dbfs":)"+(peak>1?"true":"false")+"}}";
-                if(const char *err=publish(root/"output.wav",output))return err;
-                return "published";
+                       R"(,"over_0_dbfs":)"+(peak>1?"true":"false");
+                if(!source.empty())reply+=R"(,"source":")"+source+"\"";
+                reply+="}}";
+                return "single"; // recheck the original before first publication
             }
             if(code.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")==std::string::npos)return code;
         }

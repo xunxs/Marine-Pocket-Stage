@@ -281,6 +281,46 @@ local function synth(w,index)
   requireOK(file:close(),"OUTPUT_FAILED")
 end
 
+-- Only this disposable worker may attach the approved B after validating
+-- the ordinary A snapshot. Reuse the native Trial, including pre-FX trim,
+-- transient offset, pitch mode and looping. Never substitute A on failure.
+local function attachMix(request)
+  local evidence=request:match("^%S+ %S+ %S+ (%S+)")
+  local expected=evidence and evidence:match("_deckb([^_]+)")
+  local err="DECK_SOURCE_UNAVAILABLE"
+  requireOK(expected and r.MarineDeck_CompareState and r.MarineDeck_CompareState()=="",err)
+  local trim,offset,rate,flags,id=expected:match("^%d+|(%-?%d+)|(%-?%d+)|(%d+)|(%-?%d+)|[%d.]+|%d+|({[%x%-]+})$")
+  requireOK(id,err)
+  local item
+  for i=0,r.CountMediaItems(0)-1 do
+    local it=r.GetMediaItem(0,i)
+    local take=r.GetActiveTake(it)
+    if take then
+      local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+      if ok and guid==id then requireOK(not item,err);item=it end
+    end
+  end
+  requireOK(item,err)
+  local f=io.open(root.."mix","rb")
+  requireOK(f,err)
+  local path=f:read(131073)
+  f:close()
+  requireOK(path and #path<=131072 and not path:find("%z"),err)
+  r.SelectAllMediaItems(0,false)
+  r.SetMediaItemSelected(item,true)
+  requireOK(r.CountSelectedMediaItems(0)==1 and r.GetSelectedMediaItem(0,0)==item,err)
+  local token=r.MarineDeck_Compare(path,0,1)
+  requireOK(token and token>0,err)
+  if flags~="-1" then
+    requireOK(r.MarineDeck_CompareAlign(token,tonumber(offset),tonumber(rate),tonumber(flags))==0,err)
+  end
+  requireOK(r.MarineDeck_CompareTrim(token,tonumber(trim))==tonumber(trim),err)
+  local value=expected:gsub("^%d+",tostring(token))
+  requireOK(r.MarineDeck_CompareState()==value,err)
+  return function()
+    requireOK(r.MarineDeck_CompareState()==value and r.MarineDeck_Compare("",token,0)==0,"SOURCE_CHANGED")
+  end
+end
 local function run(n,request)
   if n>0 then r.Main_openProject("noprompt:"..project) end
   local _,path=r.EnumProjects(-1,"")
@@ -360,7 +400,9 @@ local function run(n,request)
     requireOK(target:sub(1,#root)==root and tonumber(suffix)==(w.track_number or 0),"RENDER_TARGET_MISMATCH")
     requireOK(not r.file_exists(target),"OUTPUT_EXISTS")
   end
+  local finish=w.source=="in_mix" and attachMix(request)
   r.Main_OnCommand(42230,0)
+  if finish then finish() end
   if files then
     requireOK(r.GetSetProjectInfo(0,"RENDER_SETTINGS",0,false)==mode,"RENDER_SETTINGS")
     checkDirectory(dir,expected)

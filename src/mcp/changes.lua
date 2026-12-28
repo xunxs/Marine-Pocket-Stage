@@ -16,6 +16,12 @@ if proposing then
   requireThat(table.concat(values,",")==packed,"BAD_VALUES")
   first=first+1
 end
+-- Only explicit source choices carry a suffix. Older Actions reject them.
+local choice,monitor
+if a[first] and (a[first]:find("^q,") or a[first]:find("^y,render,") or a[first]:find("^y,stems,")) then
+  choice=a[first]:match(",([pb])$")
+  if choice then a[first]=a[first]:sub(1,-3) end
+end
 if a[first] and a[first]:sub(1,2)=="q," then
   local rounds,seconds,write,start,length=a[first]:match("^q,(%d+),(%d+),([01]),(%d+),(%d+)$")
   rounds,seconds=tonumber(rounds),tonumber(seconds)
@@ -48,6 +54,8 @@ if a[first] and a[first]:sub(1,2)=="q," then
     result.window=scope.render
   end
   result.scope=scope
+  requireThat(not choice or native,"BAD_SCOPE")
+  if scope.render and not native then reader.audioSource(proj,nil,false) end
   first=first+1
 end
 requireThat(scope or not (proposing or op=="begin"),"BAD_SCOPE")
@@ -223,6 +231,7 @@ local function renderCurrent()
   protect(nil)
 end
 local function inspectRender(native)
+  monitor=reader.output(proj,choice,native)
   for _,point in ipairs(native.targets or {native}) do
     if point.track_ref then
       local source=target(point.track_ref)
@@ -432,7 +441,16 @@ local function inspectRender(native)
             start_ms=r.GetMediaItemInfo_Value(it,"D_POSITION")*1000},0)
         end
       end
-      if native.targets then mixItem(it,take,source,rate,channels) end
+      if native.targets then
+        -- A Trial reports B's format, but SaveState always writes A. Verify
+        -- the real A snapshot before replaying any local B in the worker.
+        if source and monitor.take then
+          local ok,id=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+          check(ok,"SOURCE_UNAVAILABLE")
+          if id==monitor.take then rate,channels=monitor.hz,monitor.channels end
+        end
+        mixItem(it,take,source,rate,channels)
+      end
       progress.media_checked=progress.media_checked+1
       checkpoint()
     end
@@ -1319,6 +1337,7 @@ elseif #steps==0 and not (checking and (#satisfiedRoutes>0 or #satisfiedGains>0 
   result.state="already_satisfied";return result
 end
 -- Length-prefixed facts, not a whole-project revision. Keep this private.
+if monitor and monitor.note then table.insert(notes,1,monitor.note) end
 local evidence=table.concat(dependencies)
 if native and #evidence>=4096 then
   -- Same byte-for-byte proof without a Lua formatter call for every byte.
@@ -1339,6 +1358,13 @@ if native then
     local tag=renderStamp(false,previous,renderCurrent)
     renderCurrent()
     if exporting then tag=string.format("%016x",fold(fold(5381,tag),exporting)) end
+    local now=reader.audioSource(proj,choice,true)
+    -- An explicit request for project A depends only on A. Changing an
+    -- excluded B's trim must not invalidate it.
+    if choice=="b" then
+      check(now.state==monitor.state and now.match==monitor.match,"SOURCE_CHANGED")
+      tag=tag.."_deckb"..now.state..(now.match and "_matched" or "")
+    elseif choice=="p" then tag=tag.."_deckp" end
     -- Private dependency marker for the host, never a caller-provided path.
     if needsRack then tag=tag.."_rack" end
     if checking and expected:match("^([^_]+)_")==evidence and expected~=evidence.."_"..tag then
