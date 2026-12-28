@@ -3,6 +3,8 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS && -d "$RUNNER_TEMP" ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+test "$(uname -m)" = "$EXPECTED_ARCH"
+echo "Testing $(sw_vers -productVersion) $(uname -m), commit $GITHUB_SHA"
 python3 build_release.py --verify --out build/candidate
 shopt -s nullglob
 packages=(build/candidate/*_Theme_macOS.zip)
@@ -89,12 +91,48 @@ for i in {1..90}; do
     fi
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 20 || "$i" == 60 ]]; then
+  if [[ "$i" == 15 || "$i" == 40 || "$i" == 70 ]]; then
     echo "Waiting for REAPER UI ($i seconds)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true
     if sample "$host" 1 -file "$sandbox/startup.txt"; then
-      awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
+      # A fresh Intel Mac may ask for permission to install ReWire. Only
+      # cancel a REAPER-labelled request while our own host waits on it.
+      if [[ "$MARINE_PROBE_ARCH" == x86_64 && ! -f Profile/boot.log &&
+            "$(ps -ww -p "$host" -o command=)" == *"$sandbox/REAPER.app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]] &&
+         grep -q 'doRewireDeviceInstall' "$sandbox/startup.txt" &&
+         grep -q 'AuthorizationCopyRights' "$sandbox/startup.txt"; then
+        echo "Waiting for the optional Intel ReWire dialog"
+        osascript <<'APPLESCRIPT' || echo "No accessible ReWire cancel button"
+with timeout of 5 seconds
+  tell application "System Events"
+    repeat with agent in {"SecurityAgent", "LocalAuthenticationRemoteService", "authorizationhost"}
+      if exists application process (contents of agent) then
+        tell application process (contents of agent)
+          repeat with dlg in windows
+            set namedHost to false
+            set cancelAction to missing value
+            repeat with control in (entire contents of dlg)
+              try
+                if role of control is "AXStaticText" and value of control contains "REAPER" then set namedHost to true
+                if role of control is "AXButton" and name of control is "Cancel" then set cancelAction to contents of control
+              end try
+            end repeat
+            if namedHost and cancelAction is not missing value then
+              click cancelAction
+              return "Declined the optional REAPER installation"
+            end if
+          end repeat
+        end tell
+      end if
+    end repeat
+  end tell
+end timeout
+return "No matching REAPER authorization dialog"
+APPLESCRIPT
+      else
+        awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
+      fi
     fi
   fi
   sleep 1

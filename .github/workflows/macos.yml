@@ -15,7 +15,7 @@ env:
 
 jobs:
   universal:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, macos-26-intel]
+        os: [macos-26, macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
@@ -95,5 +95,6 @@ jobs:
           name: candidate
       - name: Test the packaged module, Cocoa, launchers and optional REAPER session
         env:
+          EXPECTED_ARCH: ${{ endsWith(matrix.os, '-intel') && 'x86_64' || 'arm64' }}
           TEST_REAPER: ${{ inputs.test_reaper }}
         run: bash tests/macos_smoke.sh
