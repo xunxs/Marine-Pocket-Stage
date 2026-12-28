@@ -63,6 +63,16 @@ class LaunchModes(unittest.IsolatedAsyncioTestCase):
             self.check_configs(self.profile.parent, "marine_lab", entry)
             await self.check_connect(entry, self.profile)
 
+    async def test_report_launch_mode(self):
+        for entry, mode in ((self.old, "full"), (self.new, "on_demand")):
+            self.check_configs(self.folder, "marine", entry)
+            saved = self.config.read_bytes()
+            with patch.object(probe, "ClientSession"), patch("builtins.print") as display:
+                async with probe.connect(show_version=True):
+                    pass
+            self.assertTrue(display.call_args.args[1].endswith("/ " + mode))
+            self.assertEqual(self.config.read_bytes(), saved)
+
     async def test_stale(self):
         args = self.new["args"]
         for case in (

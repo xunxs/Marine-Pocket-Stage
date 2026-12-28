@@ -159,6 +159,10 @@ RENDER = fields(WINDOW, {**WINDOW, "position": {"enum": POSITIONS}, "track_ref":
                         "not": {"required": ["track_ref"]}},
                        {"required": ["position", "track_ref"],
                         "properties": {"position": {"enum": ["post_fx", "post_fader"]}}}])
+LISTEN = fields(["position", *WINDOW], RENDER["properties"], oneOf=RENDER["oneOf"][1:],
+                description="One clip. Apply the preview normally. Local playback stays in REAPER. "
+                            "With recipient=mcp_client, apply returns the approved WAV and closes the task.")
+TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
 SCOPE = fields(["max_rounds", "duration_seconds", "delivery"], {
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
     "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER})
@@ -319,7 +323,13 @@ for tag, spec in OPERATIONS.items():
 
 def definition(name):
     """A standalone schema for one step or scope, with just its transitive references."""
-    body = SCOPE if name == "scope" else {"type": "object", **OPERATIONS[name]}
+    if name == "listen":
+        body = LISTEN
+    elif name == "scope":
+        body = {**SCOPE, "description": "For operations=[] use compare_only, max_rounds=0 and render with "
+                "start_ms, duration_ms and position. " + TAP_HELP + " Alternatively preview listen alone."}
+    else:
+        body = {"type": "object", **OPERATIONS[name]}
     used = {}
 
     def visit(node):
@@ -362,14 +372,14 @@ def tool(name, description, props, required=(), *, writes=False, **schema):
 
 
 PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "pattern": "^r[0-9]{1,12}$"}}
-PLAN_REQUIRED = ["project_ref", "operations"]
+PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
 
 TOOLS = [
     tool("marine_project_get", "Check binding, permissions, transport, tempo, meter and length. saved means the project has a file path. "
          "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {
-             "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 1), "uniqueItems": True,
-                             "description": "Optional standalone schemas for any preview op names and/or 'scope'."}
+             "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 2), "uniqueItems": True,
+                             "description": "Any preview op names, 'listen' or 'scope'."}
          }),
     tool("marine_tracks_list", "Search by literal name substring. Keep filter and project when paging. "
          'Default: number (1-based) and name. name_contains includes track_ref. For bulk edits request fields=["track_ref"]. '
@@ -455,25 +465,25 @@ TOOLS = [
          "track.set_gain accepts one of target_db (fixed level), delta_db (relative change), delta_db_range (trial slot). "
          "Ranges need scope. Only apply_selected writes fixed edits. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
-         "for real audio. WAV only with explicit recipient=mcp_client. For listening use operations=[], "
-         "max_rounds=0, compare_only. Finish with select_round=0.", {
-             **PLAN_FIELDS, "scope": SCOPE,
+         "for real audio. For one clip provide listen instead of operations and scope. "
+         "WAV only with explicit recipient=mcp_client and approval.", {
+             **PLAN_FIELDS, "scope": SCOPE, "listen": LISTEN,
              "operations": array({"type": "object", "anyOf": list(OPERATIONS.values())}, RENAMES, 0),
-         }, PLAN_REQUIRED, **{"$defs": DEFS}),
+         }, ["project_ref"], **PLAN_FORM, **{"$defs": DEFS}),
 ]
 
 # Only change what clients see. Keep the outer contract and leave unlisted fields open.
 LIGHT_PREVIEW = tool(PREVIEW,
     f"Preview one mixed plan of up to {BATCH} operations or {RENAMES} renames. Use local_ref for earlier new tracks. "
-    'Submit known formats directly. For schemas use marine_project_get with definitions=["track.rename"] or any op names and/or "scope". '
+    'Submit known formats directly. Query marine_project_get definitions=["track.rename"] or any ops, "listen", "scope". '
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values require continuous controls. Use display text for named options. "
     "replace_midi replaces all notes, edit_notes patches. Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
-    "Ranges need scope. Listen with operations=[], compare_only and zero rounds. WAV needs explicit approval.", {
-        **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True},
+    "Ranges need scope. For one clip use listen instead of operations and scope. WAV requires recipient=mcp_client and approval.", {
+        **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
         "operations": array({"type": "object", "required": ["op"], "additionalProperties": True,
                              "properties": {"op": {"enum": list(OPERATIONS)}}}, RENAMES, 0),
-    }, PLAN_REQUIRED)
+    }, ["project_ref"], **PLAN_FORM)
 
 REVIEW_TOOLS = [
     tool("marine_audio_listen", "Fetch the authorized stereo WAV from an active REAPER render. "
@@ -739,9 +749,16 @@ def _render_targets_error(index, op):
 
 
 def preview(bridge, ref, args):
+    single = "listen" in args
+    if single:
+        if "operations" in args or "scope" in args:
+            return {"state": "rejected", "error": "INVALID_ARGUMENTS", "path": ["listen"],
+                    "reason": "Supply listen alone, without operations or scope.", "writes_performed": 0}
+        args = dict(args, operations=[], scope=dict(render=args["listen"], delivery="compare_only",
+                                                   max_rounds=0, duration_seconds=120))
     if len(args["operations"]) > BATCH and any(op["op"] != "track.rename" for op in args["operations"]):
         return {"error": "BAD_BATCH_SIZE", "state": "rejected", "writes_performed": 0}
-    parts = ["batch"]
+    parts = ["audition" if single else "batch"]
     dense_bytes = 0
     note_count = sum(len(op.get("notes", [])) + len(op.get("edits", [])) for op in args["operations"]
                      if op["op"] != "item.edit_pitch_bend")
@@ -755,13 +772,19 @@ def preview(bridge, ref, args):
     if "scope" in args:
         q = args["scope"]
         w = q.get("render", {})
+        if not args["operations"] and q["delivery"] == "compare_only" and q["max_rounds"] == 0 and "position" not in w:
+            missing = "position" if w else "render with start_ms, duration_ms and position"
+            return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
+                    "path": ["scope", "render", "position"] if w else ["scope", "render"],
+                    "reason": "Missing " + missing + ". " + TAP_HELP}
         parts.append(f"q,{int(q['max_rounds'])},{int(q['duration_seconds'])},"
                      f"{int(q['delivery'] == 'apply_selected')},{int(w.get('start_ms', 0))},{int(w.get('duration_ms', 0))}")
         if "position" in w:
             lead = int(w.get("pre_roll_ms", 0))
             if lead > w["start_ms"]:
                 return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
-                        "path": ["scope", "render", "pre_roll_ms"], "reason": "Cannot start before project time zero",
+                        "path": ["listen", "pre_roll_ms"] if single else ["scope", "render", "pre_roll_ms"],
+                        "reason": "Cannot start before project time zero",
                         "next_step": "Reduce pre_roll_ms to at most start_ms, or omit it."}
             warm = f"{lead}," if lead else ""
             parts.append(f"r,{w['position']},{w.get('track_ref', '-')},{warm}{int(w.get('recipient') == 'mcp_client')}")
@@ -941,6 +964,8 @@ def preview(bridge, ref, args):
                 "request_bytes": size, "max_request_bytes": limit,
                 "next_step": "Shorten text or preview independent edits separately. Keep dependent operations and local_refs together."}
     data = bridge.query(command, ref)
+    if single and data.get("error") == "BAD_QUERY":
+        data["next_step"] = "Check that the MARINE extension and MCP service are from the same build."
     if "error" in data:
         # The binding is checked again after exchange. Even NOT_BOUND may mean a lost reply.
         uncertain = data["error"] in ("NOT_BOUND", "BINDING_CHANGED", "HOST_BUSY", "HOST_UNAVAILABLE",
@@ -1002,9 +1027,9 @@ def _request(bridge, name, args, full, deadline=None):
     if name == "marine_project_get":
         names = args.get("definitions", ())
         for i, key in enumerate(names):
-            if key != "scope" and key not in OPERATIONS:
+            if key not in ("scope", "listen") and key not in OPERATIONS:
                 return {"error": "INVALID_ARGUMENTS", "path": ["definitions", i],
-                        "reason": "Use a listed preview op name or 'scope'."}
+                        "reason": "Use a listed preview op name, 'listen' or 'scope'."}
         result = bridge.query("project")
         if "error" in result:
             hint = {
@@ -1081,6 +1106,12 @@ def _request(bridge, name, args, full, deadline=None):
             data = {**data, "next_step": "Different key. " + _RECOVER_PLAN}
         if "error" in data and "state" not in data:
             data["state"] = "unknown"
+        if not apply and data.get("listen_once") is True and "error" not in data:
+            if data.get("state") == "authorized":
+                target = data.get("scope", {}).get("render", {})
+                data["next_step"] = _LOCAL_LISTEN if target.get("recipient") == "local" else _CONTINUE_LISTEN
+            elif data.get("state") in ("awaiting_confirmation", "rendering"):
+                data["next_step"] = _CONTINUE_LISTEN
         return data
     if name == "marine_changes_preview":
         return preview(bridge, ref, args)
@@ -1202,7 +1233,7 @@ def _brief(data, name, args):
             omit.update(("changes", "local_refs"))
             if data.get("writes_performed") == data.get("write_steps"):
                 omit.add("write_steps")
-        if data.get("state") in ("applied", "running", "awaiting_confirmation"):
+        if data.get("state") in ("applied", "running", "awaiting_confirmation") and not data.get("listen_once"):
             omit.add("project_ref")
             if args.get("idempotency_key") == data.get("idempotency_key"):
                 omit.add("idempotency_key")
@@ -1537,6 +1568,88 @@ async def _wait_status(bridge, args, *, check_cancelled=None):
     return data if args.get("full") else _brief(data, name, args)
 
 
+_LOCAL_LISTEN = "Ready in REAPER. Use 播放片段 to listen locally and 结束试听 to close. No WAV sent."
+_CONTINUE_LISTEN = "Continue this listen with marine_changes_apply using only the same plan_id and idempotency_key."
+_LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz")
+
+
+async def _deliver_listen(bridge, args, data):
+    """Only a normal apply of a host-marked one-shot plan may collect and close it."""
+    plan, key = args["plan_id"], args["idempotency_key"]
+    project = data.get("project_ref")
+
+    def matches(row):
+        return (row.get("listen_once") is True and row.get("plan_id") == plan
+                and row.get("idempotency_key") == key and row.get("project_ref") == project
+                and isinstance(project, str) and re.fullmatch(PROJECT["pattern"], project))
+
+    def unknown(code="INVALID_RESPONSE"):
+        return dict(state="unknown", error=code, plan_id=plan, idempotency_key=key, next_step=_RECOVER_PLAN)
+
+    # Do not hold a pipe or an approval lock between reads. After a bounded
+    # wait the normal plan, status, cancellation and expiry rules still apply.
+    deadline = time.perf_counter() + 10
+    while True:
+        if not matches(data):
+            return unknown()
+        if "error" in data:
+            return data
+        state = data.get("state")
+        if state not in ("awaiting_confirmation", "rendering"):
+            break
+        retry = data.get("retry_after_ms", 250)
+        if type(retry) is not int or retry < 0:
+            return unknown()
+        due = time.perf_counter() + max(250, retry) / 1000
+        if due >= deadline:
+            return {**data, "next_step": _CONTINUE_LISTEN}
+        while (delay := due - time.perf_counter()) > 0:
+            await asyncio.sleep(delay)
+        await checkpoint_if_cancelled()
+        data = await asyncio.to_thread(invoke, bridge, "marine_changes_status",
+                                       {"idempotency_key": key, "full": True})
+        if not data.get("plan_id") and "error" in data:
+            return unknown(data["error"])
+    if state == "compared":
+        # A lost reply cannot resurrect a WAV after the host released it.
+        return {**data, "next_step": "Closed. No cached WAV. For another clip request a fresh listen."}
+    if state != "authorized":
+        return unknown()
+    scope, audio = data.get("scope"), data.get("audio")
+    if (not isinstance(scope, dict) or scope.get("max_rounds") != 0 or scope.get("delivery") != "compare_only"
+            or data.get("writes_performed") != 0 or not isinstance(audio, dict) or audio.get("model") != "reaper_offline"):
+        return unknown()
+    target = scope.get("render")
+    if (not isinstance(target, dict) or target.get("position") not in POSITIONS
+            or any(target.get(k) != audio.get(k) for k in _LISTEN_POINT)):
+        return unknown()
+    if target.get("recipient") == "local":
+        return {**data, "next_step": _LOCAL_LISTEN}
+    if target.get("recipient") != "mcp_client":
+        return unknown()
+    await checkpoint_if_cancelled()
+    fetched = await asyncio.to_thread(listen, bridge, dict(plan_id=plan, idempotency_key=key, round=0))
+    if not isinstance(fetched, tuple):
+        return unknown(fetched.get("error", "INVALID_RESPONSE"))
+    meta, wav = fetched
+    if (meta.get("project_ref") != project or meta.get("paired_round") != 0 or
+            any(meta.get(k) != target.get(k) for k in _LISTEN_POINT)):
+        return unknown()
+    await checkpoint_if_cancelled()
+    closed = await asyncio.to_thread(bridge.query, f"select {plan} {key} 0")
+    if not matches(closed):
+        return unknown(closed.get("error", "INVALID_RESPONSE"))
+    if "error" in closed:
+        return _error_next_step(closed)
+    if (closed.get("state") != "compared" or closed.get("writes_performed") != 0 or
+            closed.get("selected_round") != 0 or closed.get("audio") != audio):
+        return unknown()
+    if closed.pop("closed_now", False) is not True:
+        return {**closed, "next_step": "Already closed. No cached WAV."}
+    return {**closed, "format": meta["format"], "frames": meta["frames"],
+            "monitor_gain_db": meta["monitor_gain_db"]}, wav
+
+
 def _argument_error(name, args, err):
     """Select only the requested variant. Never serialize validator messages or input values."""
     path = list(err.absolute_path)
@@ -1599,8 +1712,8 @@ def _argument_error(name, args, err):
         else:
             reason = "Whitespace is not allowed."
     elif err.validator == "oneOf" and name == PREVIEW:
-        if path == ["scope", "render"]:
-            reason = "Use master without track_ref, or post_fx or post_fader with track_ref."
+        if path in (["scope", "render"], ["listen"]):
+            reason = TAP_HELP
         elif isinstance(value, dict) and value.get("op") == "project.render":
             if "targets" not in value:
                 path.append("stem")
@@ -1614,6 +1727,11 @@ def _argument_error(name, args, err):
                 reason = "Use note_ref with edits or with remove alone."
         elif all(set(choice) == {"required"} for choice in err.validator_value):
             reason = "Use exactly one of " + ", ".join(choice["required"][0] for choice in err.validator_value)
+    if name == PREVIEW and not path and err.validator in ("oneOf", "not"):
+        path = ["listen"] if "listen" in args else ["operations"]
+        reason = "Provide operations with optional scope, or listen alone."
+    if name == PREVIEW and path == ["listen", "position"]:
+        reason += ". " + TAP_HELP
     if name == "marine_audio_measure" and path == ["position"]:
         reason = "Use pre_fx here or scope.render for post_fx, post_fader or master"
     elif name == "marine_fx_list" and "search" in args and "fx_ref" not in args:
@@ -1637,7 +1755,7 @@ def _preview_guidance(data, args):
     """Only give repair hints for a known refusal. A preview has no execution key."""
     path = data.get("path") or []
     if data["error"] == "ITEM_CHANGED":
-        tags = {op["op"] for op in args["operations"] if "item_version" in op}
+        tags = {op["op"] for op in args.get("operations", ()) if "item_version" in op}
         if tags == {"item.edit_notes"}:
             return {**data, "next_step": ERROR_NEXT_STEPS["STALE_NOTE"]}
         if tags == {"item.edit_pitch_bend"}:
@@ -1645,8 +1763,8 @@ def _preview_guidance(data, args):
         if tags & {"item.edit_notes", "item.edit_pitch_bend"}:
             return {**data, "next_step": "Refresh item_version for each affected item_ref with marine_timeline_get. "
                     "For events read view=notes with note_refs=true or view=pitch_bend, including fresh snapshots and refs."}
-    if path[:1] == ["scope"]:
-        key = "scope"
+    if path[:1] in (["scope"], ["listen"]):
+        key = path[0]
     elif len(path) > 1 and path[0] == "operations" and isinstance(path[1], int):
         step = args["operations"][path[1]]
         key = step.get("op") if isinstance(step, dict) else None
@@ -1682,6 +1800,8 @@ async def run(profile, on_demand=False):
             return {"error": "UNKNOWN_TOOL"}
         err = next(validators[name].iter_errors(args), None)
         data = _argument_error(name, args, err) if err else _error_next_step(invoke(bridge, name, args))
+        if name == "marine_project_get" and args.get("full") is True and "error" not in data:
+            data["catalog_mode"] = "on_demand" if on_demand else "full"
         if name == PREVIEW and "error" in data and data.get("state") == "rejected":
             return _preview_guidance(data, args)
         return data
@@ -1697,6 +1817,9 @@ async def run(profile, on_demand=False):
                                 bridge, arguments, check_cancelled=checkpoint_if_cancelled)))
                 else:
                     data = await asyncio.to_thread(dispatch, name, arguments)
+                    if (name == "marine_changes_apply" and data.get("listen_once") is True
+                            and "error" not in data and arguments.keys() <= {"plan_id", "idempotency_key", "full"}):
+                        data = await _deliver_listen(bridge, arguments, data)
             except (ValueError, KeyError, TypeError, OverflowError):
                 data = {"error": "BAD_QUERY"}
         # The SDK may already have answered this request with cancellation.

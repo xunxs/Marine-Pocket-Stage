@@ -43,6 +43,8 @@ async def connect(profile=None, *, show_version=False):
         info = await client.initialize()
         if show_version:
             print("MARINE MCP", info.serverInfo.version, "· protocol", info.protocolVersion)
+            mode = "按需 / on_demand" if "--on-demand" in entry["args"] else "完整 / full"
+            print("本次检查的目录模式", mode, "· 客户端实际模式见 marine_project_get(full=true) 的 catalog_mode。")
         yield client
 
 

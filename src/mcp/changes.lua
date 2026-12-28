@@ -1294,8 +1294,12 @@ if scope then
   check(listenOnly or #scope.ranges>0,"EMPTY_SCOPE")
   check(not scope.render or native or gains>0,"RENDER_REQUIRES_GAINS")
   check(not proposing or #values==#scope.ranges,"BAD_VALUES")
-  table.insert(notes,1,string.format("一次授权，最多 %d 轮，%d 秒。%s",scope.max_rounds,scope.duration_seconds,
-    scope.delivery=="apply_selected" and "允许客户端选中一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"))
+  if listenOnly then
+    table.insert(notes,1,string.format("单次试听，授权后有效 %d 秒。仅比较，禁止写回。",scope.duration_seconds))
+  else
+    table.insert(notes,1,string.format("一次授权，最多 %d 轮，%d 秒。%s",scope.max_rounds,scope.duration_seconds,
+      scope.delivery=="apply_selected" and "允许客户端选中一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"))
+  end
   if native then
     local point=native.position=="master" and "完整母带（含总线及母带 FX）" or
       (caption(objects[native.track_ref])..(native.position=="post_fx" and "  FX 后、推子前" or "  推子后"))
@@ -1304,7 +1308,8 @@ if scope then
       notes[2]=notes[2]..string.format("本机提前渲染 %d ms 预热，预热段不计入指标、不试听、不发送。",native.pre_roll_ms)
     end
     table.insert(notes,3,native.recipient=="mcp_client" and
-      "允许向本次 MCP 客户端发送此片段的原始与候选 WAV 用于听评。客户端可能转发给远程模型。" or
+      (listenOnly and "允许向本次 MCP 客户端发送此片段的 WAV。客户端可能转发给远程模型。" or
+       "允许向本次 MCP 客户端发送此片段的原始与候选 WAV 用于听评。客户端可能转发给远程模型。") or
       "只返回指标，音频仅在本机试听。")
   elseif scope.render then
     table.insert(notes,2,string.format("从 %d ms 起取 %d ms，轨道 FX 前素材乘推子求和。忽略 FX、声像、路由、静音及推子自动化。停止走带后可用系统默认输出试听 A/B。",scope.render.start_ms,scope.render.duration_ms))

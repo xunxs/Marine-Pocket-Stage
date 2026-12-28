@@ -3,6 +3,7 @@
 struct Plan {
     std::string ops, evidence, key, result;
     ULONGLONG until;
+    bool listenOnce=false; // Only the explicit, zero-edit audition entry point.
 };
 static bool reviewed=false;
 // A host-only choice for this open project binding. A reconnect can start
@@ -38,6 +39,7 @@ static std::string extend(std::string json,const std::string &fields){
 static std::string linked(const std::string &id,const Plan &p){
     std::string projectField=p.result.find("\"project_ref\":")==std::string::npos ?
         "\"project_ref\":\"p_"+session+"\"," : "";
+    if(p.listenOnce)projectField+=R"("listen_once":true,)";
     if(id==waiting && offline.loading)projectField+=R"("phase":"loading_snapshot",)";
     if(p.ops.rfind("y,stems,",0)==0 && p.result.find("\"files_created\":")==p.result.npos){
         StemDelivery requested;
@@ -54,6 +56,12 @@ static void dismiss(){
     if(clientProcess)CloseHandle(clientProcess);
     clientProcess=nullptr;
     if(w)DestroyWindow(w);
+}
+static void finishComparison(Plan &p){
+    p.result=R"({"state":"compared","writes_performed":0,"selected_round":0})";
+    if(!audition.summary.empty())p.result=extend(p.result,audition.summary);
+    p.ops.clear();p.evidence.clear();
+    dismiss();
 }
 static void clearReview(){
     autoApprove=false;
@@ -168,6 +176,11 @@ static void countdown(){
             else{
                 p.result=std::move(result);
                 ShowWindow(GetDlgItem(reviewWindow,4),SW_SHOWNOACTIVATE);
+                if(p.listenOnce && !offline.share){
+                    reviewUI.label(4,L"播放片段");
+                    reviewUI.label(2,L"结束试听");
+                    if(autoApprove)reviewUI.raise(); // Show controls without starting playback.
+                }
                 if(task.limit)ShowWindow(GetDlgItem(reviewWindow,5),SW_SHOWNOACTIVATE);
                 EnableWindow(GetDlgItem(reviewWindow,5),FALSE);
             }
@@ -177,7 +190,8 @@ static void countdown(){
     auto end=plans.at(waiting).until,now=GetTickCount64();
     auto n=(end>now ? end-now+999 : 0)/1000;
     auto suffix=offline.loading ? L" 秒   ·   正在打开渲染副本" :
-        !offline.reply.empty() ? L" 秒   ·   渲染中" : task.active ? L" 秒   ·   "+std::to_wstring(task.rounds.size())+L"/"+std::to_wstring(task.limit)+L" 轮" : L" 秒  ·  超时取消";
+        !offline.reply.empty() ? L" 秒   ·   渲染中" :
+        task.active && plans.at(waiting).listenOnce ? L" 秒   ·   单次试听" : task.active ? L" 秒   ·   "+std::to_wstring(task.rounds.size())+L"/"+std::to_wstring(task.limit)+L" 轮" : L" 秒  ·  超时取消";
     if(playState()!=0)audition.stop();
     reviewUI.label(13,L"剩余 "+std::to_wstring(n)+suffix);
 }
@@ -328,6 +342,12 @@ static bool reviewMessage(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         if(!executing && task.active && stillValid())audition.listen(LOWORD(wp)==5);
         return true;
     }
+    if(msg==WM_COMMAND && LOWORD(wp)==2 && HIWORD(wp)==BN_CLICKED &&
+       HWND(lp)==GetDlgItem(w,2) && !executing && task.active && !offline.share &&
+       offline.reply.empty() && !audition.baseline.empty() && plans.at(waiting).listenOnce){
+        if(stillValid())finishComparison(plans.at(waiting));
+        return true;
+    }
     if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==2)){
         if(task.active)cancel("USER_STOPPED","cancelled");
         else cancel("USER_DECLINED","rejected");
@@ -393,11 +413,12 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     if(!round){
         // Keeping the baseline ends any active scope without running the writer.
         if(verb!="select")return failure("UNKNOWN_ROUND");
-        p.result=R"({"state":"compared","writes_performed":0,"selected_round":0})";
-        if(!audition.summary.empty())p.result=extend(p.result,audition.summary);
-        p.ops.clear();p.evidence.clear();
-        dismiss();
-        return linked(id,p);
+        const bool release=p.listenOnce && offline.share;
+        finishComparison(p);
+        // Only the caller that actually closed this live share may attach
+        // its WAV. Never store this flag in a replayable status receipt.
+        auto result=linked(id,p);
+        return release ? extend(result,R"("closed_now":true)") : result;
     }
     bool select=verb=="select";
     if(select){
@@ -495,8 +516,14 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(verb=="clip" || verb=="clipbin")return clip(args,caller,verb=="clipbin");
     if(verb=="measure")return invokeLua(cmd);
     if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
-    if(verb=="batch"){
-        if(!reviewed)return invokeLua(cmd);
+    if(verb=="batch" || verb=="audition"){
+        // The regular Lua verifier checks the render target, window and
+        // compare-only scope. This variant must never carry an edit.
+        const bool single=verb=="audition";
+        if(single && (args.rfind("q,0,",0)!=0 || args.find(" r,")==std::string::npos ||
+           args.find_first_of(" \t\r\n",args.find(" r,")+1)!=std::string::npos ||
+           args.find_first_of(" \t\r\n")!=args.find(" r,")))return failure("BAD_SCOPE");
+        if(!reviewed)return invokeLua(single ? "batch "+args : cmd);
         std::string summary,evidence;
         auto res=invokeLua("prepare "+args);
         if(!unpack(res,evidence,summary))return res;
@@ -512,10 +539,11 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(plans.size()-keys.size()>=64)return failure("TOO_MANY_PREVIEWS");
         auto id="plan_"+nonce();
         if(id.size()!=37 || plans.count(id))return failure("PLAN_UNAVAILABLE");
-        Plan plan{args,evidence,"","",now+ttl*1000};
+        Plan plan{args,evidence,"","",now+ttl*1000,single};
         if(usesRack(plan) && !rackMatches())return failure("RACK_OUTPUT_UNAVAILABLE");
         plans.emplace(id,std::move(plan));
         auto mode=autoApprove ? "automatic" : "required";
+        if(single)res=extend(res,R"("listen_once":true)");
         return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl)+",\"review_seconds\":"+std::to_string(reviewSeconds));
     }
     if(verb=="propose" || verb=="select" || verb=="stop")return advance(verb,args,caller);
