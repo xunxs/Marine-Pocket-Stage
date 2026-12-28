@@ -150,8 +150,8 @@ local function read()
     result.dirty=r.IsProjectDirty(proj)~=0
     result.features=array()
     result.render_scan_ms=renderScanMs
-    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","tempo.write","midi.cc","midi.transpose","midi.edit_notes",
-      "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest","midi.note_channels",
+    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","fx.latency","tempo.write","midi.cc","midi.transpose","midi.edit_notes",
+      "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest","midi.note_channels","midi.project_time","midi.batch",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
     result.track_count=count
@@ -254,7 +254,8 @@ local function read()
       end
       requireThat(#wanted>0,"BAD_TARGETS")
     end
-    for i=0,count-1 do
+    local masterOnly=op=="fx" and #wanted==1 and targets.master
+    for i=0,masterOnly and -1 or count-1 do
       local tr=r.GetTrack(proj,i)
       local id=ref(tr)
       if sourceName or destName then
@@ -316,8 +317,16 @@ local function read()
     end
     local function describe(id)
       local t=targets[id]
-      requireThat(t~=true,"STALE_TARGET")
-      local row=identity(t)
+      local row
+      if op=="fx" and id=="master" then
+        requireThat(not a[5],"BAD_QUERY")
+        t=r.GetMasterTrack(proj)
+        requireThat(t and r.ValidatePtr2(proj,t,"MediaTrack*"),"STALE_TARGET")
+        row={number=0,name="MASTER",master=true,track_ref="master"}
+      else
+        requireThat(t~=true,"STALE_TARGET")
+        row=identity(t)
+      end
       rows[#rows+1]=row
       if op=="measure" then
         stem(t,result.window,1,1)

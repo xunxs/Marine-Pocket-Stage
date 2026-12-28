@@ -52,9 +52,9 @@
 | `marine_project_get` | 默认返回工程引用、权限、轨道总数、播放录音状态、工程时长、当前位置（秒与四分音符）、该位置的速度和拍号。宿主版本、取样时刻、能力与限制见详情 |
 | `marine_tracks_list` | 必填 `project_ref`。可用 `name_contains` 做字面子串过滤，`fields` 指定需要的属性，`item_count` 可核对每轨片段数。默认或传 `[]` 只列轨名和轨号，按名查找附带引用。批量取引用传 `"fields":["track_ref"]`。默认 64 条，最多 256 条。带上原条件，将 `next_cursor` 作为下一页的 `cursor` |
 | `marine_routing_get` | 可按精确轨名 `track_name` 直接查询，也可给出 `project_ref` 和 `track_refs`。方向为 `sends`、`receives` 或默认的 `both`。返回对端、父轨、发送位置、声道起点与宽度、增益、静音、MIDI 开关和主发送状态 |
-| `marine_fx_list` | 给出 `project_ref` 和 `track_refs`。按先序列出普通轨道 FX、实例及父容器引用、容器内位置和启用状态。`name` 沿用掌机显示名，另列可取得的用户别名 `alias` 和插件原名 `plugin_name`。也可传 `fx_ref` 分页读取单个实例的参数。还可传 `installed` 查询已扫描的 VST/VST3。不返回输入 FX、插件路径或声音 |
+| `marine_fx_list` | 给出 `project_ref` 和 `track_refs`。按先序列出轨道 FX、实例及父容器引用、容器内位置和启用状态。可选主控树与[实例报告延迟](#实例报告延迟)。`name` 沿用掌机显示名，另列可取得的用户别名 `alias` 和插件原名 `plugin_name`。也可传普通轨 `fx_ref` 分页读取单个实例的参数。还可传 `installed` 查询已扫描的 VST/VST3。不返回输入 FX、插件路径或声音 |
 | `marine_audio_measure` | 读取指定轨道的 FX 前片段，返回采样峰值、RMS 和左右声道相关性。需要工程与轨道引用、信号位置和时间范围 |
-| `marine_timeline_get` | `view` 默认 `items`，可传 `track_ref` 过滤。`markers` 同时列出标记和区域。`notes` 和 `cc` 需传 `item_ref`。`tempo` 读取工程的速度与拍号图。每页最多 128 项，按原条件传回 `next_cursor` |
+| `marine_timeline_get` | `view` 默认 `items`，可传 `track_ref` 过滤。`markers` 同时列出标记和区域。`notes` 和 `cc` 可传一个 `item_ref` 或一组 1–16 个 `item_refs`。批量时核对 `failed_count` 和每项结果。`tempo` 读取工程的速度与拍号图。每页最多 128 项，按原条件传回 `next_cursor` |
 | `marine_envelope_get` | 指定轨道音量、声像或 FX 参数，读取时间段内的基础包络点、实际单位、曲线和写保护原因。每页最多 256 点 |
 | `marine_changes_preview` | 使用当前工程和目标引用，预览工程初始化、速度图、区域、轨道、片段、发送、FX（含旁通）、推子、包络、本地文件及任务范围。返回差异、潜在回路或已满足的状态 |
 
@@ -245,6 +245,19 @@ WAV 为 48 kHz 立体声浮点 32 位。渲染复用独立 REAPER 副本，保�
 2. 用同一工具传 `project_ref` 和一个 `fx_ref`，从 `tracks[0].fx[0].parameters` 读参数。可选 `search` 按名称做字面子串匹配，忽略 ASCII 大小写。分页时扫描该实例的参数名和匹配项的标识，仅为当页命中项读取值和写入限制。`total` 为匹配数，`param_count` 保留完整数量。每页默认 32 个，最多 64 个。下一页保留搜索词，把 `next_cursor` 传给 `cursor`。切换实例、改词或遇到 `STALE_CURSOR` 时重读第一页。每次读取当前值，分页不冻结插件状态。
 3. `bypassed` 只表示实例自己的旁通。结合 `offline`、`chain_enabled` 和 `ancestors_enabled` 判断轨道或容器是否让它失效。`effective_enabled` 只综合这些开关，无法说明是否有信号或声音发生了什么变化。
 
+### 实例报告延迟
+
+当 `marine_project_get(full=true)` 的 `features` 含 `fx.latency` 时，可向 `marine_fx_list` 提交以下查询。普通轨参数页也可加 `latency`，切换它不改变参数分页条件。默认不读取延迟，已安装插件目录不接受该选项。
+
+```json
+{"project_ref":"<project_ref>","track_refs":["master","<track_ref>"],"latency":true}
+```
+
+- 仅 FX 树接受 `"master"`，占一个轨道名额。结果按请求顺序排列，主控标为 `master:true`、`number:0`。主控的 `m_` 实例引用只用于在树内定位和重新查树时比对，不能取参数页或写入。
+- `pdc_samples` 是该节点当前由 REAPER 的 `TrackFX_GetNamedConfigParm(...,"pdc")` 报告的样本数。保留有效的 0。实例离线、旁路、整链或上层容器禁用时返回 `pdc_unavailable:"inactive"`，状态或数值无法确认时返回 `"unknown"`，两者均省略样本数。离线实例的参数页仍返回 `FX_OFFLINE`。
+- 顶层 `latency.device_sample_rate_hz` 取自 `GetAudioDeviceInfo("SRATE")`，取不到时标记 `device_rate_unavailable:true`。仅当工程明确启用采样率且设置有效时列出 `latency.project_rate_setting_hz`。两者都不能证明插件的内部过采样率或导出文件的采样率。
+- 容器与子项、并行支路的读数不能直接相加。单个报告值无法确定整条路径的实际补偿、音符起音、乐器包络或设备往返延迟。查询不播放或渲染音频。
+
 ### 预览和应用
 
 把下例中的引用换成查询结果后提交给原有的 `marine_changes_preview`。继续使用阶段 3 的提交、确认及结果查询。也可以将 FX 操作与轨道改名等放在同一批。
@@ -365,7 +378,11 @@ result = await run_listen_adjust(
 
 `marine_audio_measure` 接收 `project_ref`、1 至 4 个不同的 `track_refs`、`position`、`start_ms` 与 `duration_ms`。当前支持 `pre_fx`。时间从工程零点算起，起点为 0 至 86400000 的整数毫秒，长度 20 至 4000 毫秒。每次同时返回 `sampled_at_host_seconds`、`window`、轨道身份和 `audio.stems`。
 
-[Lua 层](../src/mcp/audio.lua)检查片段交集、活动 take 和媒体类型。[宿主](../src/mcp/audio_win.inc)在主线程使用 [GetAudioAccessorSamples](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetAudioAccessorSamples) 请求 48 kHz 双声道，每块最多 4096 帧，在块间检查 300 毫秒预算。单次宿主或磁盘调用无法在中途抢占。录音期间拒绝测量。样本数和时长有上限，未验证慢盘、大量音频对象或稠密工程下的实时表现。
+[Lua 层](../src/mcp/audio.lua)检查片段交集、活动 take 和媒体类型。[宿主](../src/mcp/audio_win.inc)在主线程对每条可读轨调用一次 [GetAudioAccessorSamples](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetAudioAccessorSamples)，取完整的 48 kHz 双声道窗口。逐轨独立计时 300 毫秒。一轮取样已用 8 毫秒时，在下一条可读轨前让出主线程。单次宿主调用不能中途抢占。录音期间拒绝测量，续读时复核请求、绑定、工程修订、走带状态和轨道身份。取消后在检查点停止，未完成的结果不交付。
+
+`audio.stems` 保持请求顺序。`elapsed_ms` 记录从准备样本缓冲区到读取、校验和释放访问器的耗时，不含排队、Lua 预检和指标计算。未尝试读取时为 0。`read_error` 的 `failure_stage` 区分 `media`、`queue`、`accessor`、`samples`、`validate` 与 `cleanup`。请求仍受 2500 毫秒宿主等待和 512 KiB 回执上限约束。预留 50 毫秒后不足以开始一轨时报告 `BATCH_BUDGET_EXHAUSTED`，本轨读取超时报告 `READ_TIMEOUT`。整次等待超限可能只得到 `HOST_BUSY`。
+
+`audio.failed_count` 只统计 `read_error`，有一条或更多时 `audio.partial` 为真，包括全部读取失败的情况。有读取错误时，MCP 在 `audio.failures` 中按 `track_ref` 列出每条失败轨的原始原因。没有错误时省略该表。原始轨序和完整读数仍见 `audio.stems`。`audio.retryable_track_refs` 只列出 `BATCH_BUDGET_EXHAUSTED`、`READ_TIMEOUT` 和 `READ_FAILED` 对应的轨道。不会自动重试。缺源、对象变化和非法样本需先核对原因。
 
 | 每轨结果 | 含义 |
 | --- | --- |

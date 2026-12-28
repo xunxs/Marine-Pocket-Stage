@@ -94,6 +94,16 @@ async def sdk(light):
         defs = (await call("project_get", dict(definitions=["listen", "scope"])))["definitions"]
         assert set(defs) == {"listen", "scope"} and "position" in defs["scope"]["description"]
         Validator(defs["listen"]).validate(intent["listen"])
+        measure = catalog["marine_audio_measure"]
+        assert measure.inputSchema["properties"]["position"]["enum"] == ["pre_fx"]
+        window = dict(project_ref=project, track_refs=[track], position="post_fx", start_ms=510, duration_ms=64)
+        refused = await call("audio_measure", window, "INVALID_ARGUMENTS")
+        assert refused["path"] == ["position"]
+        for hint in (measure.description, refused["reason"]):
+            assert all(k in hint for k in ("pre_fx", "listen", "scope.render", "post_fx"))
+        props = defs["listen"]["properties"]
+        assert "post_fx" in props["position"]["description"]
+        assert "start_ms" in props["pre_roll_ms"]["description"]
         for tap in ("post_fx", "post_fader"):
             Validator(defs["listen"]).validate(dict(TAP, position=tap, track_ref=track))
         old = dict(delivery="compare_only", max_rounds=0, duration_seconds=30)
@@ -121,6 +131,11 @@ async def guards():
     local = dict(READY, scope=dict(READY["scope"], render=dict(POINT, recipient="local")))
     data = await server._deliver_listen(b, REQUEST, local)
     assert data["state"] == "authorized" and "播放片段" in data["next_step"] and not b.calls
+    assert all(k in data["next_step"] for k in ("audio.baseline", "select_round", "结束试听"))
+    with patch.object(b, "query", return_value=local.copy()) as lookup:
+        status = server.invoke(b, "marine_changes_status", {"idempotency_key": "listen1"})
+        lookup.assert_called_once_with("status listen1")
+        assert status["next_step"] == data["next_step"]
     pending = dict(IDENTITY, state="rendering", retry_after_ms=10000)
     assert (await server._deliver_listen(b, REQUEST, pending))["state"] == "rendering" and not b.calls
     for bad in (dict(READY, plan_id="plan_"+"e"*32), dict(READY, idempotency_key="other"),

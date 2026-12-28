@@ -269,6 +269,25 @@ static void *replyArgs(void **args,int n){if(n==1)reply((const char*)args[0]);re
 static char claimDef[]="const char*\0\0\0Claim the fixed MARINE Action payload.\0";
 static char replyDef[]="void\0const char*\0result\0Return a result for this MARINE invocation.\0";
 
+static ULONGLONG audioMicros(){
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+static const GUID *(*audioTrackGuid)(void*);
+static bool audioTrackMatches(void *track,const std::string &ref){
+    auto guid=audioTrackGuid ? audioTrackGuid(track) : nullptr;
+    wchar_t value[39]{};
+    if(!guid || !StringFromGUID2(*guid,value,39))return false;
+    std::string expected="t_"+session.substr(0,12)+"_";
+    for(auto c:value)if(c && c!=L'{' && c!=L'}' && c!=L'-')expected+=char(c);
+    return _stricmp(expected.c_str(),ref.c_str())==0;
+}
+static bool measureLive(uint64_t id){
+    std::lock_guard<std::mutex> lock(gate);
+    // The server owns this pipe and performs no I/O until finish or timeout.
+    return id && pending==id && answer.empty() && GetTickCount64()-started<deadline &&
+           PeekNamedPipe(pipeHandle,nullptr,0,nullptr,nullptr,nullptr);
+}
 #include "audio_win.inc"
 #include "param_page_win.inc"
 #include "sample_win.inc"
@@ -285,33 +304,64 @@ static std::string invokeLua(const std::string &command){
     }
     active=0;payload.clear();
     if(actionReply.empty())return "{\"error\":\"ACTION_UNAVAILABLE\"}";
-    if(actionReply.rfind("@pcm ",0)==0)return audioReply(command,actionReply);
+    if(actionReply.rfind("@pcm ",0)==0 && command.rfind("measure ",0)!=0)return audioReply(command,actionReply);
     return std::move(actionReply);
 }
 
 #include "review_win.inc"
 #include "sample_picker_win.inc"
 
+static Measurement measurement;
+static void clearMeasurement(){
+    if(measurement.id && !timerMode)KillTimer(dispatchWindow,measurement.id+1);
+    measurement={};
+}
+static std::string measure(uint64_t id,const std::string &cmd,ULONG caller,ULONGLONG stopAt){
+    if(!measurement.id){
+        if(!audioRevision || !audioTrackGuid)return R"({"error":"READ_UNAVAILABLE"})";
+        if(!measureLive(id))return busyError;
+        measurement.id=id;
+        measurement.stopAt=stopAt;
+        measurement.revision=audioRevision(bound);
+        measurement.transport=playState();
+        measurement.reply=handle(cmd,caller);
+        if(measurement.reply.rfind("@pcm ",0)!=0)return std::move(measurement.reply);
+    }
+    auto result=audioReply(cmd,measurement.reply,&measurement);
+    // Timer 1 belongs to the sample picker. A low-priority timer lets input
+    // and repaint messages run before resuming the same pipe request.
+    if(result.empty() && !timerMode && !SetTimer(dispatchWindow,id+1,USER_TIMER_MINIMUM,nullptr))return busyError;
+    return result;
+}
 static void dispatch(uint64_t id){
     if(executing || !enabled())return;
     std::string cmd;
     ULONG caller;
+    ULONGLONG stopAt=0;
     {
         std::lock_guard<std::mutex> lock(gate);
-        if(!pending || (id && id!=pending) || !answer.empty() ||
-           GetTickCount64()-started>=deadline)return;
+        const auto age=GetTickCount64()-started;
+        if(measurement.id && (measurement.id!=pending || age>=deadline))clearMeasurement();
+        if(!pending || (id && id!=pending) || !answer.empty() || age>=deadline)return;
         id=pending;cmd=question;caller=lastClient;
+        // Keep a margin for scheduling, serialization and delivery.
+        if(cmd.rfind("measure ",0)==0)stopAt=audioMicros()+1000*(deadline-std::min<ULONGLONG>(deadline,age+50));
     }
-    if(!current()){finish(id,"{\"error\":\"PROJECT_CHANGED\"}");return;}
+    if(!current()){clearMeasurement();finish(id,"{\"error\":\"PROJECT_CHANGED\"}");return;}
     executing=true;
-    auto res=handle(cmd,caller);
+    auto res=stopAt ? measure(id,cmd,caller,stopAt) : handle(cmd,caller);
     executing=false;
+    if(measurement.id){
+        if(res.empty())return;
+        clearMeasurement();
+    }
     if(res.size()>maxReply)res=failure("RESULT_TOO_LARGE","unknown");
     finish(id,res);
 }
 static void poll(){++ticks;dispatch(0);}
 
 static void disconnect(){
+    clearMeasurement();
     picker::close();
     sample::revoke();
     clearReview();
@@ -434,6 +484,9 @@ static void showInfo(ReviewUI::Mode kind){
 }
 static LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==wake && win==dispatchWindow){dispatch(wp);return 0;}
+    if(msg==WM_TIMER && win==dispatchWindow && wp>1 && wp-1==measurement.id){
+        dispatch(wp-1);return 0;
+    }
     if(msg==WM_TIMER && win==dispatchWindow && wp==1){
         if(!current())sample::revoke();
         return 0;
@@ -525,6 +578,7 @@ static struct Registration {const char *key;void *value;} apis[]={
 static size_t registered=0,hotkeys=0;
 static bool install(HINSTANCE instance,Host *h){
     reg=h->reg; mainWindow=h->main; module=instance; uiThread=GetCurrentThreadId();
+    audioTrackGuid=(decltype(audioTrackGuid))h->get("GetTrackGUID");
     installAudio(h);
     installParamPage(h);
     saveCopy=(decltype(saveCopy))h->get("Main_SaveProjectEx");

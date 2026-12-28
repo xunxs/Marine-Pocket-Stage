@@ -58,7 +58,7 @@
 | 想知道什么 | 请求方式 |
 | --- | --- |
 | 轨上原始媒体的电平 | `marine_audio_measure` 仅接受 `pre_fx` |
-| 某轨或总线的 FX 输出 | `scope.render.position="post_fx"` 和 `track_ref`，此处信号还没经过该轨推子 |
+| 某轨或总线的 FX 输出 | [单次试听](#单次试听)用 `listen.position="post_fx"`，多轮比较用 `scope.render.position="post_fx"`。都要给出 `track_ref`，取整条轨道 FX 链之后、推子之前的信号 |
 | 某轨推子改动后的声音 | `post_fader` 和 `track_ref` |
 | 整体混音与母带处理 | `master`，省略 `track_ref`。Master FX 不开放写入 |
 
@@ -101,10 +101,14 @@
 }
 ```
 
-- `master` 取主控。单轨或总线可选 `post_fx`（推子前）或 `post_fader`（推子后），同时给出 `track_ref`。时长 20 至 4000 ms。可用 `pre_roll_ms` 在副本预热，最多为 4000 和 `start_ms` 中较小的值。预热不计入测量和交付。
+- `master` 取主控。单轨或总线可选 `post_fx`（整条 FX 链后、推子前）或 `post_fader`（推子后），同时给出 `track_ref`。乐器后面还有效果器时，`post_fx` 包含这些处理。时长 20 至 4000 ms。
+- 从音符中途起渲可能重新触发乐器。若音符在 500 ms 开始，可用 `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` 从 470 ms 起渲，只取 510 至 574 ms。按音符起点和前段声音对效果器的影响选择预热时长。默认 0，最多为 4000 和 `start_ms` 中较小的值。预热不计入指标和交付。
 - 默认 `recipient:"local"`，只回传指标。授权后在 REAPER 的任务窗口点 **播放片段**，听完点 **结束试听**。请先调低监听音量。要把片段发给客户端，预览前在 `listen` 里写 `"recipient":"mcp_client"`。客户端可能将音频交给云端服务。
 - 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。ASK 等待确认，AUTO 沿用当前绑定的授权。若审批或渲染仍在进行，按 `next_step` 用原计划原键继续。丢答先查原键状态。READ 只能预览。
+- 只需指标时，保留本机接收。到 `authorized` 后读 `audio.baseline`，可由原客户端用原计划和原键向 `marine_changes_apply` 加传 `"select_round":0` 收尾，无需播放。若还要在本机听，请先听完，收尾会停止播放。
 - 授权分享后，用原计划和原键继续执行。普通 `apply` 取片并关闭任务时会附上 WAV。显式提交 `select_round:0` 只结束任务，不取音频。查状态、重放及 `marine_audio_listen` 均不能再次领取这份片段。结束后丢失的 WAV 需重新预览。拿到指标或收到文件都不能证明模型已经听过音频。
+
+核对时间时，片段第 0 帧对应 `audio.start_ms`。第 `i` 帧的工程秒数为 `audio.start_ms / 1000 + i / audio.sample_rate_hz`。预热已裁掉，插件报告的 `pdc_samples` 也不能直接当作起音偏移。整窗峰值和 RMS 无法定位某一帧。
 
 `listen` 单独使用，不与 `operations` 或 `scope` 混用。需要对比和试调时，仍可用上面的多轮接口。
 
@@ -213,17 +217,37 @@ MARINE 在同一份计划中记录整条 FX 链开关、轨道反相、直达父
 
 在 `Profile/Scripts/MarineMCP` 内用 `.venv\Scripts\python.exe -E -s -X utf8` 运行以下代码。它复用已安装的 MCP SDK 和同一个 stdio 服务。服务端固定连接指定的 REAPER 配置目录。没有传入 `--profile` 时，仅在已安装的 `Scripts/MarineMCP` 位置推断。源码实验目录需显式指定配置目录。
 
+只查工程概况时可删去整个 `async for` 循环。下面还演示把首批最多四轨开头 20 ms 的 FX 前读数交给自己的算法。示例只取有电平的 RMS，同时保留每轨的状态和失败原因。
+
 ```python
 import asyncio
-from probe import connect
+from probe import connect, pages, read
 
 async def main():
     async with connect() as client:
-        result = await client.call_tool("marine_project_get", {})
-        print(result.structuredContent)
+        project = await read(client, "marine_project_get")
+        print(project["tempo_bpm"], project["time_signature"], project["track_count"])
+        async for page in pages(client, "marine_tracks_list", project, fields=["track_ref"], limit=4):
+            refs = [t["track_ref"] for t in page["tracks"]]
+            if not refs:
+                break
+            result = await read(client, "marine_audio_measure", project, track_refs=refs,
+                                position="pre_fx", start_ms=0, duration_ms=20)
+            stems = result["audio"]["stems"]
+            rms = {s["track_ref"]: s["rms_dbfs"] for s in stems if s["valid"] and s["state"] == "measured"}
+            print(rms, stems)
+            break
 
 asyncio.run(main())
 ```
+
+`read` 返回原始 `structuredContent`。调用成功仍可能有 `audio.partial=true`。此时可直接查 `audio.failures`。例如两轨分别超时和缺源时，两条原因都在这里，只有超时轨会进入 `audio.retryable_track_refs`。原始结果在 `audio.stems`，按 `track_ref` 查每轨的 `state` 和可选的 `reason`。有效静音是 `silent`，无可用信号是 `unavailable`，读取失败是 `read_error`。后两者都不能补成零。
+
+`pages` 保留查询条件，按 `next_cursor` 逐页返回原回执，`break` 后不再取页。换成 `"marine_timeline_get"` 和对应参数也可逐页计算。两个函数都可选，无需先列工具或查定义。需要完整 SDK 回执可直接用 `client.call_tool`。
+
+查询其他对象时，把 `marine_project_get` 返回的整个 `project` 作为第三个参数。例如 `await read(client, "marine_timeline_get", project, view="items")`。单独的 `project["project_ref"]` 缺少修订号。直接调用 SDK 时仍按工具定义传 `project_ref`。
+
+`read` 和 `pages` 都核对工程引用和修订。修订变化会抛出 `RuntimeError("SNAPSHOT_CHANGED")`，修订相同也不能保证跨页原子快照。工具返回结构化错误时，可在 `async with` 内用 `except RuntimeError as exc` 取出 `exc.args[0]` 中的原始错误字典。两个函数都不自动重试。遇错丢弃未完成的汇总，按需重读，换绑后重连。
 
 该方式验证的是 SDK 会话。原生客户端能否调用仍需在其会话内验证。设置脚本只生成配置片段，不修改其他软件的设置。模型宿主可能会把工具结果转发到云端。
 
@@ -335,6 +359,33 @@ asyncio.run(main())
 - 默认覆盖整个活动源，包括片段边界外的记录。成对传整数 `start_ppq` 和 `end_ppq` 可限定原始源 PPQ 半开区间。开音和关音各按自己的位置入窗，窗外关音的改动无法由窗内开音证明。`records` 含空消息、结束记录和详情视图未展示的消息。`note_ons`、`cc`、`bends` 分别数三字节的非零力度开音、控制器号小于 120 的 CC 和弯音。
 - `fnv1a64-ppq-v1` 按 `MIDI_GetAllEvts` 原顺序累加所有时间差。对入窗记录依次拼接小端有符号 64 位绝对 PPQ、完整标志字节（含事件选择、静音和形状）、小端无符号 32 位消息长度及原消息字节。初值 `cbf29ce484222325`，每字节先异或再乘十六进制 `100000001b3`，保留低 64 位，输出 16 位小写十六进制。摘要有碰撞可能，只用于变化核对。
 - 缩小窗口仍需读取整个源。每页累计处理最多 4 MiB 原始事件，单源超限报 `MIDI_SOURCE_TOO_LARGE`。累计超限或检查时已用满 300 毫秒的行报 `MIDI_PAGE_BUDGET`，可减少每页片段数重试。单次宿主读取无法中途打断。无活动 take、非 MIDI、缺失或歧义的行不计入实核数。
+
+## 批量读取 MIDI 源事件
+
+`marine_project_get(full=true)` 的 `features` 有 `midi.batch` 时，可在 `marine_timeline_get` 用 1–16 个有序、不重复的 `item_refs` 代替 `item_ref`。例如传 `project_ref`、`view="notes"`、`item_refs=[A,B]`、`full=true`。要取得局部编辑引用再加 `note_refs=true`。同组换用 `view="cc"` 时去掉音符专用参数。音符可以共用同一个原始 PPQ 窗和通道筛选。单项、弯音和摘要调用不变。READ 即可查询。
+
+- 先看 `failed_count`。每页的 `results` 与请求一一对应，顺序不变。成功行含 `item`（含 `track_ref`、`item_ref`、`item_version`）、本窗口匹配的事件总数 `total`、本项已读数 `offset` 和 `notes` 或 `cc`。事件顺序及可选字段与单项一致。有效空项有版本、`total=0` 和空数组。非空项也可能在某页没有分到事件，或已经读完。
+- 失败行只含 `item_ref` 和 `reason`，即使全部失败也按行报告。请检查 `failed_count`，不能只看 MCP 的 `isError`。无活动 take、非 MIDI、引用失效或歧义时先核对目标。对预算或读取失败可按该引用单查，保留其他成功项。单查从头开始，用修订和版本核对后再使用。
+- `limit` 是整页共享的事件数，默认 64，最多 128。每轮按请求顺序从每个未读完的成功项取一条，跳过空项和失败项。例如三项分别有 140、2、0 条，`limit=5` 时首页分别给 3、2、0 条。把各页按本项 `offset` 拼接，直至无 `next_cursor`，每项累计应等于其 `total`。
+- 续页用同一工程、同一有序列表、视图、筛选及 `note_refs`，把 `next_cursor` 原样作为 `cursor`。可改 `limit`、`full`。工程修订、速度图、成功项的版本或活动源快照、失败状态改变会使游标失效。遇 `STALE_CURSOR` 或 `SNAPSHOT_CHANGED` 丢弃这组旧页，从头重读。跨视图是两次独立读取，合用前核对 `project_ref`、`revision` 和各项版本。
+- 本入口适合短片段。每项状态块与原始 MIDI 合计最多 256 KiB，超出报 `MIDI_SOURCE_TOO_LARGE`。返回的片段名超过 1024 字节报 `ITEM_UNAVAILABLE`。单项采集检查 50 毫秒（`MIDI_ITEM_BUDGET`）。同页采集、时间投影和速度图检查分别在累计 250、270、280 毫秒截止（`MIDI_PAGE_BUDGET`），给 300 毫秒预算内的编码留余量。单个宿主调用不可抢占。整页无法确认工程或游标时返回顶层错误，不提供可拼接的明细。缩小时间窗仍需核对源，超大项可走原单项路径。
+
+## 核对 MIDI 源事件与工程时间
+
+当 `marine_project_get(full=true)` 的 `features` 包含 `midi.project_time` 时，向 `marine_timeline_get` 提交已有 `project_ref`、`item_ref`、`view="notes"` 和 `full=true` 即可一次取得源位置和工程落点。`cc` 和 `pitch_bend` 也能用 `full=true` 查时间。只有音符视图可加 `note_refs=true` 核对身份。默认页、筛选、分页和编辑参数保持原样。
+
+单片段与批量的 `full=true` 详情都给出事件的 `channel`（1–16）、`muted` 和 `selected`，包括值为 `false` 的状态。读取状态无需申请音符编辑引用。精简音符与 CC 中，省略的 `muted` 表示未静音，省略的音符通道为 1，缺少 `selected` 时选中状态未知。事件、片段和轨道分别有自己的静音状态。音符位置只能说明 MIDI 触发时间。
+
+| 详情中的位置 | 读法 |
+|---|---|
+| `timing` | `scope="source_events"` 按活动 take 的源事件计数。`ticks_per_qn=960` 用于工程 tick。`project_time_offset_seconds` 是工程零秒的显示偏移。 |
+| `item` | `source_zero_seconds`、`source_zero_qn` 是 PPQ 0 映到的工程坐标。`start_qn` 和 `ppq_origin` 对应片段左边界。`source_offset_ms` 是 take 的 D_STARTOFFS 换成毫秒，`play_rate` 为其播放速率。 |
+| 源刻度 | `item.source_ppq_per_qn` 仅在可以从单 take 内嵌 MIDI 头确认时给出，缺失即未知。旧字段 `item.ppq_per_qn` 是从片段起点向后一个工程 QN 的源 PPQ 差，受速率和时间映射影响。 |
+| 事件 | 音符保留 `start_ppq`、`end_ppq`，控制器和弯音保留 `ppq`。起点的 `project_seconds`、`project_qn` 与音符终点的 `project_end_seconds`、`project_end_qn` 分别由宿主换算。`bar`、`beat` 是宿主时间图上的小节和拍位，从 1 计，拍位保留小数，`meter` 给出拍号。负秒起点省略这三项。 |
+
+例如片段从工程零点开始，源分辨率为 46080、原点为 0、速率为 1 且跟随工程拍速时，PPQ 46080 至 53315 显示为 tick 960、duration 151。逆用显示时长会多出 13 个源脉冲。跨变速时读两个工程秒端点，避免用单一 BPM 外推。拍位保留宿主浮点值，整拍也可能带极小尾差。工程毫秒取工程秒乘 1000，显示偏移不参与计算。要换算导出文件内秒数，另需已知导出范围和对齐信息。
+
+源长按宿主给出的单位返回 `item.source_length_qn` 或 `item.source_length_ms`，无法确认时省略。坐标按源直接投影，未裁切到片段范围。片段外的事件也可能返回。循环时 `timing.loop_repeats="not_enumerated"`，同一源事件只占一行，实际触发次数及各轮落点未列出。静音、乐器响应和实际音频起音均需独立核实。详情字段只供读取。
 
 ## MIDI 原始位置与弯音
 

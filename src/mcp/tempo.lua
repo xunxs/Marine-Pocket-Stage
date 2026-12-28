@@ -1,11 +1,12 @@
 -- Positions are absolute musical ticks. No tempo chunk or file path crosses IPC.
 local tempoIO=(function()
-  local function read()
+  local function read(guard)
     local n,d,b=r.TimeMap_GetTimeSigAtTime(proj,0)
     local initial={numerator=n,denominator=d,tempo_bpm=b}
     local hash=fold(5381,string.format("%d/%d:%.9f",n,d,b))
     local points=array()
     for i=0,r.CountTempoTimeSigMarkers(proj)-1 do
+      if guard and i%256==0 then guard() end
       local ok,t,bar,_,bpm,num,den,linear=r.GetTempoTimeSigMarker(proj,i)
       requireThat(ok,"TEMPO_UNAVAILABLE")
       local tick=r.TimeMap2_timeToQN(proj,t)*960

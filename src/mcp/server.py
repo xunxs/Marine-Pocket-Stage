@@ -56,6 +56,7 @@ MAX_RENDER_TRACKS = 8
 MAX_FX_TRACKS, MAX_AUDIO_TRACKS, NAME_BYTES = 80, 4, 256
 MAX_PAGE, MAX_ROUTES, MAX_TIMELINE, FX_PAGE = 256, 512, 128, 64
 MAX_DIGEST_ITEMS = 1024
+MAX_MIDI_ITEMS = 16
 TRACKS_DEFAULT, TIMELINE_DEFAULT, FX_PAGE_DEFAULT = 64, 64, 32
 ENVELOPE_DEFAULT, ROUTING_DEFAULT = 128, 128
 
@@ -151,9 +152,13 @@ LAYER = fields(["wave", "hz"], {
     "decay_ms": {"type": "number", "minimum": 1, "maximum": 4000},
     "gain_db": {"type": "number", "minimum": -96, "maximum": 0},
     "pan": {"type": "number", "minimum": -1, "maximum": 1}})
-RENDER = fields(WINDOW, {**WINDOW, "position": {"enum": POSITIONS}, "track_ref": ref("track"),
+RENDER = fields(WINDOW, {**WINDOW,
+                         "position": {"enum": POSITIONS,
+                                      "description": "post_fx is after the full track FX chain and before the fader."},
+                         "track_ref": ref("track"),
                          "pre_roll_ms": {"type": "integer", "minimum": 0, "maximum": 4000, "default": 0,
-                                         "description": "Local warm-up before start_ms, excluded from metrics and WAV. Requires position."},
+                                         "description": "Local warm-up, excluded from metrics and WAV. Requires position. "
+                                                        "Cannot exceed start_ms. Starting mid-note may retrigger MIDI."},
                          "recipient": {"enum": ["local", "mcp_client"], "default": "local"}},
                 oneOf=[{"not": {"anyOf": exclusive("position", "track_ref", "recipient", "pre_roll_ms")}},
                        {"required": ["position"], "properties": {"position": {"const": "master"}},
@@ -164,6 +169,8 @@ LISTEN = fields(["position", *WINDOW], RENDER["properties"], oneOf=RENDER["oneOf
                 description="One clip. Apply the preview normally. Local playback stays in REAPER. "
                             "With recipient=mcp_client, apply returns the approved WAV and closes the task.")
 TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
+MEASURE_HELP = ("Only pre_fx here. For post_fx (before fader), post_fader or master use marine_changes_preview "
+                "with listen or scope.render. Rendering requires authorization.")
 SCOPE = fields(["max_rounds", "duration_seconds", "delivery"], {
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
     "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER})
@@ -400,8 +407,12 @@ TOOLS = [
              "project_ref": PROJECT, **LANE,
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": ENVELOPE_DEFAULT}, "cursor": CURSOR
          }, ["project_ref", "lane", "start_ms", "end_ms"], **LANE_RULE),
-    tool("marine_timeline_get", "Page items by track, markers/regions, tempo or one item's MIDI. Times in ms. "
+    tool("marine_timeline_get", "Page items by track, markers/regions, tempo or MIDI by item_ref. Item times in ms. "
+         f"Notes or cc also accept item_refs (1–{MAX_MIDI_ITEMS}) instead. Ordered results share limit round-robin. "
+         "Check failed_count and each item/offset/total or item_ref/reason. Continue the same list with next_cursor. "
          "full=true adds audio source timing, rate, preserve_pitch, fades and stretch marker count. "
+         "For notes, cc and pitch_bend, full=true shows channel, muted, selected, raw PPQ, take mapping, "
+         "project seconds/QN and 1-based bar/beat. Source events only, no loop expansion or audio/export alignment. "
          "960 ticks/quarter, tempo absolute, MIDI clip-relative. Notes and pitch_bend can filter onsets by channel "
          "and/or [start_ppq,end_ppq) in raw take PPQ. Pitch bend returns item.ppq_origin at clip start, ppq_per_qn, "
          "bend_snapshot and unique bend_ref with value14 (8192 center, receiver range unknown). "
@@ -416,7 +427,8 @@ TOOLS = [
              "track_ref": TRACK, "item_ref": DEFS["item"],
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
-         }, ["project_ref"]),
+         }, ["project_ref"], **{"if": {"properties": {"view": {"enum": ["notes", "cc"]}}},
+                                "then": {"properties": {"item_refs": {"maxItems": MAX_MIDI_ITEMS}}}}),
     tool("marine_routing_get", "Read direct sends/receives by track_refs or one exact track_name. "
          "For a one-call check use track_name=Kick, destination_name=Bass, destination_pair_first=3. "
          "Connected means a configured direct send spans both 1-based destination channels, "
@@ -438,19 +450,26 @@ TOOLS = [
          "Check matching names before using param_ref. For writable_enum use value_display only, full=true for options. "
          "Use plugin_ref with fx.add. A stock sampler's fx_ref page includes sampler slots, "
          "file evidence, MIDI key range and write restrictions. Read preset display with fx_ref. "
-         "Use state=true for observed stock FX state, including EQ band switches. Playback is not tested.", {
-             "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_FX_TRACKS}, "fx_ref": FX, "installed": INSTALLED,
+         "Use state=true for observed stock FX state, including EQ band switches. Playback is not tested. "
+         "Include 'master' in track_refs for the read-only master tree (no parameter pages or edits).", {
+             "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_FX_TRACKS,
+                 "items": {"anyOf": [TRACK, {"const": "master"}]}}, "fx_ref": FX, "installed": INSTALLED,
+             "latency": {"type": "boolean", "description": "With track_refs or fx_ref, read REAPER's pdc_samples "
+                         "per active FX and shared device rate and project rate setting when known. "
+                         "Missing means unknown. Do not sum nodes or infer onset or round-trip latency."},
              "search": {**NAME, "pattern": r"\S"}, "state": {"type": "boolean"},
              "limit": {"type": "integer", "minimum": 1, "maximum": FX_PAGE, "default": FX_PAGE_DEFAULT},
              "cursor": CURSOR
          }, ["project_ref"], oneOf=exclusive("track_refs", "fx_ref", "installed"),
          dependentRequired={"search": ["fx_ref"], "state": ["fx_ref"]},
-         dependentSchemas={"track_refs": {"not": {"anyOf": exclusive("limit", "cursor")}}}),
+         dependentSchemas={"track_refs": {"not": {"anyOf": exclusive("limit", "cursor")}},
+                           "installed": {"not": {"required": ["latency"]}}}),
     tool("marine_audio_measure", "Measure track media before track FX and fader. Stereo 48 kHz, project "
          "milliseconds, sample peak and RMS in dBFS. No bus, instrument or live input inference. "
-         "Only pre_fx here. Use scope.render for post_fx (before fader), post_fader or master. "
+         f"{MEASURE_HELP} "
          "Silent means only this window. Never delete a track based on sampled silence. "
-         "Unavailable or failed reads are not silence.", {
+         "Check audio.stems. If audio.partial, see audio.failures for each track_ref and reason. "
+         "Only retry tracks in audio.retryable_track_refs. Missing data does not mean silence.", {
              "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_AUDIO_TRACKS},
              "position": {"enum": ["pre_fx"]}, **WINDOW
          }, ["project_ref", "track_refs", "position", "start_ms", "duration_ms"]),
@@ -571,13 +590,14 @@ def paged(bridge, ref, args, command, limit, filter_key):
     return data
 
 
-def midi_digest_page(bridge, ref, args, scope):
-    """Slice before IPC. Bind continuation to the entire ordered request and the observed revision."""
+def midi_list_page(bridge, ref, args, view, scope, full):
+    """One host call. Bind continuation to the ordered request, host stamp and position."""
+    digest = view == "midi_digest"
     refs = args["item_refs"]
-    if (not 1 <= len(refs) <= MAX_DIGEST_ITEMS or len(set(refs)) != len(refs)
+    if (not 1 <= len(refs) <= (MAX_DIGEST_ITEMS if digest else MAX_MIDI_ITEMS) or len(set(refs)) != len(refs)
             or any(not re.fullmatch(DEFS["item"]["pattern"], item) for item in refs)):
         return {"error": "BAD_TARGETS"}
-    key = " ".join([ref, "midi_digest", scope, *refs])
+    key = " ".join([ref, view, scope, *refs])
 
     def cursor(version, index):
         tag = hashlib.sha256(f"{key} {version} {index}".encode()).hexdigest()[:16]
@@ -588,23 +608,31 @@ def midi_digest_page(bridge, ref, args, scope):
         saved = args["cursor"]
         version, index, _ = saved.split("_")
         offset = int(index)
-        if not 0 < offset < len(refs) or saved != cursor(version, offset):
+        if not offset or (digest and offset >= len(refs)) or saved != cursor(version, offset):
             return {"error": "STALE_CURSOR"}
-    targets = refs[offset:offset + int(args.get("limit", TIMELINE_DEFAULT))]
-    cmd = f"timeline midi_digest {version}" + (scope or " - -") + " " + " ".join(targets)
+    limit = int(args.get("limit", TIMELINE_DEFAULT))
+    if digest:
+        targets = refs[offset:offset + limit]
+        cmd = f"timeline midi_digest {version}" + (scope or " - -") + " " + " ".join(targets)
+    else:
+        wire = "timed_" + view if full else view
+        cmd = f"timeline {wire} list,{','.join(refs)} {offset} {limit} {version}" + scope
     if len(cmd) + 33 > MAX_REQUEST:
         return {"error": "BATCH_TOO_LARGE"}
     data = bridge.query(cmd, ref)
     if "error" in data:
         return data
-    rows = data.get("midi_digest")
     stamp = data.pop("page_version", None)
-    expected = {"source": "active_take", "algorithm": "fnv1a64-ppq-v1",
-                **{k: args[k] for k in ("start_ppq", "end_ppq") if k in args}}
     if (not isinstance(data.get("revision"), str) or not data["revision"]
             or not isinstance(stamp, str) or not re.fullmatch("i[0-9a-f]{16}", stamp)
-            or (offset and stamp != version) or data.get("scope") != expected
-            or not isinstance(rows, list) or len(rows) != len(targets)):
+            or (offset and stamp != version)):
+        return {"error": "INVALID_RESPONSE"}
+    if not digest:
+        return midi_results(data, refs, args["view"], offset, limit, lambda pos: cursor(stamp, pos))
+    rows = data.get("midi_digest")
+    expected = {"source": "active_take", "algorithm": "fnv1a64-ppq-v1",
+                **{k: args[k] for k in ("start_ppq", "end_ppq") if k in args}}
+    if data.get("scope") != expected or not isinstance(rows, list) or len(rows) != len(targets):
         return {"error": "INVALID_RESPONSE"}
     for row, target in zip(rows, targets):
         if not isinstance(row, dict) or row.get("item_ref") != target:
@@ -619,6 +647,50 @@ def midi_digest_page(bridge, ref, args, scope):
                 remaining=len(refs)-end)
     if end < len(refs):
         data["next_cursor"] = cursor(stamp, end)
+    return data
+
+
+def midi_results(data, refs, view, offset, limit, cursor):
+    """The logical position of event j of item i is j * len(refs) + i (zero based)."""
+    invalid = {"error": "INVALID_RESPONSE"}
+    rows = data.get("results")
+    count = len(refs)
+    if not isinstance(rows, list) or len(rows) != count:
+        return invalid
+    failed = returned = available = 0
+    last, following = -1, None
+    for i, (row, target) in enumerate(zip(rows, refs)):
+        if not isinstance(row, dict):
+            return invalid
+        if "reason" in row:
+            if (set(row) != {"item_ref", "reason"} or row["item_ref"] != target
+                    or not isinstance(row["reason"], str) or not row["reason"]):
+                return invalid
+            failed += 1
+            continue
+        info, events, total = row.get("item"), row.get(view), row.get("total")
+        if (not isinstance(info, dict) or info.get("item_ref") != target
+                or info.get("track_ref") != target.split("_i_")[0]
+                or not isinstance(info.get("item_version"), str) or not re.fullmatch(VERSION["pattern"], info["item_version"])
+                or not isinstance(events, list) or not all(isinstance(e, dict) for e in events)
+                or type(total) is not int or total < 0):
+            return invalid
+        start = min(total, (offset + count - 1 - i) // count)
+        end = start + len(events)
+        if type(row.get("offset")) is not int or row["offset"] != start or end > total:
+            return invalid
+        available += total - start
+        returned += len(events)
+        if events:
+            last = max(last, (end - 1) * count + i)
+        if end < total:
+            pos = end * count + i
+            following = pos if following is None else min(pos, following)
+    if returned != min(limit, available) or (following is not None and not last < following <= 999999999):
+        return invalid
+    data["failed_count"] = failed
+    if following is not None:
+        data["next_cursor"] = cursor(following)
     return data
 
 
@@ -1142,11 +1214,12 @@ def _request(bridge, name, args, full, deadline=None):
         return paged(bridge, ref, args, cmd + " {offset} {limit} {version}", int(args.get("limit", ENVELOPE_DEFAULT)), cmd)
     if name == "marine_timeline_get":
         view = args.get("view", "items")
-        if ("item_refs" in args) != (view == "midi_digest"):
+        many = "item_refs" in args
+        if many and view not in ("notes", "cc", "midi_digest") or view == "midi_digest" and not many:
             return {"error": "BAD_TARGETS"}
-        if "note_refs" in args and view != "notes":
+        if ("item_ref" in args) != (not many and view in ("notes", "cc", "pitch_bend")):
             return {"error": "BAD_TARGETS"}
-        if ("item_ref" in args) != (view in ("notes", "cc", "pitch_bend")) or ("track_ref" in args and view != "items"):
+        if "track_ref" in args and view != "items" or "note_refs" in args and view != "notes":
             return {"error": "BAD_TARGETS"}
         scope = ""
         if {"channel", "start_ppq", "end_ppq"} & args.keys():
@@ -1157,12 +1230,15 @@ def _request(bridge, name, args, full, deadline=None):
                 return {"error": "INVALID_PPQ_WINDOW"}
             keys = ("start_ppq", "end_ppq") if view == "midi_digest" else ("start_ppq", "end_ppq", "channel")
             scope = " " + " ".join(str(int(args[k])) if k in args else "-" for k in keys)
-        if view == "midi_digest":
-            return midi_digest_page(bridge, ref, args, scope)
         if args.get("note_refs"):
             view = "note_refs"
-        cmd = f"timeline {view} {args.get('track_ref') or args.get('item_ref') or '-'}"
-        return paged(bridge, ref, args, cmd + " {offset} {limit} {version}" + scope,
+        if many:
+            return midi_list_page(bridge, ref, args, view, scope, full)
+        target = args.get("track_ref") or args.get("item_ref") or "-"
+        cmd = f"timeline {view} {target}"
+        # Projection leaves the source page and its cursor identity intact.
+        wire = f"timeline timed_{view} {target}" if full and "item_ref" in args else cmd
+        return paged(bridge, ref, args, wire + " {offset} {limit} {version}" + scope,
                      int(args.get("limit", TIMELINE_DEFAULT)), cmd + scope)
     if name == "marine_tracks_list":
         needle = name_arg(args.get("name_contains", ""))
@@ -1182,7 +1258,17 @@ def _request(bridge, name, args, full, deadline=None):
     if name == "marine_audio_listen":
         return listen(bridge, args)
     if name == "marine_audio_measure":
-        return bridge.query(f"measure {refs} {args['position']} {int(args['start_ms'])} {int(args['duration_ms'])}", ref)
+        data = bridge.query(f"measure {refs} {args['position']} {int(args['start_ms'])} {int(args['duration_ms'])}", ref)
+        if "error" in data or "failed_count" not in data.get("audio", {}):
+            return data
+        # Show the complete failure set before long per-track measurements.
+        # Only the host decides which failures can be retried.
+        rest = data.copy()
+        audio = rest.pop("audio").copy()
+        stems = audio.pop("stems")
+        if audio["failed_count"]:
+            audio["failures"] = {s["track_ref"]: s["reason"] for s in stems if s["state"] == "read_error"}
+        return {"audio": {**audio, "stems": stems}, **rest}
     if name == "marine_routing_get":
         direction = args.get("direction", "both")
         src = name_arg(args.get("track_name", ""))
@@ -1203,6 +1289,7 @@ def _request(bridge, name, args, full, deadline=None):
         return data
     if name == "marine_fx_list":
         limit = int(args.get("limit", FX_PAGE_DEFAULT))
+        latency = " latency" if args.get("latency") else ""
         if "installed" in args:
             q = args["installed"]
             flt = int(q["instrument"]) if "instrument" in q else "-"
@@ -1218,11 +1305,11 @@ def _request(bridge, name, args, full, deadline=None):
                 flags += (term or " -") + " state"
             else:
                 flags += term
-            data = paged(bridge, ref, args, cmd + " {offset} {limit} {version}" + flags, limit, cmd + term)
+            data = paged(bridge, ref, args, cmd + " {offset} {limit} {version}" + flags + latency, limit, cmd + term)
             if term and data.get("total") == 0:
                 data["next_step"] = "Try a shorter name or omit search to browse parameters exposed by this preset."
             return data
-        return bridge.query(f"fx {refs}", ref)
+        return bridge.query(f"fx {refs}{latency}", ref)
     return {"error": "UNSUPPORTED_TOOL"}
 
 
@@ -1593,7 +1680,9 @@ async def _wait_status(bridge, args, *, check_cancelled=None):
     return data if args.get("full") else _brief(data, name, args)
 
 
-_LOCAL_LISTEN = "Ready in REAPER. Use 播放片段 to listen locally and 结束试听 to close. No WAV sent."
+_LOCAL_LISTEN = ("Metrics in audio.baseline. No WAV sent. Use 播放片段 in REAPER and 结束试听 when done. "
+                 "For metrics only, the same client can close via marine_changes_apply with the original "
+                 "plan_id, idempotency_key and select_round=0.")
 _CONTINUE_LISTEN = "Continue this listen with marine_changes_apply using only the same plan_id and idempotency_key."
 _LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz")
 
@@ -1758,9 +1847,11 @@ def _argument_error(name, args, err):
     if name == PREVIEW and path == ["listen", "position"]:
         reason += ". " + TAP_HELP
     if name == "marine_audio_measure" and path == ["position"]:
-        reason = "Use pre_fx here or scope.render for post_fx, post_fader or master"
+        reason = MEASURE_HELP
     elif name == "marine_fx_list" and "search" in args and "fx_ref" not in args:
         reason = "Parameter search requires fx_ref. For plug-ins use installed.name_contains."
+    elif name == "marine_fx_list" and "installed" in args and "latency" in args:
+        reason = "Latency requires track_refs or fx_ref for project instances."
     elif name == "marine_fx_list" and "track_refs" in args and ("limit" in args or "cursor" in args):
         reason = "Pagination requires fx_ref or installed, not track_refs"
     error = {"error": "INVALID_ARGUMENTS", "path": path, "reason": reason}
@@ -1771,6 +1862,8 @@ def _argument_error(name, args, err):
                                 if not item.get("dense") else f"Use at most {DENSE_POINTS} points."))
     if path == ["limit"] and reason in ("minimum", "maximum", "type"):
         error["next_step"] = f"Use an integer limit from {err.schema['minimum']} to {err.schema['maximum']} for {name}."
+    if path == ["item_refs"] and reason == "maxItems":
+        error["next_step"] = f"Split item_refs into groups of at most {err.validator_value} for this view."
     if name == PREVIEW:
         error.update(state="rejected", writes_performed=0)
     return error

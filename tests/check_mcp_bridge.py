@@ -1,5 +1,6 @@
 """Exercise the real Win32 transport against a disposable local echo pipe."""
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
 from contextlib import closing
 import os
 from pathlib import Path
@@ -14,7 +15,48 @@ import win32file
 import win32pipe
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mcp"))
-from bridge import Bridge
+from bridge import Bridge, request_scope
+
+
+async def cancel_measure():
+    """A cancelled read disconnects while the server is still preparing its reply."""
+    address = uuid.uuid4().hex
+    server = win32pipe.CreateNamedPipe(
+        r"\\.\pipe\MarineRead-" + address, win32pipe.PIPE_ACCESS_DUPLEX,
+        win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT,
+        1, 8192, 8192, 500, None)
+    received = threading.Event()
+    message = b"test measure t1,t2 pre_fx 0 20"
+
+    def serve():
+        try:
+            win32pipe.ConnectNamedPipe(server, None)
+        except pywintypes.error as exc:
+            if exc.winerror != 535:
+                raise
+        assert win32file.ReadFile(server, 128)[1] == message
+        received.set()
+        try:
+            win32file.ReadFile(server, 1)
+        except pywintypes.error as exc:
+            assert exc.winerror in (109, 232, 233), exc
+        else:
+            raise AssertionError("unexpected ACK before reply")
+
+    with closing(server), ThreadPoolExecutor(1) as pool:
+        worker = pool.submit(serve)
+        with request_scope():
+            query = asyncio.create_task(asyncio.to_thread(Bridge._exchange, os.getpid(), address, message))
+            assert await asyncio.to_thread(received.wait, 3)
+        # Leaving request_scope simulates cancellation after command handoff.
+        try:
+            await asyncio.wait_for(asyncio.shield(query), 2)
+        except asyncio.CancelledError:
+            assert query.cancelled()
+        else:
+            raise AssertionError("cancelled measurement returned a reply")
+        worker.result(timeout=2)
+    print("PASS cancelled measurement releases pipe without waiting for the batch")
 
 
 def check(count, outcome):
@@ -75,6 +117,7 @@ def check(count, outcome):
 
 
 if __name__ == "__main__":
+    asyncio.run(cancel_measure())
     check(1020, "ok")
     check(500, "disconnect")
     check(1, "timeout")

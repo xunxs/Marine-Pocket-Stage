@@ -61,11 +61,12 @@
 
 ## 可以做什么
 
-- 在 READ 下，`marine_audio_measure` 只测轨道效果器和推子前的媒体。每批最多四轨，共用 300 毫秒读取时间。即使调用成功，也请逐轨检查 `audio.stems` 中的 `valid`、`state` 和 `reason`。遇到 `READ_TIMEOUT` 可单独重查失败轨。读失败不能当作静音。`MIDI_BEFORE_INSTRUMENT` 表示测量点在乐器之前。要听乐器或效果器的输出，请另行授权 `scope.render`。
+- 在 READ 下，`marine_audio_measure` 只测轨道效果器和推子前的媒体。每批最多四轨，每轨独立计时 300 毫秒。按原顺序查看 `audio.stems` 中的 `valid`、`state` 和 `reason`。当 `audio.partial` 为真时，`audio.failed_count` 给出错误轨数，`audio.failures` 把每条失败轨的引用对应到具体原因。`audio.retryable_track_refs` 只列出可重试的轨道。无媒体和乐器前的 MIDI 不计入错误。只有 `silent` 表示本窗样本全为零。要听乐器或效果器的输出，可授权[单次试听](mcp-primitives.md#单次试听)或使用 `scope.render` 比较多个版本。
 - 查询轨道、文件夹、路由、FX、参数、时间线、MIDI 和基础包络。可批量建轨、改名、建立发送、添加内置 FX、设置旁通和调整参数。
 - `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。
 - 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。新建和整段替换的每个音符都能指定通道 1 到 16，省略按通道 1 写入。可改已有音符的力度、读取和修改 14 位弯音、添加弯音点。弯音中心值为 8192，不自动回中。实际音高由接收音源决定。整段替换音符另用 `item.replace_midi`。
 - 批量核对 MIDI 时，给 `marine_timeline_get` 传 `view="midi_digest"` 和有序的 `item_refs`。逐段比对活动源摘要，未核成时看 `reason`。同刻事件调序也可能改变摘要。
+- [批量读取源事件](mcp-primitives.md#批量读取-midi-源事件)时，`view="notes"` 或 `"cc"` 可以传 1–16 个 `item_refs`。加 `full=true` 查看原始 PPQ、工程秒、QN、通道及事件的静音和选中状态。先看 `failed_count`，再按 `results` 中的片段归属读事件或核对失败原因。
 - 用 `item.insert_audio` 直接放入已保存工程 `Media` 下的 WAV，例如 `鼓组/Kit A/Kick 01.wav`。路径从 `Media` 里面算。额外授权的采样器目录不能用于时间线插入。
 - 普通列表的 `item_ref` 和 `item_version` 可直接用于 `item.edit`。设置源起点、播放速率或手动淡入淡出，限已保存工程 `Media` 内的单 take、未循环 WAV，无伸缩标记或自动淡变。需要核对详情时，用 `marine_timeline_get` 的 `full=true`。
 - 在指定时间段写入或清除轨道音量、声像和 FX 参数的基础包络点。保留结束边界与区间外的点，邻段插值仍可能变化。暂不编辑 Automation Items。曲线较密时可显式传 `"dense":true`。区间内原有和新写入的点各最多 4096 个，整条包络与整批请求仍受容量限制。
@@ -98,6 +99,8 @@ REAPER 可能没有把单独切换 ReaEQ 低架开关记入撤销历史。重要
 渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续旋钮显示“分贝”“毫秒”“赫兹”时，可直接传 `-18 dB`、`18 ms`、`12 kHz`。单位不明时，请先核实目标对应的 `value_normalized`，不要猜换算。
 
 给 `marine_fx_list` 传 `project_ref` 和 `fx_ref` 时可加 `"search":"freq"` 按名称查找插件参数。默认每页 32 项，最多 64 项。核对返回的名称和当前值后再使用 `param_ref`。标有 `writable_enum:true` 的档位可直接用 `value_display` 指定，传 `full:true` 可查看选项。
+
+要查宿主报告的延迟，可给 FX 树或普通轨参数页加 `"latency":true`。用 `"track_refs":["master"]` 单查主控，或把 `"master"` 和普通轨引用放在同一列表。只读的主控树不提供参数页。实例的 `pdc_samples` 可以是 0，缺失时查 `pdc_unavailable`。设备采样率和工程设置可能不同。容器和子项可能报告同一段延迟，不能相加或据此移动 MIDI。见[读数含义](mcp-lab.md#实例报告延迟)。
 
 换工程或重新绑定后遇到 `STALE_PLUGIN`，用 `marine_project_get` 刷新工程引用，再用 `marine_fx_list` 传当前 `project_ref` 和 `installed={"name_contains":"插件名"}` 获取新的 `plugin_ref`，核对目标轨再预览。遇到 `SESSION_LIMIT` 时先保存需要的回执，再切到 OFF，重新绑定同一工程并选择 ASK。重连后重新查询工程和对象引用，仅预览未完成的工作。
 

@@ -1,4 +1,5 @@
 """Small stdio client for an installed profile or isolated lab. No network or API key."""
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 import argparse
 import array
@@ -46,6 +47,61 @@ async def connect(profile=None, *, show_version=False):
             mode = "按需 / on_demand" if "--on-demand" in entry["args"] else "完整 / full"
             print("本次检查的目录模式", mode, "· 客户端实际模式见 marine_project_get(full=true) 的 catalog_mode。")
         yield client
+
+
+_PROJECT_HINT = ('Use the whole result of p = await read(client, "marine_project_get"). '
+                 'Replace p["project_ref"] with p as the third argument to read or pages '
+                 'so both project_ref and revision are available.')
+
+
+async def read(client, name, project=None, **args):
+    """Read project facts or pass that result to check a related query's revision.
+
+    Return structuredContent intact, including per-item failures. Tool errors
+    raise RuntimeError with the original diagnostic.
+    """
+    if name.startswith("marine_changes_") or name == "marine_audio_listen":
+        raise ValueError("Use a project data query with the marine_project_get result")
+    if "project_ref" in args or "revision" in args:
+        raise ValueError("Omit project_ref= and revision=. " + _PROJECT_HINT)
+    if name != "marine_project_get" or project is not None:
+        if not isinstance(project, Mapping) or not all(
+            isinstance(value, str) and value.strip() for value in (project.get("project_ref"), project.get("revision"))
+        ):
+            raise ValueError(_PROJECT_HINT)
+    if name != "marine_project_get":
+        args = dict(project_ref=project["project_ref"], **args)
+    reply = await client.call_tool(name, args)
+    data = reply.structuredContent
+    if reply.isError or not data or "error" in data:
+        raise RuntimeError(data or reply.content or "INVALID_RESPONSE")
+    # Compact replies omit an unchanged project_ref. A valid cursor can span edits.
+    ref = data.get("project_ref", None if args.get("full") else args.get("project_ref"))
+    revision = data.get("revision")
+    if not isinstance(ref, str) or not ref or not isinstance(revision, str) or not revision:
+        raise RuntimeError("INVALID_RESPONSE")
+    if project is not None:
+        if ref != project["project_ref"]:
+            raise RuntimeError("PROJECT_CHANGED")
+        if revision != project["revision"]:
+            raise RuntimeError("SNAPSHOT_CHANGED")
+    return data
+
+
+async def pages(client, name, project=None, **args):
+    """Yield intact pages on demand in the caller's session. No prefetch or retry."""
+    seen = set()
+    while True:
+        page = await read(client, name, project, **args)
+        if "next_cursor" not in page:
+            yield page
+            return
+        seen.add(args.get("cursor"))
+        cursor = page["next_cursor"]
+        if not isinstance(cursor, str) or not cursor or cursor in seen:
+            raise RuntimeError("INVALID_RESPONSE", "Invalid or repeated next_cursor")
+        args["cursor"] = cursor
+        yield page
 
 
 async def mix_demo(client, project, kick, master=False):

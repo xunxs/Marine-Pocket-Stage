@@ -5,6 +5,7 @@ static void *(*createAccessor)(void*);
 static void (*destroyAccessor)(void*);
 static int (*getSamples)(void*,int,int,double,int,double*);
 static bool (*accessorChanged)(void*);
+static int (*audioRevision)(void*);
 static bool audioReady;
 static void installAudio(Host *h){
     trackAt=(decltype(trackAt))h->get("GetTrack");
@@ -12,6 +13,7 @@ static void installAudio(Host *h){
     destroyAccessor=(decltype(destroyAccessor))h->get("DestroyAudioAccessor");
     getSamples=(decltype(getSamples))h->get("GetAudioAccessorSamples");
     accessorChanged=(decltype(accessorChanged))h->get("AudioAccessorStateChanged");
+    audioRevision=(decltype(audioRevision))h->get("GetProjectStateChangeCount");
     audioReady=trackAt && createAccessor && destroyAccessor && getSamples && accessorChanged;
 }
 using Samples=std::vector<double>;
@@ -60,52 +62,114 @@ static std::string metrics(const Samples &s,double *measuredPeak=nullptr){
         R"(,"rms_dbfs":)"+db(std::sqrt((left+right)/s.size()))+
         R"(,"lr_correlation":)"+(left && right ? std::to_string(cross/std::sqrt(left*right)) : "null");
 }
-static std::string capture(int index,int start,Samples &out,ULONGLONG until){
+// A measurement can yield between tracks. Keep only the fixed Action's
+// validated description and summaries, never a track, accessor or PCM buffer.
+struct Measurement {
+    uint64_t id=0;
+    ULONGLONG stopAt=0;
+    int revision=0,transport=0;
+    size_t done=0,failed=0;
+    std::string reply,items,retry;
+    const char *aborted=nullptr;
+    const char *check(){
+        if(aborted)return aborted;
+        if(!measureLive(id))aborted="CANCELLED";
+        else if(!current())aborted="PROJECT_CHANGED";
+        else if(!audioRevision || audioRevision(bound)!=revision)aborted="SNAPSHOT_CHANGED";
+        else if(playState()!=transport || (transport&4))aborted="TRANSPORT_CHANGED";
+        return aborted;
+    }
+};
+static std::string capture(int index,const std::string &id,int start,Samples &out,
+                           ULONGLONG until,const char *&phase,Measurement *batch){
+    phase="accessor";
     if(!audioReady)return "ACCESSOR_UNAVAILABLE";
-    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    if(audioMicros()>=until)return "READ_TIMEOUT";
     auto t=trackAt(bound,index-1);
     if(!t)return "STALE_TARGET";
+    if(batch && !audioTrackMatches(t,id))return batch->aborted="STALE_TARGET";
     std::unique_ptr<void,decltype(destroyAccessor)> source(createAccessor(t),destroyAccessor);
     if(!source)return "ACCESSOR_UNAVAILABLE";
+    if(batch && batch->check())return batch->aborted;
     // On REAPER 7.86 successive reads on one accessor can repeat samples
     // across item boundaries. Read the bounded window (at most 4 s) once.
-    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    if(audioMicros()>=until)return "READ_TIMEOUT";
+    phase="samples";
     int rc=getSamples(source.get(),rate,2,start*.001,int(out.size()/2),out.data());
-    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    if(batch && batch->check())return batch->aborted;
+    if(audioMicros()>=until)return "READ_TIMEOUT";
     if(rc!=0 && rc!=1)return "READ_FAILED";
+    phase="validate";
     bool changed=accessorChanged(source.get());
+    if(audioMicros()>=until)return "READ_TIMEOUT";
+    phase="cleanup";
     source.reset();
-    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    if(audioMicros()>=until)return "READ_TIMEOUT";
+    phase="validate";
     if(changed)return "SOURCE_CHANGED";
     if(!rc)return "NO_AUDIO";
     for(double v:out)if(!std::isfinite(v) || std::abs(v)>1e12)return "INVALID_SAMPLES";
-    return GetTickCount64()>=until ? "READ_TIMEOUT" : "";
+    return audioMicros()>=until ? "READ_TIMEOUT" : "";
 }
-static std::string audioReply(const std::string &cmd,const std::string &reply){
+// Empty means the next unread stem needs a fresh UI turn. begin/trial
+// always finish synchronously under their original shared 300 ms budget.
+static std::string audioReply(const std::string &cmd,const std::string &reply,Measurement *batch=nullptr){
     const bool initial=cmd.rfind("begin ",0)==0, trial=cmd.rfind("trial ",0)==0;
     auto error=[](std::string code){return R"({"state":"rejected","writes_performed":0,"error":")"+code+"\"}";};
+    if(!batch && !initial && !trial)return error("BAD_QUERY");
+    if(batch && batch->check())return error(batch->aborted);
     auto split=reply.find('\n');
     if(split==std::string::npos || !current() || (playState()&4))return error("READ_UNAVAILABLE");
     std::istringstream input(reply.substr(5,split-5));
     int start,ms,index;
     if(!(input>>start>>ms) || start<0 || start>86400000 || ms<20 || ms>4000)return error("BAD_WINDOW");
-    std::string id,reason,items;
+    std::string id,reason,local;
+    auto &items=batch ? batch->items : local;
     double before,after;
     size_t n=0;
     const size_t size=2*(rate/1000)*ms;
     Samples mix(initial || trial ? size : 0);
-    auto until=GetTickCount64()+300;
+    const auto slice=audioMicros();
+    constexpr ULONGLONG budget=300000;
     while(input>>index>>id>>before>>after>>reason){
         if(index<1 || n>=4 || !std::isfinite(before) || !std::isfinite(after))return error("BAD_TARGETS");
+        if(batch && n<batch->done){++n;continue;}
+        const char *phase="media";
+        Samples data;
+        ULONGLONG elapsed=0;
         // The API returns status, not a frame count. Reject any unwritten samples.
-        Samples data(size,std::nan(""));
-        if(reason=="ok")reason=capture(index,start,data,until);
+        if(reason=="ok"){
+            auto begin=audioMicros();
+            if(batch && begin+budget>batch->stopAt){
+                phase="queue";
+                reason="BATCH_BUDGET_EXHAUSTED";
+            }else{
+                if(batch && begin-slice>=8000 && n>batch->done){
+                    batch->done=n;
+                    return {};
+                }
+                data.assign(size,std::nan(""));
+                reason=capture(index,id,start,data,(batch ? begin : slice)+budget,phase,batch);
+                elapsed=audioMicros()-begin;
+                if(batch && batch->check())return error(batch->aborted);
+            }
+        }
         if(n)items+=",";
         items+=R"({"track_ref":")"+id+"\",";
+        if(batch)items+=R"("elapsed_ms":)"+std::to_string(elapsed/1000.)+",";
         if(!reason.empty()){
             if(initial || trial)return error(reason);
-            bool failed=reason=="READ_FAILED" || reason=="INVALID_SAMPLES" ||
-                        reason=="SOURCE_CHANGED" || reason=="READ_TIMEOUT";
+            bool retry=reason=="READ_TIMEOUT" || reason=="BATCH_BUDGET_EXHAUSTED" || reason=="READ_FAILED";
+            bool failed=retry || reason=="INVALID_SAMPLES" || reason=="SOURCE_CHANGED" ||
+                        reason=="ACCESSOR_UNAVAILABLE" || reason=="STALE_TARGET" || reason=="SOURCE_UNAVAILABLE";
+            if(failed){
+                ++batch->failed;
+                items+=std::string(R"("failure_stage":")")+phase+"\",";
+                if(retry){
+                    if(!batch->retry.empty())batch->retry+=",";
+                    batch->retry+="\""+id+"\"";
+                }
+            }
             items+=std::string(R"("valid":false,"state":")")+(failed?"read_error":"unavailable")+
                    R"(","reason":")"+reason+"\"}";
         }else{
@@ -117,11 +181,17 @@ static std::string audioReply(const std::string &cmd,const std::string &reply){
         ++n;
     }
     if(!n || !input.eof() || (trial && n!=audition.stems.size()))return error("READ_FAILED");
+    if(batch && batch->check())return error(batch->aborted);
     if(!current() || (playState()&4))return error("PROJECT_CHANGED");
     auto json=reply.substr(split+1);
     if(json.empty() || json.back()!='}')return error("READ_FAILED");
     json.pop_back();
     auto summary=R"("audio":{"stems":[)"+items+"]";
+    if(batch){
+        summary+=std::string(R"(,"partial":)")+(batch->failed ? "true" : "false")+
+                 R"(,"failed_count":)"+std::to_string(batch->failed)+
+                 R"(,"retryable_track_refs":[)"+batch->retry+"]";
+    }
     if(initial || trial){
         if(initial)audition.baseline=std::move(mix);
         else audition.candidate=std::move(mix);

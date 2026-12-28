@@ -12,10 +12,11 @@ end
 local function digest(hash,data)
   return string.format("%016x",fnv(hash,data))
 end
-local function capture(take,info,bend)
+local function capture(take,info,bend,guard)
   local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
   check(ok and guid~="","MIDI_UNAVAILABLE")
   local raw=rawEvents(take)
+  if guard then guard(#raw) end
   local qn=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
   local finish=r.TimeMap2_timeToQN(proj,(info.start_ms+info.length_ms)/1000)
   local origin,limit=r.MIDI_GetPPQPosFromProjQN(take,qn),r.MIDI_GetPPQPosFromProjQN(take,finish)
@@ -119,8 +120,8 @@ local function locate(raw,wanted)
     pos=nextPos
   end
 end
-local function references(take,info,rows)
-  local raw,snapshot=capture(take,info)
+local function references(take,info,rows,guard)
+  local raw,snapshot=capture(take,info,false,guard)
   info.note_snapshot=snapshot
   local wanted={}
   for _,row in ipairs(rows) do

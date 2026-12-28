@@ -39,7 +39,11 @@ async def exercise(profile, qa, proc):
             data = await call("audio_measure", project_ref=ref, track_refs=list(tracks), position=pos,
                               start_ms=start, duration_ms=4000)
             assert data["window"]["position"] == pos
-            return data["audio"]["stems"]
+            audio = data["audio"]
+            assert not audio["partial"] and audio["failed_count"] == 0 and audio["retryable_track_refs"] == []
+            for stem in audio["stems"]:
+                assert stem.pop("elapsed_ms") >= 0  # Timings may differ across identical reads.
+            return audio["stems"]
 
         a, silence, b, m = await measure(kick, zero, bass, midi)
         print("stems", a, silence, b, m)

@@ -141,21 +141,32 @@ class Bridge:
 
             # These three operations never overlap. Drain any cancelled I/O
             # before the event is reused or released, including on wait errors.
-            def transfer(fn, data, *, command=False):
+            def transfer(fn, data, *, command=False, cancellable=False):
                 budget(3200)
                 win32event.ResetEvent(event)
                 op = pywintypes.OVERLAPPED()
                 op.hEvent = event
-                # Only the first write hands off a command. Once it starts,
-                # finish the exchange (including the ACK) under its normal limits.
+                # Once a write-capable command starts, finish the exchange
+                # (including the ACK) under its normal limits.
                 if command:
                     budget(3200)
                     _check_cancelled()
                 status, buf = fn(handle, data, op)
                 if status == 997:  # ERROR_IO_PENDING
                     try:
-                        if win32event.WaitForSingleObject(event, budget(3200)) != win32event.WAIT_OBJECT_0:
-                            raise TimeoutError()
+                        left = budget(3200)
+                        end = time.monotonic() + left / 1000
+                        while True:
+                            wait = min(left, 20) if cancellable else left
+                            status = win32event.WaitForSingleObject(event, wait)
+                            if status == win32event.WAIT_OBJECT_0:
+                                break
+                            if not cancellable or status != win32event.WAIT_TIMEOUT:
+                                raise TimeoutError()
+                            _check_cancelled()
+                            left = math.ceil((end - time.monotonic()) * 1000)
+                            if left <= 0:
+                                raise TimeoutError()
                     except BaseException:
                         with suppress(pywintypes.error):
                             win32file.CancelIo(handle)
@@ -170,7 +181,10 @@ class Bridge:
 
             with closing(win32event.CreateEvent(None, True, False, None)) as event:
                 transfer(win32file.WriteFile, message, command=True)
-                reply = transfer(win32file.ReadFile, MAX_REPLY)
+                # Only measure can abandon an in-flight read. Closing its
+                # pipe tells the host to stop before the next stem.
+                measure = _request.get() is not None and message.partition(b" ")[2].startswith(b"measure ")
+                reply = transfer(win32file.ReadFile, MAX_REPLY, cancellable=measure)
                 transfer(win32file.WriteFile, b".")
                 return reply
         finally:

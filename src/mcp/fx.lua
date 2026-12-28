@@ -45,9 +45,25 @@ if op=="fx" and a[4]=="installed" then
   return result
 end
 
+-- Strip the optional suffix before interpreting tree limits or parameter paging.
+local latency=op=="fx" and a[#a]=="latency"
+if latency then
+  a[#a]=nil
+  local rates={}
+  local ok,hz=r.GetAudioDeviceInfo("SRATE")
+  hz=ok and type(hz)=="string" and hz:match("^%d+%.?%d*$") and tonumber(hz)
+  if hz and hz>0 and hz<math.huge then rates.device_sample_rate_hz=hz
+  else rates.device_rate_unavailable=true end
+  if r.GetSetProjectInfo(proj,"PROJECT_SRATE_USE",0,false)==1 then
+    local setting=r.GetSetProjectInfo(proj,"PROJECT_SRATE",0,false)
+    if type(setting)=="number" and setting>0 and setting<math.huge then rates.project_rate_setting_hz=setting end
+  end
+  result.latency=rates
+end
+
 -- Per-Action FX lookup. Never cache a host index across requests.
 local trees,sampler={}
-local function fxTree(t,inspect)
+local function fxTree(t,inspect,master)
   if trees[t] then
     if inspect then for _,node in ipairs(trees[t].order) do inspect(node,node.kids and #node.kids) end end
     return trees[t]
@@ -55,7 +71,7 @@ local function fxTree(t,inspect)
   local s={tr=t,byRef={}}
   reader.readFx(s,budget,inspect)
   budget=budget-#s.order
-  local prefix=ref(t).."_fx_"
+  local prefix=(master and "m_"..key:sub(1,12) or ref(t)).."_fx_"
   for _,n in ipairs(s.order) do
     -- RS5k derives this title from the loaded filename and can even cut a
     -- UTF-8 character in half. Only the verified slot may report that name.
@@ -80,19 +96,40 @@ local function fxInfo(t,n)
   local offline=r.TrackFX_GetOffline(t,n.idx)
   local chain=number(t,"I_FXEN")~=0
   local ancestors=true
+  local known=type(enabled)=="boolean" and type(offline)=="boolean"
   local p=n.parent
   while p and p.id~="" do
-    if r.TrackFX_GetOffline(t,p.idx) or not r.TrackFX_GetEnabled(t,p.idx) then ancestors=false end
+    local off=r.TrackFX_GetOffline(t,p.idx)
+    local on=not off and r.TrackFX_GetEnabled(t,p.idx)
+    if type(off)~="boolean" or type(on)~="boolean" then known=false end
+    if not on then ancestors=false end
     p=p.parent
   end
   local original=reader.fxGet(t,n.idx,"fx_name")
-  return {fx_ref=n.ref,parent_fx_ref=n.parent.ref,name=label(n.name),kind=n.kind,
+  local info={fx_ref=n.ref,parent_fx_ref=n.parent.ref,name=label(n.name),kind=n.kind,
     plugin_name=original and original~="" and label(original) or nil,
     alias=n.alias~="" and label(n.alias) or nil,
     position=n.pos,container=n.kids~=nil,enabled=enabled,bypassed=not enabled,offline=offline,
     chain_enabled=chain,ancestors_enabled=ancestors,
     effective_enabled=enabled and not offline and chain and ancestors,
     param_count=not offline and r.TrackFX_GetNumParams(t,n.idx) or nil}
+  if latency then
+    -- On 7.86 bypass can give "0" for a delayed JSFX or retain a container's
+    -- old report. Neither tells us what the inactive instance would report live.
+    if not known then
+      info.effective_enabled=nil
+      info.pdc_unavailable="unknown"
+    elseif not info.effective_enabled then
+      info.pdc_unavailable="inactive"
+    else
+      local raw=reader.fxGet(t,n.idx,"pdc")
+      local samples=type(raw)=="string" and raw:match("^%d+$") and math.tointeger(raw)
+      if samples and samples<=0x7fffffff then info.pdc_samples=samples
+      else info.pdc_unavailable="unknown" end
+    end
+    requireThat(r.TrackFX_GetFXGUID(t,n.idx)==n.id,"SNAPSHOT_CHANGED")
+  end
+  return info
 end
 
 local function fxOnline(t,n)
@@ -362,7 +399,7 @@ sampler=(function()
 end)()
 
 local function describeFx(row,t)
-  local s=fxTree(t)
+  local s=fxTree(t,nil,row.master)
   if not a[5] then
     row.fx=array()
     for i,n in ipairs(s.order) do row.fx[i]=fxInfo(t,n) end

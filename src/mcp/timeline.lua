@@ -8,8 +8,9 @@ end
 local function itemRef(it)
   return ref(r.GetMediaItemTrack(it)).."_i_"..itemGuid(it)
 end
-local function itemVersion(it)
+local function itemVersion(it,guard)
   local ok,s=r.GetItemStateChunk(it,"",false)
+  if ok and guard then guard(#s) end
   requireThat(ok and #s<=4*1024*1024,"ITEM_UNAVAILABLE")
   return string.format("%016x",fold(5381,(s:gsub("\n%s*SEL [^\n]*","")))),s
 end
@@ -39,7 +40,7 @@ local function findItem(id,guard)
   requireThat(items[id],"STALE_ITEM")
   return items[id]
 end
-local function itemInfo(it)
+local function itemInfo(it,timed,guard)
   local take=r.GetActiveTake(it)
   local function get(k) return r.GetMediaItemInfo_Value(it,k) end
   local start,len=get("D_POSITION"),get("D_LENGTH")
@@ -47,7 +48,7 @@ local function itemInfo(it)
   local _,name
   if take then _,name=r.GetSetMediaItemTakeInfo_String(take,"P_NAME","",false) end
   local v=get("D_VOL")
-  local version,chunk=itemVersion(it)
+  local version,chunk=itemVersion(it,guard)
   local controls
   local row={item_ref=itemRef(it),item_version=version,track_ref=ref(r.GetMediaItemTrack(it)),
     start_ms=start*1000,length_ms=len*1000,name=label(name or ""),muted=get("B_MUTE")~=0,
@@ -62,6 +63,25 @@ local function itemInfo(it)
     local a=r.TimeMap2_timeToQN(proj,start)
     row.start_tick=math.floor(a*960+.5)
     row.length_ticks=math.floor((r.TimeMap2_timeToQN(proj,start+len)-a)*960+.5)
+    if timed then
+      row.play_rate=r.GetMediaItemTakeInfo_Value(take,"D_PLAYRATE")
+      row.source_offset_ms=r.GetMediaItemTakeInfo_Value(take,"D_STARTOFFS")*1000
+      row.source_zero_seconds=r.MIDI_GetProjTimeFromPPQPos(take,0)
+      row.source_zero_qn=r.MIDI_GetProjQNFromPPQPos(take,0)
+      local source=r.GetMediaItemTake_Source(take)
+      if source then
+        local length,inQN=r.GetMediaSourceLength(source)
+        if length>0 then
+          if inQN then row.source_length_qn=length else row.source_length_ms=length*1000 end
+        end
+      end
+      -- Only a single inline source can be identified by this header. The
+      -- slope over one project QN below can include rate and tempo changes.
+      if source and r.CountTakes(it)==1 and r.GetMediaSourceType(source,"")=="MIDI" then
+        local ppq=tonumber(chunk:match("\n[ \t]*<SOURCE MIDI[ \t]*\r?\n[ \t]*HASDATA 1 (%d+) QN%s"))
+        if ppq and ppq>0 then row.source_ppq_per_qn=ppq end
+      end
+    end
   elseif take then
     local function prop(k) return r.GetMediaItemTakeInfo_Value(take,k) end
     row.source_offset_ms=prop("D_STARTOFFS")*1000
@@ -82,16 +102,18 @@ local function itemInfo(it)
   return row,#chunk,controls
 end
 -- Channel mode (120..127), pitch bend and aftertouch are not CC lanes.
-local function eachCC(take,info,visit)
+local function eachCC(take,info,visit,guard)
   local startQN=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
   local ok,_,n=r.MIDI_CountEvts(take)
   requireThat(ok and n<=100000,"MIDI_UNAVAILABLE")
   for j=0,n-1 do
-    local found,_,mute,ppq,typ,ch,cc,value=r.MIDI_GetCC(take,j)
+    if guard and j%256==0 then guard() end
+    local found,selected,mute,ppq,typ,ch,cc,value=r.MIDI_GetCC(take,j)
     requireThat(found,"MIDI_UNAVAILABLE")
     if typ==176 and cc<120 then
       local original=(r.MIDI_GetProjQNFromPPQPos(take,ppq)-startQN)*960
-      visit({tick=math.floor(original+.5),channel=ch+1,controller=cc,value=value,muted=mute or nil},j,original)
+      visit({tick=math.floor(original+.5),channel=ch+1,controller=cc,value=value,muted=mute or nil},
+            j,original,ppq,selected,mute)
     end
   end
 end
@@ -168,6 +190,11 @@ if op=="timeline" then
   local view,id,offset,limit,token=a[4],a[5],tonumber(a[6]),tonumber(a[7]),a[8]
   requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=128
     and token and not a[12],"BAD_QUERY")
+  local timed=view:match("^timed_(.+)$")
+  if timed then
+    requireThat(timed=="notes" or timed=="note_refs" or timed=="cc" or timed=="pitch_bend","BAD_QUERY")
+    view=timed
+  end
   local hash=fold(fold(5381,view),id)
   local filtered=a[9]~=nil
   local lo,hi,channel
@@ -183,9 +210,183 @@ if op=="timeline" then
     requireThat((not channel or channel>=1) and (lo and hi and lo<hi or not lo and not hi and channel),"BAD_QUERY")
     hash=fold(hash,table.concat(a," ",9,11))
   end
-  local out,total=array(),0
+  local field=view=="note_refs" and "notes" or view
+  -- Project only the endpoints that will be returned. Never walk loop repeats.
+  local function projectEvent(take,row)
+    local p=row.start_ppq or row.ppq
+    local s=r.MIDI_GetProjTimeFromPPQPos(take,p)
+    row.project_seconds,row.project_qn=s,r.MIDI_GetProjQNFromPPQPos(take,p)
+    if s>=0 then
+      local beat,bar=r.TimeMap2_timeToBeats(proj,s)
+      local n,d=r.TimeMap_GetTimeSigAtTime(proj,s)
+      row.bar,row.beat,row.meter=bar+1,beat+1,n.."/"..d
+    end
+    if row.end_ppq then
+      row.project_end_seconds=r.MIDI_GetProjTimeFromPPQPos(take,row.end_ppq)
+      row.project_end_qn=r.MIDI_GetProjQNFromPPQPos(take,row.end_ppq)
+    end
+  end
+  local function midiPage(page,target,offset,limit,guard)
+    local it=findItem(target,guard)
+    local take=r.GetActiveTake(it)
+    if guard then
+      requireThat(take,"NO_ACTIVE_TAKE")
+      requireThat(r.TakeIsMIDI(take),"NOT_MIDI")
+    end
+    local info=itemInfo(it,timed,guard)
+    requireThat(info.kind=="midi","NOT_MIDI")
+    if guard then
+      guard()
+      requireThat(#info.name<=1024,"ITEM_UNAVAILABLE")
+    end
+    local out,total,snapshot=array(),0
+    -- Bind even unfiltered lists and CC to the active source. Read this
+    -- before a potentially long scan. Expanded notes capture it once below.
+    if guard and view~="note_refs" then snapshot=select(2,noteIO.capture(take,info,false,guard)) end
+    page.item,page[field]=info,out
+    if view=="cc" then
+      eachCC(take,info,function(event,_,_,ppq,selected,mute)
+        if total>=offset and #out<limit then
+          if timed then event.ppq,event.selected,event.muted=ppq,selected,mute end
+          out[#out+1]=event
+        end
+        total=total+1
+      end,guard)
+    else
+      local function tick(p) return math.floor(r.MIDI_GetProjQNFromPPQPos(take,p)*960+.5)-info.start_tick end
+      local function include(ppq,ch)
+        if channel and channel~=ch or lo and (ppq<lo or ppq>=hi) then return nil end
+        total=total+1
+        return total>offset and total<=offset+limit
+      end
+      if view=="pitch_bend" then
+        noteIO.bends(take,info,out,include,tick)
+        snapshot=info.bend_snapshot
+      else
+        local expand=view=="note_refs"
+        local last=filtered and info.note_count or math.min(info.note_count,offset+limit)
+        for j=filtered and 0 or offset,last-1 do
+          if guard and j%256==0 then guard() end
+          local ok,selected,mute,s,e,ch,p,v=r.MIDI_GetNote(take,j)
+          requireThat(ok,"MIDI_UNAVAILABLE")
+          if not filtered or include(s,ch+1) then
+            local row={tick=tick(s),duration=tick(e)-tick(s),pitch=p,velocity=v,
+                       channel=ch~=0 and ch+1 or nil,muted=mute or nil}
+            if expand or timed then
+              row.channel,row.muted,row.selected=ch+1,mute,selected
+              row.start_ppq,row.end_ppq=s,e
+            end
+            out[#out+1]=row
+          end
+        end
+        if not filtered then total=info.note_count end
+        if expand then
+          noteIO.references(take,info,out,guard)
+          snapshot=info.note_snapshot
+        end
+      end
+    end
+    if not snapshot and filtered and (total>limit or token~="-") then
+      snapshot=select(2,noteIO.capture(take,info,false,guard))
+    end
+    if timed or filtered or view=="pitch_bend" then
+      local qn=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
+      local origin=r.MIDI_GetPPQPosFromProjQN(take,qn)
+      info.start_qn,info.ppq_origin,info.ppq_per_qn=qn,origin,r.MIDI_GetPPQPosFromProjQN(take,qn+1)-origin
+      if timed then
+        page.timing={ticks_per_qn=960,project_time_offset_seconds=r.GetProjectTimeOffset(proj,false),
+                     scope="source_events",loop_repeats=info.looped and "not_enumerated" or nil}
+      end
+    end
+    page.total=total
+    return snapshot,take
+  end
   result.tracks=nil
-  result[view]=out
+  if id:sub(1,5)=="list," then
+    requireThat(field=="notes" or field=="cc","BAD_QUERY")
+    local targets,seen={},{}
+    for target in id:sub(6):gmatch("[^,]+") do
+      requireThat(not seen[target] and #targets<16,"BAD_TARGETS")
+      targets[#targets+1],seen[target]=target,true
+    end
+    local n=#targets
+    requireThat(n>0 and table.concat(targets,",")==id:sub(6),"BAD_TARGETS")
+    -- Leave time for projection, tempo validation and encoding under the 300 ms budget.
+    local function pageGuard(seconds)
+      local now=r.time_precise()
+      requireThat(now-result.sampled_at_host_seconds<(seconds or .28),"MIDI_PAGE_BUDGET")
+      return now
+    end
+    -- Reserve each target's share before folding chunks or scanning raw events.
+    -- A rejected large source cannot consume another target's allowance.
+    local function inspect(row,target,skip)
+      local start,bytes=pageGuard(.25),0
+      local function guard(size)
+        bytes=bytes+(size or 0)
+        requireThat(bytes<=256*1024,"MIDI_SOURCE_TOO_LARGE")
+        requireThat(pageGuard(.25)-start<.05,"MIDI_ITEM_BUDGET")
+      end
+      local stamp,take=midiPage(row,target,skip,limit,guard)
+      guard()
+      row.offset=math.min(skip,row.total)
+      return stamp,take
+    end
+    -- Logical slot j*n+i holds event j of item i (both zero based). Empty
+    -- slots cost nothing. Keep the original item order even halfway through a round.
+    local rows,takes,stamps=array(),{},{}
+    local function failed(i,err)
+      rows[i]={item_ref=targets[i],reason=type(err)=="table" and err.error or "MIDI_UNAVAILABLE"}
+    end
+    local function project(take,event)
+      pageGuard(.27)
+      projectEvent(take,event)
+    end
+    for i,target in ipairs(targets) do
+      rows[i]={}
+      local ok,stamp,take=pcall(inspect,rows[i],target,(offset+n-i)//n)
+      if ok then stamps[i],takes[i]=stamp,take else failed(i,stamp) end
+    end
+    local used,remaining={},limit
+    for j=1,limit do
+      local found=false
+      for k=0,n-1 do
+        local i=(offset+k)%n+1
+        local event=rows[i].item and rows[i][field][j]
+        if event then
+          found=true
+          local ok,err=true
+          if timed then ok,err=pcall(project,takes[i],event) end
+          if ok then
+            used[i],remaining=j,remaining-1
+            if remaining==0 then break end
+          else
+            -- Release the entire failed item's share, including earlier rounds.
+            remaining=remaining+j-1
+            failed(i,err)
+          end
+        end
+      end
+      if remaining==0 or not found then break end
+    end
+    local more=false
+    hash=fold(hash,revision)
+    for i,row in ipairs(rows) do
+      hash=fold(fold(hash,row.reason or stamps[i]),tostring(row.total))
+      if row.item then
+        local events=row[field]
+        for j=#events,(used[i] or 0)+1,-1 do events[j]=nil end
+        if row.offset+#events<row.total then more=true end
+      end
+    end
+    if more or token~="-" then hash=fold(hash,tempoIO.read(pageGuard)) end
+    requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
+    local tag="i"..string.format("%016x",hash)
+    requireThat(token==tag or (offset==0 and token=="-"),"STALE_CURSOR")
+    result.results,result.page_version=rows,tag
+    return result
+  end
+  local out,total=array(),0
+  result[field]=out
   if view=="items" then
     local match=id=="-"
     local paged=token~="-" or (id=="-" and r.CountMediaItems(proj)>limit)
@@ -210,59 +411,11 @@ if op=="timeline" then
       end
     end
     requireThat(match,"STALE_TARGET")
-  elseif view=="cc" then
-    local it=findItem(id)
-    result.item=itemInfo(it)
-    requireThat(result.item.kind=="midi","NOT_MIDI")
-    eachCC(r.GetActiveTake(it),result.item,function(event)
-      if total>=offset and #out<limit then out[#out+1]=event end
-      total=total+1
-    end)
-  elseif view=="notes" or view=="note_refs" or view=="pitch_bend" then
-    local it=findItem(id)
-    local info=itemInfo(it)
-    requireThat(info.kind=="midi","NOT_MIDI")
-    result.item=info
-    local take=r.GetActiveTake(it)
-    local function tick(p) return math.floor(r.MIDI_GetProjQNFromPPQPos(take,p)*960+.5)-info.start_tick end
-    if filtered or view=="pitch_bend" then
-      local qn=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
-      local origin=r.MIDI_GetPPQPosFromProjQN(take,qn)
-      info.start_qn,info.ppq_origin,info.ppq_per_qn=qn,origin,r.MIDI_GetPPQPosFromProjQN(take,qn+1)-origin
-    end
-    local function include(ppq,ch)
-      if channel and channel~=ch or lo and (ppq<lo or ppq>=hi) then return nil end
-      total=total+1
-      return total>offset and total<=offset+limit
-    end
-    if view=="pitch_bend" then
-      noteIO.bends(take,info,out,include,tick)
-      hash=fold(hash,info.bend_snapshot)
-    else
-      local expand=view=="note_refs"
-      local last=filtered and info.note_count or math.min(info.note_count,offset+limit)
-      for j=filtered and 0 or offset,last-1 do
-        local ok,selected,mute,s,e,ch,p,v=r.MIDI_GetNote(take,j)
-        requireThat(ok,"MIDI_UNAVAILABLE")
-        if not filtered or include(s,ch+1) then
-          local row={tick=tick(s),duration=tick(e)-tick(s),pitch=p,velocity=v,
-                     channel=ch~=0 and ch+1 or nil,muted=mute or nil}
-          if expand then
-            row.channel,row.muted,row.selected=ch+1,mute,selected
-            row.start_ppq,row.end_ppq=s,e
-          end
-          out[#out+1]=row
-        end
-      end
-      if not filtered then total=info.note_count end
-      if expand then
-        result.notes,result.note_refs=out,nil
-        noteIO.references(take,info,out)
-        hash=fold(hash,info.note_snapshot)
-      elseif filtered and (total>limit or token~="-") then
-        hash=fold(hash,select(2,noteIO.capture(take,info)))
-      end
-    end
+  elseif field=="notes" or field=="cc" or view=="pitch_bend" then
+    local snapshot,take=midiPage(result,id,offset,limit)
+    out,total=result[field],result.total
+    if timed then for _,row in ipairs(out) do projectEvent(take,row) end end
+    if snapshot then hash=fold(hash,snapshot) end
   elseif view=="tempo" and id=="-" then
     local version,points,initial=tempoIO.read()
     hash=fold(hash,version)

@@ -15,20 +15,24 @@ New configurations use `--on-demand`. Keep it before `--profile PATH`. Omitting 
 
 For edits, let the user choose ASK and reconnect. Preview the requested changes together. Apply only the approved scope with the original `plan_id` and one stable `idempotency_key`. For a pending or uncertain apply, check `marine_changes_status` with that key. Honor `retry_after_ms`. Never submit a new write to obtain a reply. `"full":true` gives more readback detail. Curves over 256 points return a summary even in full mode. Page through the envelope for individual points. See `MCP.txt` for controls, permissions and recovery.
 
-## SDK fallback
+## Python SDK
 
-If the client cannot register a local tool server, use the installed SDK in `Profile/Scripts/MarineMCP` via `.venv/Scripts/python.exe -E -s -X utf8`. Keep one session for related calls.
+For your own analysis or a client without local tool registration, run this from `Profile/Scripts/MarineMCP` with `.venv/Scripts/python.exe -E -s -X utf8`. Keep related calls inside one session.
 
 ```python
 import asyncio
-from probe import connect
+from probe import connect, read
 
 async def main():
     async with connect() as client:
-        result = await client.call_tool("marine_project_get", {})
-        print(result.structuredContent)
+        project = await read(client, "marine_project_get")
+        print(project["tempo_bpm"], project["time_signature"], project["track_count"])
 
 asyncio.run(main())
 ```
+
+For related reads, pass the whole `project` result as the third argument to `read` or `pages`. For example, use `await read(client, "marine_timeline_get", project, view="items", full=True)` inside the session. Both helpers send `project_ref` and check the reply against the original `revision`. Omit both keywords.
+
+For paged reads, import `pages` from `probe` and use `async for page in pages(client, "marine_tracks_list", project, fields=["track_ref"]):` inside the session. Stop with `break`. Both helpers return unmodified structured data. Discard incomplete aggregates on error. For `marine_audio_measure`, inspect each `audio.stems` entry by `track_ref` even on success. A failed stem can coexist with valid measurements.
 
 用户可说“请连接这个目录的 MARINE，保留已有设置，只读查询当前工程的速度、拍号和轨道数。”

@@ -27,7 +27,13 @@ Use the **Full root** or **AddOn’s installed `Scripts/MarineMCP`** for setup, 
 
 ## Check an audio reading
 
-In READ mode, `marine_audio_measure` measures media before track effects and the fader. Up to four tracks share a 300 ms read budget. Even when the call succeeds, check `valid`, `state` and `reason` for each entry in `audio.stems`. Retry only the affected tracks after a `READ_TIMEOUT`. A failed read tells you nothing about silence. `MIDI_BEFORE_INSTRUMENT` means the measurement point precedes the instrument. To hear the instrument or effects, request an authorized [single listen](#listen-once) or a comparison with `scope.render`.
+In READ mode, `marine_audio_measure` measures media before track effects and the fader. Each of up to four tracks has its own 300 ms read budget. Check `valid`, `state` and `reason` in `audio.stems` in request order. If `audio.partial` is true, `audio.failures` maps every failed track reference to its reason. Only the subset in `audio.retryable_track_refs` is eligible for retry. Empty windows and MIDI before the instrument are excluded from the error count. Only `silent` confirms all samples in this window were zero. To hear the instrument or effects, request an authorized [single listen](#listen-once) or a comparison with `scope.render`.
+
+## Read several MIDI clips
+
+With the `midi.batch` feature, call `marine_timeline_get` with `project_ref`, 1–16 distinct `item_refs` and `view="notes"` or `"cc"`. Use `full=true` for source PPQ, project seconds/QN, and each event’s `channel`, `muted` and `selected` state. This works for single items too. Compact events omit false mute flags and notes can omit channel 1. A missing selection flag means unknown. Request `note_refs=true` for edit identities. Notes also support channel and PPQ filters. READ is sufficient.
+
+Check `failed_count` even on a successful call. Each entry in `results` follows request order and has `item`, `offset`, `total` and the event array, or just `item_ref` and `reason`. An empty match has a version and zero total. The page shares 64 events by default, up to 128, round-robin. Pass `next_cursor` as `cursor` with the original ordered list, view and filters. Append by item offset. Restart the group on a stale cursor or changed revision. For large or slow clips, retry individually using `item_ref` and check the revision before combining results.
 
 ## Preview and review
 
@@ -51,7 +57,11 @@ For two seconds from the master, pass this to `marine_changes_preview` with your
 {"project_ref":"<project_ref>","listen":{"position":"master","start_ms":0,"duration_ms":2000}}
 ```
 
-Submit the plan in ASK or AUTO as above. By default the WAV stays in REAPER. Use **播放片段** to play locally and **结束试听** to close. To receive a WAV in the apply reply, put `"recipient":"mcp_client"` inside `listen` before review. With permission, a normal apply delivers the clip once and closes the task. An explicit `select_round:0` closes it without delivering audio. Status and replays carry no audio. If approval or rendering is still pending, follow `next_step` with the same plan and key. If a reply is lost, check status first. For a track, use `post_fx` or `post_fader` and its `track_ref`. For a multi-round comparison, send `operations` and `scope` together and omit `listen`.
+Submit the plan in ASK or AUTO as above. By default the WAV stays in REAPER. Use **播放片段** to play locally and **结束试听** to close. For metrics alone, read `audio.baseline` at `authorized`. The same client can close with `marine_changes_apply`, the original plan and key, and `"select_round":0`. Closing stops playback.
+
+For a track, use `post_fx` or `post_fader` with its `track_ref`. The first taps the full track FX chain before the fader, including any effects after the instrument. Starting mid-note may retrigger MIDI. For a note at 500 ms, `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` renders from 470 ms and keeps only 510–574 ms. Choose warm-up for the material, up to `min(start_ms, 4000)` ms. Frame `i` maps to project seconds `audio.start_ms / 1000 + i / audio.sample_rate_hz`, starting at zero. Plugin PDC alone cannot locate the sound.
+
+To receive a WAV in the apply reply, put `"recipient":"mcp_client"` inside `listen` before review. With permission, a normal apply delivers the clip once and closes the task. An explicit `select_round:0` closes it without delivering audio. Status and replays carry no audio. If approval or rendering is still pending, follow `next_step` with the same plan and key. If a reply is lost, check status first. For a multi-round comparison, send `operations` and `scope` together and omit `listen`.
 
 ## Extra sampler folder
 

@@ -352,8 +352,42 @@ def check_wire():
     print("UTF-8 and byte bounds, binary and legacy PCM, mismatched parts and authorization OK")
 
 
+def check_measurement_summary():
+    # Equal display names, distinct identities. A missing source cannot be retried like a timeout.
+    refs = ["t_" + "b"*12 + "_" + c*32 for c in "ABCD"]
+    args = dict(project_ref=project, track_refs=refs, position="pre_fx", start_ms=0, duration_ms=20)
+    ok = dict(track_ref=refs[0], state="measured", valid=True, rms_dbfs=-15)
+    silent = dict(track_ref=refs[1], state="silent", valid=True, rms_dbfs=None)
+    timeout = dict(track_ref=refs[2], state="read_error", valid=False, reason="READ_TIMEOUT")
+    missing = dict(track_ref=refs[3], state="read_error", valid=False, reason="SOURCE_UNAVAILABLE")
+    empty = [dict(track_ref=t, state="unavailable", valid=False, reason="NO_MEDIA_IN_WINDOW") for t in refs[2:]]
+
+    class Host:
+        def query(self, command, ref):
+            assert command == f"measure {','.join(refs)} pre_fx 0 20" and ref == project
+            return self.data
+
+    host = Host()
+    for last, expected, retry in [([timeout, missing], {refs[2]: timeout["reason"], refs[3]: missing["reason"]}, [refs[2]]),
+                                  (empty, {}, [])]:
+        stems = [ok, silent, *last]
+        audio = dict(stems=stems, partial=bool(expected), failed_count=len(expected), retryable_track_refs=retry)
+        host.data = dict(project_ref=project, tracks=[dict(name="A", track_ref=t) for t in refs], audio=audio)
+        original = json.dumps(host.data)
+        for full in (False, True):
+            data = invoke(host, "marine_audio_measure", dict(args, full=full))
+            assert next(iter(data)) == "audio"
+            result = data["audio"]
+            assert result.get("failures", {}) == expected and ("failures" in result) == bool(expected)
+            assert list(result)[-1] == "stems" and {k: v for k, v in result.items() if k != "failures"} == audio
+            assert ("project_ref" in data) == full and json.dumps(host.data) == original
+    host.data = {"error": "HOST_BUSY"}
+    assert invoke(host, "marine_audio_measure", args) == host.data
+
+
 def check():
     check_wire()
+    check_measurement_summary()
     check_receipts()
     check_plan_receipts()
     docs = "\n".join((ROOT / "docs" / name).read_text("utf8")
