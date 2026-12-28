@@ -151,7 +151,7 @@ local function read()
     result.features=array()
     result.render_scan_ms=renderScanMs
     for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","tempo.write","midi.cc","midi.transpose","midi.edit_notes",
-      "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest",
+      "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest","midi.note_channels",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
     result.track_count=count

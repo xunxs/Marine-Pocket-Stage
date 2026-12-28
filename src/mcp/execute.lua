@@ -170,9 +170,9 @@ local function fillMidi(take,step)
     -- opposite directions. Use the source's own integer boundary.
     if tail and n.finish==span and math.abs(tail-finish)<=.50001 then b=tail end
     check(a>=0 and b>a and (not tail or b<=tail),"MIDI_RESOLUTION")
-    push(a,2,0,string.char(0x90,n.pitch,n.vel))
-    push(b,0,0,string.char(0x80,n.pitch,0))
-    expectedNotes[table.concat({a,b,n.pitch,n.vel},",")]=true
+    push(a,2,0,string.char(0x90+n.ch,n.pitch,n.vel))
+    push(b,0,0,string.char(0x80+n.ch,n.pitch,0))
+    expectedNotes[table.concat({a,b,n.ch,n.pitch,n.vel},",")]=true
   end
   table.sort(events,function(x,y)
     if x[1]~=y[1] then return x[1]<y[1] end
@@ -192,9 +192,10 @@ local function fillMidi(take,step)
   local ok,count=r.MIDI_CountEvts(take)
   check(ok and count==#step.notes,"MIDI_READBACK_FAILED")
   for i=0,count-1 do
-    local found,_,mute,a,b,ch,p,v=r.MIDI_GetNote(take,i)
-    local key=string.format("%d,%d,%d,%d",a,b,p,v)
-    check(found and not mute and ch==0 and expectedNotes[key],"MIDI_READBACK_FAILED")
+    local found,selected,mute,a,b,ch,p,v=r.MIDI_GetNote(take,i)
+    check(found and not selected and not mute,"MIDI_READBACK_FAILED")
+    local key=string.format("%d,%d,%d,%d,%d",a,b,ch,p,v)
+    check(expectedNotes[key],"MIDI_READBACK_FAILED")
     expectedNotes[key]=nil
   end
 end

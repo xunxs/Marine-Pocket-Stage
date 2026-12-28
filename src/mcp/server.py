@@ -80,9 +80,10 @@ def ref(name):
 
 NOTE_FIELDS = {k: {"type": "integer", "minimum": lo, "maximum": hi} for k, lo, hi in
                (("tick", 0, 99999999), ("duration", 1, 100000000), ("pitch", 0, 127), ("velocity", 1, 127))}
+NOTE_CHANNEL = {"type": "integer", "minimum": 1, "maximum": 16}
 NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"const": True},
     "note_ref": {"type": "string", "pattern": "^n[a-f0-9]{16}_[a-f0-9]{12}$", "maxLength": 30},
-    "channel": {"type": "integer", "minimum": 1, "maximum": 16},
+    "channel": NOTE_CHANNEL,
     "selected": {"type": "boolean"}, "muted": {"type": "boolean"}},
     oneOf=[{"required": ["insert", *NOTE_FIELDS], "not": {"anyOf": exclusive("note_ref", "remove")}},
            {"required": ["note_ref", "remove"], "maxProperties": 2},
@@ -103,8 +104,8 @@ DEFS = {
     "ms": START,
     "stem": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$",
              "description": "New local basename without extension. No overwrite."},
-    "notes": {**array(fields(NOTE_FIELDS, NOTE_FIELDS), MAX_NOTES),
-              "description": "Channel 1. No overlapping notes of equal pitch."},
+    "notes": {**array(fields(NOTE_FIELDS, {**NOTE_FIELDS, "channel": {**NOTE_CHANNEL, "default": 1}}), MAX_NOTES),
+              "description": "Default channel 1. No overlapping notes of equal pitch on the same channel."},
     "note_edits": array(NOTE_EDIT, MAX_NOTES),
     "bend_edits": array({"anyOf": [fields(BEND_INSERT, BEND_INSERT), fields(["bend_ref", "value14"], {
         "bend_ref": {"type": "string", "pattern": "^b[a-f0-9]{16}_[a-f0-9]{34}$", "maxLength": 52},
@@ -288,7 +289,8 @@ OPERATIONS = {
         description="Audio options require one non-looping Media WAV in a saved project, no stretch markers or auto fades. "
                     "source_offset_ms + length_ms * play_rate must fit source_length_ms. start_ms and manual fades "
                     "use project ms. Fades retain shape, must fit together, 0 clears. Omitted fields stay unchanged."),
-    "item.replace_midi": operation({**ITEM_ID, "notes": ref("notes")}, description="Replace all notes. Keep CC."),
+    "item.replace_midi": operation({**ITEM_ID, "notes": ref("notes")},
+        description="Replace all notes across all channels. New notes are unselected and unmuted. Keep CC."),
     "item.edit_notes": operation({**ITEM_ID, "note_snapshot": {"type": "string", "maxLength": 17,
         "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("note_edits")},
         description="One snapshot from view=notes with note_refs=true. Patch specified fields or remove by note_ref. "
@@ -698,6 +700,18 @@ def bend_data(points, unit):
                                ("hold", "linear").index(p["shape"]), int(p["value14"])).hex() for p in points)
 
 
+def note_data(notes):
+    # Keep the original records for channel 1. The separate non-hex token
+    # makes older Actions reject even ten extended records (a multiple of 20 hex digits).
+    extended = any(n.get("channel", 1) != 1 for n in notes)
+    data = bytearray()
+    for n in notes:
+        data.extend(struct.pack(">IIBB", *(int(n[k]) for k in NOTE_FIELDS)))
+        if extended:
+            data.append(int(n.get("channel", 1)))
+    return ("nc," if extended else "") + data.hex()
+
+
 def sample_fields(sample):
     file = name_arg(sample["file"]) if "file" in sample else "-"
     keys = [str(int(sample[k])) if k in sample else "-" for k in ("key_start", "key_end")]
@@ -863,7 +877,7 @@ def preview(bridge, ref, args):
         elif op["op"] == "item.insert_audio":
             parts.append(f"w,{op['track_ref']},{int(op['start_ms'])},{name_arg(op['file'])}")
         elif op["op"] in ("item.insert_midi", "item.replace_midi"):
-            notes = "".join(struct.pack(">IIBB", *(int(n[k]) for k in NOTE_FIELDS)).hex() for n in op["notes"])
+            notes = note_data(op["notes"])
             if op["op"] == "item.replace_midi":
                 parts.append(f"E,{op['item_ref']},{op['item_version']},{notes}")
             else:

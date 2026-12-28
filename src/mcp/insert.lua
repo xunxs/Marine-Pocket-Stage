@@ -50,20 +50,25 @@ local function inspectWav(name)
 end
 local noteCount=0
 local function parseNotes(data,len)
-  check(#data>0 and #data%20==0 and len>0 and len<=100000000,"INVALID_MIDI")
-  noteCount=noteCount+#data//20
+  local extended=data:sub(1,3)=="nc,"
+  local width=extended and 22 or 20
+  if extended then data=data:sub(4) end
+  check(data:match("^%x+$") and #data%width==0 and len>0 and len<=100000000,"INVALID_MIDI")
+  noteCount=noteCount+#data//width
   check(noteCount<=8192,"MIDI_BATCH_TOO_LARGE")
   local notes,ends={},{}
-  for j=1,#data,20 do
+  for j=1,#data,width do
     local function val(k,n) return tonumber(data:sub(j+k,j+k+n-1),16) end
     local pos,dur,pitch,vel=val(0,8),val(8,8),val(16,2),val(18,2)
-    check(pos+dur<=len and dur>0 and pitch<128 and vel>0 and vel<128,"INVALID_NOTE")
-    notes[#notes+1]={pos=pos,finish=pos+dur,pitch=pitch,vel=vel}
+    local ch=extended and val(20,2)-1 or 0
+    check(pos+dur<=len and dur>0 and pitch<128 and vel>0 and vel<128 and ch>=0 and ch<16,"INVALID_NOTE")
+    notes[#notes+1]={pos=pos,finish=pos+dur,pitch=pitch,vel=vel,ch=ch,order=j}
   end
-  table.sort(notes,function(x,y) return x.pos<y.pos end)
+  table.sort(notes,function(x,y) return x.pos<y.pos or x.pos==y.pos and x.order<y.order end)
   for _,n in ipairs(notes) do
-    check(n.pos>=(ends[n.pitch] or 0),"NOTE_OVERLAP")
-    ends[n.pitch]=n.finish
+    local lane=n.ch*128+n.pitch
+    check(n.pos>=(ends[lane] or 0),"NOTE_OVERLAP")
+    ends[lane]=n.finish
   end
   return notes
 end
@@ -255,13 +260,13 @@ local function planEdit(spec)
     end
     check(before.kind=="midi" and not before.looped,"UNSUPPORTED_MIDI_SOURCE")
   elseif kind=="E" then
-    check(data:match("^%x+$") and before.kind=="midi" and not before.looped and before.note_count<=8192,
+    check(before.kind=="midi" and not before.looped and before.note_count<=8192,
           "UNSUPPORTED_MIDI_SOURCE")
     step.qn=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
     step.notes=parseNotes(data,before.length_ticks)
     depend(step.qn);depend(before.length_ticks)
     item.op,item.note_count="item.replace_midi",#step.notes
-    summary=summary..string.format(" · 替换全部音符 %d → %d，通道 1，保留 CC",before.note_count,#step.notes)
+    summary=summary..string.format(" · 替换全部音符 %d → %d，保留 CC",before.note_count,#step.notes)
   else
     local options
     local basic,offset,rate,fadeIn,fadeOut=data:match("^(.-),audio,([%x%-]+),([%x%-]+),([%x%-]+),([%x%-]+)$")
@@ -351,6 +356,10 @@ local function planEdit(spec)
           item.notes_updated,item.notes_inserted,item.notes_removed)
       end
       summary=summary.." · "..item.event_summary
+    elseif step.notes then
+      item.event_summary,step.briefEvent=noteIO.wholeNotes(item,spec,step.notes,raw)
+      step.counts={event_summary=item.event_summary}
+      summary=summary.." · "..item.event_summary
     elseif step.cc then
       local start=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
       expected=noteIO.controllers(take,start,raw,step.cc)
@@ -416,9 +425,9 @@ local function planInsert(spec)
   else
     local options
     body,options=midiOptions(body,step,item,tonumber(body:match("^%d+,(%d+),")) or 0)
-    local tick,len,hex,data=body:match("^(%d+),(%d+),(%x+),(%x+)$")
+    local tick,len,hex,data=body:match("^(%d+),(%d+),(%x+),(.+)$")
     local insert
-    if not tick then tick,len,insert,hex,data=body:match("^(%d+),(%d+),pb,(%x+),(%x+),(%x+)$") end
+    if not tick then tick,len,insert,hex,data=body:match("^(%d+),(%d+),pb,(%x+),(%x+),(.+)$") end
     tick,len=tonumber(tick),tonumber(len)
     check(tick and tick<=100000000 and len>0 and len<=100000000,"INVALID_MIDI")
     step.name=decode(hex)
@@ -434,10 +443,11 @@ local function planInsert(spec)
       ccCount=ccCount+#step.bends
       check(ccCount<=4096,"CC_BATCH_TOO_LARGE")
       item.bends_inserted=#step.bends
-      item.event_summary,step.briefEvent=noteIO.initialBends(item,spec,step.bends)
-      step.counts={bends_inserted=item.bends_inserted,event_summary=item.event_summary}
-      detail=detail..string.format(" · 插入弯音 %d · %s",item.bends_inserted,item.event_summary)
+      detail=detail..string.format(" · 插入弯音 %d",item.bends_inserted)
     end
+    item.event_summary,step.briefEvent=noteIO.wholeNotes(item,spec,step.notes,nil,step.bends)
+    step.counts={bends_inserted=item.bends_inserted,event_summary=item.event_summary}
+    detail=detail.." · "..item.event_summary
   end
   clipSpace(o,step.start,step.start+step.length)
   item.start_seconds,item.length_seconds=step.start,step.length

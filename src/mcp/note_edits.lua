@@ -439,10 +439,41 @@ local function describeBends(summary,rows,unit)
     end)
   end
 end
-local function initialBends(info,spec,rows)
-  local summary=describe(info,spec)
-  describeBends(summary,rows,"tick")
-  return summary()
+-- Whole replacements remove every old note endpoint, including channels
+-- omitted from the request. Show both sets even for a legacy channel-1 write.
+local function wholeNotes(info,spec,notes,raw,bends)
+  local function channels(used)
+    local list={}
+    for ch=0,15 do if used[ch] then list[#list+1]=ch+1 end end
+    return #list>0 and table.concat(list,",") or "无"
+  end
+  local used={}
+  for _,n in ipairs(notes) do used[n.ch]=true end
+  local text=channels(used)
+  if raw then
+    local prior,pos={},1
+    while pos<=#raw do
+      local _,_,msg,nextPos=string.unpack("i4Bs4",raw,pos)
+      local lane=note(msg)
+      if lane then prior[lane//128]=true end
+      pos=nextPos
+    end
+    text=channels(prior).." → "..text
+  end
+  text="音符通道 "..text
+  if bends then
+    local summary=describe(info,spec)
+    describeBends(summary,bends,"tick")
+    local detail,shortBends=summary()
+    local function brief()
+      local line,code=shortBends()
+      return text.." · "..line,code
+    end
+    return text.." · "..detail,shortBends and brief or nil
+  end
+  local code=digest(fold(5381,info.item_ref or info.track_ref),spec)
+  local function brief() return text.." "..code:sub(-8),code:sub(-8) end
+  return text.." · "..code,op=="batch" and brief or nil
 end
 local function eachBend(raw,visit,include)
   local pos,at,count=1,0,0
@@ -565,5 +596,5 @@ local function editBends(info,raw,data,insert,origin,limit,chunkSize,controls)
   return raw,{bends_updated=changed,bends_inserted=added,event_summary=text},brief
 end
 return {capture=capture,read=rawEvents,fnv=fnv,references=references,edits=edits,controllers=controllers,
-        bendPoints=bendPoints,initialBends=initialBends,exact=exact,
+        bendPoints=bendPoints,wholeNotes=wholeNotes,exact=exact,
         insertedCC=insertedCC,bends=bends,editBends=editBends}

@@ -62,7 +62,7 @@ local satisfiedEnvelopes={}
 for i=first,#a do
   if a[i]:match("^[aA],") then envelopeBatch=true end
   local event=a[i]:match("^e,[%w_]+,%x+,(%a+),")
-  if event=="notes" or event=="bend" or a[i]:match("^M,[%w_]+,%d+,%d+,pb,") then eventBatch=true end
+  if event=="notes" or event=="bend" or a[i]:match("^[ME],") then eventBatch=true end
 end
 local objects,byTrack,known={},{},{}
 local graph={edges={},virtual={},main={}}
