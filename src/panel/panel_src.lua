@@ -826,6 +826,7 @@ if reaper.atexit then
     if canvas.wheelMode and canvas.wheelMode>0 then pcall(reaper.MarineDeck_Wheel,0) end
     if canvas.mac then pcall(reaper.MarineCanvas_Set,0,0) end
     if canvas.cleanup then pcall(canvas.cleanup,true) end
+    if canvas.tempExit then pcall(canvas.tempExit) end
     if reaper.DeleteExtState then
       reaper.DeleteExtState("MarinePocketStage","deckRunning",false)
       reaper.DeleteExtState("MarinePocketStage","deckHidden",false)
@@ -1090,9 +1091,9 @@ local function closeDeck(stop)
   work:clearTouchTip()
   fit:dockTip(nil)
   if canvas.cleanup then canvas.cleanup() end
-  if stop and work.fxRack.pendingSolo then
-    -- Release the last temporary monitor once the external pass stops.
-    running,canvas.quitAfterSolo=true,true
+  if stop and (work.fxRack.pendingSolo or work.parkedLoops) then
+    -- Finish pending monitors and loops once the external pass stops.
+    running,canvas.quitAfterRestore=true,true
   end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   was_down,was_rdown,drag_mode=false,false,nil
@@ -2588,13 +2589,14 @@ local function loop()
   -- Also run while the tab is parked or the deck is hidden. Do this
   -- before accepting another SAVE or recording gesture on this frame.
   work.soloRecoveryFailed=nil
+  if canvas.tempTick then canvas.tempTick(now) end
   if work.fxRack.pendingSolo then
     local ok=work.fxRack.resumeSolo(now)
     if not work.fxRack.pendingSolo then
-      if canvas.quitAfterSolo then running=false;return end
       work.soloRecoveryFailed=not ok
     end
   end
+  if canvas.quitAfterRestore and not work.fxRack.pendingSolo and not work.parkedLoops then running=false;return end
   work:peakTick()
   night:read(now,not canvas.hidden)
   canvas:syncWheel(night.marine)

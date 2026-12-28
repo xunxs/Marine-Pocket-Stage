@@ -158,9 +158,37 @@ local function sameTrack(s)
   return (not r.ValidatePtr or r.ValidatePtr(s.project,"ReaProject*"))
     and r.ValidatePtr2(s.project,s.tr,"MediaTrack*") and r.GetTrackGUID(s.tr)==s.track
 end
+-- Recheck only the known addresses. A moved node or an unreadable
+-- parameter is not evidence that the old level was restored.
+local function soloGone(m)
+  local s=m.owner
+  if not sameTrack(s) then return true end
+  local gone=true
+  for _,v in ipairs(m) do
+    if v.written and not v.taken then
+      local i=v.n.idx
+      if v.k>=0 and r.TrackFX_GetFXGUID(s.tr,i)==v.n.id and not r.TrackFX_GetOffline(s.tr,i)
+          and (not v.wet or r.TrackFX_GetParamFromIdent(s.tr,i,":wet")==v.k) then
+        local value=r.TrackFX_GetParamNormalized(s.tr,i,v.k)
+        if value and value>=0 and value<=1 and abs(value-v.set)>1e-7 then v.taken=true end
+      end
+      if not v.taken then gone=false end
+    end
+  end
+  return gone
+end
+local function monitorState(m,state)
+  if not work.temporary or not m.changed then return end
+  if state=="check" then
+    local ok,gone=pcall(soloGone,m)
+    if ok and gone then state=nil end
+  end
+  work:temporary(m,"rack",state,state=="check" and soloGone or nil)
+end
 local function restoreSolo(s,m)
   local live={tr=s.tr}
   if not sameTrack(s) or not pcall(work.readModel.readFx,live) then
+    monitorState(m,"check")
     R.note(s,"SOLO / check levels");return false
   end
   local restored=true
@@ -171,13 +199,18 @@ local function restoreSolo(s,m)
       local k=n and v.wet and r.TrackFX_GetParamFromIdent(s.tr,n.idx,":wet") or v.k
       local ok,edited=false,false
       if not v.taken and n and n.ident==v.n.ident and n.parent.id==v.n.parent.id then
-        ok,edited=R.restoreValue(s,n,k,v.set,v.was)
+        local read
+        read,ok,edited=pcall(R.restoreValue,s,n,k,v.set,v.was)
+        if not read then ok=false end
+        v.n,v.k=n,k
       end
-      if edited then r.TrackFX_EndParamEdit(s.tr,n.idx,k) end
+      if ok then v.written=false end
+      if edited then pcall(r.TrackFX_EndParamEdit,s.tr,n.idx,k) end
       if not ok then restored=false end
     end
   end
   s.version=nil
+  if restored then monitorState(m) else monitorState(m,"check") end
   if not restored then R.note(s,"SOLO / check levels") end
   return restored
 end
@@ -194,6 +227,7 @@ function R.unlisten(s)
     for _,v in ipairs(m) do
       if v.written then
         R.pendingSolo={s=s,plan=m}
+        monitorState(m,"pending")
         R.note(s,"SOLO / restore pending")
         return false
       end
@@ -211,11 +245,12 @@ function R.resumeSolo(now)
     -- No FX tree scan, setters or undo blocks while recording.
     if now>=(p.nextCheck or 0) then
       p.nextCheck=now+.08
-      for _,v in ipairs(p.plan) do
-        if v.written and not v.taken and r.TrackFX_GetFXGUID(s.tr,v.n.idx)==v.n.id then
-          local current=r.TrackFX_GetParamNormalized(s.tr,v.n.idx,v.k)
-          if abs(current-v.set)>1e-7 then v.taken=true end
-        end
+      local ok,gone=pcall(soloGone,p.plan)
+      if ok and gone then
+        R.pendingSolo=nil
+        monitorState(p.plan)
+        R.note(s,"SOLO / path changed")
+        return true
       end
     end
     return false
@@ -233,7 +268,7 @@ function R.monitor(s,id,hold,focus)
     if was.id==id and not hold then return true end
   end
   if not R.valid(s) or r.GetPlayState()&4~=0 then return false end
-  local plan={id=id,hold=hold,start=r.time_precise(),focus=focus}
+  local plan={proj=s.project,owner=s,id=id,hold=hold,start=r.time_precise(),focus=focus}
   local function stage(n,k,x,wet)
     local v=r.TrackFX_GetParamNormalized(s.tr,n.idx,k)
     -- A silent automated return may open on the very next beat.
@@ -264,12 +299,15 @@ function R.monitor(s,id,hold,focus)
     s.monitor,s.lastRecall=plan,nil
     for _,v in ipairs(plan) do
       if v.was~=v.set then
+        -- A failed or throwing setter may already have changed the level.
+        -- RestoreValue verifies the exact live value before compensation.
+        plan.changed,v.written=true,true
         setValue(s,v.n,v.k,v.set)
-        v.written=true
         assert(abs(r.TrackFX_GetParamNormalized(s.tr,v.n.idx,v.k)-v.set)<1e-7,"Check chain levels")
       end
     end
   end)
+  if ok then monitorState(plan,hold and "listen" or "solo") end
   if not ok and R.unlisten(s) then R.note(s,tostring(err):match(":%d+: (.*)") or tostring(err)) end
   return ok
 end

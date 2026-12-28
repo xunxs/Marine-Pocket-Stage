@@ -651,33 +651,48 @@ end
 
 -- Touch only the ordinary solo switches needed for the momentary audition.
 -- Leave solo-safe tracks and changes made by another controller alone.
+local function soloValue(a,d)
+  if r.ValidatePtr2 then
+    if not r.ValidatePtr2(a.proj,d.tr,"MediaTrack*") then return false end
+  elseif r.EnumProjects and r.EnumProjects(-1,"")~=a.proj then return end
+  if id(d.tr)~=d.id then return false end
+  return get_tr_num(d.tr,"I_SOLO")
+end
+local function soloGone(a)
+  if r.ValidatePtr and not r.ValidatePtr(a.proj,"ReaProject*") then return true end
+  for _,d in ipairs(a.changes) do
+    if not d.released then
+      local value=soloValue(a,d)
+      if value==nil or value==d.applied then return false end
+      d.released=true
+    end
+  end
+  return true
+end
 function work:endTrackListen()
   local a=self.audition
   if not a then return end
   self.audition=nil
   self.rackNext=nil
-  if r.ValidatePtr and not r.ValidatePtr(a.proj,"ReaProject*") then return end
-  local function solo(d)
-    if r.ValidatePtr2 then
-      if not r.ValidatePtr2(a.proj,d.tr,"MediaTrack*") then return end
-    elseif r.EnumProjects and r.EnumProjects(-1,"")~=a.proj then return end
-    -- A failed read cannot prove ownership of a temporarily cleared solo.
-    if id(d.tr)==d.id then return get_tr_num(d.tr,"I_SOLO") end
-  end
+  if r.ValidatePtr and not r.ValidatePtr(a.proj,"ReaProject*") then self:temporary(a);return end
   local failed=false
   for i=#a.changes,1,-1 do
     local d=a.changes[i]
     -- Release may also be our last frame. Retry one refused restore only
     -- while both the track and the value still belong to this gesture.
     for attempt=1,2 do
-      if solo(d)~=d.applied then break end
+      local value=soloValue(a,d)
+      if value~=d.applied then d.released=value~=nil;break end
       set_tr_num(d.tr,"I_SOLO",d.old)
-      local value=solo(d)
-      if value==d.old then break end
-      if value~=d.applied or attempt==2 then failed=true;break end
+      value=soloValue(a,d)
+      if value~=d.applied then d.released=value~=nil;break end
     end
+    if not d.released then failed=true end
   end
-  if failed then self:notice("CHECK SOLO") end
+  if failed then
+    self:temporary(a,"rack","check",soloGone)
+    self:notice("CHECK SOLO")
+  else self:temporary(a) end
 end
 
 -- Stop the hold if another controller takes over a solo or if the
@@ -708,13 +723,15 @@ function activity.listen(self,s,e)
   if reason then return self:notice(reason) end
   -- Solo the destination first. Restore it last so the full mix never leaks
   -- through between two exclusive solo configurations.
-  local solo=get_tr_num(e.tr,"I_SOLO",0)
+  local solo=get_tr_num(e.tr,"I_SOLO")
+  if not solo then return self:notice("SOLO UNAVAILABLE") end
   if solo==0 then
     changes[1]={tr=e.tr,id=e.id,old=0,applied=2}
   end
   for _,v in ipairs(s.tracks) do
     if v~=e and self:validTrack(v.tr) then
-      local old=get_tr_num(v.tr,"I_SOLO",0)
+      local old=get_tr_num(v.tr,"I_SOLO")
+      if not old then return self:notice("SOLO UNAVAILABLE") end
       if old==1 or old==2 then
         if not activity.exists(self,v) then return self:notice("TRACK CHANGED") end
         reason=self:routeWriteBlocked(v.tr)
@@ -728,10 +745,11 @@ function activity.listen(self,s,e)
   for i,d in ipairs(changes) do
     self.audition.changes[i]=d
     set_tr_num(d.tr,"I_SOLO",d.applied)
-    if get_tr_num(d.tr,"I_SOLO",0)~=d.applied then
+    if get_tr_num(d.tr,"I_SOLO")~=d.applied then
       self:notice("SOLO UNAVAILABLE");return self:endTrackListen()
     end
   end
+  if #changes>0 then self:temporary(self.audition,"rack","track") end
 end
 
 -- Show both explicit sends and the implicit parent/child paths of a folder.

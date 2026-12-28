@@ -248,6 +248,10 @@ end
 local function matchLoop(self,m)
   if m.loop and self.range then
     local a,b,on=self:range()
+    if not a or not b or a~=a or b~=b or (on~=0 and on~=1) then return end
+    if not m.loop.taken and (on~=1 or abs(a-m.loop.a)>1e-7 or abs(b-m.loop.b)>1e-7) then
+      self:takeLoop(m.loop)
+    end
     if on==1 and b>a then return a,b end
   end
 end
@@ -380,18 +384,15 @@ function work:matchRefresh(m)
   if not mm then return end
   if not mm.available then
     mm.state,mm.appliedDb="UNAVAILABLE",0
-    self:matchOutput(m)
-    return
-  end
-  if not mm.on then
+  elseif not mm.on then
     mm.state="OFF"
     clearMeasurement(mm)
     if self:matchApply(m)==false then return false end
-    self:matchOutput(m)
-    return
+  else
+    self:matchMeasure(m)
+    if self:matchApply(m)==false then return false end
   end
-  self:matchMeasure(m)
-  if self:matchApply(m)==false then return false end
+  if m.token and not m.restorePending then self:temporary(m,"audio","b") end
   self:matchOutput(m)
 end
 function work:toggleMatch()
@@ -658,11 +659,21 @@ end
 -- restored on every exit path. Recording and automation-write modes never
 -- receive a temporary write; a restore deferred by recording runs once the
 -- transport stops recording.
+local function trialRange(self,a,b,on)
+  pcall(r.GetSet_LoopTimeRange2,0,true,true,a,b,false)
+  local x,y,actual=self:range()
+  if abs(x-a)<1e-7 and abs(y-b)<1e-7 and actual~=on then
+    pcall(r.GetSetRepeatEx,0,on)
+    x,y,actual=self:range()
+  end
+  return x,y,actual
+end
 function work:beginCompareLoop(m)
-  if not m or not r.GetSet_LoopTimeRange2 then return end
+  if not m or not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx then return end
   local P,L=itemPosition(m.item),itemLength(m.item)
   if not (L>0) then return end
   if self.loopTemp and self.restoreSectionLoop then self:restoreSectionLoop(true) end
+  if self.loopTemp then m.loopBlocked=true;return end
   local a,b,on=0,0,0
   if self.range then a,b,on=self:range() end
   local blocked=writeBlocked(self,m)
@@ -671,34 +682,42 @@ function work:beginCompareLoop(m)
   m.loop=t
   self.compareLoop=t
   if abs(a-P)>1e-7 or abs(b-(P+L))>1e-7 or on~=1 then
-    r.GetSet_LoopTimeRange2(0,true,true,P,P+L,false)
-    if r.GetSetRepeatEx then r.GetSetRepeatEx(0,1) end
-  end
+    local x,y,repeatOn=trialRange(self,P,P+L,1)
+    local ours=abs(x-P)<1e-7 and abs(y-P-L)<1e-7
+    if not ours or repeatOn~=1 then
+      -- Roll back our range if repeat was refused. Leave unfamiliar
+      -- values alone and mark any unresolved change for review.
+      if ours and repeatOn==on and (r.GetPlayState()&4)==0 then x,y,repeatOn=trialRange(self,a,b,on) end
+      self:loopReadback(t,x,y,repeatOn)
+      m.loop,self.compareLoop,m.loopBlocked=nil,nil,true
+      return
+    end
+    self:temporary(t,"loop","mix")
+  else t.taken=true end
 end
 function work:endCompareLoop(t)
   t=t or self.compareLoop
   if self.compare and self.compare.loop==t then self.compare.loop=nil end
   self.compareLoop=nil
-  if not t then return end
+  if not t or t.taken then return end
   local sameProj=self:same() and t.proj==self.proj
   if not sameProj then
     if self.restoreProjectLoop then self:restoreProjectLoop(t) end
     return
   end
-  if (r.GetPlayState()&4)~=0 then self.compareLoop=t;return end
-  if not self.range then return end
-  local x,y,on=self:range()
-  if abs(x-t.a)>1e-7 or abs(y-t.b)>1e-7 or on~=1 then return end -- user moved the loop
-  if not (abs(t.a-t.origA)<1e-7 and abs(t.b-t.origB)<1e-7 and t.origOn==1) then
-    r.GetSet_LoopTimeRange2(0,true,true,t.origA,t.origB,false)
-    if r.GetSetRepeatEx then r.GetSetRepeatEx(0,t.origOn) end
+  if not self:ownsLoop(t) then return end
+  if (r.GetPlayState()&4)~=0 then
+    self.compareLoop=t
+    if t.tempGroup then self:temporary(t,"loop","pending") end
+    return
   end
+  self:loopReadback(t,trialRange(self,t.origA,t.origB,t.origOn))
 end
 function work:compareLoopTick()
   local t=self.compareLoop
   if not t then return end
   if self.compare and self.compare.loop==t then return end
-  if self:same() and t.proj==self.proj and (r.GetPlayState()&4)~=0 then return end
+  if self:same() and t.proj==self.proj and (r.GetPlayState()&4)~=0 and self:ownsLoop(t) then return end
   self:endCompareLoop(t)
 end
 
@@ -769,7 +788,7 @@ function work:startMix()
     if length and not beats and length>0 then original.duration=length end
   end
   original.duration=original.duration or 0
-  local m={item=item,take=take,source=source,path=path,name=name,original=original,
+  local m={proj=self.proj,item=item,take=take,source=source,path=path,name=name,original=original,
     candidate=self.sample and not self:sameSample(self.sample,{path=path}) and self.sample or nil,
     match=newMatch(),mode="keep",page=self.page,
     planStamp=r.GetProjectStateChangeCount and r.GetProjectStateChangeCount(0) or 0}
@@ -779,6 +798,12 @@ function work:startMix()
   self:matchRefresh(m)
   self:notice("PLAY PROJECT / PICK B")
 end
+local function trialGone(m)
+  if not r.MarineDeck_CompareState or r.EnumProjects(-1,"")~=m.proj then return end
+  local state=r.MarineDeck_CompareState()
+  local token=type(state)=="string" and state:match("^([1-9]%d*)|")
+  return state=="" or token and tonumber(token)~=m.token
+end
 function work:originalMix(message)
   local m=self.compare
   if m then stopScan(m) end
@@ -786,10 +811,12 @@ function work:originalMix(message)
     local ok,result=pcall(r.MarineDeck_Compare,"",m.token,0)
     if not ok or result~=0 then
       m.restorePending=true
+      self:temporary(m,"audio","check",trialGone)
       self:notice("CHECK AUDIO SOURCE")
       return false
     end
     m.token,m.restorePending=nil,nil
+    self:temporary(m)
     if m.match then m.match.appliedDb=0 end
     self.rackNext=nil
   end
@@ -840,6 +867,7 @@ function work:checkMix()
         if m.token and remap and not self:alignTrial(m) then
           self:cancelMix("CANNOT ALIGN");return false
         end
+        if m.token and remap and not (mm.on and mm.available) then self:temporary(m,"audio","b") end
         -- Item edits can change both windows without changing the mode badge.
         refresh=remap or oldPlan.offset~=plan.offset or mm.itemStart~=itemPosition(item) or
           mm.itemLength~=itemLength(item) or mm.itemRate~=takeRate(take) or
@@ -852,8 +880,8 @@ function work:checkMix()
         if m.token and not self:originalMix() then return false end
       end
     end
+    local a,b=matchLoop(self,m)
     if m.candidate and mm.on and mm.available then
-      local a,b=matchLoop(self,m)
       if (refresh or a~=mm.loopA or b~=mm.loopB) and self:matchRefresh(m)==false then return false end
     end
     self:matchOutput(m)

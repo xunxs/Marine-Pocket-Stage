@@ -1,6 +1,124 @@
 -- Project writes are explicit gestures. Refresh, page switches and playback are read-only.
 do
 local r,ns=reaper,"MarinePocketStage4"
+-- Read by the local Action in this REAPER process only. Publish confirmed
+-- changes, never infer a gesture from ordinary solo / bypass / loop values.
+do
+local section="MarinePocketStage"
+local groups,checks={},{}
+local fields={audio=1,rack=4,loop=5}
+local empty={"none","0","0","none","none","0","0","0","0","none","0","0"}
+local function projectKey(proj)
+  local key="tempV1:"..tostring(proj)
+  if r.GetMasterTrack and r.GetTrackGUID then
+    local master=r.GetMasterTrack(proj)
+    local id=master and r.GetTrackGUID(master)
+    if id and id~="" then key=key..":"..id end
+  end
+  return key
+end
+local function group(proj)
+  local key=projectKey(proj)
+  if groups[key] then return groups[key] end
+  local value=r.GetExtState(section,key) or ""
+  local base=empty
+  if value~="" then
+    -- A previous deck may have quit mid-gesture. Never erase its warning
+    -- when a different gesture in this project comes and goes.
+    if value:find("[^a-z0-9|+%.%-]") then return end
+    base={}
+    for v in value:gmatch("[^|]+") do base[#base+1]=v end
+    if #base~=12 then return end
+    for _,i in ipairs({1,4,5}) do if base[i]~="none" then base[i]="check" end end
+  end
+  local g={key=key,sent=value,base=base,owners={}}
+  groups[key]=g
+  return g
+end
+local function publish(g)
+  local f={table.unpack(g.base)}
+  for o,t in pairs(g.owners) do
+    local i=t.index
+    if f[i]~="check" and (f[i]~="pending" or t.state=="check") then
+      f[i]=t.state
+      if i==1 then
+        f[2],f[3],f[9]=t.matched,t.trim,t.token
+        f[10],f[11],f[12]=t.mode,t.delta,t.rate
+      elseif i==5 then
+        f[6],f[7],f[8]=string.format("%.17g",o.a),string.format("%.17g",o.b),o.on or 1
+      end
+    end
+  end
+  local value=(f[1]=="none" and f[4]=="none" and f[5]=="none") and "" or table.concat(f,"|")
+  if value~=g.sent and r.GetExtState(section,g.key)==g.sent then
+    if value=="" then r.DeleteExtState(section,g.key,false)
+    else r.SetExtState(section,g.key,value,false) end
+    g.sent=value
+  end
+  if not next(g.owners) then groups[g.key]=nil end
+end
+function work:temporary(o,field,state,verify)
+  if not o or not r.GetExtState or not r.SetExtState or not r.DeleteExtState then return end
+  local g=o.tempGroup
+  if not g then
+    if not state then return end
+    g=group(o.proj)
+    if not g then return end
+    o.tempGroup=g
+  end
+  local t=g.owners[o] or {index=fields[field]}
+  if state=="pending" and t.state==state then return end
+  checks[o]=verify
+  if state then
+    g.owners[o]=t
+    t.state=state
+    if field=="audio" and state=="b" then
+      local p,mm=o.plan,o.match
+      t.token=math.floor(o.token)
+      t.matched=mm.available and mm.on and 1 or 0
+      t.trim=math.floor((mm.appliedDb or 0)*100+.5)
+      t.mode=p.mode=="transient" and "trans" or p.mode=="sync" and "sync" or "raw"
+      t.delta,t.rate=math.floor((p.delta or 0)*1e6+.5),math.floor(p.rateQ or 100000)
+    elseif field=="audio" and t.token~=o.token then
+      -- A fresh Trial failed before its map / gain was confirmed.
+      t.token,t.matched,t.trim=math.floor(o.token),0,0
+      t.mode,t.delta,t.rate="none",0,0
+    end
+  else
+    g.owners[o],o.tempGroup=nil,nil
+  end
+  publish(g)
+end
+function work:tempProject(o)
+  if r.ValidatePtr then
+    if not r.ValidatePtr(o.proj,"ReaProject*") then return false end
+  elseif r.ValidatePtr2 and not r.ValidatePtr2(0,o.proj,"ReaProject*") then return false end
+  return not o.tempGroup or o.tempGroup.key==projectKey(o.proj)
+end
+-- Re-read only an outstanding refusal. Elapsed time is never proof of
+-- recovery. No writes to the project and no refresh of the Trial watchdog.
+local nextCheck,nextPark=0,0
+function canvas.tempTick(now)
+  if work.parkedLoops and now>=nextPark then
+    nextPark=now+.08
+    local loops=work.parkedLoops
+    work.parkedLoops=nil
+    for t in pairs(loops) do work:restoreProjectLoop(t) end
+  end
+  if not next(checks) or now<nextCheck then return end
+  nextCheck=now+.25
+  for o,verify in pairs(checks) do
+    local ok,gone=pcall(verify,o)
+    if ok and gone then work:temporary(o) end
+  end
+end
+function canvas.tempExit()
+  for _,g in pairs(groups) do
+    for _,t in pairs(g.owners) do t.state="check" end
+    publish(g)
+  end
+end
+end
 local function get(key)
   if not r.GetProjExtState then return "" end
   local _,v=r.GetProjExtState(0,ns,key)
@@ -51,10 +169,10 @@ function work:bar(i)
   local t=r.TimeMap_GetMeasureInfo(0,max(0,floor(i)))
   return t
 end
-function work:range()
+function work:range(proj)
   if not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx then return 0,0,0 end
-  local a,b=r.GetSet_LoopTimeRange2(0,false,true,0,0,false)
-  return a,b,r.GetSetRepeatEx(0,-1)
+  local a,b=r.GetSet_LoopTimeRange2(proj or 0,false,true,0,0,false)
+  return a,b,r.GetSetRepeatEx(proj or 0,-1)
 end
 -- Half-open loop boundaries. Only label whole bars when both endpoints
 -- match the tempo map. A cut partway into a bar is a duration instead.
@@ -68,6 +186,37 @@ end
 local function matches(a,b,x,y)
   return abs(a-x)<1e-7 and abs(b-y)<1e-7
 end
+local function loopGone(t)
+  if not work:tempProject(t) then return true end
+  local x,y,on=work:range(t.proj)
+  if not x or not y or x~=x or y~=y or (on~=0 and on~=1) then return end
+  return not matches(x,y,t.a,t.b) or on~=(t.on or 1)
+end
+function work:takeLoop(t)
+  if not t then return end
+  t.taken=true
+  self:temporary(t)
+end
+function work:ownsLoop(t)
+  if not t or t.taken then return false end
+  local ok,gone=pcall(loopGone,t)
+  if not ok or gone==nil then
+    if t.tempGroup then self:temporary(t,"loop","check",loopGone) end
+    return false
+  end
+  if gone then self:takeLoop(t);return false end
+  return true
+end
+function work:loopReadback(t,a,b,on)
+  if matches(a,b,t.origA,t.origB) and on==t.origOn then
+    self:temporary(t)
+    return true
+  end
+  t.a,t.b,t.on,t.failed=a,b,on,true
+  self:temporary(t,"loop","check",loopGone)
+  self:notice("CHECK LOOP")
+  return false
+end
 function work:setRange(a,b,on,label,temporary)
   if not a or not b or a<0 or b<a or b==a and b~=0 then return self:notice("NO RANGE") end
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
@@ -77,23 +226,25 @@ function work:setRange(a,b,on,label,temporary)
   if matches(x,y,a,b) and repeatOn==on then
     if not temporary and t and matches(t.a,t.b,x,y) and repeatOn==1 then
       put("loop.prev",string.format("%.15g %.15g %d",t.origA,t.origB,t.origOn))
+      self:takeLoop(t)
       self.loopTemp=nil
       self:notice(label)
     end
+    if not temporary then self:takeLoop(self.compareLoop) end
     return true
   end
   if r.Undo_BeginBlock2 then r.Undo_BeginBlock2(0) end
-  r.GetSet_LoopTimeRange2(0,true,true,a,b,false)
+  pcall(r.GetSet_LoopTimeRange2,0,true,true,a,b,false)
   local nx,ny,non=self:range()
   if matches(nx,ny,a,b) and non~=on then
-    r.GetSetRepeatEx(0,on)
+    pcall(r.GetSetRepeatEx,0,on)
     nx,ny,non=self:range()
   end
   local ok=matches(nx,ny,a,b) and non==on
   local changed=ok
   if not ok then
-    if not matches(nx,ny,x,y) then r.GetSet_LoopTimeRange2(0,true,true,x,y,false) end
-    if non~=repeatOn then r.GetSetRepeatEx(0,repeatOn) end
+    if not matches(nx,ny,x,y) then pcall(r.GetSet_LoopTimeRange2,0,true,true,x,y,false) end
+    if non~=repeatOn then pcall(r.GetSetRepeatEx,0,repeatOn) end
     nx,ny,non=self:range()
     changed=not matches(nx,ny,x,y) or non~=repeatOn
   elseif not temporary then
@@ -101,6 +252,8 @@ function work:setRange(a,b,on,label,temporary)
     -- never replace the previous manual range stored for BACK.
     if t and matches(t.a,t.b,x,y) and repeatOn==1 then x,y,repeatOn=t.origA,t.origB,t.origOn end
     put("loop.prev",string.format("%.15g %.15g %d",x,y,repeatOn))
+    self:takeLoop(t)
+    self:takeLoop(self.compareLoop)
     self.loopTemp=nil
   end
   if r.Undo_EndBlock2 then r.Undo_EndBlock2(0,"MARINE - "..(ok and label or "Check loop"),changed and -1 or 0) end
@@ -389,11 +542,9 @@ end
 function work:checkSectionLoop()
   local t=self.loopTemp
   if not t then return end
-  if not self:same() or t.proj~=self.proj then self.loopTemp=nil;return end
-  local x,y,on=self:range()
-  if abs(x-t.a)>1e-7 or abs(y-t.b)>1e-7 or on~=1 then self.loopTemp=nil;return end
+  if not self:same() or t.proj~=self.proj then self:restoreProjectLoop(t);self.loopTemp=nil;return end
+  if not self:ownsLoop(t) then self.loopTemp=nil;return end
   if self:findRegion(t) then return end
-  if (r.GetPlayState()&4)~=0 then return end
   self:restoreSectionLoop(true)
 end
 function work:restoreSectionLoop(quiet)
@@ -401,43 +552,51 @@ function work:restoreSectionLoop(quiet)
   if not t then if not quiet then self:notice("NO ORIGINAL LOOP") end;return end
   if quiet and t.failed then return end
   if not self:same() or t.proj~=self.proj then
+    self:restoreProjectLoop(t)
     self.loopTemp=nil
     if not quiet then self:notice("NO ORIGINAL LOOP") end
     return
   end
-  if (r.GetPlayState()&4)~=0 then if not quiet then self:notice("RECORDING") end;return end
-  local x,y,on=self:range()
-  if abs(x-t.a)>1e-7 or abs(y-t.b)>1e-7 or on~=1 then
+  if (r.GetPlayState()&4)~=0 then
+    if quiet and t.tempGroup then self:temporary(t,"loop","pending") end
+    if not quiet then self:notice("RECORDING") end
+    return
+  end
+  if not self:ownsLoop(t) then
     self.loopTemp=nil
     if not quiet then self:notice("LOOP CHANGED") end
     return
   end
   local oa,ob,oo=t.origA,t.origB,t.origOn
-  if abs(t.a-oa)<1e-7 and abs(t.b-ob)<1e-7 and oo==1 then
+  if matches(t.a,t.b,oa,ob) and oo==(t.on or 1) then
     self:notice("RESTORE LOOP")
   elseif not self:setRange(oa,ob,oo,"RESTORE LOOP",true) then
-    t.failed=true
-    self:notice("CHECK LOOP")
+    self:loopReadback(t,self:range())
     return
   end
+  self:temporary(t)
   self.loopTemp=nil
 end
 -- A project switch still restores the old project's own range when that
 -- project is valid and untouched; the newly active project is never written.
 function work:restoreProjectLoop(t)
-  if not t or not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx or not r.ValidatePtr2 then return end
-  local ok,valid=pcall(r.ValidatePtr2,0,t.proj,"ReaProject*")
-  if not ok or not valid then return end
-  local ok1,a,b=pcall(r.GetSet_LoopTimeRange2,t.proj,false,true,0,0,false)
-  local ok2,on=pcall(r.GetSetRepeatEx,t.proj,-1)
-  if not ok1 or not ok2 or abs(a-t.a)>1e-7 or abs(b-t.b)>1e-7 or on~=1 then return end
-  local function write()
-    if r.Undo_BeginBlock2 then pcall(r.Undo_BeginBlock2,t.proj) end
-    r.GetSet_LoopTimeRange2(t.proj,true,true,t.origA,t.origB,false)
-    if on~=t.origOn then r.GetSetRepeatEx(t.proj,t.origOn) end
-    if r.Undo_EndBlock2 then pcall(r.Undo_EndBlock2,t.proj,"MARINE - RESTORE LOOP",-1) end
+  if not t or t.taken or t.failed or matches(t.a,t.b,t.origA,t.origB) and t.origOn==1 then return end
+  if not r.ValidatePtr and not r.ValidatePtr2 then self:temporary(t,"loop","check");return end
+  if not self:ownsLoop(t) then return end
+  if (r.GetPlayStateEx and r.GetPlayStateEx(t.proj) or r.GetPlayState())&4~=0 then
+    self:temporary(t,"loop","pending")
+    self.parkedLoops=self.parkedLoops or {}
+    self.parkedLoops[t]=true
+    return
   end
+  local function write()
+    r.GetSet_LoopTimeRange2(t.proj,true,true,t.origA,t.origB,false)
+    if t.origOn~=1 then r.GetSetRepeatEx(t.proj,t.origOn) end
+  end
+  if r.Undo_BeginBlock2 then pcall(r.Undo_BeginBlock2,t.proj) end
   pcall(write)
+  if r.Undo_EndBlock2 then pcall(r.Undo_EndBlock2,t.proj,"MARINE - RESTORE LOOP",-1) end
+  self:loopReadback(t,self:range(t.proj))
 end
 function work:loopSection(region,st)
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
@@ -467,8 +626,18 @@ function work:loopSection(region,st)
   local x,y,on=self:range()
   local already=abs(x-v.a)<1e-7 and abs(y-v.b)<1e-7 and on==1
   if already then self:notice("SECTION LOOP")
-  elseif not self:setRange(v.a,v.b,1,"SECTION LOOP",true) then return end
-  self.loopTemp={proj=self.proj,num=v.num,a=v.a,b=v.b,origA=oa,origB=ob,origOn=oo}
+  elseif not self:setRange(v.a,v.b,1,"SECTION LOOP",true) then
+    local a,b,o=self:range()
+    if not matches(x,y,a,b) or on~=o then
+      self:loopReadback(t or {proj=self.proj,origA=oa,origB=ob,origOn=oo},a,b,o)
+    end
+    return
+  end
+  t=t or {proj=self.proj,origA=oa,origB=ob,origOn=oo}
+  t.num,t.a,t.b,t.failed,t.on=v.num,v.a,v.b,nil,1
+  self.loopTemp=t
+  if not matches(v.a,v.b,oa,ob) or oo~=1 then self:temporary(t,"loop","seg")
+  else self:temporary(t) end
 end
 
 -- Main-section actions are chosen explicitly on this machine. No action IDs are read from RPP files.
@@ -529,6 +698,12 @@ end
 
 -- Temporary dry audition only changes the track chain's on/off switch.
 -- It never enables individual bypassed or offline plugins.
+local function chainState(d)
+  if r.ValidatePtr and not r.ValidatePtr(d.proj,"ReaProject*") then return 1 end
+  if r.ValidatePtr2 and not r.ValidatePtr2(d.proj,d.tr,"MediaTrack*") or guid(d.tr)~=d.id then return 1 end
+  return get_tr_num(d.tr,"I_FXEN")
+end
+local function dryGone(d) return chainState(d)==1 end
 function work:dry(tr)
   if self.dryState or (GFX.mouse_cap&3)~=1 then return end
   if not self:same() or not self:validTrack(tr) or self:target()~=tr then return end
@@ -536,20 +711,23 @@ function work:dry(tr)
   if get_tr_num(tr,"I_FXEN",0)~=1 then return self:notice("CHAIN BYPASSED") end
   local d={proj=self.proj,tr=tr,id=guid(tr),start=r.time_precise(),focus=GFX.getchar(65537)&6}
   set_tr_num(tr,"I_FXEN",0)
-  if get_tr_num(tr,"I_FXEN",1)~=0 then return self:notice("CHECK FX CHAIN") end
   self.dryState=d
+  if chainState(d)~=0 then self:wet();return self:notice("CHECK FX CHAIN") end
+  self:temporary(d,"rack","dry")
 end
 function work:wet()
   local d=self.dryState
   self.dryState=nil
-  if d and (not r.ValidatePtr2 or r.ValidatePtr2(d.proj,d.tr,"MediaTrack*")) and guid(d.tr)==d.id and
-      get_tr_num(d.tr,"I_FXEN",1)==0 then
+  if not d then return true end
+  for attempt=1,2 do
+    if chainState(d)~=0 then break end
     set_tr_num(d.tr,"I_FXEN",1)
-    if get_tr_num(d.tr,"I_FXEN",1)==0 and guid(d.tr)==d.id then
-      set_tr_num(d.tr,"I_FXEN",1)
-    end
-    if get_tr_num(d.tr,"I_FXEN",0)~=1 then self:notice("CHECK FX CHAIN");return false end
   end
+  if not dryGone(d) then
+    self:temporary(d,"rack","check",dryGone)
+    self:notice("CHECK FX CHAIN");return false
+  end
+  self:temporary(d)
   return true
 end
 function work:dryTick(ch,now)
@@ -781,7 +959,7 @@ function work:sync(now,compact)
     self:checkSectionLoop()
     -- Temporary section loops belong to MARK and LOOP. Leaving them restores
     -- the user's range unless recording is still active.
-    if self.loopTemp and self.page~="MARK" and self.page~="LOOP" and (r.GetPlayState()&4)==0 then
+    if self.loopTemp and self.page~="MARK" and self.page~="LOOP" then
       self:restoreSectionLoop(true)
     end
   end
@@ -803,7 +981,8 @@ canvas.cleanup=function(exiting)
   if work.activeRack then work.fxRack.interrupt(work.activeRack) end
   if exiting and work.fxRack.pendingSolo then work.fxRack.resumeSolo(r.time_precise()) end
   if work.loopTemp then
-    if work:same() and (r.GetPlayState()&4)==0 then work:restoreSectionLoop(true) end
+    if work:same() and (r.GetPlayState()&4)==0 then work:restoreSectionLoop(true)
+    else work:restoreProjectLoop(work.loopTemp) end
     work.loopTemp=nil
   end
   work.scope:close()
@@ -811,7 +990,7 @@ canvas.cleanup=function(exiting)
   if work.routingCancel then work:routingCancel() end
   work:clearDrop()
   work:cancelMix()
-  if work.compareLoop and work:same() and (r.GetPlayState()&4)==0 then work:compareLoopTick() end
+  if work.compareLoop then work:restoreProjectLoop(work.compareLoop);work.compareLoop=nil end
   if exiting or not running then work:peakTick(true) end
   work:stopSample()
   work:saveListenSettings()
