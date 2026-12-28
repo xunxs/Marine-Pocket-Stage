@@ -465,13 +465,13 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
 }
 // Both formats use the same owner, lifetime and sample checks. Old bridges
 // request one second of hex. PCM16 fits two seconds under the same pipe cap.
-static std::string clip(const std::string &args,ULONG caller,bool binary){
+static std::string clip(const std::string &args,ULONG caller,bool binary,bool single){
     std::istringstream in(args);
     std::string id,key,extra;
     unsigned round,part;
     if(!(in>>id>>key>>round>>part) || in>>extra || part>=(binary?2u:4u))return failure("BAD_QUERY");
     if(!reviewed || !stillValid() || !task.active || waiting!=id || task.owner!=caller ||
-       plans.at(id).key!=key || !offline.share)return failure("AUDIO_NOT_AUTHORIZED");
+       plans.at(id).key!=key || !offline.share || plans.at(id).listenOnce!=single)return failure("AUDIO_NOT_AUTHORIZED");
     if(!offline.reply.empty())return failure("RENDER_PENDING");
     if(round && round!=task.rounds.size())return failure("ROUND_UNAVAILABLE");
     auto &s=round ? audition.candidate : audition.baseline;
@@ -513,7 +513,8 @@ static std::string handle(const std::string &cmd,ULONG caller){
         auto reply=invokeLua(std::string(reviewed ? "project reviewed" : "project read")+(audioReady ? " pcm" : ""));
         return autoApprove ? extend(reply,R"("auto_approve":true)") : reply;
     }
-    if(verb=="clip" || verb=="clipbin")return clip(args,caller,verb=="clipbin");
+    // Single listens are collected by apply only. Ordinary rounds remain replayable.
+    if(verb=="clip" || verb=="clipbin" || verb=="cliponce")return clip(args,caller,verb!="clip",verb=="cliponce");
     if(verb=="measure")return invokeLua(cmd);
     if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
     if(verb=="batch" || verb=="audition"){

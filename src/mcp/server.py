@@ -625,7 +625,7 @@ def packed(values):
     return ",".join(struct.pack(">d", v).hex() for v in values)
 
 
-def listen(bridge, args):
+def listen(bridge, args, *, single=False):
     """Join bounded local pipe replies. Never forward file headers, metadata or paths."""
     pcm = bytearray()
     n = int(args["round"])
@@ -633,11 +633,11 @@ def listen(bridge, args):
     binary = True
     first = None
     for part in range(4):
-        verb = "clipbin" if binary else "clip"
+        verb = "cliponce" if single else "clipbin" if binary else "clip"
         data = bridge.query(f"{verb} {prefix} {part}")
         # Only an older host's unrecognized verb may fall back. Never retry
         # an authorization, timeout or framing failure.
-        if part == 0 and data == {"error": "BAD_QUERY"}:
+        if not single and part == 0 and data == {"error": "BAD_QUERY"}:
             binary = False
             data = bridge.query(f"clip {prefix} 0")
         if "error" in data:
@@ -1614,7 +1614,7 @@ async def _deliver_listen(bridge, args, data):
         if not matches(data):
             return unknown()
         if "error" in data:
-            return data
+            return _error_next_step(data)
         state = data.get("state")
         if state not in ("awaiting_confirmation", "rendering"):
             break
@@ -1649,7 +1649,7 @@ async def _deliver_listen(bridge, args, data):
     if target.get("recipient") != "mcp_client":
         return unknown()
     await checkpoint_if_cancelled()
-    fetched = await asyncio.to_thread(listen, bridge, dict(plan_id=plan, idempotency_key=key, round=0))
+    fetched = await asyncio.to_thread(listen, bridge, dict(plan_id=plan, idempotency_key=key, round=0), single=True)
     if not isinstance(fetched, tuple):
         return unknown(fetched.get("error", "INVALID_RESPONSE"))
     meta, wav = fetched

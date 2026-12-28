@@ -83,7 +83,7 @@ class Bridge:
             binary = raw.startswith(b"MPCM1 ")
             if binary:
                 header, sep, pcm = raw.partition(b"\n")
-                if not command.startswith("clipbin ") or not sep or len(header) > 2048:
+                if not command.startswith(("clipbin ", "cliponce ")) or not sep or len(header) > 2048:
                     return {"error": "INVALID_RESPONSE"}
                 result = json.loads(header[6:])
             else:

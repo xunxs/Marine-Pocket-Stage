@@ -42,10 +42,12 @@ class TestHost:
             return DONE.copy() if self.done else dict(**IDENTITY, state="awaiting_confirmation")
         if cmd == "status listen1":
             return (DONE if self.done else READY).copy()
-        if cmd.startswith("clipbin "):
+        if cmd.startswith(("clipbin ", "clip ")):
+            return {"error": "AUDIO_NOT_AUTHORIZED"}
+        if cmd.startswith("cliponce "):
             assert not self.done
             i = int(cmd.split()[-1])
-            assert cmd == f"clipbin {PLAN} listen1 0 {i}" and i in (0, 1)
+            assert cmd == f"cliponce {PLAN} listen1 0 {i}" and i in (0, 1)
             n = 96000 if not i else 12000
             return dict(**POINT, project_ref=project, round=0, paired_round=0, frames=108000,
                         monitor_gain_db=-1.0, offset_frames=96000*i, pcm16=b"\x07\x00"*2*n)
@@ -127,7 +129,17 @@ async def guards():
                 dict(READY, audio=dict(AUDIO, duration_ms=2251)), dict(READY, listen_once=False)):
         assert (await server._deliver_listen(b, REQUEST, bad))["error"] == "INVALID_RESPONSE"
     assert not b.calls
-    for failed in ("clipbin", "select", "changed", "race"):
+    assert server.listen(b, dict(REQUEST, round=0))["error"] == "AUDIO_NOT_AUTHORIZED"
+    assert b.calls.pop() == f"clipbin {PLAN} listen1 0 0"
+    with patch.object(b, "query", return_value={"error": "BAD_QUERY"}) as probe:
+        assert (await server._deliver_listen(b, REQUEST, READY))["error"] == "BAD_QUERY"
+        probe.assert_called_once_with(f"cliponce {PLAN} listen1 0 0")
+    blocked = dict(IDENTITY, state="rejected", error="RENDERER_DIALOG_BLOCKED",
+                   details={"window_title": "VST Plug-in Scan"})
+    with patch.object(server, "invoke", return_value=blocked):
+        res = await server._deliver_listen(b, REQUEST, dict(IDENTITY, state="rendering"))
+        assert "VST scan" in res["next_step"] and res["error"] == blocked["error"]
+    for failed in ("cliponce", "select", "changed", "race"):
         host = TestHost()
         original = host.query
 
@@ -135,7 +147,7 @@ async def guards():
             if cmd.startswith(failed):
                 return {"error": "HOST_BUSY"}
             data = original(cmd, ref)
-            if failed == "changed" and cmd.startswith("clipbin"):
+            if failed == "changed" and cmd.startswith("cliponce"):
                 data["position"] = "post_fx"
             if failed == "race" and cmd.startswith("select"):
                 data.pop("closed_now")
