@@ -1327,10 +1327,10 @@ if scope then
     end
     table.insert(notes,3,native.recipient=="mcp_client" and
       (listenOnly and "允许向本次 MCP 客户端发送此片段的 WAV。客户端可能转发给远程模型。" or
-       "允许向本次 MCP 客户端发送此片段的原始与候选 WAV 用于听评。客户端可能转发给远程模型。") or
+       "允许向本次 MCP 客户端发送此片段的基线与候选 WAV 用于听评。客户端可能转发给远程模型。") or
       "只返回指标，音频仅在本机试听。")
   elseif scope.render then
-    table.insert(notes,2,string.format("从 %d ms 起取 %d ms，轨道 FX 前素材乘推子求和。忽略 FX、声像、路由、静音及推子自动化。停止走带后可用系统默认输出试听 A/B。",scope.render.start_ms,scope.render.duration_ms))
+    table.insert(notes,2,string.format("从 %d ms 起取 %d ms，轨道 FX 前素材乘推子求和。忽略 FX、声像、路由、静音及推子自动化。停止走带后可用系统默认输出试听基线和候选。",scope.render.start_ms,scope.render.duration_ms))
   else table.insert(notes,2,"仅校验参数与变更，不渲染音频。") end
 elseif #steps==0 and not (checking and (#satisfiedRoutes>0 or #satisfiedGains>0 or #satisfiedFx>0
     or #satisfiedEnvelopes>0 or #audioEdit.satisfied>0)) then

@@ -100,7 +100,7 @@ static void candidate(Plan &p,const std::string &trial,const std::string &values
     audition.stop();
     if(!audition.candidate.empty()){
         auto b=GetDlgItem(reviewWindow,5);
-        SetWindowTextW(b,(L"B  候选 "+std::to_wstring(round)).c_str());
+        SetWindowTextW(b,(L"试听第 "+std::to_wstring(round)+L" 轮").c_str());
         EnableWindow(b,TRUE);
     }
 }
@@ -256,7 +256,8 @@ static bool showReview(const std::string &id,ULONG caller,const std::string &sum
     clockLabel=reviewUI.child(L"STATIC",L"",13);
     if(scoped){
         for(int i=0;i<2;i++){
-            auto b=reviewUI.child(L"BUTTON",i ? L"B  当前候选" : L"A  原始",4+i);
+            // The comparison is between rounds. Both can use the same IN MIX B.
+            auto b=reviewUI.child(L"BUTTON",i ? L"试听候选" : L"试听基线",4+i);
             if(!b)return false;
             ShowWindow(b,SW_HIDE);
         }
