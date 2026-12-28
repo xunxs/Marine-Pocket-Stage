@@ -586,7 +586,7 @@ function work:globalEntryButton(mx,my,clicked,down)
     bw=min(bw,fit.bw//2-105-endX-8)
     bx=min(bx,fit.bw//2-105-bw)
     if fit.pocket then
-      bw=fit.focused and fit.thinBar and 88 or 103
+      bw=fit.focused and fit.thinBar and 88 or fit.portrait and 114 or 103
       bx=fit.bw//2-108-bw
     end
   end

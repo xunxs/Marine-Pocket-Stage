@@ -108,6 +108,7 @@ function fit:arrange(ww,hh,dock,ratio)
   local width,height=max(1,floor(ww/ratio+.5)),max(1,floor(hh/ratio+.5))
   self:layout(width,height,dock)
   self.pocket=self.singlePage and self.canDock and (width<720 or height<205)
+  self.portrait=self.pocket and height>=width
   self.slim,self.thinBar,self.strip,self.nano,self.noMeter=false,false,false,false,false
   self.coverHidden,self.compactSeek=false,false
   if self.canDock and self.singlePage and width<720 and
@@ -920,7 +921,7 @@ if onMac then
       local label=self.macError and (self.macImageMissing and "BG FILE?" or "BG WAIT") or
                   (self.pct==0 and "BG OFF" or (night.on and "BG " or "BG 0"..self.art.." ")..self.pct.."%")
       rect(x,6,82,15,night.on and night.bg or DEEP,hot and .84 or .62)
-      px(label,x+7,10,1,WHITE)
+      if not (fit.portrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+7,10,1,WHITE) end
       rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
     end
   end
@@ -933,7 +934,8 @@ if onMac then
         reaper.SetExtState("MarinePocketStage","glassSweep",glass.enabled and "1" or "0",true)
       end
       rect(x,6,82,15,night.bg,.6)
-      px(glass.enabled and "GLOW ON" or "GLOW OFF",x+9,10,1,night.frost)
+      local label=glass.enabled and "GLOW ON" or "GLOW OFF"
+      if not (fit.portrait and fit:letter(label,x+3,5,76,17,10,night.frost)) then px(label,x+9,10,1,night.frost) end
       return
     end
     if hot and rclick then advance_art(1)
@@ -950,7 +952,8 @@ if onMac then
     end
     rect(x,6,82,15,DEEP,hot and .74 or .56)
     rect(x+1,6,80,1,WHITE,.65)
-    px("ART 0"..scene_idx.." / 04",x+6,10,1,WHITE)
+    local label="ART 0"..scene_idx.." / 04"
+    if not (fit.portrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+6,10,1,WHITE) end
     rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
   end
 end
@@ -1794,7 +1797,9 @@ local DK_W, DK_H = 926, 260
 -- The positions below are absolute on every resize, never incremental.
 function fit:controls()
   local narrow=self.pocket and self.ww<470*self.ratio
-  if self.lastWidth==self.bw and self.lastTabs==self.tabW and self.lastNarrow==narrow and self.lastStrip==self.strip then return end
+  if self.lastWidth==self.bw and self.lastTabs==self.tabW and self.lastNarrow==narrow
+      and self.lastStrip==self.strip and self.lastPortrait==self.portrait then return end
+  self.lastPortrait=self.portrait
   self.lastWidth,self.lastTabs,self.lastNarrow,self.lastStrip=self.bw,self.tabW,narrow,self.strip
   local a,b,e=self.middle,self.side,self.extra
   for i,k in ipairs(CBTNS) do
@@ -1812,7 +1817,21 @@ function fit:controls()
   C_ART.x,C_BPM.x,C_VSTAGE.x=444+a,560+a,560+a
   C_SEEK.x,C_SEEK.w=674+a,240+b
   SEEK_X,SEEK_W=C_SEEK.x+4,C_SEEK.w-8
+  -- All three portrait rows share a 256-unit source strip. Use the edge
+  -- insets for previous/next, and leave a gutter either side of PIN/LOCK.
+  if self.portrait then
+    C_TR_PREV.x,C_TR_NEXT.x=662,885
+    C_TR_PREV.w,C_TR_NEXT.w=29,29
+    C_TR_TITLE.x,C_TR_TITLE.w=694,188
+    for i,k in ipairs({C_TR_ARM,C_TR_MUTE,C_TR_SOLO,C_TR_FX}) do
+      k.x,k.w=662+33*(i-1),i==4 and 52 or 30
+    end
+    C_TR_VOL.x,C_TR_VOL.w=662,148
+    C_TR_PAN.x,C_TR_PAN.w=816,50
+    return
+  end
   C_TR_PREV.x,C_TR_NEXT.x=665+a,892+e
+  C_TR_PREV.w,C_TR_NEXT.w=17,17
   C_TR_TITLE.x,C_TR_TITLE.w=684+a,206+b
   local step=30+min(38,floor(b*.14))
   for i,k in ipairs({C_TR_ARM,C_TR_MUTE,C_TR_SOLO,C_TR_FX}) do
@@ -2021,7 +2040,9 @@ local function draw_compact(now, dt, key_ch)
   local hot_vstage = inside(C_VSTAGE, mx, my)
   local over_seek  = inside(C_SEEK, mx, my) and (not work:hasMap() or my<151)
   local hot_seek   = over_seek and not st.recing and st.projlen>0
-  local hot_pin = mx>=C_TR_TITLE.x+C_TR_TITLE.w-39 and mx<C_TR_TITLE.x+C_TR_TITLE.w and my>=175 and my<194
+  local pinWidth=fit.portrait and 52 or 39
+  local pinX=C_TR_TITLE.x+C_TR_TITLE.w-pinWidth
+  local hot_pin = mx>=pinX and mx<C_TR_TITLE.x+C_TR_TITLE.w and my>=175 and my<194
   local hot_prev   = inside(C_TR_PREV, mx, my)
   local hot_next   = inside(C_TR_NEXT, mx, my)
   local hot_title  = inside(C_TR_TITLE, mx, my) and not hot_pin
@@ -2209,7 +2230,8 @@ local function draw_compact(now, dt, key_ch)
     frame(856+extra, 6, 60, 15, ICE, .48, 1)
     if fit.thinBar then spr("heart5",881+extra,9,2,PINK_L)
     else spr("heart5",861+extra,11,1,PINK_L) end
-    if not fit.thinBar and not fit:letter("DECK",869+extra,6,36,15,9,WHITE) then px("DECK", 870+extra, 10, 1, WHITE) end
+    local h=fit.portrait and 17 or 15
+    if not fit.thinBar and not fit:letter("DECK",869+extra,(27-h)//2,36,h,9,WHITE) then px("DECK", 870+extra, 10, 1, WHITE) end
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
@@ -2309,7 +2331,7 @@ local function draw_compact(now, dt, key_ch)
     end
   else work:deckHint(tip,244,39,fit.legends and 185 or 156,YELLOW_L,now) end
   if not tip and not fit.nano then
-    if not fit:letter(fmt_srate(st.srate),246,34,175,14,9,ICE,0) then
+    if not fit:letter(fmt_srate(st.srate),246,fit.portrait and 31 or 34,175,fit.portrait and 21 or 14,9,ICE,0) then
       px("TIME",244,39,1,IVORY,0.95)
       px(fmt_srate(st.srate),279,39,1,ICE,.92)
     end
@@ -2453,18 +2475,18 @@ local function draw_compact(now, dt, key_ch)
   -- Row 1: <  [color dot] Track Name  >
   draw_keycap(C_TR_PREV.x, C_TR_PREV.y, C_TR_PREV.w, C_TR_PREV.h,
               hot_prev and WHITE or CREAM_L, hot_prev and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_prev and down,hot_prev)
-  if not fit:letter("<",C_TR_PREV.x,175,17,19,10,night:ink(DEEP)) then px_c("<",C_TR_PREV.x+8,C_TR_PREV.y+5,1,night:ink(DEEP)) end
+  if not fit:letter("<",C_TR_PREV.x,175,C_TR_PREV.w,19,10,night:ink(DEEP)) then px_c("<",C_TR_PREV.x+8,C_TR_PREV.y+5,1,night:ink(DEEP)) end
   draw_keycap(C_TR_NEXT.x, C_TR_NEXT.y, C_TR_NEXT.w, C_TR_NEXT.h,
               hot_next and WHITE or CREAM_L, hot_next and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_next and down,hot_next)
-  if not fit:letter(">",C_TR_NEXT.x,175,17,19,10,night:ink(DEEP)) then px_c(">",C_TR_NEXT.x+8,C_TR_NEXT.y+5,1,night:ink(DEEP)) end
+  if not fit:letter(">",C_TR_NEXT.x,175,C_TR_NEXT.w,19,10,night:ink(DEEP)) then px_c(">",C_TR_NEXT.x+8,C_TR_NEXT.y+5,1,night:ink(DEEP)) end
   -- Track color dot + crisp name
-  rect(687+center, 179, 8, 10, BORDER_LAV)
-  rect(688+center, 180, 6, 8, tcol)
+  rect(C_TR_TITLE.x+3, 179, 8, 10, BORDER_LAV)
+  rect(C_TR_TITLE.x+4, 180, 6, 8, tcol)
   if fit.strip and tr and tnum_s:sub(1,3)=="TR " then tname="#"..tnum_s:sub(4).." "..tname end
-  if not fit:letter(tname,699+center,174,146+side,20,11,night:ink(DEEP),0,true) then
+  if not fit:letter(tname,C_TR_TITLE.x+15,174,pinX-C_TR_TITLE.x-21,20,11,night:ink(DEEP),0,true) then
     work:text(tname,699+center,180,149+side,night:ink(DEEP))
   end
-  work:key(C_TR_TITLE.x+C_TR_TITLE.w-39,175,38,18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
+  work:key(pinX,175,fit.portrait and pinWidth or 38,fit.portrait and 19 or 18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
   do
     local x=C_TR_FX.x+C_TR_FX.w+4
     if work.mixDrag and not fit.strip then

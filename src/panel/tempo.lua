@@ -179,6 +179,12 @@ function work:plate(st,b,hot,mx,now)
     if not ed.select then
       rect(tx+(ed.pos>0 and px_w(ed.s:sub(1,ed.pos),d)+1 or 0),base-1,1,7*d+2,IVORY)
     end
+  elseif fit.portrait and self.preview then
+    -- Tap confirmation owns the whole plate. There is no fine/coarse
+    -- split until it is applied or cancelled, so stamp one aligned value.
+    fit:letter(fmt(self.preview),x+3,y,49,h,16,IVORY)
+    fit:letter("APPLY",x+55,y,40,h,9,MINT)
+    return
   else
     local v=self.preview or (a and (a.last or a.original)) or st.bpm
     local whole,dec=fmt(v):match("^(%d+)%.(%d%d)$")
@@ -274,7 +280,7 @@ local function signatureBox(st)
   local x=fit.middle
   if not fit.legends then return 708+x,49 end
   if fit.nano then return 736+x,70 end
-  return 719+x,(st.ts_num>=10 and st.ts_den>=10) and 62 or 50
+  return (fit.portrait and 725 or 719)+x,(st.ts_num>=10 and st.ts_den>=10) and 62 or 50
 end
 local function returnPoint(self,st)
   if st.repeatOn and st.loopB>st.loopA then return "LOOP",st.loopA end
@@ -383,9 +389,11 @@ function work:drawBeat(st)
   local bx,bw=signatureBox(st)
   local tag=st.ts_num.."/"..st.ts_den
   if fit.legends then
-    fit:letter("BEAT",x,33,bx-x-2,18,9,ICE,0)
+    local left,y,h=x,33,18
+    if fit.portrait then left,y,h=x-4,32,20 end
+    fit:letter("BEAT",left,y,bx-left-2,h,9,ICE,0)
     rect(bx,33,bw,18,self.meterHot and INDIGO or LCDDIM,.88)
-    fit:letter(tag,bx+2,33,bw-14,18,10,IVORY)
+    fit:letter(tag,bx+2,y,bw-14,h,10,IVORY)
     for j=0,3 do rect(bx+bw-11+j,40+j,7-j*2,1,ICE) end
   else
     px("BEAT",x,38,1,LAV,.95)

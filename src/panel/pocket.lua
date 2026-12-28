@@ -90,12 +90,16 @@ do
       put(674,122,240,40,0,upper-seek,band,seek)
     else
       local art=min(112,floor(cut*.35),max(28,floor(upper*.77)))
+      -- Leave five full transport targets even on the 340-point rail.
+      if self.portrait then art=min(art,cut-128) end
       local face=clamp(floor(138*art/upper+.5),48,112)
       put(220,28,224,138,0,0,cut-art,upper)
       put(444+(112-face)//2,28,face,138,cut-art,0,art,upper)
       -- Tempo and tap share the first line. The pulse keys, workflow and
       -- scrub lane each have a separate row and hit area.
       local bpm=clamp(floor(right*.55),88,right-53)
+      -- Reserve 38 pixels for the 9px APPLY stamp beside the hundredths.
+      if self.portrait then bpm=max(99,bpm) end
       self.tempoWidth=bpm-4
       local tempo=max(17,floor(upper*.265))
       local seek=self.compactSeek and 14 or max(19,floor(upper*.215))
@@ -103,8 +107,13 @@ do
       local beat=upper-tempo-seek-workflow
       put(560,39,99,31,cut+3,2,bpm-4,tempo-2)
       put(560,122,106,40,cut+bpm+1,2,right-bpm-4,tempo-2)
-      put(671,30,247,45,cut+1,tempo+1,right-3,beat-1)
-      put(671,76,247,30,cut+1,tempo+beat,right-3,workflow)
+      if self.portrait then
+        put(671,32,247,42,cut+1,tempo+1,right-3,beat-1)
+        put(675,79,236,24,cut+1,tempo+beat,right-3,workflow)
+      else
+        put(671,30,247,45,cut+1,tempo+1,right-3,beat-1)
+        put(671,76,247,30,cut+1,tempo+beat,right-3,workflow)
+      end
       put(671,119,247,45,cut+1,upper-seek,right-3,seek)
     end
 
@@ -135,10 +144,26 @@ do
         -- Reserve three complete 5x7 labels (OUT / 20 / HLD) at the
         -- destination size, even before the projection is opened.
         self.scopeMin=math.ceil(66*(self.meter-6)/(span-4))
-        put(220,166,self.meter-6,94,x,y,span-4,depth)
-        put(650,166,6,94,x+span-4,y,4,depth)
+        -- Reclaim the baked margins inside each LCD, never the page below.
+        -- Keep the meter and its right rim on the same vertical scale.
+        local sy,sh=166,94
+        if self.portrait then
+          sy,sh=167,84
+          -- LOOP, MARK and USER need 30 backing pixels at 1x for a 9px
+          -- stamp, two units of padding and a three-unit gutter. Share
+          -- the rest between VU and FX; FAV keeps the middle pitch.
+          local long=max(45,math.ceil(30*(self.meter-6)/(span-4))+5)
+          local short=(272-3*long-43)//2
+          self.lcdTabs={222,222+short,222+short+long,494-2*long-short,494-2*long,494-long,494}
+        end
+        put(220,sy,self.meter-6,sh,x,y,span-4,depth)
+        put(650,sy,6,sh,x+span-4,y,4,depth)
       end
-      put(656,166,270,94,cx,cy,cw,ch)
+      if self.portrait then
+        put(660,171,256,74,cx,cy,cw,ch)
+      else
+        put(656,166,270,94,cx,cy,cw,ch)
+      end
     end
     if rack then
       rack[6],rack[8]=top+body,h-top-body

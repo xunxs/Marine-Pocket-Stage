@@ -177,6 +177,7 @@ function work:envelopeKey(x,y,width,mx,my,clicked,down,now)
   draw_keycap(x,y,width,21,fill,edge,a and IVORY or fill,edge,hot and down,hot)
   local d=hot and down and 1 or 0
   if fit.pocket and width<56 then
+    if fit.portrait and fit:letter("ENV",x+1+d,y+d,width-2,21,9,ink) then return end
     self:text("ENV",x+2+d,y+7+d,width-4,ink,true)
     return
   end
