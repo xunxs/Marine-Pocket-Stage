@@ -9,7 +9,7 @@ sys.path.insert(0,str(REPO/'src/theme'))
 from light_colors import light_colors, selection_colors
 from stage_art import charm,txt,sprite,wings,card_portrait
 import pxfont,pan_dial,deck_button,build_theme,glass,strip_controls
-from src.theme import mixer, night_transport, piano
+from src.theme import mixer, night_transport, piano, quiet
 from build_theme import guides,rgb_int,theme_color,selected_item,knob_assets
 N='MarinePocketStage_Night'
 S='#141826'
@@ -351,7 +351,7 @@ def create(day):
             if path.rsplit('/',1)[-1].startswith(('marine_open','marine_hide','marine_deckPortrait')):continue
             raw=z.read(path)
             if path.endswith('.ReaperTheme'):data=theme()
-            elif path.endswith('rtconfig.txt'):data=rtconfig(raw)
+            elif path.endswith('rtconfig.txt'):data=rtconfig(raw) + quiet.layout(True)
             elif path.rsplit('/',1)[-1].startswith('meter_'):data=raw  # mixer.apply rebuilds these
             else:
                 ref=Image.open(io.BytesIO(raw)).convert('RGBA')
@@ -360,6 +360,7 @@ def create(day):
                 b=io.BytesIO();im.save(b,format='PNG');data=b.getvalue()
             out.writestr(zipfile.ZipInfo(path.replace('MarinePocketStage',N),(2026,12,21,0,0,0)),data,zipfile.ZIP_DEFLATED)
         write_knobs(out, N, True)
+        quiet.write(out, N, True)
         for key,art in night_transport.pieces(scene()):
             buf=io.BytesIO()
             art.save(buf,format='PNG')
@@ -449,10 +450,13 @@ def day_shell(archive):
                 # Release builds start from the older day archive.
                 for key, color in selection_colors(False).items():
                     data=re.sub(rb'(?m)^'+key.encode()+rb'=-?\d+', f'{key}={rgb_int(color)}'.encode(), data)
+            elif entry.filename.endswith('/rtconfig.txt'):
+                data += quiet.layout(False)
             elif entry.filename.endswith('/item_bg_sel.png'):
                 buf=io.BytesIO()
                 selected_item(False).save(buf,format='PNG')
                 data=buf.getvalue()
             out.writestr(entry,data)
         write_knobs(out, 'MarinePocketStage', False)
+        quiet.write(out, 'MarinePocketStage', False)
     return deck_button.apply(piano.apply(mixer.apply(s.getvalue(), False), False), False)
