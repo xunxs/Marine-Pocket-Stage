@@ -16,7 +16,7 @@ local base="D:/工程/Media/"
 local files={[first]={"a","1"},[second]={"b","2"},["Kick01.wav"]={"a","3"}}
 local old={GUID="NEIGHBOR",D_POSITION=0,D_LENGTH=.1,D_VOL=.75}
 items={old}
-deletes,decoded,destroyed=0,0,0
+deletes,decoded,destroyed,attached=0,0,0,0
 function r.EnumProjects(i)
   if i==nil then return proj end
   return proj,unsaved and "" or "D:/工程/Test.rpp"
@@ -33,14 +33,16 @@ function r.PCM_Source_CreateFromFile(path)
   decoded=decoded+1
   path=path:gsub("\\","/")
   assert(path:sub(1,#base)==base and files[path:sub(#base+1)])
+  if #items==2 and fail=="swap_empty" then items[2].take.src={kind="EMPTY",path=""} end
+  if #items==2 and fail=="late_empty" then swapOnRead=true end
   return {path=wrong or path,sr=rate or 48000}
 end
 function r.PCM_Source_Destroy(src)
   for _,it in ipairs(items) do assert(not it.take or it.take.src~=src) end
   destroyed=destroyed+1
 end
-function r.GetMediaSourceType() return "WAVE" end
-function r.GetMediaSourceParent() return parent end
+function r.GetMediaSourceType(src) return src.kind or "WAVE" end
+function r.GetMediaSourceParent(src) return src.parent or parent end
 function r.GetMediaSourceFileName(src) return src.path end
 function r.GetMediaSourceNumChannels() return 2 end
 function r.GetMediaSourceLength() return .1,false end
@@ -68,8 +70,14 @@ function r.GetSetMediaItemInfo_String(it,k,v,w)
 end
 r.GetSetMediaItemTakeInfo_String=r.GetSetMediaItemInfo_String
 function r.GetItemStateChunk(it)
-  return true,("<ITEM\nPOSITION %s\nLENGTH %s\nLOOP %s\nNAME %s\nCOLOR %s\n>"):format(
-    it.D_POSITION,it.D_LENGTH,it.B_LOOPSRC,it.take and it.take.P_NAME or "",it.color or 0)
+  local t=it.take
+  local source=t and t.src
+  if swapOnRead then swapOnRead=nil;t.src={kind="EMPTY",path=""} end
+  local content=t and ("\nNAME %s\nGUID %s\n<SOURCE %s%s\n>"):format(
+    t.P_NAME,t.GUID,source and r.GetMediaSourceType(source) or "missing",
+    source and source.path~="" and "\nFILE "..source.path or "") or ""
+  return true,("<ITEM\nPOSITION %s\nLENGTH %s\nLOOP %s\nCOLOR %s%s\n>"):format(
+    it.D_POSITION,it.D_LENGTH,it.B_LOOPSRC,it.color or 0,content)
 end
 function r.AddMediaItemToTrack(t)
   assert(t==a)
@@ -85,11 +93,20 @@ function r.AddMediaItemToTrack(t)
 end
 function r.AddTakeToMediaItem(it)
   if fail=="take" then return end
-  it.take={GUID="T"..it.GUID,P_NAME="",D_VOL=1,D_PLAYRATE=1}
+  -- REAPER 7.86 returns a real PCM_source*, even before a file is assigned.
+  local empty={kind="EMPTY",path=""}
+  if fail=="initial_wave" then empty.kind="WAVE" end
+  if fail=="initial_path" then empty.path=base..first end
+  if fail=="initial_parent" then empty.parent={} end
+  if fail=="missing" then empty=nil end
+  it.take={GUID="T"..it.GUID,P_NAME="",D_VOL=1,D_PLAYRATE=1,B_PPITCH=1,src=empty}
   return it.take
 end
 function r.SetMediaItemTake_Source(t,src)
+  attached=attached+1
   if fail=="attach" then return false end
+  if fail=="no_attach" then return true end
+  if fail=="other_empty" then t.src={kind="EMPTY",path=""};return false end
   t.src=src
   if fail=="staged" then return false end
   return true
@@ -157,7 +174,7 @@ def run():
         proof = s.plan(one)
         s.vm.execute(config)
         assert s.reject_commit(one, proof) == "PLAN_CHANGED"
-    for failure in ("take", "attach", "D_POSITION", "D_LENGTH", "D_FADEOUTLEN", "B_LOOPSRC", "ignored",
+    for failure in ("take", "attach", "no_attach", "D_POSITION", "D_LENGTH", "D_FADEOUTLEN", "B_LOOPSRC", "ignored",
                     "staged", "handoff", "update"):
         s = lab()
         s.g.fail = failure
@@ -165,8 +182,16 @@ def run():
         retained = failure in ("staged", "handoff", "update")
         assert failed["state"] == ("partial" if retained else "rolled_back"), (failure, failed)
         assert s.g.deletes == (0 if retained else 1) and dict(s.g["items"][1]) == neighbor
-        if failure == "attach":
+        if failure in ("attach", "no_attach"):
             assert s.g.decoded == s.g.destroyed
+    for failure in ("initial_wave", "initial_path", "initial_parent", "missing", "swap_empty", "late_empty", "other_empty"):
+        s = lab()
+        s.g.fail = failure
+        failed = s.commit(one, s.plan(one))
+        assert failed["state"] == "partial" and failed["remaining_steps"] == [1], (failure, failed)
+        assert s.g.attached == int(failure == "other_empty") and not s.g.deletes
+        assert len(s.g["items"]) == 2 and dict(s.g["items"][1]) == neighbor
+    print("Native EMPTY retained by identity, refused or ignored attachment and same-type takeover OK")
     for hand in ("", "x.take.P_NAME='manual'", "x.take.D_PAN=.5", "x.D_POSITION=3", "x.color=1",
                  "x.GUID='B'", "x.take.GUID='C'", "x.count=2", "x.track=b", "x.take.stretch=1",
                  "x.take.src.sr=96000", "x.take.src.path='D:/工程/Media/'..second",

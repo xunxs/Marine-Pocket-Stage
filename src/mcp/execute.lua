@@ -341,10 +341,16 @@ function audioEdit.ownClip(step,field,value)
     and r.GetMediaItemInfo_Value(it,"C_LOCK")&1==0 and r.GetMediaItemInfo_Value(it,"I_GROUPID")==0,
     "ITEM_CHANGED")
   if take then
-    check(r.ValidatePtr2(proj,take,"MediaItem_Take*") and r.GetMediaItemTake_Source(take)==c.source
-      and not r.TakeIsMIDI(take) and r.GetTakeNumStretchMarkers(take)==0,"ITEM_CHANGED")
+    check(r.ValidatePtr2(proj,take,"MediaItem_Take*") and not r.TakeIsMIDI(take)
+      and r.GetTakeNumStretchMarkers(take)==0,"ITEM_CHANGED")
     local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
     check(ok and guid==c.guid,"ITEM_CHANGED")
+    local source=r.GetMediaItemTake_Source(take)
+    check(source and source==(c.source or c.empty),"ITEM_CHANGED")
+    if not c.source then
+      check(r.GetMediaSourceType(source,"")=="EMPTY" and r.GetMediaSourceFileName(source,"")==""
+        and not r.GetMediaSourceParent(source),"ITEM_CHANGED")
+    end
   end
   local file=c.source and audioEdit.clipSource(step,c.source)
   local now=audioEdit.facts(it,take)
@@ -365,6 +371,7 @@ function audioEdit.ownClip(step,field,value)
     else check(now[key]==before,"ITEM_CHANGED") end
   end
   local version,chunk=itemVersion(it)
+  if c.empty then check(r.GetMediaItemTake_Source(take)==c.empty,"ITEM_CHANGED") end
   if field then
     if c.source then
       -- Retain settings not exposed by the live fields during compound writes.
@@ -387,10 +394,13 @@ function audioEdit.insertClip(step)
   step.clip=c
   audioEdit.ownClip(step,"item")
   local take=r.AddTakeToMediaItem(it)
-  check(take,"TAKE_FAILED")
+  check(take and r.ValidatePtr2(proj,take,"MediaItem_Take*"),"TAKE_FAILED")
+  local empty=r.GetMediaItemTake_Source(take)
   local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
   check(ok and guid and guid~="","TAKE_FAILED")
-  c.take,c.guid=take,guid
+  -- REAPER supplies a real EMPTY source. Pin this take's placeholder until
+  -- attachment, including while unwinding a decoder or setter failure.
+  c.take,c.guid,c.empty=take,guid,empty
   audioEdit.ownClip(step,"take")
   local src=r.PCM_Source_CreateFromFile(step.media.path)
   check(src,"SOURCE_UNAVAILABLE")
@@ -399,11 +409,12 @@ function audioEdit.insertClip(step)
     audioEdit.ownClip(step)
   end)
   if not ready then r.PCM_Source_Destroy(src);error(err,0) end
-  if not r.SetMediaItemTake_Source(take,src) then
-    if not r.GetMediaItemTake_Source(take) then r.PCM_Source_Destroy(src) end
+  if not r.SetMediaItemTake_Source(take,src) or r.GetMediaItemTake_Source(take)==c.empty then
+    -- Only release a decoder that demonstrably never became the take source.
+    if pcall(audioEdit.ownClip,step) then r.PCM_Source_Destroy(src) end
     check(false,"SOURCE_ATTACH_FAILED")
   end
-  c.source=src
+  c.source,c.empty=src,nil
   audioEdit.ownClip(step,"source")
   local function set(key,value)
     if c.facts[key]==value then return end
