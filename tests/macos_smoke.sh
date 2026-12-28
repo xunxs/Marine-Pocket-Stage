@@ -54,7 +54,8 @@ test -f "$PWD/Profile/reaper.ini"
 ditto "$sandbox/vol/REAPER.app" "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 hdiutil detach "$sandbox/vol"
-osacompile -o "$sandbox/audio.scpt" "$tests/macos_audio.applescript"
+clang++ -std=c++17 -fobjc-arc -framework Cocoa -framework ApplicationServices \
+  "$tests/macos_audio.mm" -o "$sandbox/audio"
 if [[ "$(uname -m)" == x86_64 ]]; then
   osacompile -o "$sandbox/decline-rewire.scpt" "$tests/macos_cancel_rewire.applescript"
   osascript "$sandbox/decline-rewire.scpt" 0
@@ -127,6 +128,7 @@ stop_host() {
 }
 trap stop_host EXIT
 used_system=0
+declined_audio=0
 for i in {1..90}; do
   if [[ -s Profile/probe.log ]]; then
     if grep -q '^FAIL ' Profile/probe.log; then break; fi
@@ -162,8 +164,17 @@ for i in {1..90}; do
           # Decline only a new, unique dialog with this REAPER in front.
           osascript "$sandbox/decline-rewire.scpt" "$host" || echo "No accessible ReWire cancel button"
         fi
-      elif grep -q 'Init_Audio(' "$sandbox/startup.txt" && grep -q 'NSRunAlertPanel' "$sandbox/startup.txt"; then
-        osascript "$sandbox/audio.scpt" "$host" || echo "Could not identify a device prompt"
+      elif [[ "$declined_audio" == 0 ]] &&
+           grep -q 'Init_Audio(' "$sandbox/startup.txt" &&
+           grep -q 'MessageBox(' "$sandbox/startup.txt" &&
+           grep -q 'NSRunAlertPanel' "$sandbox/startup.txt" &&
+           grep -q 'NSApplication runModalForWindow:' "$sandbox/startup.txt"; then
+        # Only decline a recognized device setup question on this host.
+        if "$sandbox/audio" "$host" "$app/Contents/MacOS/REAPER" --decline; then
+          declined_audio=1
+        else
+          echo "Could not verify a device question on the focused REAPER window"
+        fi
       else
         awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
       fi
