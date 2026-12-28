@@ -88,13 +88,23 @@ struct Sky {
         }
     }
     unsigned background(int x,int y) const {
-        if(night){
-            unsigned grad=x*10<w*6?blend(0x504680,0x214c68,x*2560/(6*w)):blend(0x884469,0x504680,(10*x-6*w)*256/(4*w));
-            return quiet?blend(0x1e2036,grad,110):grad;
+        // Preserve the flat field behind native marker and tempo captions.
+        if(quiet){
+            if(night){
+                unsigned grad=x*10<w*6?blend(0x504680,0x214c68,x*2560/(6*w)):blend(0x884469,0x504680,(10*x-6*w)*256/(4*w));
+                return blend(0x1e2036,grad,110);
+            }
+            unsigned grad=blend(0xfff2fa,blend(0x7c78d7,0xdf5d94,x*256/w),179);
+            return blend(0xffd5f4,grad,(h-y)*18/h);
         }
-        unsigned grad=blend(0x7c78d7,0xdf5d94,x*256/w);
-        if(quiet)grad=blend(0xfff2fa,grad,179);
-        return blend(0xffd5f4,grad,(h-y)*18/h);
+        // Two shallow planes near the ends echo the static track headers.
+        unsigned left=night?0x1c4e77:0xce4e87, middle=night?0x424880:0xa270c6;
+        unsigned right=night?0x814368:0x637fd9;
+        unsigned ramp=x*2<w?blend(middle,left,512*x/w):blend(right,middle,256*(2*x-w)/w);
+        int plane=x+3*y/4;
+        int lift=plane<w/7 || plane>w-w/8 ? 17 : 0;
+        if(plane<w/19 || plane>w-w/19)lift=5;
+        return blend(night?0x90c8ff:0xffeffd,ramp,lift+(h-y)*14/h);
     }
     void bake(int height){
         // Match the raspberry to periwinkle title bar of the dock.
@@ -105,11 +115,10 @@ struct Sky {
                 if(y<h) val=background(x,y);
                 else {
                     int q=y-h;
-                    val=blend(0x63539f,0x7968af,std::min(238,q*7));
-                    if(q==0)val=0x917cc2;
-                    if(q==1)val=0x8774b6;
-                    if(night)val=q==0?0x626486:blend(0x282e4c,0x343b5c,std::min(245,q*9));
-                    if(q>3 && q%4==0)val=blend(0x54448e,val,25);
+                    val=night?blend(0x242c49,0x333e61,std::min(245,q*9)):
+                              blend(0x535b9b,0x6c67ac,std::min(238,q*7));
+                    if(q==0)val=night?0x56648e:0x908fcc;
+                    if(q==1)val=night?0x293452:0x615f9e;
                 }
                 art.data[y*w+x]=val;
             }

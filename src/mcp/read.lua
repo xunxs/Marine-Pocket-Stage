@@ -7,19 +7,24 @@ if not r.MarineRead_Claim or not r.MarineRead_Reply then return end
 local request=r.MarineRead_Claim()
 if not request or request=="" then return end
 local renderCopy=false
+--@@PLANNER_BEGIN@@
 local reader=(function()
 --@@READ_MODEL@@
 end)()
 
 local function array() return setmetatable({},{__array=true}) end
+local compactJSON,trimEnvelopes
+local shortEscape={['"']='"',["\\"]="\\",["\b"]="b",["\f"]="f",["\n"]="n",["\r"]="r",["\t"]="t"}
 local function encode(x)
   if type(x)=="string" then
     return '"'..x:gsub('[%z\1-\31\\"]',function(c)
+      if compactJSON and shortEscape[c] then return "\\"..shortEscape[c] end
       return string.format("\\u%04x",string.byte(c))
     end)..'"'
   end
   if type(x)=="number" then
     if x~=x or math.abs(x)==math.huge then return "null" end
+    if compactJSON and math.tointeger(x) and not (x==0 and 1/x<0) then return tostring(math.tointeger(x)) end
     return tostring(x)
   end
   if type(x)=="boolean" then return tostring(x) end
@@ -28,7 +33,13 @@ local function encode(x)
     for i,v in ipairs(x) do parts[i]=encode(v) end
     return "["..table.concat(parts,",").."]"
   end
-  for k,v in pairs(x) do parts[#parts+1]=encode(k)..":"..encode(v) end
+  for k,v in pairs(x) do
+    local text=encode(v)
+    if ((x.time_ms and x.shape) or x.curve_id) and type(v)=="number" and tonumber(text)~=v then
+      text=string.format("%.17g",v)
+    end
+    parts[#parts+1]=encode(k)..":"..text
+  end
   return "{"..table.concat(parts,",").."}"
 end
 
@@ -41,11 +52,14 @@ local function label(s)
   end
   return s
 end
+local function displayControl(ch)
+  return ch<32 or (ch>=127 and ch<=159) or (ch>=0x2028 and ch<=0x202e)
+    or (ch>=0x2066 and ch<=0x2069)
+end
 local function safe(s)
   if not s or #s>256 or not utf8.len(s) or label(s)=="[hidden]" then return false end
   for _,ch in utf8.codes(s) do
-    if ch<32 or (ch>=127 and ch<=159) or (ch>=0x2028 and ch<=0x202e)
-      or (ch>=0x2066 and ch<=0x2069) then return false end
+    if displayControl(ch) then return false end
   end
   return true
 end
@@ -66,7 +80,8 @@ local function fold(hash,value)
   for j=1,#value do hash=hash*33+value:byte(j) end
   return hash*33+255
 end
-local proof,pcm
+local proof,pcm,briefRead,briefTitles
+local renderScanMs,replyLimit=300,512*1024
 local function read()
   local a={}
   for part in request:gmatch("%S+") do a[#a+1]=part end
@@ -114,6 +129,16 @@ local function read()
     return row
   end
 --@@AUDIO@@
+  -- Only the host can supply a root. Older extensions reject this query.
+  local function sampleRoot()
+    if renderCopy or not r.MarineRead_Sample then return end
+    local token,folder=(r.MarineRead_Sample("?") or ""):match("^ROOT (sr_[0-9a-f]+) (.+)$")
+    if token and #token==35 and safe(folder) and not folder:find("[%.:\\|]")
+      and not folder:find("//",1,true) and folder:sub(-1)~="/"
+      and folder:match("^[^/]+"):lower()~="media" then
+      return {root_ref=token,folder=folder}
+    end
+  end
   if op=="project" then
     result.pre_fx_available=a[5]=="pcm"
     local state=r.GetPlayState()
@@ -121,11 +146,14 @@ local function read()
     result.name=label(name)
     local _,file=r.EnumProjects(-1,"")
     result.saved=file~=nil and file~=""
+    if result.saved then result.sample_root=sampleRoot() end
     result.dirty=r.IsProjectDirty(proj)~=0
     result.features=array()
-    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","tempo.write","midi.cc","midi.transpose",
+    result.render_scan_ms=renderScanMs
+    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","tempo.write","midi.cc","midi.transpose","midi.edit_notes",
+      "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
-        "project.save_first"}) do result.features[i]=v end
+        "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
     result.track_count=count
     result.playing=(state&1)~=0
     result.paused=(state&2)~=0
@@ -209,7 +237,10 @@ local function read()
 --@@ENVELOPES@@
     if op=="preview" or op=="batch" or op=="prepare" or op=="verify" or op=="commit"
       or op=="begin" or op=="trial" or op=="choose" then
+      -- Keep planner and transaction locals separate from the assembled read queries.
+      return (function()
 --@@CHANGES@@
+      end)()
     end
     requireThat((op=="routes" or op=="fx" or op=="measure") and a[4],"BAD_QUERY")
     local wanted,targets={},{}
@@ -325,6 +356,7 @@ local function read()
   return result
 end
 
+--@@PLANNER_END@@
 local ok,data=pcall(read)
 if not ok then data=type(data)=="table" and data or {error="READ_FAILED"} end
 local phase=request:match("^%S+ %S+ (%S+)")
@@ -339,11 +371,75 @@ if data.error and (phase=="preview" or phase=="batch" or phase=="prepare" or pha
   end
   if data.state=="rejected" then data.writes_performed=0 end
 end
-local encoded,value=pcall(encode,data)
+local function reply()
+  local body=encode(data)
+  if briefRead and #body>512*1024 then
+    briefRead()
+    body=encode(data)
+  end
+  if briefTitles then
+    local size=#body
+    if proof then
+      -- Both prepare and verify carry the review twice. Use the same
+      -- budget, independent of the sampling clock and edit counter.
+      size=size+#proof+2+#data.confirmation_text
+      if phase=="verify" then size=size+#',"preview_only":true' end
+      size=size-#tostring(data.sampled_at_host_seconds)-#data.revision
+               +#"-1.7976931348623157e+308"+#("r"..math.mininteger)
+    end
+    if size>512*1024 then
+      briefTitles()
+      body=encode(data)
+    end
+  end
+  -- linked() adds up to 135 bytes for plan_id and idempotency_key. At
+  -- the old receipt ceiling omit only the new, optional review text.
+  if phase=="commit" and #body+135>512*1024 then
+    local omitted=false
+    for _,rows in ipairs({data.changes or data.attempted or {},data.verified or {}}) do
+      for _,row in ipairs(rows) do
+        if row.event_summary then row.event_summary=nil;omitted=true end
+      end
+    end
+    if omitted then body=encode(data) end
+  end
+  if trimEnvelopes then
+    -- The key is not known at preview. Reserve its maximum only to choose a
+    -- smaller representation. Never refuse a short key on that estimate.
+    local extra=proof and (#proof+2+#data.confirmation_text) or (phase=="commit" and 135 or 0)
+    if #body+extra>512*1024 then
+      compactJSON=true
+      body=encode(data)
+    end
+    if phase=="commit" and #body+extra>512*1024 then
+      for _,mode in ipairs({"targets","items","curves"}) do
+        trimEnvelopes(mode)
+        body=encode(data)
+        if #body+extra<=512*1024 then break end
+      end
+    end
+  end
+  return body
+end
+local encoded,value=pcall(reply)
 if not encoded then value='{"error":"READ_FAILED"}'
 elseif pcm and not data.error and (phase=="measure" or phase=="begin" or phase=="trial") then
   value=table.concat(pcm," ").."\n"..value
+elseif phase=="commit" and data.state=="file_ready" and data.window and data.window.targets then
+  -- Internal only. Match the worker's actual tracks and frame ranges to this
+  -- original project's resolved GUIDs, including an implicit end of project.
+  local w=data.window
+  local head={"@stems",w.start_ms*48,w.duration_ms*48}
+  for _,target in ipairs(w.targets) do head[#head+1]=math.tointeger(target.track_number or 0) end
+  value=table.concat(head," ").."\n"..value
 elseif proof and data.state=="previewed" then
-  value=proof.."\n"..value.."\n"..data.confirmation_text
+  local bytes=#proof+2+#value+#data.confirmation_text
+  if bytes>replyLimit and data.window and (data.window.targets or (data.window.position and data.window.position~="pre_fx")) then
+    value=encode({error="RESULT_TOO_LARGE",state="rejected",writes_performed=0,
+      preview_only=phase=="prepare" or nil,details={phase="render_preflight",
+      resource="reply_bytes",observed=bytes,limit=replyLimit}})
+  else
+    value=proof.."\n"..value.."\n"..data.confirmation_text
+  end
 end
 r.MarineRead_Reply(value)

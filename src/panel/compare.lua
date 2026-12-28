@@ -23,11 +23,10 @@ local MATCH_CUT_DB=-48
 local MATCH_BOOST_DB=12
 local MATCH_ERROR=-32768
 local MATCH_SILENT=-32767
-local TRANSIENT_DB=-40
-local TRANSIENT_AMP=10^(TRANSIENT_DB/20)
+local TRANSIENT_AMP=10^(-40/20)
+local ALIGN_SYNC=256 -- CompareAlign opt-in, in addition to the PITCH bit
 local MODES={"keep","transient","sync"}
 local MODE_LABEL={keep="KEEP",transient="TRANS",sync="SYNC"}
-local MODE_NAME={keep="KEEP OFFSET",transient="ALIGN TRANSIENT",sync="SYNC TEMPO"}
 local MODE_TIP={
   keep="REPLACE STRATEGY: KEEP ORIGINAL OFFSET / CLICK: NEXT",
   transient="REPLACE STRATEGY: ALIGN FIRST TRANSIENT (-40 dBFS 256-COLUMN PEAKS) / CLICK: NEXT",
@@ -42,7 +41,7 @@ local function newMatch()
   if r.GetExtState then on=r.GetExtState(ns,"auditionMatch")~="0" end
   return {
     available=matchApi(), on=on, write=false, state="IDLE",
-    algorithm="RMS", windowMs=MATCH_WINDOW_MS, usedMs=0, startMs=0, candidateStartMs=0,
+    algorithm="RMS", windowMs=0, usedMs=0, startMs=0, candidateStartMs=0,
     gateDb=MATCH_GATE_DB, cutDb=MATCH_CUT_DB, boostDb=MATCH_BOOST_DB,
     measured="pre-fx", outputStage="post-fx", outputMethod="Track_GetPeakInfo",
     gainDb=nil, appliedDb=0, originalDb=nil, candidateDb=nil, outputDb=nil,
@@ -111,6 +110,7 @@ local function firstTransient(s)
   end
   return nil
 end
+do
 -- Observed post-FX track peak, for display only. Never fed into the trim.
 local function trackOutputDb(item)
   if not (r.GetMediaItem_Track and r.Track_GetPeakInfo) then return nil end
@@ -127,47 +127,98 @@ function work:matchOutput(m)
   local mm=m and m.match
   if mm then mm.outputDb=trackOutputDb(m.item) end
 end
--- Candidate source offset at the item start for the current replacement
--- strategy. KEEP/SYNC start at the take's own offset; TRANSIENT uses the
--- aligned offset. Match windows and the B playhead use the same value.
-local function planOffset(m)
-  local p=m and m.plan
-  if p and p.ok and p.offset then return p.offset end
-  return m and m.take and takeOffset(m.take) or 0
+end
+-- CompareLevel accepts whole source milliseconds. Round both boundaries
+-- inward so a loud transient just outside the item cannot affect the trim.
+local function sourceWindow(offset,rate,first,last)
+  local start=math.ceil((offset+first*rate)*1000-1e-7)
+  return start,floor((offset+last*rate)*1000+1e-7)-start
+end
+-- m.loop is the restore guard. The user can move the actual repeat
+-- boundaries or turn repeat off without changing the project revision.
+local function matchLoop(self,m)
+  if m.loop and self.range then
+    local a,b,on=self:range()
+    if on==1 and b>a then return a,b end
+  end
+end
+local function clearMeasurement(mm)
+  mm.gainDb,mm.needDb,mm.residualDb,mm.limited=nil,nil,nil,false
+  mm.originalDb,mm.candidateDb=nil,nil
+  mm.startMs,mm.candidateStartMs,mm.usedMs,mm.windowMs=0,0,0,0
 end
 function work:matchMeasure(m)
   local mm=m and m.match
   if not mm then return end
-  mm.gainDb,mm.needDb,mm.residualDb,mm.limited=nil,nil,nil,false
+  clearMeasurement(mm)
   if not mm.available then mm.state="UNAVAILABLE"; return end
   local cand=m.candidate
   if not cand then mm.state="NO CANDIDATE"; return end
-  local offset=takeOffset(m.take) or 0
-  if offset<0 then offset=0 end
-  local candOffset=offset
-  if m.plan and m.plan.ok and m.plan.mode~="keep" then
-    candOffset=m.plan.offset or offset
-    if candOffset<0 then candOffset=0 end
-  end
+  -- Follow the live Trial's quantized mapping, not the future APPLY length.
+  local p=m.plan and m.plan.ok and m.plan
+  local offset,rate=takeOffset(m.take),takeRate(m.take)
+  mm.itemStart,mm.itemLength,mm.itemRate=itemPosition(m.item),itemLength(m.item),rate
+  mm.loopSource=r.GetMediaItemInfo_Value(m.item,"B_LOOPSRC")==1
+  mm.loopA,mm.loopB=matchLoop(self,m)
+  local mult=p and p.rateQ/100000 or 1
+  local delta=p and floor(p.delta*1e6+.5)/1e6 or 0
+  local candOffset,candRate=(offset+delta)*mult,rate*mult
   local od=(m.original and m.original.duration) or 0
   local cd=cand.duration or 0
-  -- One shared window: from each side's item-start offset, capped at 5 s and
-  -- at the shorter remaining source length. The two sides may start at
-  -- different source offsets (TRANSIENT), but measure the same duration.
-  local span=min(MATCH_WINDOW_MS/1000,od-offset,cd-candOffset)
-  if not (span>0) or span*1000<1 then mm.state="NO WINDOW";mm.usedMs=0;return end
-  local startMs=floor(offset*1000+.5)
-  local candStartMs=floor(candOffset*1000+.5)
-  local usedMs=max(1,floor(span*1000+.5))
-  mm.startMs,mm.candidateStartMs,mm.usedMs=startMs,candStartMs,usedMs
+  -- Use only the first common pass. Bound both project time and each
+  -- source read to five seconds, including when SYNC runs faster than A.
+  local first,last=0,mm.itemLength
+  if mm.loopA then
+    first=max(first,mm.loopA-mm.itemStart)
+    last=min(last,mm.loopB-mm.itemStart)
+  end
+  if mm.loopSource and od>0 and cd>0 then
+    local function sourcePhase(t,period)
+      local phase=t%period
+      -- Treat a rounded-down cycle boundary as the next pass.
+      return period-phase<1e-10 and 0 or phase
+    end
+    -- REAPER wraps the take at Trial::GetLength() before Trial applies
+    -- its alignment. Skip any leading padding, then rebase both sides
+    -- at the same project instant and stop at the first discontinuity.
+    if p and p.alignSync then
+      -- The SYNC Trial wraps the aligned phase, so only the actual
+      -- candidate boundary (below) ends this common source pass.
+      candOffset=sourcePhase(candOffset+first*candRate,cd)
+    else
+      local period=cd/mult
+      local phase=sourcePhase(offset+first*rate,period)
+      if phase+delta>=period then
+        first=first+(period-phase)/rate
+        phase=0
+      elseif phase+delta<0 then
+        first=first-(phase+delta)/rate
+        phase=-delta
+      end
+      candOffset=(phase+delta)*mult
+      last=min(last,first+(period-phase)/rate)
+    end
+    offset=sourcePhase(offset+first*rate,od)
+    last=last-first
+    first=0
+  end
+  first=max(first,-offset/rate,-candOffset/candRate)
+  local cap=MATCH_WINDOW_MS/1000
+  last=min(last,(od-offset)/rate,(cd-candOffset)/candRate,
+    first+cap,first+cap/rate,first+cap/candRate)
+  local startMs,aMs=sourceWindow(offset,rate,first,last)
+  local candStartMs,bMs=sourceWindow(candOffset,candRate,first,last)
+  local usedMs=floor((last-first)*1000+1e-7)
+  if usedMs<1 or aMs<1 or bMs<1 then mm.state="NO WINDOW";return end
+  mm.startMs,mm.candidateStartMs,mm.usedMs,mm.windowMs=startMs,candStartMs,usedMs,usedMs
   m.levels=m.levels or {}
   local cache=m.levels
-  local function level(path,atMs)
+  local function level(path,atMs,windowMs)
     if not path then return nil end
-    local key=path.."|"..atMs.."|"..usedMs
+    local key=path.."|"..atMs.."|"..windowMs
     local hit=cache[key]
     if hit~=nil then if hit==false then return nil end return hit end
-    local ok,rv=pcall(r.MarineDeck_CompareLevel,path,atMs,usedMs)
+    local ok,rv=pcall(r.MarineDeck_CompareLevel,path,atMs,windowMs)
     if not ok or type(rv)~="number" then cache[key]=false;return nil end
     rv=floor(rv)
     if rv==MATCH_ERROR then cache[key]=false;return nil end
@@ -175,7 +226,7 @@ function work:matchMeasure(m)
     cache[key]=db
     return db
   end
-  local a,b=level(m.path,startMs),level(cand.path,candStartMs)
+  local a,b=level(m.path,startMs,aMs),level(cand.path,candStartMs,bMs)
   mm.originalDb,mm.candidateDb=a,b
   -- Pre-FX source RMS is now known for both sides. Post-FX meter values
   -- are deliberately not consulted for the gain.
@@ -207,9 +258,11 @@ function work:matchApply(m)
   local want=(mm.on and mm.gainDb) and mm.gainDb or 0
   local centi=floor(want*100+.5)
   local ok,rv=pcall(r.MarineDeck_CompareTrim,m.token,centi)
-  if not ok or type(rv)~="number" or floor(rv)==MATCH_ERROR then
+  if not ok or rv~=centi then
     mm.state="TRIM FAILED"
-    return
+    -- Do not leave an unattenuated B playing as if it were matched.
+    self:originalMix(mm.state)
+    return false
   end
   mm.appliedDb=floor(rv)/100
 end
@@ -223,12 +276,13 @@ function work:matchRefresh(m)
   end
   if not mm.on then
     mm.state="OFF"
-    self:matchApply(m)
+    clearMeasurement(mm)
+    if self:matchApply(m)==false then return false end
     self:matchOutput(m)
     return
   end
   self:matchMeasure(m)
-  self:matchApply(m)
+  if self:matchApply(m)==false then return false end
   self:matchOutput(m)
 end
 function work:toggleMatch()
@@ -244,6 +298,30 @@ end
 function work:matchReport()
   local m=self.compare
   return m and m.match or nil
+end
+
+do
+-- Check the union of the original item and the proposed replacement.
+-- The right edge is exclusive. A ramp can enter from before the item or
+-- end beyond it, even when no marker is strictly inside either span.
+local function tempoChanges(self,start,finish,bpm)
+  local n=r.CountTempoTimeSigMarkers and r.CountTempoTimeSigMarkers(0) or 0
+  if n==0 then
+    local last=self:tempoAt(finish-min(1e-7,(finish-start)/2))
+    return not last or abs(last-bpm)>1e-7
+  end
+  if not r.GetTempoTimeSigMarker then return true end
+  local index=r.FindTempoTimeSigMarker and r.FindTempoTimeSigMarker(0,start) or 0
+  local previous,ramp
+  for i=max(index,0),n-1 do
+    local ok,t,_,_,value,_,_,linear=r.GetTempoTimeSigMarker(0,i)
+    if not ok then return true end
+    if t>start and ramp and abs(previous-value)>1e-7 then return true end
+    if t>=finish-1e-9 then break end
+    if t>start and abs(value-bpm)>1e-7 then return true end
+    previous,ramp=value,linear
+  end
+  return false
 end
 
 -- M03 strategy plan. Returns {ok=true,...} or {ok=false,reason=...}.
@@ -303,35 +381,54 @@ function work:comparePlan(m,cand,mode)
     if not model.active or not model.rate or model.rate<=0 then
       return {ok=false,mode=mode,reason=model.reason or "NO SYNC"}
     end
-    -- A tempo change inside the item means one take rate cannot follow the
-    -- project; refuse explicitly instead of silently syncing only the start.
-    if self.tempoAt and L>1e-6 then
-      local ta=self:tempoAt(P)
-      local tb=self:tempoAt(P+L-1e-4)
-      if ta and tb and abs(ta-tb)>0.01 then
-        return {ok=false,mode=mode,reason="TEMPO CHANGE"}
-      end
-    end
     local R=model.rate
     local mult=R/R0
     if mult<0.125-1e-9 or mult>8+1e-9 then
       return {ok=false,mode=mode,reason="RATE RANGE"}
     end
+    -- Anchor the actual integer-rate Trial at APPLY's source offset.
+    -- Otherwise even a small rounding error scales with the entire lead-in.
+    local rateQ=floor(mult*100000+.5)
+    mult=rateQ/100000
     local delta=O0*(1/mult-1)
+    if abs(floor(delta*1e6+.5))>2000000000 then
+      return {ok=false,mode=mode,reason="OFFSET RANGE"}
+    end
     local itemLengthAfter=(cd-O0)/R
     if itemLengthAfter<=0 then return {ok=false,mode=mode,reason="SHORTER THAN OFFSET"} end
+    if tempoChanges(self,P,P+max(L,itemLengthAfter),model.targetBpm) then
+      return {ok=false,mode=mode,reason="TEMPO CHANGE"}
+    end
     local preserve=model.preserve and 1 or 0
+    local pitch=r.GetMediaItemTakeInfo_Value(take,"D_PITCH")
+    local oldPreserve=r.GetMediaItemTakeInfo_Value(take,"B_PPITCH")==1
+    local loopSource=r.GetMediaItemInfo_Value(m.item,"B_LOOPSRC")==1
+    local probe,flags=pcall(r.MarineDeck_CompareAlign,0,0,0,ALIGN_SYNC)
+    local alignSync=probe and flags==1
+    if not alignSync then
+      -- Older decks can still preview ordinary sync. Refuse only if the
+      -- take would change pitch or cut/wrap B before the relevant end.
+      local outer=2^(pitch/12)*(oldPreserve and 1 or R0)
+      local firstWrap=(cd/mult-O0)/R0
+      if abs(outer-(model.preserve and 1 or R0))>1e-9 or
+        (abs(delta)>1e-9 and L>min(firstWrap,itemLengthAfter)+1e-9 and
+          (loopSource or firstWrap<itemLengthAfter)) then
+        return {ok=false,mode=mode,reason="UPDATE DECK"}
+      end
+    end
     local badge=string.format("SYNC %s>%s x%s %.2fS",
       sampleSync.fmtNum(model.sourceBpm),sampleSync.fmtNum(model.targetBpm),
-      sampleSync.fmtRate(R),model.effectiveDuration or (cd/R))
+      sampleSync.fmtRate(R),itemLengthAfter)
     return {ok=true,mode="sync",offset=O0,delta=delta,mult=mult,
-      rateQ=floor(mult*100000+.5),preserve=preserve,takeRate=R,length=itemLengthAfter,
-      effective=model.effectiveDuration or (cd/R),badge=badge,model=model,
+      rateQ=rateQ,preserve=preserve,takeRate=R,length=itemLengthAfter,oldRate=R0,
+      effective=itemLengthAfter,badge=badge,model=model,alignSync=alignSync,
+      pitch=pitch,oldPreserve=oldPreserve,loopSource=loopSource,
       changed=model.changed,state=model.changed and "SYNCED" or "SYNC 1.00X"}
   end
   return {ok=true,mode="keep",offset=O0,delta=0,mult=1,rateQ=100000,preserve=1,
     takeRate=R0,length=L,effective=cd,badge=string.format("KEEP O%.3f",O0),
     state="KEEP OFFSET"}
+end
 end
 -- Apply the live plan to the native Trial. KEEP still resets an older
 -- TRANSIENT/SYNC mapping when the user switches back while B is sounding.
@@ -342,7 +439,8 @@ function work:alignTrial(m)
   if not r.MarineDeck_CompareAlign then return p.mode=="keep" end
   local delta=p.delta or 0
   local deltaUs=math.floor(delta*1e6+0.5)
-  local ok,ret=pcall(r.MarineDeck_CompareAlign,m.token,deltaUs,p.rateQ or 100000,p.preserve or 1)
+  local flags=(p.preserve or 1)+(p.alignSync and ALIGN_SYNC or 0)
+  local ok,ret=pcall(r.MarineDeck_CompareAlign,m.token,deltaUs,p.rateQ or 100000,flags)
   if not ok then return false end
   return ret==0 or ret==nil
 end
@@ -391,8 +489,8 @@ function work:setCompareMode(mode)
       self:alignTrial(m)
       return self:notice("CANNOT ALIGN")
     end
-    self:matchRefresh(m)
   end
+  if plan.ok and self:matchRefresh(m)==false then return end
   if plan.ok and plan.state and plan.state~="KEEP OFFSET" then self:notice(plan.state) end
   self.rackNext=nil
 end
@@ -532,63 +630,85 @@ function work:startMix()
   self:matchRefresh(m)
   self:notice("PLAY PROJECT / PICK B")
 end
-function work:originalMix()
+function work:originalMix(message)
   local m=self.compare
   if m and m.token then
-    if r.MarineDeck_Compare("",m.token,0)~=0 then return false end
-    m.token=nil
+    local ok,result=pcall(r.MarineDeck_Compare,"",m.token,0)
+    if not ok or result~=0 then
+      m.restorePending=true
+      self:notice("CHECK AUDIO SOURCE")
+      return false
+    end
+    m.token,m.restorePending=nil,nil
     if m.match then m.match.appliedDb=0 end
     self.rackNext=nil
   end
+  if message then self:notice(message) end
   return true
 end
-function work:cancelMix()
+function work:cancelMix(message)
   if not self.compare then return end
   local ok=self:originalMix()
   self:endCompareLoop()
   self.compare,self.rackNext=nil,nil
-  if not ok then self:notice("CHECK AUDIO SOURCE") end
+  if ok and message then self:notice(message) end
+  return ok
+end
+local function mappingChanged(old,plan)
+  return not old or not old.ok or old.mode~=plan.mode or
+    abs(plan.delta-old.delta)>1e-9 or plan.rateQ~=old.rateQ or
+    plan.preserve~=old.preserve or plan.pitch~=old.pitch or plan.oldRate~=old.oldRate or
+    plan.oldPreserve~=old.oldPreserve or plan.loopSource~=old.loopSource or plan.alignSync~=old.alignSync
 end
 function work:checkMix()
   local m=self.compare
   if not m then return false end
+  -- Retry a refused restore once, without renewing the native Trial heartbeat.
+  if m.restorePending then self:cancelMix();return false end
   local item,take,source=target(self)
   if item==m.item and take==m.take and (r.GetPlayState()&4)==0 and not locked(item) and
     ((m.token and r.MarineDeck_Compare("",m.token,2)==m.token) or (not m.token and source==m.source)) then
     if m.page and self.page~=m.page then
-      self:cancelMix();self:notice("COMPARISON ENDED");return false
+      self:cancelMix("COMPARISON ENDED");return false
     end
     local stamp=r.GetProjectStateChangeCount and r.GetProjectStateChangeCount(0) or 0
-    if m.planStamp~=stamp and m.candidate then
+    local mm,refresh=m.match,false
+    -- Manual tags and playback preferences live outside the project.
+    -- Tag edits invalidate this candidate's existing metadata cache entry.
+    local model=m.plan and m.plan.model
+    local changed=model and (model.userRate~=self.syncRate or model.preserve~=self.syncPitch or
+      (self.metaCache and (not self.metaCache[m.candidate.path] or
+        self.metaCache[m.candidate.path].bpm~=model.sourceBpm)))
+    if (m.planStamp~=stamp or changed) and m.candidate then
       m.planStamp=stamp
       local oldPlan=m.plan
       local plan=self:comparePlan(m,m.candidate,m.mode)
       if plan.ok then
-        local oldMode=oldPlan and oldPlan.mode
-        local oldDelta=oldPlan and oldPlan.delta or 0
-        local oldRate=oldPlan and oldPlan.rateQ or 100000
-        local oldPreserve=oldPlan and oldPlan.preserve or 1
-        local remap=(not oldPlan) or not oldPlan.ok or oldMode~=plan.mode or
-          abs((plan.delta or 0)-oldDelta)>1e-9 or (plan.rateQ or 100000)~=oldRate or
-          (plan.preserve or 1)~=oldPreserve
+        local remap=mappingChanged(oldPlan,plan)
         m.plan=plan
         if m.token and remap and not self:alignTrial(m) then
-          self:cancelMix();self:notice("CANNOT ALIGN");return false
+          self:cancelMix("CANNOT ALIGN");return false
         end
-        if oldPlan and (oldPlan.badge~=plan.badge or oldPlan.mode~=plan.mode) then self:matchRefresh(m) end
+        -- Item edits can change both windows without changing the mode badge.
+        refresh=remap or oldPlan.offset~=plan.offset or mm.itemStart~=itemPosition(item) or
+          mm.itemLength~=itemLength(item) or mm.itemRate~=takeRate(take) or
+          mm.loopSource~=(r.GetMediaItemInfo_Value(item,"B_LOOPSRC")==1)
       else
         m.plan=plan
         if m.token and not plan.pending then
-          self:cancelMix();self:notice(plan.reason or "COMPARISON ENDED");return false
+          self:cancelMix(plan.reason or "COMPARISON ENDED");return false
         end
-        if m.token then self:originalMix() end
+        if m.token and not self:originalMix() then return false end
       end
+    end
+    if m.candidate and mm.on and mm.available then
+      local a,b=matchLoop(self,m)
+      if (refresh or a~=mm.loopA or b~=mm.loopB) and self:matchRefresh(m)==false then return false end
     end
     self:matchOutput(m)
     return true
   end
-  self:cancelMix()
-  self:notice("COMPARISON ENDED")
+  self:cancelMix("COMPARISON ENDED")
   return false
 end
 function work:auditionMix(row)
@@ -597,29 +717,147 @@ function work:auditionMix(row)
   -- Choosing the original source again returns to A; it is not a new B
   -- candidate and must not replace the last candidate identity.
   if row and row.path and self:sameSample(row,{path=m.path}) then
-    self:originalMix();self:notice("ORIGINAL SAMPLE");return
+    self:originalMix("ORIGINAL SAMPLE");return
   end
-  local s=self:selectSample(row)
+  -- A rejected click must not silently redirect +KEEP or the selection
+  -- away from the candidate that B can actually recall.
+  local s=self:readSample(row)
   if not s then self:originalMix();return end
-  if self:sameSample(s,{path=m.path}) then self:originalMix();self:notice("ORIGINAL SAMPLE");return end
+  if self:sameSample(s,{path=m.path}) then self:originalMix("ORIGINAL SAMPLE");return end
   local plan=self:comparePlan(m,s,m.mode)
   if not plan.ok then
-    self:originalMix();self:notice(plan.reason or "CANNOT ALIGN");return
+    self:originalMix(plan.reason or "CANNOT ALIGN");return
   end
   local token=r.MarineDeck_Compare(s.path,m.token or 0,1)
-  if token<=0 then self:originalMix();self:notice("CANNOT COMPARE FILE");return end
+  if token<=0 then self:originalMix("CANNOT COMPARE FILE");return end
+  local previous,previousPlan=m.candidate,m.plan
   m.token,m.candidate,m.plan=token,s,plan
   if not self:alignTrial(m) then
-    self:originalMix()
-    m.plan={ok=false,mode=m.mode,reason=alignApi() and "ALIGN FAILED" or "UPDATE DECK"}
-    self:notice(m.plan.reason)
+    self:originalMix(alignApi() and "ALIGN FAILED" or "UPDATE DECK")
+    m.candidate,m.plan=previous,previousPlan
     return
   end
-  self:matchRefresh(m)
+  if self.sample~=s then
+    self.sample,self.sampleRow=s,row
+    self:rememberSample(s.path)
+  end
+  if self:matchRefresh(m)==false then return end
   self.msg=nil
   self.rackNext=nil
 end
+-- Keep both PCM sources alive until the last readback. A setter returning
+-- false may have changed its field, and a true result may be a no-op.
+local function replaceSource(self,m,plan,source,desc)
+  local item,take=m.item,m.take
+  local function read(k)
+    if k=="SOURCE" then return r.GetMediaItemTake_Source(take) end
+    if k=="P_NAME" then
+      local ok,v=r.GetSetMediaItemTakeInfo_String(take,k,"",false)
+      if ok then return v end
+    elseif k=="D_LENGTH" then return r.GetMediaItemInfo_Value(item,k)
+    else return r.GetMediaItemTakeInfo_Value(take,k) end
+  end
+  local function write(k,v)
+    if k=="SOURCE" then return r.SetMediaItemTake_Source(take,v) end
+    if k=="P_NAME" then return r.GetSetMediaItemTakeInfo_String(take,k,v,true) end
+    if k=="D_LENGTH" then return r.SetMediaItemInfo_Value(item,k,v) end
+    return r.SetMediaItemTakeInfo_Value(take,k,v)
+  end
+  local function allowed(expected)
+    local i,t,s=target(self)
+    return i==item and t==take and s==expected and not locked(i) and
+      not writeBlocked(self,m) and stretchCount(t)==0
+  end
+  local function same(a,b)
+    return a==b or (type(a)=="number" and type(b)=="number" and abs(a-b)<1e-9)
+  end
+  local edits={{key="SOURCE",old=m.source,new=source}}
+  local function add(k,v,old)
+    if old==nil then old=read(k) end
+    assert(old~=nil and v~=nil)
+    edits[#edits+1]={key=k,old=old,new=v}
+  end
+  local function prepare()
+    if not allowed(m.source) then return false end
+    -- Snapshot once before changing ownership. Preserve custom labels.
+    local name=read("P_NAME")
+    if name==nil then return false end
+    if name==m.name or name=="" then add("P_NAME",m.candidate.name,name) end
+    if plan.mode~="keep" then add("D_STARTOFFS",plan.offset) end
+    if plan.mode=="sync" then
+      add("D_PLAYRATE",plan.takeRate)
+      add("B_PPITCH",plan.preserve)
+      add("D_PITCH",0)
+      add("D_LENGTH",plan.length)
+    end
+    return true
+  end
+  local ready,valid=pcall(prepare)
+  if not ready or not valid then r.PCM_Source_Destroy(source);return nil,"CANNOT APPLY" end
+  self:endCompareLoop()
+  local refreshed
+  local function apply()
+    for i,e in ipairs(edits) do
+      if not allowed(i==1 and m.source or source) or not same(read(e.key),e.old) then return false end
+      e.attempted=true
+      local result=write(e.key,e.new)
+      if not result or not same(read(e.key),e.new) then return false end
+    end
+    -- A redraw failure is independent of the required final readback.
+    refreshed=pcall(r.UpdateItemInProject,item)
+    if not allowed(source) then return false end
+    for _,e in ipairs(edits) do
+      if not same(read(e.key),e.new) then return false end
+    end
+    return true
+  end
+  local function restore(e)
+    if e.attempted and e.old~=e.new and allowed(source) and same(read(e.key),e.new) then
+      write(e.key,e.old)
+    end
+  end
+  local proj=self.proj
+  local function update()
+    if self:same() and (not r.ValidatePtr2 or r.ValidatePtr2(proj,item,"MediaItem*")) then
+      r.UpdateItemInProject(item)
+    end
+  end
+  r.Undo_BeginBlock2(proj)
+  local ran,done=pcall(apply)
+  local success=ran and done
+  local left={}
+  if not success then
+    -- Never overwrite a later edit or continue writing after losing the
+    -- item, its source or permission. Restore the source last.
+    for i=#edits,1,-1 do pcall(restore,edits[i]) end
+    pcall(update)
+    for _,e in ipairs(edits) do
+      local ok,v=pcall(read,e.key)
+      if not ok or not same(v,e.old) then left[#left+1]=e.key end
+    end
+  end
+  -- An undo block may refresh the take. Release only a handle proven
+  -- detached on both sides of that boundary, never a guessed owner.
+  local known,attached=pcall(read,"SOURCE")
+  local restored=not success and #left==0 and known and attached==m.source
+  if not success then desc=desc..(restored and " (cancelled)" or " (incomplete)") end
+  r.Undo_EndBlock2(proj,desc,restored and 0 or 4)
+  local confirmed,current=pcall(read,"SOURCE")
+  local sameOwner=known and confirmed and current==attached
+  if sameOwner and attached==source then r.PCM_Source_Destroy(m.source)
+  elseif sameOwner and attached==m.source then r.PCM_Source_Destroy(source) end
+  local expected=success and source or m.source
+  if (not sameOwner or attached~=expected) and left[1]~="SOURCE" then table.insert(left,1,"SOURCE") end
+  if #left>0 then return false,"PARTIAL / UNDO / "..table.concat(left,",") end
+  return success,nil,refreshed
+end
+
+local function syncChanged(old,plan)
+  return not plan.ok or mappingChanged(old,plan) or old.takeRate~=plan.takeRate or
+    old.offset~=plan.offset or old.length~=plan.length
+end
 function work:applyMix()
+  local heard=self.compare and self.compare.plan
   if not self:checkMix() or not self.compare.token then return end
   local m=self.compare
   local row=m.candidate
@@ -629,6 +867,15 @@ function work:applyMix()
   if stretchCount(m.take)>0 then return self:notice("STRETCHED TAKE") end
   local plan=self:comparePlan(m,row,m.mode)
   if not plan.ok then return self:notice(plan.reason or "CANNOT APPLY") end
+  if m.mode=="sync" and syncChanged(heard,plan) then
+    -- A change first observed on APPLY has not been auditioned yet.
+    m.planStamp=nil
+    if self:checkMix() then self:notice("SYNC UPDATED / CHECK B") end
+    return
+  end
+  if not r.SetMediaItemTake_Source or not r.GetSetMediaItemTakeInfo_String or
+    (m.mode~="keep" and not r.SetMediaItemTakeInfo_Value) or
+    (m.mode=="sync" and not r.SetMediaItemInfo_Value) then return self:notice("CANNOT APPLY") end
   -- Validate the candidate before ending the temporary comparison.
   local source=r.PCM_Source_CreateFromFile(row.path)
   if not source then return self:notice("SOURCE OFFLINE") end
@@ -639,42 +886,24 @@ function work:applyMix()
   end
   local mode=m.mode
   -- End the transient comparison before beginning an undo snapshot.
-  if not self:originalMix() or not self:checkMix() then
-    r.PCM_Source_Destroy(source);return
+  if not self:originalMix() then r.PCM_Source_Destroy(source);return end
+  -- Returning to A can expose changed take fields. Recheck the exact SYNC
+  -- mapping before snapshotting them, even without a project revision.
+  if mode=="sync" then m.planStamp=nil end
+  if not self:checkMix() then r.PCM_Source_Destroy(source);return end
+  if mode=="sync" and syncChanged(plan,m.plan) then
+    r.PCM_Source_Destroy(source);return self:notice(m.plan.reason or "SYNC UPDATED / CHECK B")
   end
-  self:endCompareLoop()
-  local _,name=r.GetSetMediaItemTakeInfo_String(m.take,"P_NAME","",false)
   local desc=mode=="transient" and "MARINE: Replace sample at transient" or
     (mode=="sync" and "MARINE: Replace sample synced to tempo" or
      "MARINE: Replace selected sample")
-  r.Undo_BeginBlock2(0)
-  local ok=r.SetMediaItemTake_Source(m.take,source)
-  if ok then
-    r.PCM_Source_Destroy(m.source)
-    if name==m.name or name=="" then r.GetSetMediaItemTakeInfo_String(m.take,"P_NAME",row.name,true) end
-    if mode=="transient" and r.SetMediaItemTakeInfo_Value then
-      r.SetMediaItemTakeInfo_Value(m.take,"D_STARTOFFS",plan.offset)
-    elseif mode=="sync" then
-      if r.SetMediaItemTakeInfo_Value then
-        -- L04 compatible take properties: same offset, shared rate model,
-        -- PITCH preference and no extra semitone pitch offset.
-        r.SetMediaItemTakeInfo_Value(m.take,"D_STARTOFFS",plan.offset)
-        r.SetMediaItemTakeInfo_Value(m.take,"D_PLAYRATE",plan.takeRate)
-        r.SetMediaItemTakeInfo_Value(m.take,"B_PPITCH",(plan.preserve==1 or plan.preserve==true) and 1 or 0)
-        r.SetMediaItemTakeInfo_Value(m.take,"D_PITCH",0)
-      end
-      if r.SetMediaItemInfo_Value and plan.length and plan.length>0 then
-        r.SetMediaItemInfo_Value(m.item,"D_LENGTH",plan.length)
-      end
-    end
-    r.UpdateItemInProject(m.item)
-  else r.PCM_Source_Destroy(source) end
-  r.Undo_EndBlock2(0,desc,4)
+  local ok,reason,refreshed=replaceSource(self,m,plan,source,desc)
+  if ok==nil then return self:notice(reason) end
   self.compare,self.rackNext,self.compareLoop=nil,nil,nil
-  if not ok then return self:notice("REPLACE FAILED") end
-  self:refreshPeaks(m.item,m.take)
-  r.UpdateArrange()
-  self:notice("SAMPLE REPLACED")
+  if ok then refreshed=pcall(self.refreshPeaks,self,m.item,m.take) and refreshed end
+  refreshed=pcall(r.UpdateArrange) and refreshed
+  if not ok then return self:notice(reason or "REPLACE FAILED") end
+  self:notice(refreshed and "SAMPLE REPLACED" or "SAMPLE REPLACED / CHECK VIEW")
 end
 
 end

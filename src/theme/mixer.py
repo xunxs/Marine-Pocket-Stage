@@ -6,67 +6,147 @@ import zipfile
 from PIL import Image, ImageDraw, ImageColor
 
 if __package__:
-    from . import envelope_keys
+    from . import envelope_keys, glass
 else:
-    import envelope_keys
+    import envelope_keys, glass
 
 
 def meter_palette(night):
-    # Dim cells, divider, mint, cream, champagne and the native clip lamp.
-    colors = (("#3D396A", "#131931", "#74E8CA", "#F2E0B5", "#F5CA89", "#FF6694")
+    # Empty well, stereo divider, four ramp stops, peak hold.
+    colors = (("#354767","#18203B","#4AAEED","#54EFF7","#7CB9FF","#FF90C6","#FF86B6")
               if night else
-              ("#554F7C", "#353159", "#68F1D8", "#FFE6B6", "#FFBC70", "#FF426F"))
+              ("#EFF7FF","#A7BDDD","#3398D8","#28B1E6","#689DED","#FF84B4","#F55186"))
     return tuple(map(ImageColor.getrgb, colors))
 
 
 def meter_colors(night):
-    bed, gap, mint, cream, gold, peak = meter_palette(night)
-    return dict(col_vuind1=mint, col_vuind2=cream, col_vuind3=gold, col_vuind4=peak,
-                col_vubot=mint, col_vumid=cream, col_vutop=gold, col_vuclip=peak,
-                col_vubg=bed, col_vumidi=mint, col_vuintcol=gap,
-                col_vudoint=(0, 0, 0))  # Disable REAPER's alternating scanlines.
+    bed, gap, low, mid, high, top, peak = meter_palette(night)
+    # On the master the first colour also sits under the bottom RMS number.
+    readout = (142,195,246) if night else (193,222,255)
+    return dict(col_vuind1=readout, col_vuind2=mid, col_vuind3=high, col_vuind4=peak,
+                col_vubot=low, col_vumid=mid, col_vutop=top, col_vuclip=peak,
+                col_vubg=bed, col_vumidi=low, col_vuintcol=gap,
+                col_vudoint=(0, 0, 0))
+
+
+def meter_states(night):
+    """Small native state icons fit where REAPER's full mute labels clip."""
+    if __package__:
+        from . import pxfont
+    else:
+        import pxfont
+    rose, alert, soft, dim = (("#FFADD1","#FFBCA9","#C7D9FF","#FFE390") if night else
+                              ("#942454","#A21D48","#465681","#524487"))
+    for name, glyph, color in (("mute","M",rose), ("foldermute","M",rose),
+                               ("automute","A",alert), ("unsolo","-",soft), ("solodim","D",dim)):
+        im = Image.new("RGBA",(18,18))
+        d = ImageDraw.Draw(im)
+        if glyph == "-":
+            d.rounded_rectangle((5,8,12,9),1,fill=color)
+        else:
+            pxfont.draw(None,d,glyph,4,2,2,ImageColor.getrgb(color))
+            if name == "foldermute":
+                d.line((4,16,13,16),fill=color)
+        yield f"meter_{name}.png", im
 
 
 def meter_images(night):
-    """REAPER handles the levels, hold, channel count and overload detection."""
-    bed, gap, mint, cream, gold, peak = meter_palette(night)
+    """Native peak and RMS swatches. REAPER controls signal height and hold."""
+    bed, gap, low, mid, high, top, peak = meter_palette(night)
+    shade = (40,57,88) if night else (218,234,252)
+    white, indigo = (255,255,255), (63,71,165)
+    rms_colors = (("#699ADF","#73C8F1","#EAA4DD") if night else
+                  ("#94D0FA","#7FBCFA","#F1ACD5"))
+    rms_low, rms_mid, rms_top = map(ImageColor.getrgb, rms_colors)
 
-    def mix(a, b, t):
-        return tuple(round(x + (y-x)*t) for x, y in zip(a, b))
+    def mix(a,b,t):
+        return tuple(round(x+(y-x)*t) for x,y in zip(a,b))
 
-    # A single native strip stretches to both short TCPs and tall console strips.
-    # Each of its four states is a 4px idle swatch followed by 4px active.
-    count, step = 24, 12
-    strip = Image.new("RGB", (32, count*step), gap)
+    def ramp(a,b,c,d,v):
+        if v < .48:
+            return mix(a,b,v/.48)
+        if v < .71:
+            return mix(b,c,(v-.48)/.23)
+        # Ease into pink near the top. Colour follows the position on the
+        # native scale, while the clip indicator still belongs to REAPER.
+        t = (v-.71)/.29
+        return mix(c,d,t*t*(3-2*t))
+
+    # Four 4px off/on pairs share a common light direction. Keep the hue
+    # stable on overload so a held peak never recolours the whole channel.
+    height = 288
+    strip = Image.new("RGB",(32,height))
     rms = strip.copy()
-    leds, smooth = ImageDraw.Draw(strip), ImageDraw.Draw(rms)
-    for i in range(count):
-        p = i / (count-1)
-        color = mix(mint, cream, p/.62) if p < .62 else mix(cream, gold, (p-.62)/.38)
-        idle = bed if i < count-3 else mix(bed, peak, .17)
-        y = (count-1-i)*step
-        for j, lit in enumerate((color, mix(color, gold, .52), mix(color, gold, .70), mix(color, peak, .75))):
-            x = 8*j
-            # RMS scales carry text across the full width. Keep their cells seamless.
-            smooth.rectangle((x, y, x+3, y+step-1), idle)
-            smooth.rectangle((x+4, y, x+7, y+step-1), lit)
-            leds.rectangle((x, y+2, x+3, y+step-1), idle)
-            leds.rectangle((x+4, y, x+7, y+1), mix(gap, lit, .16))
-            leds.rectangle((x+4, y+2, x+7, y+step-1), lit)
-            leds.line((x+4, y+2, x+7, y+2), mix(lit, (255, 255, 255), .18))
+    rms_high = mix(high,rms_mid,.64)
+    for y in range(height):
+        v = 1-y/(height-1)
+        signal = ramp(low,mid,high,top,v)
+        average = ramp(rms_low,rms_mid,rms_high,rms_top,v)
+        idle = mix(bed,shade,v)
+        for u in range(4):
+            light = (y+u*9)%170 < 54
+            bg = mix(idle,gap,.26) if u == 0 else idle
+            if u == 3:
+                bg = mix(bg,white,.032 if night else .13)
+            if light:
+                bg = mix(bg,white,.047 if night else .28)
+            if y%48 < 2:
+                bg = mix(bg,gap,.32)
+            for plane,hue in ((strip,signal),(rms,average)):
+                wash = bg if plane is strip else mix(idle,bg,.35)
+                if plane is rms and not night:
+                    wash = mix(wash,white,.38)
+                fg = hue
+                if u == 0:
+                    fg = mix(fg,white,.115)
+                elif u == 3:
+                    fg = mix(fg,indigo,.11 if plane is strip else .18)
+                if light:
+                    fg = mix(fg,white,.10)
+                if plane is strip and y%48 < 2:
+                    fg = mix(fg,indigo,.11)
+                for x in range(u,32,8):
+                    plane.putpixel((x,y),wash)
+                    plane.putpixel((x+4,y),fg)
 
-    cap = Image.new("RGB", (4, 8), bed)
-    cap.paste(peak, (0, 4, 4, 8))
-    assets = {"meter_clip_v_rms2.png": Image.new("RGB", (4, 4), bed)}
-    for key, image in (("meter_bg_{}", Image.new("RGB", (6, 6), gap)),
-                       ("meter_strip_{}", strip), ("meter_strip_{}_rms", rms),
-                       ("meter_clip_{}", cap)):
-        assets[key.format("v") + ".png"] = image
-        # Horizontal channels start at the left. Preserve the order of state pairs.
+    def cap_image(average):
+        # The outer RMS columns can reach their reference before a peak
+        # clips. Reserve the short berry-coloured cap for peak overload.
+        idle = ((54,68,103),(33,42,70)) if night else ((223,239,255),(191,209,246))
+        if average:
+            lit = (mix(rms_top,top,.68),rms_top)
+        elif night:
+            # The plus sign can straddle the header boundary. Use light ink
+            # over both fields with a brighter two-pixel clip edge.
+            lit = ((174,53,106),(142,29,76))
+        else:
+            lit = ((255,107,157),peak)
+        size = 24
+        im = Image.new("RGB",(size,size*2))
+        for state,(start,end) in enumerate((idle,lit)):
+            for y in range(size):
+                base = mix(start,end,y/(size-1))
+                for x in range(size):
+                    col = mix(base,white,.08 if night else .145) if x+.7*y < 14 else base
+                    if y == 0:
+                        col = mix(col,white,.25)
+                    if y == size-1:
+                        col = mix(col,indigo,.20)
+                    if state and night and not average and (y < 2 or y >= size-2):
+                        col = peak
+                    im.putpixel((x,y+state*size),col)
+        return im
+
+    cap = cap_image(False)
+    assets = dict(meter_states(night))
+    assets["meter_clip_v_rms2.png"] = cap.crop((0,0,cap.width,cap.height//2))
+    for key, image in (("meter_bg_{}",Image.new("RGB",(6,6),gap)),
+                       ("meter_strip_{}",strip), ("meter_strip_{}_rms",rms),
+                       ("meter_clip_{}",cap), ("meter_clip_{}_rms",cap_image(True))):
+        assets[key.format("v")+".png"] = image
         rotation = Image.Transpose.ROTATE_270 if "strip" in key else Image.Transpose.TRANSPOSE
-        assets[key.format("h") + ".png"] = image.transpose(rotation)
+        assets[key.format("h")+".png"] = image.transpose(rotation)
     return assets
-
 
 def folder_badge(night):
     """The mixer's passive parent marker uses a different asset from its collapse key."""
@@ -125,7 +205,20 @@ def folder_buttons(night):
             yield "mcp_fcomp_"+state+".png", strip
 
 
-def layout(raw):
+def meter_ink(text, night):
+    """Set only the master meter inks, including on an already built layout."""
+    readout = "240 241 255 255 255 250 253 255" if night else "41 54 98 255 45 12 43 255"
+    unlit = "215 227 248 255 28 23 48 128" if night else "46 63 108 255 255 255 255 168"
+    signal = "14 28 54 255" if night else "14 28 59 255"
+    for key, color in (("readout.color",readout),
+                       ("rmsreadout.color",signal),
+                       ("scale.color.lit",signal+" 240 250 255 144"),
+                       ("scale.color.unlit",unlit)):
+        field = re.escape("set master.mcp.meter."+key)
+        text = re.sub(rf"(?m)^({field}(?:\.(?:top|bottom))? )\[.*?\]", rf"\1 [{color}]", text)
+    return text
+
+def layout(raw, night=False):
     text = raw.decode("utf8")
     # A real channel divider follows the host's meter count, including mono
     # and multichannel tracks. Keep the narrow TCP and the master in sync.
@@ -137,12 +230,7 @@ def layout(raw):
     text = text.replace("set master.mcp.meter.readout.color ",
                         "set master.mcp.meter.rmsreadout.color [39 31 72 255]\n"
                         "set master.mcp.meter.readout.color ")
-    # Readouts and ticks change ink over the lit and unlit parts of the master.
-    for key, color in (("readout.color", "240 241 255 255 40 14 44 255"),
-                       ("scale.color.lit", "38 34 67 255 240 250 255 150"),
-                       ("scale.color.unlit", "215 217 248 255 28 23 48 128")):
-        field = re.escape("set master.mcp.meter." + key)
-        text = re.sub(rf"(?m)^({field}(?:\.(?:top|bottom))? )\[.*?\]", rf"\1[{color}]", text)
+    text = meter_ink(text,night)
     for prefix, width in (("mcp", 84), ("master.mcp", 120)):
         anchor = f"set {prefix}.size [{width} 320]"
         if text.count(anchor) != 1:
@@ -181,6 +269,7 @@ set tcp.mute folderstate>0 w<182 [0] . .
 set tcp.solo folderstate>0 w<182 [0] . .
 set tcp.fx folderstate>0 w<120 [0] . .
 set tcp.label folderstate>0 w<82 [0] w<120 [50 5 224 20 0 0 1 0] w<182 [50 5 196 20 0 0 1 0] [50 5 152 20 0 0 1 0] .
+set tcp.custom.nameMist folderstate>0 !trackcolor_valid [0] marineLuma{0}<162 w<82 [0] w<120 [30 3 250 24 0 0 1 0] w<182 [30 3 222 24 0 0 1 0] . [0] .
 front tcp.foldercomp"""),
         ("set mcp.size [84 320]", """
 set mcp.folder folderstate>0 [7 86 18 18 0 0 0 0] [0]"""),
@@ -191,22 +280,33 @@ set mcp.folder folderstate>0 [7 86 18 18 0 0 0 0] [0]"""),
     return text.encode("utf8")
 
 
+def slot_colors(night):
+    # REAPER composites sends_levels behind the name, including its hidden
+    # right half when the pan knob is shown. It is a fill, not text ink.
+    normal, bypass, offline, send, bar, midi = map(ImageColor.getrgb, (
+        ("#D1E4FF","#FFDC98","#FFB6CF","#F5F7FF","#709AD7","#98ECDE") if night else
+        ("#38467D","#79500D","#962451","#273867","#72A6E5","#156761")))
+    return dict(mcp_fx_normal=normal, mcp_fx_bypassed=bypass, mcp_fx_offlined=offline,
+                mcp_fxparm_normal=normal, mcp_fxparm_bypassed=bypass, mcp_fxparm_offlined=offline,
+                mcp_sends_normal=send, mcp_sends_levels=bar, mcp_sends_muted=offline, mcp_send_midihw=midi)
+
+
 def elements(night):
     base, line, face, hover, down, idle, on, muted, off = (
-        ("#191F34","#46516D","#29344F","#374666","#393C62","#20273C","#80CECC","#E6C896","#DD8DA7")
+        ("#171E32","#536890","#2C3857","#344667","#2D3860","#1E273E","#80CECC","#E6C896","#DD8DA7")
         if night else
-        ("#F0E9F5","#CEC0DF","#FFFAFD","#E6E3FB","#DED8F6","#F7F1FA","#539FBB","#D09B49","#D7658B"))
+        ("#DEE8FA","#ACBFE5","#F5FAFF","#E1F0FF","#D2E1FA","#EDF4FF","#3379C8","#B77615","#C94377"))
     for key in ("mcp_extmixbg", "mcp_extmixbgsel", "mcp_mainextmixbg", "mcp_mainextmixbgsel"):
         yield key, Image.new("RGB", (8, 8), base)
     # Close the tops of the two fixed wells just under the moving rack.
     for width, wells in ((84, ((14,30),(47,20))), (120, ((10,34),(45,62)))):
         cap = Image.new("RGBA", (width-10, 8))
         d = ImageDraw.Draw(cap)
-        d.rectangle((0,0,width-11,4), "#1F2438" if night else "#FCF8FB")
+        d.rectangle((0,0,width-11,4), "#1F2438" if night else "#EEF6FF")
         for left,span in wells:
             x = left-5
-            d.rounded_rectangle((x,5,x+span-1,20),4,"#39435F" if night else "#E5DBEE")
-            d.rounded_rectangle((x+1,6,x+span-2,19),3,"#151B2B" if night else "#F4EEF9")
+            d.rounded_rectangle((x,5,x+span-1,20),4,"#39435F" if night else "#C6D4F1")
+            d.rounded_rectangle((x+1,6,x+span-2,19),3,"#151B2B" if night else "#E6F0FF")
         yield f"marine_cap{width}", cap
     for kind in ("fxlist", "fxparm", "sendlist"):
         yield f"mcp_{kind}_bg", Image.new("RGB", (8, 8), base)
@@ -217,11 +317,22 @@ def elements(night):
             for i, fill in enumerate((face, hover, down)):
                 y = 1 + i * 18
                 d.rectangle((1, y, 32, y+17), base)
-                d.rounded_rectangle((1, y, 32, y+16), 3, idle if state=="empty" and i==0 else fill)
+                empty = state=="empty" and i==0
+                tone = ImageColor.getrgb(idle if empty else fill)
+                d.rounded_rectangle((1,y,32,y+16),3,tone)
+                # The elastic centre stays quiet under native text and knobs.
+                # Separate used slots by a short lip. Empty rows sit below it.
+                if empty or i==2:
+                    d.line((4,y,29,y),glass.blend(tone,ImageColor.getrgb(base),.66))
+                else:
+                    d.line((4,y,29,y),glass.blend(tone,glass.WHITE,.095 if night else .95))
+                    for j in range(1,4):
+                        d.line((3,y+j,30,y+j),glass.blend(tone,glass.WHITE,(4-j)*(.013 if night else .14)))
+                    d.line((3,y+16,30,y+16),glass.blend(tone,ImageColor.getrgb(line),.41))
                 if kind == "fxlist" and state != "empty":
                     d.rectangle((2, y+4, 3, y+12), {"norm":on, "byp":muted, "off":off}[state])
                 if i:
-                    d.line((6, y+16, 27, y+16), line)
+                    d.line((4, y+16, 29, y+16), line)
             d.line((0,0,6,0), "#FF00FF")
             d.line((0,0,0,4), "#FF00FF")
             d.line((27,55,33,55), "#FF00FF")
@@ -254,7 +365,7 @@ def apply(theme, night):
                     key = ("mcp_list_scrollbar" + suffix).encode()
                     data = re.sub(rb"(?m)^" + key + rb"=[^\n]*\n?", b"", data)
                     data = data.rstrip() + b"\n" + key + b"=" + str(dark if night else light).encode() + b"\n"
-            dst.writestr(entry, layout(data) if entry.filename == config else data)
+            dst.writestr(entry, layout(data, night) if entry.filename == config else data)
         assets = {key+".png": image for key, image in elements(night)}
         for name, image in {**assets, **meters, **controls}.items():
             path = root + name

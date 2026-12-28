@@ -1,30 +1,22 @@
-# MARINE MCP 1.1.0 · Windows x64
+# MARINE MCP 1.2.0-preview.4 · Windows x64
 
-配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python，推荐 3.12。无需给 MARINE 提供模型密钥。
+配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
-- [全家桶 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_5.0.1_Full_Win64.zip) 已含 5.0.1 日夜主题、掌机和 MCP。完整解压到新目录，双击 `Start.cmd` 进入独立空白工作区。没有示例工程或歌曲。
-- [MCP 扩展 · Windows x64](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/MARINE_MCP_1.1.0_AddOn_Win64.zip) 适合在日常 REAPER 里接入或更新 MCP。请按下方 AddOn 步骤安装。无需掌机也可用动作列表管理授权。
+- **Full 全家桶** 含日夜主题、掌机与 MCP。完整解压到新的 Windows 测试目录，双击 `Start.cmd`，从空白工作区开始。
+- **AddOn 扩展** 为已有的 Windows 测试配置接入 MCP。没有掌机时可从动作列表选择权限。要配合掌机，先确认同一构建的主题模块齐全。
+- 本地预览的 ZIP 和解压目录含有 `R` 加 16 位字符。安装后可用记事本打开资源目录下 `Scripts/MarineMCP/MARINE_BUILD.json`，查看 `revision` 和完整提交。主题的同名记录在 `Scripts/MarineVSTAGE`。它们说明组件来源，是否被后来替换还需核对文件摘要。
 
-[操作与限制](mcp-primitives.md) · [SHA-256 校验表](https://github.com/xunxs/Marine-Pocket-Stage/releases/download/v5.0.1/SHA256SUMS.txt)
+包根目录的 `LICENSE` 适用于 MARINE 自有代码。素材、内嵌字形和第三方组件的范围见同目录 `NOTICE.md`。
 
 ## 已安装用户更新
 
-**只更新掌机**　退出 REAPER 并备份后，将扩展包 `Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua` 替换到现有资源目录的 `Scripts/MarineVSTAGE` 中。包含发送恢复保护、混音台最低高度布局和左侧停靠修复。
+新旧版本包含不同的原生模块、Lua 动作和服务文件。推荐在新目录试用完整 Full，保留旧目录、连接和个人配置以便回退。需要在测试配置里更换时，请按以下步骤操作。
 
-**更新 MCP 1.1.0**　本次修订增加了工程修改标记、各工具的分页上限和错误恢复提示。如果已安装上一轮三款插件分页优化版（`75f8513`），只需从同一份最新 **MCP 扩展** 更新 `Scripts\MarineMCP` 下的 `Read.lua`、`Render.lua` 和 `server.py`。更早版本或不确定当前修订时，请更新下表的 4 个 MCP 文件，使用掌机时一并替换掌机脚本。
+1. 等待当前任务结束，记录原路径，退出目标 REAPER 和 MCP 服务，备份资源目录与客户端配置。
+2. 按下方 AddOn 步骤安装同一次构建的 DLL 和完整 `Scripts\MarineMCP` 目录。无需掌机时跳过掌机脚本。要配合掌机，请使用同一构建的 Theme。逐项核对旧客户端路径、启动参数和 Python 环境。
+3. 重启 REAPER，选择 READ。双击 `Check_MCP.cmd` 可看服务报告的版本、协商协议和完整工程查询中的 `features`、`limits`。核对实际客户端使用的 `server.py` 路径。若信息不符，先停在只读状态并确认加载的 DLL、脚本和服务是否来自同一份包。
 
-1. 等当前操作完成，退出 REAPER 并断开客户端的 MARINE 连接。
-2. 找到正在使用的 REAPER 资源目录。独立版和全家桶使用各自的 `Profile`。先备份下表中的文件，再从扩展包的 `Profile` 按相同相对路径逐个替换。保留原有 `.venv`、客户端配置和掌机素材。
-
-   | 资源目录下的位置 | 更新内容 |
-   | --- | --- |
-   | `UserPlugins` | `reaper_marine_read.dll` |
-   | `Scripts\MarineMCP` | `Read.lua`、`Render.lua`、`server.py` |
-   | `Scripts\MarineVSTAGE`（使用掌机时） | `MARINE_VSTAGE_Panel.lua` |
-
-3. 重启 REAPER，选择 READ，重新加载 MCP 服务。调用 `marine_project_get({"full":true})`，确认返回布尔字段 `dirty` 且 `limits.timeline_page` 为 128。若缺少其中一项，请核对客户端使用的 `server.py` 与 `--profile` 路径并刷新工具列表。已正常连接的用户无需重新安装依赖。
-
-`saved` 表示已有工程文件路径，`dirty` 表示 REAPER 标记了修改，两者可以同时为真。本次沿用版本号，核对修订时请比对安装文件和最新包中对应文件的 SHA-256。更早的 1.1.0 用户若还没有 `fx.writable_enum`，请同时替换 `Scripts\MarineMCP\probe.py`。
+`saved` 表示已有工程文件路径，`dirty` 表示 REAPER 标记了修改。两者可以同时为真。
 
 ## Full 快速连接
 
@@ -36,20 +28,22 @@
 3. 设置脚本还会生成 `client.toml`，可按需合并其中的服务条目。若客户端使用 JSON，根目录的 `client.json` 已含本机 stdio 命令和参数。按下方的首次连接说明添加配置并重新加载。设置脚本不会擅自改动客户端。
 4. `Check_MCP.cmd` 仅验证本机桥接。让 agent 实际调用 `marine_project_get` 并核对工程，确认客户端也已连接。空工程显示 0 条轨道是正常结果。
 
-[查看 agent 连接说明](../src/mcp/full/connect.md) · [从当前源码构建两种 MCP 安装包](build.md#构建-marine-mcp)
+全家桶的 AGENTS.md 附有连接示例。自行构建请查同一提交源码仓库中的「构建 MARINE MCP」说明。
 
 ## AddOn 安装
 
 1. 在目标 REAPER 的 Options 菜单选择 Show REAPER resource path，记下打开的资源目录。独立版使用自己的 `Profile`。保存工作并退出这个实例。
-2. 备份原有的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。如果已安装其他 MCP 试用版，把旧的 `Scripts\MarineMCP` 和 `UserPlugins\reaper_marine_read.dll` 也移到备份目录。
-3. 复制包内 `Profile\UserPlugins\reaper_marine_read.dll` 到目标的 `UserPlugins`，复制整个 `Profile\Scripts\MarineMCP` 到目标的 `Scripts`。已有 5.0.0 掌机时替换同路径的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`，保留原有 assets。更早的掌机请先用主题包升级。不要覆盖整个资源目录。
-4. 在**目标资源目录**内双击 `Scripts\MarineMCP\Setup_MCP.cmd`，完成后重启该实例。扩展不改键位。未装掌机时，在动作列表搜索 `MARINE MCP`，运行 `Bind current project read-only / disconnect` 或 `Bind current project for reviewed changes / disconnect`。再执行一次可断开。
+2. 已装掌机时，先备份原有的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`。如果已安装其他 MCP 试用版，把旧的 `Scripts\MarineMCP` 和 `UserPlugins\reaper_marine_read.dll` 也移到备份目录。
+3. 目标资源目录缺少 `UserPlugins` 或 `Scripts` 时，请先创建对应文件夹。复制包内 `Profile\UserPlugins\reaper_marine_read.dll` 到目标的 `UserPlugins`，复制整个 `Profile\Scripts\MarineMCP` 到目标的 `Scripts`。没有掌机时继续第 4 步。已装同一构建的主题和掌机时核对同路径的 `Scripts\MarineVSTAGE\MARINE_VSTAGE_Panel.lua`，保留原有 assets。其他版本的掌机须先用配套主题包升级。不要覆盖整个资源目录。
+4. 在**目标资源目录**内双击 `Scripts\MarineMCP\Setup_MCP.cmd`，完成后重启该实例。请从这里运行设置和检查脚本，直接运行解压目录中的副本会把客户端指向解压目录。扩展不改键位。
 
 ## 第一次连接
 
-1. 选择目标工程。点击掌机顶栏的 `MCP OFF`，先选 `READ`。如需验证，可在 Setup 同目录双击 `Check_MCP.cmd`，它只查询工程和前五个片段，结果只显示在本机终端。
+1. 选择目标工程。点击掌机顶栏的 `MCP OFF`，先选 `READ`。没有掌机时，在动作列表搜索 `MARINE MCP`，执行 `Bind current project read-only / disconnect`。如需验证，在 Setup 同目录双击 `Check_MCP.cmd`，它只查询工程和前五个片段，结果只显示在本机终端。
 2. 设置脚本在目标资源目录 `Scripts\MarineMCP` 下创建独立的 `.venv` 和 `client.json`。独立版从 `Profile` 下找。按客户端的 MCP 设置方式合并 `mcpServers` 中的 `marine` 项，保留其他服务器。支持逐项填写时，选择 stdio，照抄生成的 `command` 和 `args`，每个参数单独一项。
-3. 让客户端重新加载 MCP，先试一句“只读查看当前工程的速度、拍号和轨道数，不修改工程”。需要写入时切到 `ASK`，再重连。试着说“预览新建两条轨道，分别叫 Kick 和 Bass”。确认预览后让客户端提交，在 REAPER 中核对。整批工程改动可以一次撤销。
+3. 让客户端重新加载 MCP，先试一句“只读查看当前工程的速度、拍号和轨道数，不修改工程”。需要写入时，在掌机上切到 `ASK`。没有掌机时，先再次执行当前绑定动作断开，再执行 `Bind current project for reviewed changes / disconnect`。切换后让客户端重连。试着说“预览新建两条轨道，分别叫 Kick 和 Bass”。核对预览后让客户端提交，在 REAPER 的 ASK 窗口确认。这两条轨道成功建好后，可用一次撤销移除。
+
+新生成的配置在 `--profile` 前带 `--on-demand`，保留所有操作名。详细参数可随工程查询单查或合查。例如给 `marine_project_get` 传 `{"definitions":["track.rename","scope"]}` 取得改名操作与公共范围的定义。已知格式时直接预览。旧配置仍显示完整目录。若要恢复完整目录，去掉该开关后重新连接。
 
 ## 工程权限
 
@@ -68,28 +62,49 @@
 ## 可以做什么
 
 - 查询轨道、文件夹、路由、FX、参数、时间线、MIDI 和基础包络。可批量建轨、改名、建立发送、添加内置 FX、设置旁通和调整参数。
-- 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。MIDI 音符替换会替换片段的全部音符，新音符写入通道 1。
-- 在指定时间段写入或清除轨道音量、声像和 FX 参数的基础包络点。保留结束边界与区间外的点，邻段插值仍可能变化。暂不编辑 Automation Items。
+- `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。
+- 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。可改已有音符的力度、读取和修改 14 位弯音、添加弯音点。弯音中心值为 8192，不自动回中。实际音高由接收音源决定。整段替换音符另用 `item.replace_midi`。
+- 批量核对 MIDI 时，给 `marine_timeline_get` 传 `view="midi_digest"` 和有序的 `item_refs`。逐段比对活动源摘要，未核成时看 `reason`。同刻事件调序也可能改变摘要。
+- 普通列表的 `item_ref` 和 `item_version` 可直接用于 `item.edit`。设置源起点、播放速率或手动淡入淡出，限已保存工程 `Media` 内的单 take、未循环 WAV，无伸缩标记或自动淡变。需要核对详情时，用 `marine_timeline_get` 的 `full=true`。
+- 在指定时间段写入或清除轨道音量、声像和 FX 参数的基础包络点。保留结束边界与区间外的点，邻段插值仍可能变化。暂不编辑 Automation Items。曲线较密时可显式传 `"dense":true`。区间内原有和新写入的点各最多 4096 个，整条包络与整批请求仍受容量限制。
+- 原厂 ReaSamplOmatic5000 支持新建并装样，或为已有单槽换样，`fx.set_sample` 也能只改键区的一端。`file` 默认从已保存工程的 `Media` 目录算起，例如 `Kick.wav` 或 `鼓组/Kit A/底鼓 01.wav`。单个文件最多 16 MiB，路径最多 8 级子目录、共 256 个 UTF-8 字节。实测给空槽装样再撤销仍可能发声，因此已有空槽只开放改键。多槽只读。
+- 素材在工程旁的 `Kit` 时，先绑定已保存的工程，在掌机 **MCP → 选择额外采样目录** 中单击目录，核对工程和“待允许”后再允许。双击仅进入下一级。所有接入本次绑定的客户端都能按相对名核验该目录和子目录的 WAV，装样沿用原有写入权限。可从同一菜单查看、更换或停止共享。取消保留原许可。重选、停止、断开、切换或重开工程后旧许可失效，已载入的槽位仍由 REAPER 保留。带 `file` 时用当前 `sample_root.root_ref` 选用额外目录，省略仍指向 `Media`。旧扩展只支持 `Media`。此许可仅供采样器使用，不扩大已有片段编辑、插入或输出范围。
+- 迁移后 REAPER 可能沿用旧位置或改用同名文件。用 `marine_fx_list` 的新 `fx_ref` 明细核对 `sampler.instance_guid`、键区、完整相对路径和 SHA-256。可将上次回执的 `sample.sha256` 作为 `file` 旁的 `if_sha256`，让内容不符的目标文件在预览时被拒绝。旧回执若没有实例 GUID，摘要只能核对文件内容。采样器可能仍播放缓存，实际发声需另行确认。
+- 给 `marine_fx_list` 传 `fx_ref` 可查当前预设，按需加 `"state":true` 核对状态。`fx.set_preset` 按从 0 起的下拉列表序号切换原厂 ReaEQ 预设。`fx.copy` 能在工程内复制默认立体声引脚的原厂 ReaEQ 或 ReaSynth，插入位置从 1 起。未开放外部预设文件导入。
 - 在独立副本中比较轨道、总线或母带候选。整曲导出为工程旁 `Media` 里的 48 kHz 立体声浮点 WAV，最长 30 分钟。另存工程副本时共享原媒体。文件只新建，不覆盖，也不随工程撤销。
+- 单独提交一个 `project.render`，用 `targets` 让 1 至 8 条轨在同一遍导出，起点与时长相同。所有轨统一取 `post_fx`（效果后、推子前）或统一取 `post_fader`（推子后）。仅推子后可加一次完整 `master`，包含未选可听轨。各件短名须互异，忽略大小写。每件至少 20 毫秒，时长乘文件数不超过 30 分钟。若中途停止或部分交付，按原键检查 `files_created` 和各文件状态，已交件保留。
+- 可在同一批里向轨道追加 FX，并用原有的 `fx_ref` 调整这条轨道容器内已有的插件。切换绑定或重开工程后，先重新获取引用。同名插件请核对父容器和槽位。
+- 单轨效果后、总线、主控试听和文件导出都预检整个工程。支持 `render.streamed_preflight` 时，预检可覆盖超过 512 个 FX。渲染前会核对副本的整轨 FX 开关、反相、主发送、插件身份与开关、父容器与槽位、串并联和引脚映射。重要输出请与工程中的实际播放核对。
+- 查询或显式控制需要定位的 FX 链与完整路由行仍共用 512 项额度。缩短试听片段不会减少预检的扫描量、快照或回执占用。扫描还受单次 300 毫秒和状态块合计 8 MiB 等限制。
 - 主要验证了内置插件和独立测试工程。大型工程、第三方插件、外部音源及硬件路由请先用副本验证。自动混音的判断由接入的客户端和模型完成。
 
-1.1.0 还支持按引用加载已扫描的 VST/VST3、批量更新速度与拍号、编辑 MIDI CC 和播放移调、分批删除、设置父轨或主输出直通、批量生成采样，以及在导出后读取峰值、RMS 和超限警告。连接后检查 `marine_project_get({"full":true})` 的 `features` 判断当前服务支持哪些增量能力。
+REAPER 可能没有把单独切换 ReaEQ 低架开关记入撤销历史。重要手调请先保存工程副本，撤销后复查频段和实际声音。仅凭预设名和参数值无法判断声音相同。
 
-本次更新默认精简回执，所有工具可加 `"full":true` 读取原字段。写入成功的默认回执保留关键引用、回读值，并给出 `verified_count` 与 `operation_counts`，省略重复计划和完整参数集合。纯建轨批次较大时只返回数量汇总，仍可用原 `idempotency_key` 调用 `marine_changes_status`，再传 `full:true` 读取完整 `verified`、`changes` 和 `local_refs`。浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。切勿为了查看结果重复提交。
+还支持按引用加载已扫描的 VST/VST3、批量更新速度与拍号、编辑 MIDI CC 和播放移调、分批删除、设置父轨或主输出直通、批量生成采样，以及在导出后读取峰值、RMS 和超限警告。连接后检查 `marine_project_get({"full":true})` 的 `features` 判断当前服务支持哪些增量能力。
 
-`track.set_gain.delta_db` 会加到当前推子位置。渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续旋钮显示“分贝”“毫秒”“赫兹”时，可直接传 `-18 dB`、`18 ms`、`12 kHz`。单位不明时，请先核实目标对应的 `value_normalized`，不要猜换算。
+默认回执会精简部分字段。纯建轨超过 8 轨时，精简预览用数量代替逐条变更。写入成功的精简回执仍保留各项关键引用、回读值、`verified_count` 和 `operation_counts`。用原 `idempotency_key` 调用 `marine_changes_status` 并传 `"full":true`，可查看原始 `verified`、`changes` 和 `local_refs`。密集包络超过 256 点时，原始回执也只给 `curve` 摘要，逐点核对请分页读取包络。切勿为了查看结果重复提交。
 
-给 `marine_fx_list` 传 `project_ref` 和 `fx_ref` 时可加 `"search":"freq"` [按名称查找插件参数](mcp-primitives.md#按名称查找插件参数)。默认每页 32 项，最多 64 项。核对返回的名称和当前值后再使用 `param_ref`。标有 `writable_enum:true` 的档位可直接用 `value_display` 指定，传 `full:true` 可查看选项。
+遇到 `partial` 或 `unknown` 时，先按原键查状态，核对 `remaining_steps` 和工程现场，不要换键重提。拒绝确认不会写入工程。实际写入后即使补偿恢复了内容，REAPER 仍可能新增空撤销项，原来的普通重做入口也可能被替换。
+
+用原键查询 `marine_changes_status` 时，可选整数 `wait_ms`（0 至 10000）。默认 0 只查一次。短等遇状态、阶段或轮号变化即可返回，预算不足也可能提前返回。请遵守 `retry_after_ms`，勿用重复提交代替查询。
+
+客户端取消请求后，桥会在交接命令前检查取消状态。收到取消响应仍可能已有写入，断线也不保证发出取消通知。请用原键查状态、核对 `plan_id` 并回读目标，查不到也不要自动重交。取消查询不会停止原任务或撤销修改。
+
+浏览轨道默认只列轨号和名称。按名查找会带回 `track_ref`，批量编辑可指定 `"fields":["track_ref"]`。
+
+渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续旋钮显示“分贝”“毫秒”“赫兹”时，可直接传 `-18 dB`、`18 ms`、`12 kHz`。单位不明时，请先核实目标对应的 `value_normalized`，不要猜换算。
+
+给 `marine_fx_list` 传 `project_ref` 和 `fx_ref` 时可加 `"search":"freq"` 按名称查找插件参数。默认每页 32 项，最多 64 项。核对返回的名称和当前值后再使用 `param_ref`。标有 `writable_enum:true` 的档位可直接用 `value_display` 指定，传 `full:true` 可查看选项。
 
 换工程或重新绑定后遇到 `STALE_PLUGIN`，用 `marine_project_get` 刷新工程引用，再用 `marine_fx_list` 传当前 `project_ref` 和 `installed={"name_contains":"插件名"}` 获取新的 `plugin_ref`，核对目标轨再预览。遇到 `SESSION_LIMIT` 时先保存需要的回执，再切到 OFF，重新绑定同一工程并选择 ASK。重连后重新查询工程和对象引用，仅预览未完成的工作。
 
 ## 排查与卸载
 
-- 找不到 Python 时安装 64 位 Python 3.12 并启用 Python Launcher。设置失败时检查写权限、路径长度和软件包下载连接。移动目录后请重新创建该目录内的 .venv，再运行 Setup 并更新客户端路径。
+- 找不到 Python 时安装 64 位 Python 3.12 并启用 Python Launcher。设置失败时检查写权限、路径长度和软件包下载连接。要迁移全家桶，请把原包重新解压到新的可写目录，再运行根目录的 `Setup_MCP.cmd` 并更新客户端路径。旧配置中的主题路径和虚拟环境可能仍指向原目录。
 - `NOT_BOUND` 时先在正确实例选 READ 或 ASK。`BINDING_CHANGED` 或工具列表未更新时重启该客户端的 MCP 进程。超时或回复不确定时先查询原请求状态，避免重复写入。
 - 遇到 `BUSY` 时查询正在执行的任务，原客户端可以用该任务的 `plan_id`、`idempotency_key` 和 `stop: true` 停止它。遇到 `RENDERER_DIALOG_BLOCKED` 时，离线副本已关闭，未导出音频。先看 `details.window_title`。若为 `VST Plug-in Scan`，`details.suspected_plugin` 可能给出正在扫描的插件文件名。请在 REAPER 检查扫描进度、授权提示和缺失媒体，处理后重新预览。
 - 停用时选 OFF，并在客户端移除 marine 项。独立版在备份自己的工程和媒体后即可移走。AddOn 退出目标 REAPER 后移除安装的 DLL 和 MarineMCP 目录，恢复原掌机脚本及先前备份。
 
 **开始前**　未保存工程可在停止走带后单独提交 `project.save_first`。当前标签将保存到本机录音目录下全新的 `<stem>/<stem>.rpp`。要指定位置，请先在 REAPER 中手动保存。Master FX 不开放写入。可以使用普通 Mix Bus 轨集中处理，添加发送后检查源轨直通，防止声音叠加。比较推子调整请用 `post_fader` 或 `master`。同轨 `post_fx` 位于推子前。
 
-[工具与限制](https://github.com/xunxs/Marine-Pocket-Stage/blob/main/docs/mcp-lab.md) · [问题反馈](https://github.com/xunxs/Marine-Pocket-Stage/issues)
+连接后可按需向 `marine_project_get` 索取操作定义。反馈时附上包型、构建号与最小复现，保留个人配置和工程内容在本机。

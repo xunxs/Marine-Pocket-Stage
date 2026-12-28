@@ -40,7 +40,8 @@ do
     rect(x+2,6,64,15,fill);rect(x+1,7,66,13,fill)
     rect(x+6,8,5,11,accent);rect(x+5,9,7,9,accent)
     rect(x+6,10,5,7,fill);rect(x+8,10,1,3,WHITE)
-    px_c(names[mode+1],x+39,10,1,WHITE)
+    local text=fit.thinBar and ({"WHL","PRE","FLW"})[mode+1] or names[mode+1]
+    if not fit:letter(text,x+15,5,50,17,10,WHITE) then px_c(text,x+39,10,1,WHITE) end
     if hot and right then apply(self,0,true)
     elseif hot and click then
       local menu={table.unpack(labels)}

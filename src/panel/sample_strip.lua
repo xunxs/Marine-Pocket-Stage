@@ -1,5 +1,4 @@
 local function listenStrip(self,x,y,w,ink,dim)
-  local db=self.listenDB
   local auto=self.listenAuto
   local width=math.min(w-106,260)
   local sx=x+2
@@ -9,17 +8,12 @@ local function listenStrip(self,x,y,w,ink,dim)
   end
   local c=night.on and MINT or INDIGO
   local hot=self:hit(sx-2,y,width+51,19,"PREVIEW VOL / WHEEL 1 DB / RIGHT RESET")
-  if hot and self.left and self.x<=sx+width+2 then drag_mode="listen" end
-  if drag_mode=="listen" and self.down then
-    self:setListen(-49+37*clamp((self.x-sx)/width,0,1),auto)
-  elseif hot and self.wheel~=0 then
-    self:setListen(db+(self.wheel>0 and 1 or -1),auto)
-  elseif hot and self.right then self:setListen(-18,auto) end
-  db=self.listenDB
+  self:listenControl(sx,width,hot,0)
+  local db=self.listenDB
   local fill=floor(width*(db+49)/37+.5)
   rect(sx,y+7,width,5,night.on and night.edge or BORDER_LAV)
   if fill>0 then rect(sx,y+7,fill,5,c) end
-  rect(sx+fill-2,y+3,5,13,hot and ink or c)
+  rect(sx+fill-2,y+3,5,13,(hot or self.listenDrag) and ink or c)
   px_r(db<=-49 and "MUTE" or db.." DB",sx+width+47,y+6,1,db<=-49 and CORAL or ink)
   if self:key(x+w-49,y,49,19,"AUTO",auto and "mint" or "light","TAME LOUD SAMPLES / PEAK LIMIT ALWAYS ON")==1 then
     self:setListen(db,not auto)
@@ -96,14 +90,12 @@ local function fileLabel(self,label,w)
   return best
 end
 local function folderIcon(x,y,dark)
-  local edge=dark and C(178,124,69) or C(166,100,54)
-  local gold=dark and C(234,189,125) or C(240,179,95)
-  rect(x,y-2,7,3,edge)
-  rect(x,y,15,10,edge)
-  rect(x+1,y-1,5,3,gold)
-  rect(x+1,y+1,13,8,gold)
-  rect(x+2,y+2,11,2,CREAM_L)
-  rect(x+1,y+4,13,1,edge)
+  local ink=dark and night.gold or C(149,82,49)
+  rect(x+1,y-2,6,2,ink)
+  rect(x,y,2,9,ink);rect(x+13,y+1,2,8,ink)
+  rect(x+6,y,8,2,ink);rect(x+1,y+8,13,2,ink)
+  rect(x+2,y+3,11,1,ink,.8)
+  rect(x+2,y+4,11,4,ink,.24)
 end
 local starRuns=(function()
   local shapes={[false]={},[true]={}}
@@ -143,14 +135,15 @@ local function waveform(self,x,y,w,h,ink,dim,stripe)
   local by=y+floor((h-19)/2)
   local start=x+6
   local duration=not self.compare and self:sampleEffectiveDuration(s,self.sampleRow or {path=s.path,name=s.name}) or s.duration
-  local time=string.format("%.2f S",duration)
+  local status=self:previewStatus(s.path)
+  local time=status or string.format("%.2f S",duration)
   local tw=px_w(time,1)
   local extent=w-12
   if full then
     sampleStar(self,s,x+1,y,17,dim)
     self:text(r.MarineDeck_Audition and fileLabel(self,s.name,extent-tw-27) or "RESTART FOR PREVIEW",start+20,y+5,extent-tw-27,ink)
   end
-  px_r(time,x+w-5,full and y+5 or by+6,1,dim)
+  px_r(time,x+w-5,full and y+5 or by+6,1,status=="WAIT" and focus.amber() or status and (night.on and PINK or RASPBERRY) or dim)
   local sy,wh=y+(full and 17 or 3),h-(full and 21 or 6)
   local sw=extent-(full and 0 or tw+7)
   local mid=sy+floor(wh/2)

@@ -59,9 +59,9 @@ def exercise(root, size, out=None):
     h, work, fit = p.H, p.H.work, p.H.fit
     h.root = str(root)
 
-    def step(x=-20, y=-20, cap=0, ch=0):
+    def step(x=-20, y=-20, cap=0, ch=0, dt=.065):
         p.set_state(mx=x, my=y, cap=cap, ch=ch)
-        p.step(.065)
+        p.step(dt)
         assert not h.err, h.err
 
     def wait(done):
@@ -100,6 +100,16 @@ def exercise(root, size, out=None):
     snap("02-chain")
     tap("ADD FX >")
     assert work.catalogOpen and not h.adds
+    # Name first, format nearest the action. Columns must also leave room
+    # for the group menu when the wider layout adds a category.
+    first = work.pageStates.FX_BROWSER.results[1]
+    boxes = list(work.rackText.values())
+    name = next(b for b in boxes if b[1] == first.display)
+    maker = next(b for b in boxes if b[1] == first.maker and b[3] == name[3])
+    fmt = next(b for b in boxes if b[1] == first.format and b[3] == name[3])
+    menu = next(b for b in boxes if b[1] == "..." and b[3] >= name[3])
+    assert name[2]+name[4] <= maker[2] and maker[2]+maker[4] <= fmt[2]
+    assert fmt[2]+fmt[4] <= menu[2]
     snap("03-fx")
     x=work.rackWidth
     sidebar=min(370,max(276 if fit.rectW<926 else 250,int(x*.265)))
@@ -116,12 +126,13 @@ def exercise(root, size, out=None):
     h.tracks[1].fx=3
     work.rackNext=None
     step()
-    tap("SELECT")
-    tap("SELECT")
+    tap("01","range")
+    tap("02","range")
     assert len(work.pageStates.CHAIN.selected)==2 and not work.activeRack
     text_key("GROUP 2")
     snap("02c-selected")
-    tap("CLEAR")
+    tap("02","range")
+    assert len(work.pageStates.CHAIN.selected)==0
     # Moving the grip vertically by one row must never target another track.
     step(*fit.point(fit,20,348),1)
     step(*fit.point(fit,20,421),1)
@@ -184,14 +195,67 @@ def exercise(root, size, out=None):
     search("neon")
     paths=["E:/Samples/Kick_Neon.wav","F:/Splice/packs/Kick_Neon.wav"]
     assert [row.path for row in work.fileRows.values()]==paths
-    tap("KICK","pad")
+    def pad_positions():
+        names="KICK SNARE CLAP HATS PERC 808 BASS VOCAL FX FOLEY SYNTH OTHER".split()
+        # The latched face sits one pixel lower inside its stationary slot.
+        pads=[]
+        for name in names:
+            px,py=text_key(name,"tab")
+            pads.append((px,py-int(work.fileCategory==name)))
+        assert len(set(pads))==12
+        for i,(px,py) in enumerate(pads):
+            assert px==pads[i%4][0] and py==pads[(i//4)*4][1]
+            assert px<work.sampleLeft and 260<py<260+fit.rackH
+        return pads
+
+    pads=pad_positions()
+    tap("KICK","tab")
     wait(lambda: not work.searchBusy)
     assert work.fileCategory=="KICK" and len(work.fileRows)==2
-    click(work.sampleLeft+90,work.sampleTop+10)
-    assert h.listening==paths[0]
+    assert pad_positions()==pads and not h.listening
+    # A successful start at zero is not an audio block. The mock cursor
+    # stays put until the device resumes, independently of the UI clock.
+    p.rt.execute("""
+    H.running,H.stopped=0,{}
+    function reaper.Audio_IsRunning() return H.running end
+    local audition=reaper.MarineDeck_Audition
+    function reaper.MarineDeck_Audition(path,gain,ms,auto)
+      if ms==-2 then H.stopped[#H.stopped+1]=H.listening or false end
+      return audition(path,gain,ms,auto)
+    end
+    """)
+    starts=h.starts
+    xy=fit.point(fit,work.sampleLeft+90,work.sampleTop+10)
+    step(*xy,1)
+    assert work.cargo and h.starts==starts
+    step(*xy)
+    assert h.starts==starts+1 and h.listening==work.playingFile==paths[0]
+    step(*xy)
+    assert all(a[1]!="WAIT" for a in work.rackText.values())
+    step(*xy,dt=1.05)
+    assert h.listening==paths[0] and work.samplePos==0 and work.syncPlaying.audioWait is not None
+    text_key("WAIT")
+    h.running=1
+    step(*xy)
+    assert work.samplePos==0 and work.syncPlaying.audioWait is not None
+    h.cue=37
+    step(*xy)
+    assert work.samplePos==37 and not work.syncPlaying.audioWait and h.starts==starts+1
+    assert all(a[1]!="WAIT" for a in work.rackText.values())
+    assert pad_positions()==pads
+    step(*fit.point(fit,work.sampleLeft+90,work.sampleTop+10))
+    assert all(t in work.hover for t in ("PLAY","DRAG","RIGHT")), work.hover
     snap("11-results")
+    # Same displayed name, different library. Leaving during the second
+    # start must release that stream too, even if audio comes back later.
+    h.running=0
+    click(work.sampleLeft+90,work.sampleTop+work.sampleH+10)
+    assert list(h.stopped.values())==paths[:1] and h.listening==work.playingFile==paths[1]
     tap("ROUTING","tab",263)
-    assert not work.playingFile
+    h.running,h.cue=1,139
+    step(dt=.25)
+    assert not work.playingFile and not work.syncPlaying and not h.listening
+    assert list(h.stopped.values())==paths and h.starts==starts+2
     tap("SAMPLES","tab",263)
     assert work.libraryHome and work.fileQuery=="neon" and len(work.fileRows)==2
     click(work.sampleLeft+90,work.sampleTop+10,True)
@@ -204,6 +268,17 @@ def exercise(root, size, out=None):
     h.choice=2
     click(fit.rackW-35,work.sampleTop+work.sampleH+9)
     assert work.libraries[2].disabled
+    step(*fit.point(fit,work.sampleLeft+95,work.sampleTop+work.sampleH+9))
+    assert "DISABLED" in work.hover and "OPEN LIBRARY" not in work.hover
+    step(*fit.point(fit,fit.rackW-35,work.sampleTop+work.sampleH+9))
+    assert "ENABLE" in work.hover
+    assert not {"<", ">", "0 / 0"}.intersection(b[1] for b in work.rackText.values())
+    search("zznotfound")
+    assert not len(work.fileRows)
+    labels={b[1] for b in work.rackText.values()}
+    assert not {"0 / 0", "Click a file to listen"}.intersection(labels)
+    assert {"X", "No matches", "Use X to clear search and filters"} <= labels
+    tap("X")
     search("neon")
     assert [row.path for row in work.fileRows.values()]==paths[1:]
     tap("X")

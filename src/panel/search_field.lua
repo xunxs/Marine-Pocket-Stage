@@ -96,7 +96,7 @@ function work:searchStart(target,value,opts)
   -- Clicking a field with text selects it all, so the next typed character
   -- replaces the previous query; arrows or a second click can edit inside.
   self.search={target=target,text=text,pos=#text,seed=text,sel=text~="",
-               apply=opts.apply,commit=opts.commit,move=opts.move}
+               apply=opts.apply,commit=opts.commit,move=opts.move,cancel=opts.cancel}
   self.rackNext=nil
 end
 
@@ -137,12 +137,15 @@ function work:searchKey(ch,cp)
   if not ed then return false end
   if not self:same() then self.search=nil;return true end
   if ch==27 then
-    -- First Esc only leaves the field; the query stays applied.
+    -- Ordinary filters stay applied. A temporary chooser may return to
+    -- the preview it came from, without cancelling the underlying plan.
     self.search=nil;self.rackNext=nil
+    if ed.cancel then ed.cancel() end
     return true
   end
   if ch==13 or ch==10 then
-    if ed.commit then ed.commit(ed.text,ed) end
+    -- A chooser with several matches can keep focus for the next keystroke.
+    if ed.commit and ed.commit(ed.text,ed)==false then return true end
     if self.search==ed then self.search=nil end
     self.rackNext=nil
     return true

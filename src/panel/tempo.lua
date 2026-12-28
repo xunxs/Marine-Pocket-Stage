@@ -169,7 +169,7 @@ function work:plate(st,b,hot,mx,now)
   local a=self.dragBpm
   local ed=self.edit
   local active=ed or a or self.preview
-  local tint=ed and ed.bad and CORAL or active and MINT or YELLOW
+  local tint=ed and ed.bad and CORAL or active and MINT or night.on and YELLOW or night.goldHi
   rect(x,y,w,h,C(34,28,62))
   frame(x,y,w,h,(hot and not active) and WHITE or tint,.98,2)
   if ed then
@@ -185,15 +185,25 @@ function work:plate(st,b,hot,mx,now)
     whole=whole or "---";dec=dec or "--"
     local fine=(a and a.fine) or (not a and mx>=z+2)
     local focus=(hot or a) and not self.preview and not st.recing
-    px_r(whole,z-d,base,d,(focus and not fine) and IVORY or tint)
-    px(".",z,base,d,tint)
-    px(dec,z+3*d,base,d,(focus and fine) and IVORY or tint)
+    local main,frac=(focus and not fine) and IVORY or tint,(focus and fine) and IVORY or tint
+    if fit.legends and not full then
+      local size=clamp(floor(fit.tempoWidth/8),9,16)
+      fit:letter(whole,x+3,y,z-x-5,h,size,main,1)
+      fit:letter(".",z-1,y,6,h,size,tint)
+      fit:letter(dec,z+6,y,22,h,size,frac,0)
+    else
+      px_r(whole,z-d,base,d,main)
+      px(".",z,base,d,tint)
+      px(dec,z+3*d,base,d,frac)
+    end
     if focus then
       rect(fine and z+3*d or z-18*d,base+7*d+2,(fine and 11 or 17)*d,1,MINT)
     end
   end
   local label=ed and "SET" or self.preview and "APPLY" or "BPM"
-  px_r(label,x+w-4,y+(full and 8 or 12),1,active and MINT or IVORY)
+  if full or not fit:letter(label,x+w-29,y,25,h,9,active and MINT or IVORY,.5) then
+    px_r(label,x+w-4,y+(full and 8 or 12),1,active and MINT or IVORY)
+  end
   if full then px_r(st.ts_num.."/"..st.ts_den,x+w-5,y+21,1,LAV) end
 end
 
@@ -237,16 +247,73 @@ function work:beatMenu(st,forceBar)
     else return end
   end
 end
+-- The repeat key and the wing use the same loop points, even when the
+-- native time selection is unlinked. Only format a range while it matters.
+local function spanText(self,a,b)
+  if not a or not b or b<=a then return "EMPTY" end
+  local i,j=self:barSpan(a,b)
+  if i then
+    local bars="B"..(i+1)..(j>i+1 and "-"..j or "")
+    if #bars<=6 or not fit.legends then return bars end
+    return (j-i).."B"
+  end
+  local sec=b-a
+  if sec<.01 then return "<.01S" end
+  if sec>=60 then return fmt_time(sec):match("^[^.]+") end
+  return fmt(sec):gsub("%.?0+$","").."S"
+end
+function work:repeatInfo(st,fallback)
+  if fit.focused or fit.nano then return fallback end
+  if not (r.GetSet_LoopTimeRange2 and r.GetSetRepeatEx) then return fallback end
+  local a,b,on=self:range()
+  st.loopA,st.loopB,st.repeatOn=a,b,on==1
+  if st.repeatOn then st.repeatLabel=spanText(self,a,b) end
+  return st.repeatOn
+end
+local function signatureBox(st)
+  local x=fit.middle
+  if not fit.legends then return 708+x,49 end
+  if fit.nano then return 736+x,70 end
+  return 719+x,(st.ts_num>=10 and st.ts_den>=10) and 62 or 50
+end
+local function returnPoint(self,st)
+  if st.repeatOn and st.loopB>st.loopA then return "LOOP",st.loopA end
+  local v=self:currentSection(st.pos)
+  if v then return "REGION",v.a end
+  return "BAR",self:bar(st.disp_bar-1)
+end
+
 function work:beatInput(st,mx,my,click,right,wheel,shift,full)
   self.x,self.y=mx,my
   local x=full and 270 or 676+fit.middle
   local y=full and 250 or 32
   local w=full and 302 or 163+fit.side
-  local h=full and 42 or 42
-  self.beatHover,self.beatIndex=nil,nil
+  local h=42
+  self.beatHover,self.beatIndex,self.wingHot,self.meterHot=nil,nil,nil,nil
+  if not full and mx>=839+fit.extra and mx<911+fit.extra and my>=40 and my<70 and not self.dragBpm then
+    if st.recing then self.beatHover="LOCKED WHILE RECORDING";return end
+    local kind,pos=returnPoint(self,st)
+    if pos then
+      self.wingHot=true
+      self.beatHover=kind.." START  "..fmt_time(pos)
+      st.cue=kind.." "..fmt_time(pos)
+      if click and self:same() then seek_to(pos) end
+    end
+    return
+  end
   if mx<x or mx>=x+w or my<y or my>=y+h or self.dragBpm then return end
   if st.recing then self.beatHover="LOCKED WHILE RECORDING";return end
   local head=(full and mx<320) or (not full and my<51)
+  if not full and head then
+    local bx,bw=signatureBox(st)
+    if mx>=bx+bw+1 then
+      -- The range is a readout, never a time signature wheel target.
+      if st.repeatLabel then self.beatHover=st.loopB>st.loopA and
+        ("LOOP "..fmt_time(st.loopA).." - "..fmt_time(st.loopB)) or "REPEAT ON / NO RANGE" end
+      return
+    end
+  end
+  self.meterHot=head
   if right or (head and click) then self:beatMenu(st,shift);return end
   if head then
     self.beatHover="METER / SHIFT WHEEL UNIT"
@@ -258,12 +325,18 @@ function work:beatInput(st,mx,my,click,right,wheel,shift,full)
     end
     return
   end
+  if not full and wheel~=0 and not click then
+    local delta=(wheel>0 and 1 or -1)*(shift and 4 or 1)
+    self.beatHover=delta>0 and "NEXT BAR / SHIFT 4 BARS" or "PREV BAR / SHIFT 4 BARS"
+    if self:same() then jump_bars(delta,st) end
+    return
+  end
   local n=clamp(st.ts_num,1,32)
   local step,origin=self:lightSpacing(n,full)
   local i=floor((mx-origin)/step+.5)
   if i>=0 and i<n then
     self.beatIndex=i+1
-    self.beatHover="GO TO BEAT "..(i+1).." / R METER"
+    self.beatHover="GO TO BEAT "..(i+1)..(full and " / R METER" or " / WHEEL BAR")
     if click and r.TimeMap2_beatsToTime then
       seek_to(r.TimeMap2_beatsToTime(0,i,self:measure(st.pos)))
     end
@@ -272,5 +345,85 @@ end
 function work:lightSpacing(n,full)
   if full then return min(34,floor(230/max(1,n-1))),330+(n<=8 and 7 or 3) end
   return min(26,floor(144/max(1,n-1)))+floor(fit.side/max(1,n-1)),684+fit.middle+(n<=6 and 4 or n<=9 and 3 or n>20 and 1 or 2)
+end
+-- Reuse the beat row for the command under the pointer. A long name
+-- gets the normal delayed detail, never an extra permanent status bar.
+function work:workflowTip(st,p,clickOn,dirty,undo)
+  if p.id=="undo" and r.Undo_CanUndo2 then
+    if not undo then st.cue="NO UNDO";return "NOTHING TO UNDO" end
+    st.cue=undo:gsub("^MARINE %- ",""):gsub("^MARINE Rack / ","")
+    return "UNDO / "..undo
+  elseif p.id=="save" then
+    local _,path
+    if r.EnumProjects then _,path=r.EnumProjects(-1,"") end
+    local name=path and path:match("([^/\\]+)$")
+    st.cue=name or "UNTITLED"
+    return (dirty and "SAVE / " or "SAVED / ")..(name or "UNTITLED")
+  elseif p.id=="click" then
+    st.cue=clickOn and "CLICK ON" or "CLICK OFF"
+  elseif p.id=="loop" and st.loopA then
+    if st.loopB>st.loopA then
+      st.cue=fmt_time(st.loopA).."-"..fmt_time(st.loopB)
+      return (st.repeatOn and "LOOP ON" or "LOOP OFF").." / "..st.cue
+    else st.cue="NO LOOP RANGE" end
+  end
+  return p.tip
+end
+
+-- Leave the clock alone if the entire preview fits next to the wings.
+-- Longer or multilingual labels retain the existing full detail on dwell.
+function work:beatTip(st,tip)
+  if not st.cue or fit.nano or not tip then return tip end
+  if st.cue:match("^%d%d:%d%d%.%d%d%-%d%d:%d%d%.%d%d$") then return end
+  if st.cue:find("[\128-\255]") or #st.cue>(fit.legends and 14 or 24) then return tip end
+end
+
+function work:drawBeat(st)
+  local x=680+fit.middle
+  local bx,bw=signatureBox(st)
+  local tag=st.ts_num.."/"..st.ts_den
+  if fit.legends then
+    fit:letter("BEAT",x,33,bx-x-2,18,9,ICE,0)
+    rect(bx,33,bw,18,self.meterHot and INDIGO or LCDDIM,.88)
+    fit:letter(tag,bx+2,33,bw-14,18,10,IVORY)
+    for j=0,3 do rect(bx+bw-11+j,40+j,7-j*2,1,ICE) end
+  else
+    px("BEAT",x,38,1,LAV,.95)
+    rect(bx,34,bw,15,self.meterHot and INDIGO or LCDDIM,.88)
+    px(tag,bx+4,38,1,PINK_LL)
+    for j=0,2 do rect(bx+bw-10+j,40+j,5-j*2,1,ICE) end
+  end
+  local edge=836+fit.extra
+  if st.repeatLabel then
+    local ink=st.loopB>st.loopA and YELLOW_L or PINK
+    local left=bx+bw+5
+    if not fit:letter(st.repeatLabel,left,33,edge-left,18,9,ink,0) then
+      px(fit_px(st.repeatLabel,edge-left,1),left,38,1,ink)
+    end
+  end
+  local nb=clamp(st.ts_num,1,32)
+  local step,first=self:lightSpacing(nb,false)
+  local rad=nb<=6 and 4 or nb<=9 and 3 or nb>20 and 1 or 2
+  local compound=st.ts_den==8 and nb>=6 and nb%3==0
+  if st.cue then
+    local ink=self.wingHot and PINK_LL or ICE
+    if not fit:letter(st.cue,x,52,edge-x,20,10,ink,0) then self:text(st.cue,x,58,edge-x,ink) end
+  else
+    for i=1,nb do
+      local lx=first+(i-1)*step
+      local hot=self.beatIndex==i
+      local accent=i==1 or compound and (i-1)%3==0
+      -- Static targets, including during playback. Only the pointer
+      -- highlights one. The transport already reports the current beat.
+      local ink=hot and MINT or accent and PINK_D or LAV
+      circle_fill(lx,60,rad,ink,hot and .95 or .78)
+      if rad>=3 then
+        circle_fill(lx,60,rad-1,night.on and C(29,34,59) or C(46,38,84))
+        if hot then circle_fill(lx,60,1,ink,.95) end
+      end
+    end
+  end
+  spr("heart",862+fit.extra,45,3,self.wingHot and PINK or night.on and C(149,137,172) or LAV,
+    (self.wingHot or night.on) and 1 or .78)
 end
 end

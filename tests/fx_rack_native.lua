@@ -23,6 +23,84 @@ local R=work.fxRack
 local tracks=r.CountTracks(0)
 r.InsertTrackAtIndex(tracks,true)
 local tr=assert(r.GetTrack(0,tracks))
+-- The stock split uses non-default JSFX output pins inside stereo buses.
+-- It must round-trip, including portable annotations, while a custom bus
+-- must roll back without consuming the user's previous undo.
+local function presets(s,lane)
+  local name="Test-"..r.genGuid():gsub("[^%x]","")
+  local function save(stem)
+    local path=resource.."/FXChains/MarinePocketStage/"..stem
+    assert(not r.file_exists(path..".RfxChain") and not r.file_exists(path..".mps"))
+    assert(R.save(s,stem),s.message)
+  end
+  local function split(state,id)
+    R.read(state)
+    local b=R.at(state,id).kids[2]
+    assert(b.parallel~=0 and state.roles[b.id]=="Body test")
+    assert(r.TrackFX_GetPinMappings(tr,b.kids[1].idx,1,4)==1)
+    assert(r.TrackFX_GetPinMappings(tr,b.kids[1].idx,1,5)==2)
+    return b
+  end
+  local count=r.TrackFX_GetCount(tr)
+  s.roles[lane.id]="Body test"
+  save(name)
+  local b=R.new(tr)
+  assert(R.restore(b,name),b.message)
+  assert(b.root~=s.root and r.TrackFX_GetCount(tr)==count+1)
+  local branch=split(b,b.root)
+  assert(R.restore(b,name,branch.id),b.message)
+  local nested=R.at(b,branch.id).kids[2]
+  split(b,nested.id)
+  r.Undo_DoUndo2(0)
+  R.read(b)
+  assert(not b.nodes[nested.id] and b.nodes[branch.id])
+  r.Undo_DoUndo2(0)
+  assert(r.TrackFX_GetCount(tr)==count)
+  split(s,s.root)
+  local i=R.at(s,s.root).idx
+  assert(r.TrackFX_SetNamedConfigParm(tr,i,"container_nch","4"))
+  r.Undo_OnStateChangeEx2(0,"QA custom bus",-1,-1)
+  save(name.."-custom")
+  assert(r.TrackFX_SetNamedConfigParm(tr,i,"container_nch","2"))
+  r.Undo_OnStateChangeEx2(0,"QA default bus",-1,-1)
+  local reject,previous=R.new(tr),r.Undo_CanUndo2(0)
+  assert(not R.restore(reject,name.."-custom") and reject.message=="CHECK RACK BUS")
+  assert(r.TrackFX_GetCount(tr)==count and r.Undo_CanUndo2(0)==previous)
+  split(s,s.root)
+  R.open(s,s.root)
+end
+
+-- A successful pin write may still leave REAPER's undo cache stale. Verify
+-- both undo and redo against the actual host, replacing only the two dialogs.
+local function inputs()
+  local idx=r.TrackFX_AddByName(tr,"ReaComp (Cockos)",false,-1)
+  assert(idx>=0 and r.SetMediaTrackInfo_Value(tr,"I_NCHAN",6))
+  local id=r.TrackFX_GetFXGUID(tr,idx)
+  r.Undo_OnStateChangeEx2(0,"QA FX input fixture",-1,-1)
+  function work:target() return tr end
+  function work:trackLabel() return "QA" end
+  function work:fxFind(_,key) if key==id then return idx end end
+  function work:routeWriteBlocked() end
+  env.GFX={showmenu=function(menu) assert(menu:find("5/6",1,true));return 4 end}
+  env.reaper=setmetatable({MB=function(prompt) assert(prompt:find("3/4 → 5/6",1,true));return 6 end},{__index=r})
+  assert(loadfile(folder.."../fx_inputs.lua","t",env))()
+  local function verify(first)
+    assert(r.TrackFX_GetFXGUID(tr,idx)==id)
+    for pin=0,1 do
+      assert(work:fxPinChannel(tr,idx,0,pin)==pin+1 and work:fxPinChannel(tr,idx,1,pin)==pin+1)
+      assert(work:fxPinChannel(tr,idx,0,pin+2)==first+pin)
+    end
+  end
+  verify(3)
+  work:fxInputMenu(tr,id)
+  verify(5)
+  assert(R.groupBlock(tr,idx,1)=="CHECK FX PINS")
+  r.Undo_DoUndo2(0)
+  verify(3)
+  r.Undo_DoRedo2(0)
+  verify(5)
+end
+
 local function check()
   local s=R.new(tr)
   local install=R.install
@@ -66,6 +144,22 @@ local function check()
   local mixed=lanes()
   assert(mixed[1].trim and R.wet(s,mixed[2])==.25)
   assert(r.TrackFX_GetParam(tr,mixed[3].trim.idx,2)==1)
+  -- The physical JSFX taper is asymmetric. Test the value returned by
+  -- REAPER, not just the normalized position or the label on the rail.
+  local output=mixed[1].trim
+  local gain=assert(R.binding(s,output,0))
+  s.drag={bind=gain,label="Output gain",axis="gain"}
+  for _,db in ipairs({-6,-.1,.1,6,0,-6}) do
+    R.apply(s,s.drag,(db+60)/72)
+    assert(math.abs(r.TrackFX_GetParam(tr,output.idx,0)-db)<1e-5,"Wrong physical gain")
+  end
+  R.endDrag(s)
+  assert(r.Undo_DoUndo2(0)==1 and r.TrackFX_GetParam(tr,lanes()[1].trim.idx,0)==0)
+  assert(r.Undo_DoRedo2(0)==1 and r.TrackFX_GetParam(tr,lanes()[1].trim.idx,0)==-6)
+  assert(r.Undo_DoUndo2(0)==1)
+  R.switch(s,lanes()[1],3)
+  assert(r.TrackFX_GetParam(tr,lanes()[2].trim.idx,4)==1,"Sibling gate did not close")
+  assert(r.Undo_DoUndo2(0)==1 and r.TrackFX_GetParam(tr,lanes()[2].trim.idx,4)==0)
   assert(r.Undo_CanUndo2(0)=="MARINE Rack / Add Rack Output JSFX")
   r.Undo_DoUndo2(0)
   local restored=lanes()
@@ -80,6 +174,12 @@ local function check()
   R.unlisten(s)
   assert(R.wet(s,quiet)==0)
   local mode=r.GetTrackAutomationMode(tr)
+  assert(R.monitor(s,quiet.id,true))
+  r.SetTrackAutomationMode(tr,3)
+  assert(not R.unlisten(s) and R.pendingSolo and R.wet(s,quiet)==.25)
+  assert(not R.resumeSolo(r.time_precise()) and R.wet(s,quiet)==.25)
+  r.SetTrackAutomationMode(tr,mode)
+  assert(R.resumeSolo(r.time_precise()) and not R.pendingSolo and R.wet(s,quiet)==0)
   r.SetTrackAutomationMode(tr,3)
   assert(not R.monitor(s,quiet.id,true) and R.wet(s,quiet)==0)
   r.SetTrackAutomationMode(tr,mode)
@@ -99,6 +199,8 @@ local function check()
         assert(r.TrackFX_GetParam(tr,node.idx,0)==120 and r.TrackFX_GetParam(tr,node.idx,1)==120)
       end
       assert(r.TrackFX_GetPinMappings(tr,b.kids[1].idx,1,4)==1)
+      presets(s,b)
+      a,b=table.unpack(lanes())
     end
     assert(R.monitor(s,b.id,true,3))
     assert(R.wet(s,a)==0)
@@ -133,9 +235,10 @@ local function check()
     end
     R.close(s)
   end
+  inputs()
 end
 local ok,err=xpcall(check,debug.traceback)
 if work:validTrack(tr) then r.DeleteTrack(tr) end
 assert(ok,err)
 assert(r.CountTracks(0)==tracks)
-return "PASS: native rack, templates, refusal, audio recipes, monitor, A/B, metadata, MIX+ and undo"
+return "PASS: native rack, templates, refusal, audio recipes, monitor recovery, A/B, metadata, MIX+ gain and gates, preset buses, FX input undo/redo"

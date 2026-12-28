@@ -71,11 +71,19 @@ function R.restore(s,name,pid)
   if f then meta=f:read("a");f:close() end
   local new
   if R.change(s,"Insert preset",function()
-    if mixer then assert(R.install(),"Cannot install Rack Output") end
     local target=R.at(s,pid or "")
-    assert(not pid or target.kind=="chain","Choose a chain")
+    assert(not pid or target.kind=="chain" and R.inside(target,s.nodes[s.root]),"Choose a chain")
+    local reason=R.busBlock(s.tr,target)
+    assert(not reason,reason)
+    if mixer then assert(R.install(),"Cannot install Rack Output") end
+    local previous=s.nodes
     new=R.insert(s,target.id,R.size(target)+1,"MarinePocketStage/"..name..".RfxChain")
-    assert(new.kind=="rack","Invalid preset")
+    -- REAPER resolves the saved pin masks on load. Check the actual result
+    -- before merging any sidecar state, still inside the insertion undo block.
+    assert(new.kind=="rack" and not previous[new.id],"Invalid preset")
+    assert(new.parallel==0,"PARALLEL BOUNDARY")
+    reason=R.busBlock(s.tr,new,true)
+    assert(not reason,reason)
     if pid then
       local sub={root=new.id,order=s.order,nodes=s.nodes}
       R.decode(sub,meta,true)

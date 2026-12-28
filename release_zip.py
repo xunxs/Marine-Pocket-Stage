@@ -1,18 +1,19 @@
 """Write only explicitly selected files, with a checksum manifest and Mac launch modes."""
 from hashlib import sha256
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import stat
 import zipfile
 
 from build_panel import ROOT, SCRIPT
 from build_guide import guide_html, plain_text
+from release_versions import STAGE_VERSION
 
 BASE = "Profile/Scripts/MarineVSTAGE/"
 DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
-VERSION = "MARINE_5.0.1_"
+VERSION = f"MARINE_{STAGE_VERSION}_"
 WIN_DECK = "UserPlugins/reaper_marine_deck.dll"
 MAC_CANVAS = "UserPlugins/reaper_marine_canvas.dylib"
 WALLPAPERS = ("wings.jpg", "stage.jpg", "sing.jpg", "wink.png", "MidnightStage.png")
@@ -72,6 +73,54 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
+def checksums(files):
+    return "".join(digest(data) + "  " + key + "\n" for key, data in sorted(files.items())).encode()
+
+
+def write_new(path, data):
+    with path.open("xb") as stream:
+        stream.write(data)
+
+
+def check_names(names):
+    seen = set()
+    for key in names:
+        if (key.casefold() in seen or "\\" in key or ":" in key
+                or any(not part or part.endswith((".", " ")) for part in key.split("/"))):
+            raise ValueError(f"Duplicate or unsafe path: {key}")
+        seen.add(key.casefold())
+
+
+def read_package(path):
+    """Read an exact package root and its complete, ordered checksum table."""
+    with zipfile.ZipFile(path) as z:
+        members = z.infolist()
+        check_names(z.namelist())
+        files = {}
+        for item in members:
+            root, _, key = item.filename.partition("/")
+            mode = 0o755 if key.endswith((".command", ".sh", ".dylib")) else 0o644
+            if root != path.stem or not key or item.external_attr >> 16 != stat.S_IFREG | mode:
+                raise ValueError(f"Unexpected ZIP member or mode: {item.filename}")
+            files[key] = z.read(item)
+    if files.pop("SHA256SUMS.txt", None) != checksums(files):
+        raise ValueError(f"Incomplete or incorrect SHA256SUMS.txt in {path.name}")
+    return files
+
+
+def compare(label, expected, actual):
+    errors = []
+    for key in sorted(expected.keys() | actual.keys()):
+        if key not in expected:
+            errors.append("extra " + key)
+        elif key not in actual:
+            errors.append("missing " + key)
+        elif actual[key] != expected[key]:
+            errors.append("changed " + key)
+    if errors:
+        raise ValueError(f"{label}: " + ", ".join(errors))
+
+
 def archive(files, name, out, *, include_guide=True):
     # Never accept session data, projects or audio in a release.
     for key, data in files.items():
@@ -94,10 +143,12 @@ def archive(files, name, out, *, include_guide=True):
                 files[key] = plain_text(files[key])
     out.mkdir(parents=True, exist_ok=True)
     dest = out / (name + ".zip")
+    if dest.with_suffix(".sha256").exists():
+        raise FileExistsError(dest.with_suffix(".sha256"))
+    check_names([*files, "SHA256SUMS.txt"])
     items = dict(files)
-    items["SHA256SUMS.txt"] = "".join(
-        digest(data) + "  " + key + "\n" for key, data in sorted(files.items())).encode()
-    with zipfile.ZipFile(dest, "w") as z:
+    items["SHA256SUMS.txt"] = checksums(files)
+    with zipfile.ZipFile(dest, "x") as z:
         for key, data in sorted(items.items()):
             p = PurePosixPath(key)
             if (p.is_absolute() or ".." in p.parts or "\\" in key or ":" in key or
@@ -114,10 +165,53 @@ def archive(files, name, out, *, include_guide=True):
             mode = 0o755 if key.endswith((".command", ".sh", ".dylib")) else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-    with zipfile.ZipFile(dest) as z:
-        if z.testzip() or any(z.read(name+"/"+k) != v for k, v in items.items()):
-            raise ValueError("ZIP verification failed")
+    compare(name, files, read_package(dest))
     checksum = digest(dest.read_bytes())
-    dest.with_suffix(".sha256").write_bytes(f"{checksum}  {dest.name}\n".encode())
+    write_new(dest.with_suffix(".sha256"), f"{checksum}  {dest.name}\n".encode())
     print(dest.name, len(items), dest.stat().st_size, checksum)
     return files  # Exact verified payload, including the generated guide, without the manifest.
+
+
+def check_copy(package, trusted_sha256, folder, *, profile=False, mcp_only=False):
+    """An installed profile has user files and a consent-dependent, merged startup hook."""
+    if digest(package.read_bytes()) != trusted_sha256.lower():
+        raise ValueError(f"Reference ZIP differs from trusted SHA-256: {package.name}")
+    files = read_package(package)
+    if mcp_only and not (profile and package.stem.endswith("_AddOn_Win64")):
+        raise ValueError("--mcp-only requires an AddOn profile")
+    folder = folder.resolve(strict=True)
+    if profile:
+        excluded = {STARTUP, "Profile/reaper-extstate.ini"}
+        if mcp_only:
+            excluded.add(BASE + SCRIPT)
+        files = {k.removeprefix("Profile/"): v for k, v in files.items()
+                 if k.startswith("Profile/") and k not in excluded}
+        paths = [folder / k for k in files]
+    else:
+        files["SHA256SUMS.txt"] = checksums(files)
+        paths = folder.rglob("*")
+    actual = {}
+    for path in paths:
+        if path.resolve() != path:
+            raise ValueError(f"Linked path: {path.relative_to(folder)}")
+        if path.is_file():
+            actual[path.relative_to(folder).as_posix()] = path.read_bytes()
+    compare(package.stem, files, actual)
+    print("PASS", package.stem, len(files), "managed files" if profile else "extracted files")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Check a copy offline against a trusted package.")
+    parser.add_argument("zip", type=Path)
+    parser.add_argument("--sha256", required=True, help="Expected ZIP digest from a trusted build")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--profile", type=Path, help="Resource directory, managed files only")
+    target.add_argument("--extracted", type=Path, help="Entire extracted ZIP root before launch")
+    parser.add_argument("--mcp-only", action="store_true", help="AddOn installed without Pocket Stage")
+    args = parser.parse_args()
+    try:
+        check_copy(args.zip, args.sha256, args.profile or args.extracted,
+                   profile=bool(args.profile), mcp_only=args.mcp_only)
+    except (ValueError, OSError, zipfile.BadZipFile) as error:
+        parser.error(str(error))

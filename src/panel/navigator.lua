@@ -41,6 +41,18 @@ local function fxInfo(label)
           inst=inst,name=name,sort=name:lower(),label=label}
 end
 
+-- A renamed instance may contain arbitrary colons or parentheses. Only
+-- split native plug-in prefixes for the read-only chain presentation.
+local hostTags={VST=true,VST3=true,AU=true,CLAP=true,DX=true,LV2=true,JS=true,REWIRE=true}
+function work:chainInfo(label)
+  local tag=label:match("^([%w]+):%s+")
+  if tag and (hostTags[tag] or instruments[tag:lower()]) then
+    local item=fxInfo(label)
+    item.format=tag
+    return item
+  end
+end
+
 function work:sortedCounts(counts)
   local list={}
   for key in pairs(counts) do list[#list+1]=key end
@@ -160,9 +172,15 @@ function work:insertFromLibrary(tr,name,drop,at)
   if not name or name=="" then return end
   local count=r.TrackFX_GetCount and r.TrackFX_GetCount(tr) or 0
   if at~=nil and (type(at)~="number" or at~=floor(at) or at<0 or at>count) then return self:notice("FX CHANGED") end
+  -- REAPER records append and reorder separately unless the block starts
+  -- before the first write. Close it even if a plug-in cannot be loaded.
+  local group=at~=nil and at<count and r.Undo_BeginBlock2 and r.Undo_EndBlock2
+  if group then r.Undo_BeginBlock2(0) end
   local idx=r.TrackFX_AddByName(tr,name,false,-1)
-  if idx<0 then return self:notice("FX NOT FOUND") end
-  self:rememberFX(name)
+  if idx<0 then
+    if group then r.Undo_EndBlock2(0,"",0) end
+    return self:notice("FX NOT FOUND")
+  end
   local shown=idx
   local note="FX ADDED"
   if at~=nil and at<idx then
@@ -170,13 +188,19 @@ function work:insertFromLibrary(tr,name,drop,at)
     -- depend on positive fxposition behavior. One undo covers both writes.
     local id=self:fxGUID(tr,idx)
     r.TrackFX_CopyToTrack(tr,idx,tr,at,true)
-    shown=at
-    if id and self:fxFind(tr,id)~=at then note="FX ADDED / POSITION UNVERIFIED" end
+    -- If the host refused the reorder, never open the unrelated effect
+    -- that happens to occupy the requested slot.
+    if id then shown=self:fxFind(tr,id) else shown=at end
+    if shown~=at then note="FX ADDED / CHECK POSITION" end
   end
-  if r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Add "..name,-1,-1) end
-  self:notice(at~=nil and (note.."  #"..string.format("%02d",shown+1)) or note)
+  if group then r.Undo_EndBlock2(0,"MARINE - Add "..name,-1)
+  elseif r.Undo_OnStateChangeEx2 then r.Undo_OnStateChangeEx2(0,"MARINE - Add "..name,-1,-1) end
+  self:rememberFX(name)
+  self:notice(at~=nil and shown and (note.."  #"..string.format("%02d",shown+1)) or note)
   self.rackNext=nil
-  r.TrackFX_Show(tr,shown,3)
+  if shown then r.TrackFX_Show(tr,shown,3) end
+  if at~=nil and shown~=at then return false end
+  return true,shown
 end
 
 function work:media(path)

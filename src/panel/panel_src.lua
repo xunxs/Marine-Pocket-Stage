@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.0.1)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.1.0-preview.4)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -105,8 +105,14 @@ function fit:arrange(ww,hh,dock,ratio)
   self.ww,self.hh,self.dock,self.ratio=ww,hh,dock,ratio
   -- Breakpoints are in points. Convert just the destination rectangles back
   -- to backing pixels so clicks, menu origins and blits share one map.
-  self:layout(max(1,floor(ww/ratio+.5)),max(1,floor(hh/ratio+.5)),dock)
-  if self.canDock and self.singlePage and ww/ratio<720 and self.rackH>=260 then
+  local width,height=max(1,floor(ww/ratio+.5)),max(1,floor(hh/ratio+.5))
+  self:layout(width,height,dock)
+  self.pocket=self.singlePage and self.canDock and (width<720 or height<205)
+  self.slim,self.thinBar,self.strip,self.nano,self.noMeter=false,false,false,false,false
+  self.coverHidden,self.compactSeek=false,false
+  if self.canDock and self.singlePage and width<720 and
+      (self.rackH>=260 or self.focused and self:wrapRibbon(width,height)
+       and height-2*self:ribbonRow(width)>=116) then
     -- Split the ribbon at the gap after the wings. Both rows keep their
     -- original controls and share the same hit map as the rest of the deck.
     local w=floor(ww/ratio+.5)
@@ -115,34 +121,64 @@ function fit:arrange(ww,hh,dock,ratio)
     for i=2,#self.parts do self.parts[i][6]=self.parts[i][6]+shift end
     local rack=self.parts[#self.parts]
     rack[8]=max(1,rack[8]-shift)
+    if self.focused then
+      self.rackH=clamp(rack[8],105,1600)
+      rack[4]=self.rackH
+    end
     self.parts[1]={0,0,513,28,0,0,w,h}
     table.insert(self.parts,2,{519,0,407,28,0,h,w,h})
   end
-  -- A side docker has room vertically. Give its four page keys a native
-  -- width row, independent of both the transport and the current page's zoom.
+  if self.pocket then self:pocketLayout(width,height) end
+  -- Keep the four page keys on the same native-width rail in a short dock
+  -- and a portrait window. Only its depth changes, never the page hit map.
   local rack=self.parts[#self.parts]
-  if self.sideTabs and rack[8]>=298 then
+  self.pageKeysOnly=false
+  if self.sideTabs then
     local tabs=self.sideTabs
+    local short=rack[8]<298
+    self.pageKeysOnly=self.focused and rack[8]<116
+    if short then
+      local h=self.pageKeysOnly and 30 or clamp((rack[8]+8)//7,24,36)
+      tabs[4],tabs[8]=h,h
+    end
     tabs[6]=rack[6]
     rack[6],rack[8]=rack[6]+tabs[4],rack[8]-tabs[4]
     -- Keep the minimum stacked canvas when the tabs push it just below
     -- threshold. In focus mode allow up to 20% vertical compression.
     local canStack=(rack[8]+tabs[4])*max(480,tabs[3])>=self.stackMin*tabs[3]
         or (self.focused and rack[8]>=self.stackMin*.8)
-    self.rackH=min(self.rackH,canStack and max(self.stackMin,rack[8]) or rack[8])
-    rack[4]=self.rackH
+    if self.pageKeysOnly then
+      -- A folded 94pt docker only has room for navigation and a target.
+      -- Mark the editor as hidden so it cannot receive keys or drops.
+      self.rackH=0
+    elseif short then
+      -- A search field, the filters and at least one complete result must
+      -- fit. The labels themselves are stamped at the output resolution.
+      self.rackH=max(180,min(276,floor(rack[8]*1.25+.5)),rack[8])
+    else
+      self.rackH=min(1600,canStack and max(self.stackMin,rack[8]) or rack[8])
+    end
+    if self.pageKeysOnly then rack[3],rack[4]=width,rack[8]
+    else
+      rack[4]=self.rackH
+      if self.editor then rack[3]=max(480,tabs[3]) end
+    end
     table.insert(self.parts,#self.parts,tabs)
-  else self.sideTabs=nil end
+  end
   if ratio~=1 then
+    -- Neighbours must share an edge at fractional backing scales. Rounding
+    -- the origin and the span separately leaves a dead pixel or an overlap.
+    local sx,sy=ww/width,hh/height
     for _,p in ipairs(self.parts) do
-      for j=5,8 do p[j]=floor(p[j]*ratio+.5) end
+      local right,bottom=floor((p[5]+p[7])*sx+.5),floor((p[6]+p[8])*sy+.5)
+      p[5],p[6]=floor(p[5]*sx+.5),floor(p[6]*sy+.5)
+      p[7],p[8]=right-p[5],bottom-p[6]
     end
   end
 end
-function fit:layout(ww,hh,dock)
-  self.parts={}
-  self.drag=nil
-  -- Measure workspace capacity at the normal deck scale first.
+-- Both temporary search focus and the deck layout need the *unfolded*
+-- capacity. Using the last focused frame here makes resizing oscillate.
+function fit:deckRoom(ww,hh,dock)
   local narrow=dock and ww<926 and ww*260<hh*926
   local w,h=926,260
   if not dock then w,h=W,H
@@ -154,12 +190,23 @@ function fit:layout(ww,hh,dock)
     w=clamp(floor(ww/k+.5),926,8192)
   end
   local spare=dock and floor(hh*w/ww+.5)-h or 0
+  if dock and self.singlePage and ww<720 then spare=hh-self:pocketHeight(ww) end
+  return spare,w,h,narrow
+end
+function fit:layout(ww,hh,dock)
+  self.parts={}
+  self.drag=nil
+  local spare,w,h,narrow=self:deckRoom(ww,hh,dock)
   local rackMin=self.singlePage and 105 or 80
   -- Use the whole mixer row when the workspace cannot open yet. Reflow
   -- at the new logical width without moving the workspace breakpoint.
   local fillDeck=self.canDock and not self.focused and spare>0 and spare<rackMin
   if fillDeck then
     w=clamp(floor(ww*h/hh+.5),672,w)
+    narrow=w<926
+  end
+  if self.canDock and self.singlePage and (ww<720 or hh<205) then
+    w=self.focused and max(ww,672) or 672
     narrow=w<926
   end
   -- Keep the portrait aligned by moving tempo under it on a short row.
@@ -169,21 +216,31 @@ function fit:layout(ww,hh,dock)
   self.middle=tail>0 and 0 or floor(self.extra*.55+.5)
   self.side=self.extra-self.middle
   local sw,sh=dock and (926+self.extra) or W,dock and 260 or H
-  self.shortTitle=self.canDock and self.singlePage and sw<1000
+  self.shortTitle=self.singlePage and sw<1000
   -- The second section lives on the same source surface as the controls.
   -- Keep the same aspect ratio above it, including for Retina hit testing.
   -- The deck header stays anchored. Only the workspace gains height; all
   -- existing pages keep their logical origin, text pass and hit rectangles.
   local headerH=min(hh,max(1,floor(ww*28/w+.5)))
-  if self.focused then spare=max(105,floor((hh-headerH)*w/ww+.5)) end
+  if self.focused then
+    if self.canDock and self.singlePage and (ww<720 or hh<205) then
+      headerH=clamp(ww//31,20,28)
+      spare=max(105,hh-headerH)
+    else spare=max(105,floor((hh-headerH)*w/ww+.5)) end
+  end
   self.rackH=spare>=rackMin and min(spare,1600) or 0
   -- The lower workspace has an independent horizontal coordinate map.
   -- Even in a narrow dock its text is rendered at the destination resolution.
   self.rackW=self.singlePage and self.rackH>=105 and max(w,926) or w
-  sh=sh+(self.editor and max(self.editorMin,self.rackH) or self.rackH)
+  local vertical=self.canDock and self.singlePage and not self.findAll and self.rackH>0
+    and (ww<720 or ww<900 and hh>ww*1.2 and self.rackH>=298)
+  self.editorMin=vertical and 552 or 300
+  -- A short, narrow sample browser can also use the stacked canvas,
+  -- even when there is no separate row of page keys.
+  local stackRoom=vertical or (self.singlePage and self.rackH>0 and ww<720)
+  sh=sh+max(self.rackH,self.editor and self.editorMin or 0,stackRoom and self.stackMin or 0)
   self.sideTabs=nil
-  if self.canDock and self.singlePage and not self.findAll and self.rackH>=298 and
-      (ww<720 or ww<900 and hh>ww*1.2) then
+  if vertical then
     self.sideTabs={0,sh+4,ww,48,0,0,ww,48}
     sh=sh+52
   end
@@ -266,8 +323,9 @@ end
 -- mapping rather than scaling controls or painting over the transport.
 function fit:editorWindow(s)
   local parts=self.parts
-  local clipped=self.editor and s and not s.pick and self.rackH>=105 and self.rackH<self.editorMin
-  local at=clipped and clamp(s.viewY or 0,0,self.editorMin-self.rackH)
+  local extent=s and self.sideTabs and s.editorHeight and min(s.editorHeight,self.editorMin) or self.editorMin
+  local clipped=self.editor and s and not s.pick and self.rackH>=105 and self.rackH<extent
+  local at=clipped and clamp(s.viewY or 0,0,extent-self.rackH)
   if clipped and self.navPart and parts[#parts-1]==self.navPart and parts[#parts][2]==296+at then return end
   if self.navPart then
     if parts[#parts-1]==self.navPart then
@@ -316,7 +374,7 @@ function fit:point(x,y)
 end
 function fit:show()
   GFX.dest=-1
-  if fit.dark then GFX.set(20/255,24/255,38/255,1,0) else GFX.set(228/255,218/255,233/255,1,0) end
+  if fit.dark then GFX.set(20/255,24/255,38/255,1,0) else GFX.set(217/255,226/255,246/255,1,0) end
   GFX.rect(0,0,self.ww,self.hh)
   for _,p in ipairs(self.parts) do
     -- Integer magnification preserves the original pixel art exactly.
@@ -332,10 +390,6 @@ local function amp_to_db(v)
   if not v or v <= 0.00001 then return -99 end
   return 20 * log(v) / LN10
 end
-local function db_to_amp(db)
-  if db <= -59.5 then return 0 end
-  return 10 ^ (db / 20)
-end
 -- Meter scale: -48 dB .. +6 dB (54 dB span; 0 dB sits at exact 48/54 = 0.889!)
 local METER_MIN, METER_MAX = -48, 6
 local function meter_db_norm(db) return clamp((db - METER_MIN) / (METER_MAX - METER_MIN), 0, 1) end
@@ -346,14 +400,8 @@ local function fader_vol_to_norm(vol)
   if db <= FADER_MIN then return 0 end
   return clamp((db - FADER_MIN) / (FADER_MAX - FADER_MIN), 0, 1)
 end
-local function fader_norm_to_vol(n)
-  n = clamp(n, 0, 1)
-  if n <= 0.005 then return 0 end
-  local db = FADER_MIN + n * (FADER_MAX - FADER_MIN)
-  return db_to_amp(db)
-end
 local function fmt_db(db)
-  if db <= -59.5 then return "-INF" end
+  if db <= -99 then return "-INF" end
   if abs(db) < 0.05 then return "0.0" end
   return string.format("%+.1f", db)
 end
@@ -545,12 +593,15 @@ function night:switch(x,mx,my,click)
   rect(x+2,5,60,17,hot and self.berry or self.soft,.8)
   rect(x,7,64,13,hot and self.berry or self.soft,.8)
   rect(x+2,6,60,15,c);rect(x+1,7,62,13,c)
-  if self.on then
+  if fit.thinBar then
+    if self.on then spr("spark",x+25,7,2,YELLOW_L)
+    else circle_fill(x+31,13,6,YELLOW_L);circle_fill(x+35,10,5,c) end
+  elseif self.on then
     spr("spark",x+9,10,1,YELLOW_L)
-    px("DAY",x+26,10,1,WHITE)
+    if not fit:letter("DAY",x+19,5,41,17,10,WHITE) then px("DAY",x+26,10,1,WHITE) end
   else
     circle_fill(x+12,13,4,YELLOW_L);circle_fill(x+14,11,3,c)
-    px("NIGHT",x+22,10,1,WHITE)
+    if not fit:letter("NIGHT",x+19,5,41,17,10,WHITE) then px("NIGHT",x+22,10,1,WHITE) end
   end
   if hot and click then self:toggle() end
 end
@@ -720,7 +771,8 @@ function canvas:control(now,x,mx,my,click,rclick)
       self:update(now,true)
     end
     rect(x,6,82,15,night.bg,hot and .86 or .59)
-    px("BG "..({"OFF","06%","10%","15%"})[1+(self.moon or 2)],x+8,10,1,night.frost)
+    local txt="BG "..({"OFF","06%","10%","15%"})[1+(self.moon or 2)]
+    if not fit:letter(fit.thinBar and "BG" or txt,x+4,6,62,15,10,night.frost) then px(txt,x+8,10,1,night.frost) end
     rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
     return
   end
@@ -756,7 +808,7 @@ function canvas:control(now,x,mx,my,click,rclick)
   rect(x,6,82,15,DEEP,hot and 0.74 or 0.56)
   rect(x+1,6,80,1,WHITE,0.65)
   local tag=self.attached and ("BG 0"..self.art.." "..self.percent[self.level].."%") or "BG OFF"
-  px(tag,x+7,10,1,WHITE)
+  if not fit:letter(fit.thinBar and "BG" or tag,x+4,6,64,15,10,WHITE) then px(tag,x+7,10,1,WHITE) end
   rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
 end
 canvas:init()
@@ -912,9 +964,9 @@ local GALLERY = {
 }
 local hero_idx = 1
 
-local function blit(slot, sx, sy, sw, sh, dx, dy, dw, dh)
+local function blit(slot, sx, sy, sw, sh, dx, dy, dw, dh, opacity)
   if slot == nil or slot == -1 then return end
-  GFX.set(1, 1, 1, 1)
+  GFX.set(1, 1, 1, opacity or 1)
   GFX.blit(slot, 1.0, 0.0, sx, sy, sw, sh, dx, dy, dw, dh)
 end
 
@@ -1007,8 +1059,6 @@ local view_mode    = "debut"
 local was_down     = false
 local was_rdown    = false
 local drag_mode    = nil   -- nil | "seek" | "vol" | "pan" | "f_seek" | "sample_split"
-local last_click_t = 0
-local last_click_id= nil
 local vuL, vuR     = -99, -99   -- smoothed dB!
 local pkL, pkR     = -99, -99   -- peak hold dB!
 local pkL_t, pkR_t = 0, 0
@@ -1030,9 +1080,13 @@ local function closeDeck(stop)
   work:clearTouchTip()
   fit:dockTip(nil)
   if canvas.cleanup then canvas.cleanup() end
+  if stop and work.fxRack.pendingSolo then
+    -- Release the last temporary monitor once the external pass stops.
+    running,canvas.quitAfterSolo=true,true
+  end
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
-  was_down,was_rdown,drag_mode,last_click_id=false,false,nil,nil
-  work.cargo,work.scrollGrab,work.sampleSplit=nil,nil,nil
+  was_down,was_rdown,drag_mode=false,false,nil
+  work.cargo,work.scrollGrab,work.sampleSplit,work.mixCapture=nil,nil,nil,nil
   fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","1",false) end
   GFX.quit()
@@ -1091,8 +1145,9 @@ end
 local get_tr_num=work.readModel.number
 
 local function set_tr_num(tr, key, val)
-  if not tr or not reaper.SetMediaTrackInfo_Value then return end
-  pcall(reaper.SetMediaTrackInfo_Value, tr, key, val)
+  if not tr or not reaper.SetMediaTrackInfo_Value then return false end
+  local ok,wrote=pcall(reaper.SetMediaTrackInfo_Value, tr, key, val)
+  return ok and wrote~=false
 end
 
 local function get_track_color_rgb(tr)
@@ -1208,6 +1263,9 @@ local function read_timing_state(now)
   }
 end
 
+function work:resetMasterPeak()
+  clipL,clipR,pkL,pkR,pkL_t,pkR_t=false,false,-99,-99,0,0
+end
 local function update_meters(dt)
   local master = reaper.GetMasterTrack(0)
   local lvlL, lvlR = 0, 0
@@ -1221,14 +1279,14 @@ local function update_meters(dt)
 
   local dbL, dbR = amp_to_db(lvlL), amp_to_db(lvlR)
   local fall = 26.0 * dt  -- ~26 dB/sec ballistic fall
-  vuL = (dbL >= vuL) and dbL or max(-99, vuL - fall)
-  vuR = (dbR >= vuR) and dbR or max(-99, vuR - fall)
-
-  if vuL >= pkL then pkL = vuL; pkL_t = 0.85 else
-    pkL_t = pkL_t - dt; if pkL_t <= 0 then pkL = max(-99, pkL - 18.0 * dt) end
+  vuL,vuR=max(dbL,vuL-fall,-99),max(dbR,vuR-fall,-99)
+  -- Only the live input can latch a peak. The fading bars must not
+  -- reintroduce the old reading on the frame after a manual reset.
+  if dbL >= pkL then pkL = dbL; pkL_t = 0.85 else
+    pkL_t = pkL_t - dt; if pkL_t <= 0 then pkL = max(dbL,-99, pkL - 18.0 * dt) end
   end
-  if vuR >= pkR then pkR = vuR; pkR_t = 0.85 else
-    pkR_t = pkR_t - dt; if pkR_t <= 0 then pkR = max(-99, pkR - 18.0 * dt) end
+  if dbR >= pkR then pkR = dbR; pkR_t = 0.85 else
+    pkR_t = pkR_t - dt; if pkR_t <= 0 then pkR = max(dbR,-99, pkR - 18.0 * dt) end
   end
   return master, get_tr_num(master, "B_MUTE", 0) >= 0.5
 end
@@ -1249,14 +1307,57 @@ local function inside(b, mx, my)
   return mx >= b.x and mx < b.x + b.w and my >= b.y and my < b.y + b.h
 end
 
-local function draw_keycap(x, y, w, h, base, bd, hi, sh, pressed, hovered)
+-- One light direction for the native toolbar and the handheld. Reuse
+-- palette entries on every frame, including large channel lists.
+glass.dayKey=C(239,245,255)
+glass.dayEdge=C(147,163,211)
+glass.dayRail=C(212,228,253)
+glass.dayLip=C(159,178,221)
+glass.dayInk=C(47,51,99)
+glass.nightLip=C(21,26,45)
+glass.roseLip=C(196,88,132)
+-- Pink digits stay legible on the indigo LCD. The latched LED stays red.
+glass.alarmInk=C(255,180,202)
+
+function glass:header()
+  -- Preserve the cloud line and wing in the middle of the baked ribbon.
+  -- The compact header may split this surface into two viewports.
+  if night.on then return end
+  if GFX.gradrect then
+    GFX.gradrect(1,2,308,24,.56,.115,.317,.63,-.17/308,.043/308,.14/308,0)
+    GFX.gradrect(309,2,143,24,.39,.158,.457,.63,0,0,0,-.63/143)
+  else
+    rect(1,2,308,24,DEEP,.36)
+  end
+end
+
+function glass:facet(x,y,w,h,base,amount)
+  if not self.enabled or h<15 or w<18 or base==LCDBG then return end
+  local dark=base[2]<.46
+  local a=(amount or .68)*(dark and .075 or .23)
+  if GFX.gradrect then
+    GFX.gradrect(x+2,y+2,w-4,h-5,1,1,1,a,0,0,0,0,0,0,0,-a/(h-5))
+  end
+  if w>=27 and h>=19 and GFX.triangle then
+    local span=min(w//3,h-3)
+    GFX.set(1,1,1,a)
+    GFX.triangle(x+3,y+2,x+span,y+2,x+3,y+h-4)
+  end
+end
+
+local function draw_keycap(x, y, w, h, base, bd, hi, sh, pressed, hovered, gloss)
   if night.on then
     if base==CREAM_L or base==CREAM or base==WHITE or (base[1]>.77 and base[2]>.86 and base[3]>.8) then
       base=hovered and C(65,70,106) or night.key
       bd=hovered and PINK_D or night.edge
       hi=mix(base,night.frost,.12); sh=night.shade
     else hi=mix(base,hi,.23) end
+  elseif base==CREAM_L or base==WHITE then
+    base=hovered and WHITE or glass.dayKey
+    if bd==BORDER_LAV then bd=glass.dayEdge end
+    if sh==CREAM_D then sh=glass.dayLip end
   end
+  if base==PINK and not pressed then sh=glass.roseLip end
   local r = h >= 26 and 4 or 2
   rect(x + r, y, w - 2*r, h, bd)
   rect(x, y + r, w, h - 2*r, bd)
@@ -1269,11 +1370,10 @@ local function draw_keycap(x, y, w, h, base, bd, hi, sh, pressed, hovered)
     rect(x+1, y+r, 1, h-2*r, hi, 0.85)
     rect(x+r, y+h-3, w-2*r, 2, sh, 0.95)
     rect(x+w-2, y+r, 1, h-2*r, sh, 0.85)
-    if r==4 then
-      blit(glass.slot,366,100,40,40,x+2,y+2,w-4,h-4)
-      rect(x+3,y+2,w-6,1,ICE,.22)
+    glass:facet(x,y,w,h,base,gloss)
+    if glass.enabled and hovered and w>=12 and h>=10 then
+      rect(x+r,y+1,w-2*r,1,WHITE,.45)
     end
-    if hovered then blit(glass.slot,324,100,40,40,x,y,w,h) end
   else
     rect(x+r, y+1, w-2*r, 2, sh, 0.70)
     rect(x+1, y+r, 1, h-2*r, sh, 0.65)
@@ -1306,24 +1406,45 @@ end
 -- ============================================================================
 --  6.  Draw true-dB LED VU meter helper
 -- ============================================================================
+-- Bake both ramps once. TRACKS, VU, SCOPE and routing share the colour of
+-- each dB position while retaining their own scales, hold and clip rules.
+do
+  local function palette(low,mid,high,pink,above,idle,head)
+    local shades={idle=idle,head=head}
+    for i=0,128 do
+      local v=i/128
+      if v<.48 then shades[i]=mix(low,mid,v/.48)
+      elseif v<.71 then shades[i]=mix(mid,high,(v-.48)/.23)
+      elseif v<meter_db_norm(0) then
+        local t=(v-.71)/(meter_db_norm(0)-.71)
+        shades[i]=mix(high,pink,t*t*(3-2*t))
+      else shades[i]=mix(pink,above,(v-meter_db_norm(0))/(1-meter_db_norm(0))) end
+    end
+    return shades
+  end
+  glass.dayBars=palette(C(90,176,247),C(78,215,247),C(135,183,255),C(255,152,193),
+    C(255,102,158),C(74,76,124),C(98,65,107))
+  glass.nightBars=palette(C(72,171,239),C(87,232,245),C(134,189,255),C(255,159,206),
+    C(255,117,170),C(54,65,102),C(85,59,91))
+end
+
 local function draw_true_vu(bar_x, nseg, seg_w, seg_step, y, dbv, pk_db, clipped, ch_lbl, h)
   h = h or 10
-  px(ch_lbl, bar_x - 14, y + floor((h - 7) / 2), 1, LAV, 0.92)
+  if ch_lbl~="" and not fit:letter(ch_lbl,bar_x-14,y,12,h,7,ICE,0) then
+    px(ch_lbl,bar_x-14,y+floor((h-7)/2),1,ICE)
+  end
   local norm = meter_db_norm(dbv)
   local pk_n = meter_db_norm(pk_db)
   local zero_n = meter_db_norm(0) -- exact 0 dB position (~0.889)
+  local bars = night.on and glass.nightBars or glass.dayBars
   for i = 1, nseg do
     local p = (i - 0.5) / nseg
     local sx = bar_x + (i - 1) * seg_step
     if norm > 0 and p <= norm then
-      local col
-      if p < 0.62 then col = mix(MINT, YELLOW_L, p / 0.62)
-      elseif p < zero_n then col = mix(YELLOW_L, YELLOW, (p - 0.62) / (zero_n - 0.62))
-      else col = mix(PINK, CORAL, clamp((p - zero_n) / (1 - zero_n), 0, 1)) end
-      rect(sx, y, seg_w, h, col)
-      rect(sx, y, seg_w, 1, WHITE, 0.30)
+      rect(sx, y, seg_w, h, bars[floor(p*128+.5)])
+      rect(sx, y, seg_w, 1, WHITE, 0.21)
     else
-      rect(sx, y, seg_w, h, p >= zero_n and C(84, 52, 86) or LCDDIM)
+      rect(sx, y, seg_w, h, p >= zero_n and bars.head or bars.idle)
     end
   end
   if pk_db > METER_MIN + 1 then
@@ -1333,7 +1454,7 @@ local function draw_true_vu(bar_x, nseg, seg_w, seg_step, y, dbv, pk_db, clipped
   -- tiny clip LED cap at right end
   if clipped then
     rect(bar_x + nseg * seg_step + 1, y, 4, h, CORAL)
-    rect(bar_x + nseg * seg_step + 2, y + 1, 2, 2, WHITE, 0.65)
+    if h>=4 then rect(bar_x + nseg * seg_step + 2, y + 1, 2, 2, WHITE, 0.65) end
   end
 end
 
@@ -1351,6 +1472,7 @@ end
 --@@LIBRARIES@@
 --@@LIBRARY@@
 --@@TRANSFER@@
+--@@TRACK_MIX@@
 --@@SAMPLES@@
 --@@COMPARE@@
 --@@PROJECT_MEDIA@@
@@ -1358,6 +1480,8 @@ end
 --@@TOUCHED@@
 --@@TEMPO@@
 --@@DOCK@@
+--@@FX_INPUTS@@
+--@@POCKET@@
 
 -- A single latch in the stage ribbon. This is session UI, never a project
 -- setting, a window resize, or a request to hide the script itself.
@@ -1376,7 +1500,7 @@ function fit:foldKey(cx,y,mx,my,click,down)
     if i<3 then rect(cx-w+8,ty+5,2*w-16,1,base,.95) end
   end
   rect(cx-21,y+23,42,1,ink)
-  local cy=y+6+(hot and down and 1 or 0)
+  local cy=y+3+(hot and down and 1 or 0)
   for d=-1,1,2 do
     for j=0,3 do
       local x=cx+d*(12+j*4)
@@ -1389,14 +1513,29 @@ function fit:foldKey(cx,y,mx,my,click,down)
       rect(cx+d*i*2-1,cy+5+dy,3,2,ink,.84)
     end
   end
+  if not self.thinBar and not self:letter(lit and "BACK" or "TOOLS",cx-25,cy+9,50,11,9,hot and WHITE or ink) then
+    px_c(lit and "BACK" or "TOOLS",cx,cy+11,1,hot and WHITE or ink)
+  end
   if hot then
     work.hover=lit and "RESTORE DECK" or "FOCUS WORKSPACE"
-    if click then self:setFocus(not lit) end
+    if click then
+      local gs=work.pageStates.GLOBAL_SEARCH
+      if lit and gs and gs.open then work:globalCollapse() end
+      self:setFocus(not lit)
+    end
   end
 end
 
 --  7.  Full-size layout (660x462 — floating window)
 -- ============================================================================
+function work:deckCommand(cmd)
+  local p=self.fxRack.pendingSolo
+  if (p and p.s.project==self.proj or self.soloRecoveryFailed) and
+      (cmd==CMD_SAVE or cmd==CMD_REC and reaper.GetPlayState()&4==0) then
+    return self:notice(p and "SOLO PENDING" or "CHECK SOLO")
+  end
+  reaper.Main_OnCommand(cmd,0)
+end
 local function draw_full(now, dt, key_ch)
   local st = read_timing_state(now)
   local master, master_muted = update_meters(dt)
@@ -1422,12 +1561,13 @@ local function draw_full(now, dt, key_ch)
 
   local F_SEEK = { x = 264, y = 158, w = 344, h = 28 }
   local F_BPM  = { x = 478, y = 72, w = 158, h = 38 }
-  local hot_seek = inside(F_SEEK, mx, my)
+  local over_seek = inside(F_SEEK, mx, my)
+  local hot_seek = over_seek and not st.recing and st.projlen>0
   local hot_bpm  = inside(F_BPM, mx, my)
 
   if clicked then
     if hot_win and hot_win.id == "close" then closeDeck((GFX.mouse_cap & 8)~=0); return end
-    if hot_btn then reaper.Main_OnCommand(hot_btn.cmd, 0) end
+    if hot_btn then work:deckCommand(hot_btn.cmd) end
     if hot_tab then
       if hot_tab.id == "hero" then
         if view_mode == "hero" then hero_idx = (hero_idx % #GALLERY) + 1 else view_mode = "hero" end
@@ -1439,7 +1579,7 @@ local function draw_full(now, dt, key_ch)
     end
     if hot_seek then drag_mode = "f_seek" end
   end
-  if not down and drag_mode == "f_seek" then drag_mode = nil end
+  if drag_mode=="f_seek" and (not down or st.recing) then drag_mode=nil end
   if drag_mode == "f_seek" and st.projlen > 0 then
     seek_to(clamp((mx - 268) / 336, 0, 1) * st.projlen)
   end
@@ -1450,7 +1590,8 @@ local function draw_full(now, dt, key_ch)
   if hot_win then status, status_c = (hot_win.id == "close") and "HIDE / SHIFT: QUIT" or "WINDOW", RASPBERRY
   elseif hot_btn then status, status_c = hot_btn.tip, DEEP
   elseif hot_tab then status, status_c = (hot_tab.id == "debut") and "VIEW: DEBUT ANIMATION" or "VIEW: HERO ART", PLUM
-  elseif hot_seek then status, status_c = "CLICK / DRAG: SEEK", RASPBERRY
+  elseif over_seek and st.recing then status, status_c = "REC LOCK", RASPBERRY
+  elseif hot_seek then status, status_c = "SEEK "..fmt_time(clamp((mx-268)/336,0,1)*st.projlen), RASPBERRY
   end
   status = work:tempoTip(hot_bpm,st,mx,F_BPM) or work.beatHover or work:hint(status,false,now)
   status = work:truncate(status,340)
@@ -1468,7 +1609,7 @@ local function draw_full(now, dt, key_ch)
   if not fit.singlePage or not (fit.mcp and canvas.wheelTheme) then
     px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
     if not fit.singlePage or not (fit.mcp or canvas.wheelTheme) then
-      px("V5.0.1", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+      px("V5.1P4", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
     end
   end
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
@@ -1529,10 +1670,11 @@ local function draw_full(now, dt, key_ch)
   for _, t in ipairs(TABS) do
     local active, hov = (view_mode == t.id), (hot_tab == t)
     local pressed = hov and down
-    local base = active and YELLOW or (night.on and night.key or (hov and WHITE or CREAM_L))
-    if pressed then base = active and YELLOW_D or CREAM_D end
-    draw_keycap(t.x, t.y, t.w, t.h, base, active and YELLOW_D or (hov and PINK_D or BORDER_ROSE),
-                active and YELLOW_L or WHITE, active and YELLOW_D or CREAM_D, pressed,hov)
+    local base = active and (night.on and YELLOW or PINK) or (night.on and night.key or (hov and WHITE or CREAM_L))
+    local edge=night.on and YELLOW_D or PINK_D
+    if pressed then base = active and edge or CREAM_D end
+    draw_keycap(t.x, t.y, t.w, t.h, base, active and edge or (hov and PINK_D or BORDER_ROSE),
+                active and (night.on and YELLOW_L or PINK_LL) or WHITE, active and edge or CREAM_D, pressed,hov,.55)
     local tw, iw = px_w(t.label, 2), spr_w(t.icon, 2)
     local cx0 = t.x + floor((t.w - (iw + 6 + tw)) / 2) + (pressed and 1 or 0)
     spr(t.icon, cx0, t.y + 9 + (pressed and 1 or 0), 2, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
@@ -1542,7 +1684,7 @@ local function draw_full(now, dt, key_ch)
   rect(74, 394, 6, 6, MINT, 0.7)
   rect(74, 394, 2, 2, WHITE, 0.7)
 
-  blit(glass.slot,216,50,224,48,266,66,207,47)
+  glass:clock(266,66,207,47)
   -- LCD
   px_sh(fmt_time(st.pos), 279, 75, st.pos >= 6000 and 2 or 3, IVORY, 2, 2, C(12, 9, 26), 0.85)
   px("BAR", 279, 104, 1, PERI, 0.85)
@@ -1561,19 +1703,9 @@ local function draw_full(now, dt, key_ch)
 
   work:plate(st,F_BPM,hot_bpm,mx,now)
 
-  -- Pin the stripe texture. Only the project progress edge moves.
   do
     local f = (st.projlen > 0) and clamp(st.pos / st.projlen, 0, 1) or 0
-    local fw = floor(336 * f + 0.5)
-    if fw > 0 then
-      rect(268, 166, fw, 12, PINK); rect(268, 166, fw, 1, PINK_LL, 0.8); rect(268, 176, fw, 2, PINK_D, 0.95)
-      local bx = 0
-      while bx < fw do
-        local x0, x1 = max(0, bx), min(fw, bx + 3)
-        if x1 > x0 then rect(268 + x0, 167, x1 - x0, 9, PINK_L, 0.85) end
-        bx = bx + 8
-      end
-    end
+    glass:progress(268,166,336,12,f,18,hot_seek and clamp((mx-268)/336,0,1))
     px_r(string.format("%d%%", floor(f * 100 + 0.5)), 640, 168, 1, night:ink(PLUM))
   end
 
@@ -1634,10 +1766,12 @@ local function draw_full(now, dt, key_ch)
   spr("heart", 596, 259, 3, night.on and C(149,137,172) or LAV, 0.85)
 
   -- True dB SIGNAL
+  glass:readout(268,305,374,117,true)
   px("SIGNAL", 276, 309, 1, LAV)
-  local pk_max = max(vuL, vuR)
-  local db_s = (pk_max <= -59.5) and "-INF DB" or (fmt_db(min(pk_max, 12)) .. " DB")
-  px_r(master_muted and "MASTER MUTED" or ("MASTER  " .. db_s), 634, 309, 1, master_muted and CORAL or MIST, 0.95)
+  if clicked and mx>=274 and mx<634 and my>=305 and my<350 then work:resetMasterPeak() end
+  local db_s=fmt_db(max(pkL,pkR)).." DB"
+  px_r(master_muted and "MASTER MUTED" or ("MASTER  " .. db_s), 634, 309, 1,
+       (master_muted or clipL or clipR) and glass.alarmInk or MIST, 0.95)
   draw_true_vu(296, 39, 7, 8, 322, vuL, pkL, clipL, "L", 10)
   draw_true_vu(296, 39, 7, 8, 336, vuR, pkR, clipR, "R", 10)
 
@@ -1648,7 +1782,7 @@ local function draw_full(now, dt, key_ch)
   work:text(status,20,443,340,night:ink(status_c))
   px_r(work.scope.open and "PROJECTED" or tr and ("SCOPE TR "..floor(get_tr_num(tr,"IP_TRACKNUMBER",1))) or "SCOPE",466,443,1,night:ink(PLUM),.95)
   px_c("V STAGE", 511, 443, 1, night.on and PINK or RASPBERRY)
-  px_r(fmt_srate(st.srate), 650, 443, 1, PLUM)
+  px_r(fmt_srate(st.srate), 650, 443, 1, night:ink(PLUM))
 end
 
 -- ============================================================================
@@ -1659,8 +1793,9 @@ local DK_W, DK_H = 926, 260
 -- Allocate new columns only to the LCD, the transport and the channel strip.
 -- The positions below are absolute on every resize, never incremental.
 function fit:controls()
-  if self.lastWidth==self.bw and self.lastTabs==self.tabW then return end
-  self.lastWidth,self.lastTabs=self.bw,self.tabW
+  local narrow=self.pocket and self.ww<470*self.ratio
+  if self.lastWidth==self.bw and self.lastTabs==self.tabW and self.lastNarrow==narrow and self.lastStrip==self.strip then return end
+  self.lastWidth,self.lastTabs,self.lastNarrow,self.lastStrip=self.bw,self.tabW,narrow,self.strip
   local a,b,e=self.middle,self.side,self.extra
   for i,k in ipairs(CBTNS) do
     local dx=floor(a*(i-1)/5)
@@ -1682,9 +1817,10 @@ function fit:controls()
   local step=30+min(38,floor(b*.14))
   for i,k in ipairs({C_TR_ARM,C_TR_MUTE,C_TR_SOLO,C_TR_FX}) do
     k.x=666+a+step*(i-1)
-    k.w=step-3+(i==4 and 9 or 0)
+    k.w=step-3+(i==4 and (narrow and 21 or 9) or 0)
   end
-  local pan=min(84,floor(b*.22))
+  -- Four characters (R100 / DUAL) must survive the single-row docker.
+  local pan=min(84,floor(b*.22))+(self.strip and narrow and 14 or 0)
   C_TR_VOL.x,C_TR_VOL.w=666+a,152+b-pan
   C_TR_PAN.x,C_TR_PAN.w=824+e-pan,42+pan
 end
@@ -1711,7 +1847,7 @@ function fit:backdrop(slot)
 end
 
 function fit:miniTransport(st,mx,my,clicked,down)
-  local play=st.active and not st.paused
+  local play=st.active
   for i=0,1 do
     local x=8+i*38
     local hot=mx>=x and mx<x+35 and my>=2 and my<25
@@ -1724,8 +1860,14 @@ function fit:miniTransport(st,mx,my,clicked,down)
   end
   local time=fmt_time(st.pos)
   local d=px_w(time,2)<=99 and 2 or 1
-  px_sh(time,91,d==2 and 7 or 10,d,WHITE,1,1,DEEP,.55)
-  if st.recing then
+  if not self:letter(time,90,2,100,23,15,WHITE,0) then px_sh(time,91,d==2 and 7 or 10,d,WHITE,1,1,DEEP,.55) end
+  if st.recing and self.legends then
+    -- The wrapped ribbon has less space than the single-line one. Give
+    -- all three letters the badge width, including the dot's old column.
+    local width=self.thinBar and 65 or 37
+    rect(193,5,width,18,LCDBG,.95)
+    self:letter("REC",193,5,width,18,9,PINK_L)
+  elseif st.recing then
     rect(193,6,37,16,LCDBG,.95)
     rect(198,11,6,6,PINK)
     px("REC",208,10,1,PINK_L)
@@ -1733,11 +1875,41 @@ function fit:miniTransport(st,mx,my,clicked,down)
 end
 
 function work:workspace(tr,now)
+  if fit.pageKeysOnly then return self:pageKeys(tr) end
+  local r=reaper
+  local d=self.cargo
+  if d then
+    d.lastSlot,d.keepSlot=d.keepSlot,nil
+    -- Basket and KEEP previews return before dropFrame. They still replace
+    -- the last track or gap the user saw, just like any other hover frame.
+    if self.down then d.shownTrack,d.shownGap,d.shownGroup,d.shownBlock=nil,nil,nil,nil end
+    -- Draw temporary destinations on the first drag frame, so even a
+    -- quick gesture has a visible target to check on button-up.
+    self:dropMotion(d)
+    if (r.GetPlayState()&4)~=0 then d.recording=true end
+  end
   if self.activeRack then
     self.rackNext=nil
   elseif fit.rackH>0 then
     self:rack(tr,now)
+    if d and self.cargo==d and d.keepSlot and self.down then
+      self:hideClip()
+      if self.ghostActive and r.TrackCtl_SetToolTip then
+        r.TrackCtl_SetToolTip("",0,0,false)
+        self.ghostActive,d.tip=nil,nil
+      end
+      local hint=d.keepSlot==0 and "SLOT IN USE" or "KEEP IN SLOT "..d.keepSlot
+      self:dropBanner(hint,d.label,d.keepSlot~=0)
+      return
+    end
     self:dropFrame()
+    -- A released gesture has already lost its temporary hit map. Replace
+    -- that list now instead of showing the old drop strip for one frame.
+    if d and d.moved and not self.cargo and not self.activeRack and self.singlePage and self:same() then
+      self.wheel,self.left,self.right,self.rackNext=0,false,false,nil
+      self:rack(self:target(),now)
+    end
+    self:drawDropResult(now)
   else
     if self.rackWide then self.wideOffsets=self.offsets;self.offsets={0,0,0} end
     self.rackNext,self.rackWide=nil,nil
@@ -1747,6 +1919,7 @@ end
 
 local function draw_compact(now, dt, key_ch)
   fit:controls()
+  fit.legends=fit.pocket and {} or nil
   local center,side,extra=fit.middle,fit.side,fit.extra
   local cw, ch = DK_W+extra, DK_H
   local st = read_timing_state(now)
@@ -1776,7 +1949,7 @@ local function draw_compact(now, dt, key_ch)
     end
   end
 
-  local loop_on  = get_toggle(CMD_LOOP)
+  local loop_on  = work:repeatInfo(st,get_toggle(CMD_LOOP))
   local click_on = get_toggle(CMD_CLICK)
   local dirty    = is_dirty()
 
@@ -1789,11 +1962,11 @@ local function draw_compact(now, dt, key_ch)
     if key_ch>=97 and key_ch<=122 then key_ch=key_ch-32 end
     if fit.focused and (key_ch==82 or key_ch==77 or key_ch==83) then
       work:notice(string.char(key_ch).." / RESTORE DECK")
-    elseif key_ch == 32 then reaper.Main_OnCommand(st.playing and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
-    elseif key_ch == 82 then reaper.Main_OnCommand(CMD_REC, 0)       -- R
+    elseif key_ch == 32 then reaper.Main_OnCommand(st.active and CMD_PAUSE or CMD_PLAY, 0) -- SPACE
+    elseif key_ch == 82 then work:deckCommand(CMD_REC)              -- R
     elseif key_ch == 76 then reaper.Main_OnCommand(CMD_LOOP, 0)      -- L
-    elseif key_ch == 77 then if tr then set_tr_num(tr, "B_MUTE", tr_mute >= 0.5 and 0 or 1) end
-    elseif key_ch == 83 then if tr then set_tr_num(tr, "I_SOLO", tr_solo > 0 and 0 or 2) end
+    elseif key_ch == 77 then tr_mute=work:mixButton(tr,"B_MUTE",tr_mute>=.5 and 0 or 1) or tr_mute
+    elseif key_ch == 83 then tr_solo=work:mixButton(tr,"I_SOLO",tr_solo>0 and 0 or 2) or tr_solo
     elseif key_ch == 1818584692 then jump_bars(-1, st)   -- Left arrow
     elseif key_ch == 1919379572 then jump_bars(1, st)    -- Right arrow
     elseif key_ch == 30064 then step_track(-1)           -- Up arrow
@@ -1810,10 +1983,17 @@ local function draw_compact(now, dt, key_ch)
   local rclicked = rdown and not was_rdown
   local wheel = GFX.mouse_wheel or 0
   if wheel ~= 0 then GFX.mouse_wheel = 0 end
-  if work.sampleSplit then rclicked,wheel=false,0 end
+  if work.sampleSplit or work.mixCapture then rclicked,wheel=false,0 end
+  if work.cargo and work.cargo.kind~="SAMPLE" and my<260 then wheel=0 end
+  if work.mixCapture then clicked=false end
   was_down, was_rdown = down, rdown
   local rack=work.activeRack
   if rack then
+    -- SAVE, REC and edits on the strip must see the mix the user made,
+    -- never the temporary Wet / mute values of an exclusive rack solo.
+    if rack.monitor and my<260 and (clicked or rclicked or wheel~=0) and not work.fxRack.unlisten(rack) then
+      clicked,rclicked,wheel=false,false,0
+    end
     rack.input={mx,my,clicked,rclicked,down,shift,wheel}
     rack.copy=(cap & 4)~=0
     if rack.drag or my>=260 then
@@ -1821,25 +2001,26 @@ local function draw_compact(now, dt, key_ch)
     end
   end
 
-  local function dbl(id)
-    if last_click_id == id and (now - last_click_t) < 0.34 then
-      last_click_id = nil; return true
-    end
-    last_click_id, last_click_t = id, now
-    return false
-  end
-
   local hot_btn, hot_tab, hot_pill, hot_win
   for _, b in ipairs(CBTNS) do if inside(b, mx, my) then hot_btn = b end end
   for _, t in ipairs(CTABS) do if inside(t, mx, my) then hot_tab = t end end
   for _, p in ipairs(CPIL)  do if inside(p, mx, my) then hot_pill = p end end
+  local undo
+  if not fit.focused and reaper.Undo_CanUndo2 then
+    local ok,name=pcall(reaper.Undo_CanUndo2,0)
+    if ok and type(name)=="string" and name~="" then undo=name end
+  end
+  local noUndo=reaper.Undo_CanUndo2 and not undo
+  local oldUndo=work.undoPreview
+  work.undoPreview=hot_pill and hot_pill.id=="undo" and undo or nil
   local close_zone = (mx >= 870+extra and mx <= 924+extra and my >= 0 and my <= 28)
   if close_zone and inside(CCLOSE_BTN, mx, my) then hot_win = CCLOSE_BTN end
 
   local hot_art    = inside(C_ART, mx, my)
   local hot_bpm    = inside(C_BPM, mx, my)
   local hot_vstage = inside(C_VSTAGE, mx, my)
-  local hot_seek   = inside(C_SEEK, mx, my) and (not work:hasMap() or my<151)
+  local over_seek  = inside(C_SEEK, mx, my) and (not work:hasMap() or my<151)
+  local hot_seek   = over_seek and not st.recing and st.projlen>0
   local hot_pin = mx>=C_TR_TITLE.x+C_TR_TITLE.w-39 and mx<C_TR_TITLE.x+C_TR_TITLE.w and my>=175 and my<194
   local hot_prev   = inside(C_TR_PREV, mx, my)
   local hot_next   = inside(C_TR_NEXT, mx, my)
@@ -1850,12 +2031,16 @@ local function draw_compact(now, dt, key_ch)
   local hot_fx     = inside(C_TR_FX, mx, my)
   local hot_vol    = inside(C_TR_VOL, mx, my)
   local hot_pan    = inside(C_TR_PAN, mx, my)
+  local dual=work:dualPan(tr)
+  if work.mixTap and (rclicked or wheel~=0 or clicked and not hot_pan and not hot_vol) then work:flushMixTap() end
 
   -- Right-click actions
   if rclicked then
+    if tr and hot_vol then tr_vol=work:mixButton(tr,"D_VOL",1) or tr_vol end
+    if tr and hot_pan then tr_pan=work:mixButton(tr,"D_PAN",0) or tr_pan end
     if hot_art then if night.on then night.alt=nil else advance_art(-1) end end
     if hot_vstage then reaper.Main_OnCommand(CMD_MIXER, 0) end
-    if hot_title then work.page="FAV" end
+    if hot_title and not fit.noMeter then work.page="FAV" end
   end
 
   -- Left-click actions
@@ -1869,7 +2054,7 @@ local function draw_compact(now, dt, key_ch)
       end
       if not night.on or night.alt then advance_art(1) end
     end
-    if hot_btn then reaper.Main_OnCommand(hot_btn.cmd, 0) end
+    if hot_btn then work:deckCommand(hot_btn.cmd) end
     if hot_screen then
       if view_mode == "debut" then view_mode = "hero"; hero_idx = 1
       else hero_idx = (hero_idx % #GALLERY) + 1 end
@@ -1879,62 +2064,49 @@ local function draw_compact(now, dt, key_ch)
         if view_mode == "hero" then hero_idx = (hero_idx % #GALLERY) + 1 else view_mode = "hero" end
       else view_mode = "debut" end
     end
-    if hot_pill then reaper.Main_OnCommand(hot_pill.cmd, 0) end
+    if hot_pill and not (hot_pill.id=="undo" and noUndo) then
+      if hot_pill.id=="undo" and oldUndo and oldUndo~=undo then work:notice("UNDO CHANGED")
+      else work:deckCommand(hot_pill.cmd) end
+    end
     if hot_vstage and not st.recing then handle_tap(now) end
-    if hot_seek and not st.recing then drag_mode = "seek" end
-    if hot_pin then work:pin(tr) end
+    if hot_seek then drag_mode = "seek" end
+    if hot_pin and (tr or work.lock) then work:pin(tr) end
     if hot_prev then step_track(-1) end
     if hot_next then step_track(1) end
-    if hot_arm and tr then set_tr_num(tr, "I_RECARM", tr_arm >= 0.5 and 0 or 1) end
-    if hot_mute and tr then set_tr_num(tr, "B_MUTE", tr_mute >= 0.5 and 0 or 1) end
-    if hot_solo and tr then set_tr_num(tr, "I_SOLO", tr_solo > 0 and 0 or 2) end
+    if hot_arm and tr then tr_arm=work:mixButton(tr,"I_RECARM",tr_arm>=.5 and 0 or 1) or tr_arm end
+    if hot_mute and tr then tr_mute=work:mixButton(tr,"B_MUTE",tr_mute>=.5 and 0 or 1) or tr_mute end
+    if hot_solo and tr then tr_solo=work:mixButton(tr,"I_SOLO",tr_solo>0 and 0 or 2) or tr_solo end
     if hot_fx and tr then reaper.TrackFX_Show(tr,0,1) end
-    if hot_vol and tr then
-      if dbl("vol") then set_tr_num(tr, "D_VOL", 1.0)
-      else drag_mode = "vol" end
-    end
-    if hot_pan and tr then
-      if dbl("pan") then set_tr_num(tr, "D_PAN", 0.0)
-      else drag_mode = "pan" end
-    end
+    if hot_vol and tr then work:beginMixDrag(tr,"D_VOL",C_TR_VOL,mx,shift,now) end
+    if hot_pan and tr then work:beginMixDrag(tr,"D_PAN",C_TR_PAN,mx,shift,now) end
   end
 
-  if not down and drag_mode~="bpm" then drag_mode = nil end
+  if work.mixDrag then wheel=0 end
+  -- A take can start from the host while the mouse is still down. Do
+  -- not resume that old drag on the first stopped frame.
+  if (not down and drag_mode~="bpm") or (st.recing and drag_mode=="seek") then drag_mode=nil end
 
   work:tempoInput(st,C_BPM,now,mx,my,clicked,rclicked,down,wheel)
   work:beatInput(st,mx,my,clicked,rclicked,wheel,shift,false)
 
   -- Continuous drags
-  if drag_mode == "seek" and st.projlen > 0 and not st.recing then
+  if drag_mode == "seek" and st.projlen > 0 then
     seek_to(seek_fraction(mx) * st.projlen)
-  elseif drag_mode == "vol" and tr then
-    local n = clamp((mx - (C_TR_VOL.x + 4)) / (C_TR_VOL.w - 8), 0, 1)
-    set_tr_num(tr, "D_VOL", fader_norm_to_vol(n))
-    tr_vol = fader_norm_to_vol(n)
-  elseif drag_mode == "pan" and tr then
-    local n = clamp((mx - C_TR_PAN.x) / C_TR_PAN.w, 0, 1) * 2 - 1
-    if abs(n) < 0.06 then n = 0 end -- center detent
-    set_tr_num(tr, "D_PAN", n)
-    tr_pan = n
   end
 
   -- Mouse wheel actions
   if wheel ~= 0 then
     local dir = (wheel > 0) and 1 or -1
-    if hot_vol and tr and not work.dragBpm then
-      local cur_db = (tr_vol > 0.0001) and amp_to_db(tr_vol) or FADER_MIN
-      local ndb = clamp(cur_db + dir * (shift and 2.0 or 0.5), FADER_MIN, FADER_MAX)
-      local nv = (ndb <= FADER_MIN + 0.05) and 0 or db_to_amp(ndb)
-      set_tr_num(tr, "D_VOL", nv); tr_vol = nv
-    elseif hot_pan and tr then
-      local np = clamp(tr_pan + dir * (shift and 0.2 or 0.05), -1, 1)
-      if abs(np) < 0.03 then np = 0 end
-      set_tr_num(tr, "D_PAN", np); tr_pan = np
+    if (hot_vol or hot_pan) and tr and not drag_mode then
+      work:nudgeMix(tr,hot_vol and "D_VOL" or "D_PAN",cap,wheel,now)
     elseif hot_seek then
       jump_bars(dir * (shift and 4 or 1), st)
     elseif hot_title or hot_prev or hot_next then
       step_track(-dir)
     end
+  end
+  if tr and (clicked or wheel~=0) and (hot_vol or hot_pan) then
+    tr_vol,tr_pan=get_tr_num(tr,"D_VOL",tr_vol),get_tr_num(tr,"D_PAN",tr_pan)
   end
 
   -- Contextual hover tip (displayed cleanly in the LCD subtitle slot — zero clutter!)
@@ -1946,11 +2118,14 @@ local function draw_compact(now, dt, key_ch)
   elseif hot_art then tip = string.format("ART %d/%d  %s  < / >",scene_idx,#BACKDROPS,BACKDROPS[scene_idx].label)
   elseif hot_screen then tip = "CLICK: NEXT MARINE CARD"
   elseif hot_tab then tip = (hot_tab.id == "debut") and "VIEW: DEBUT ANIM" or "CLICK: CYCLE 6 CARDS"
-  elseif hot_pill then tip = hot_pill.tip
-  elseif hot_vstage then tip = tap_msg or "CLICK: TAP / R-CLICK: MIX"
+  elseif hot_pill then tip = work:workflowTip(st,hot_pill,click_on,dirty,undo)
+  elseif hot_vstage then tip = st.recing and "REC LOCK / RIGHT MIX" or tap_msg or "CLICK: TAP / R-CLICK: MIX"
+  elseif over_seek and st.recing then tip = "REC LOCK"
   elseif hot_seek then
     local sf = seek_fraction(mx)
     tip = "SEEK " .. fmt_time(sf * st.projlen)
+  elseif not tr and (hot_arm or hot_mute or hot_solo or hot_vol or hot_pan or hot_fx or hot_pin and not work.lock) then
+    tip=work.lock and "PIN MISSING" or "SELECT A TRACK"
   elseif hot_pin then tip=work.lock and "UNPIN / FOLLOW TRACK" or "PIN CURRENT TRACK"
   elseif hot_prev then tip = "PREV TRACK"
   elseif hot_next then tip = "NEXT TRACK"
@@ -1958,14 +2133,16 @@ local function draw_compact(now, dt, key_ch)
   elseif hot_mute then tip = tr_mute >= 0.5 and "UNMUTE TRACK (M)" or "MUTE TRACK (M)"
   elseif hot_solo then tip = tr_solo > 0 and "UNSOLO TRACK (S)" or "SOLO TRACK (S)"
   elseif hot_fx then tip = tr_fx_n > 0 and string.format("OPEN FX (%d)", tr_fx_n) or "ADD FX"
-  elseif hot_vol then tip = "VOL: DRAG/WHL, DBL=0DB"
-  elseif hot_pan then tip = "PAN: DRAG/WHL, DBL=C"
-  elseif hot_title then tip = "WHEEL TRACK / RIGHT FAV"
+  elseif hot_vol or hot_pan then
+    tip=hot_pan and dual or (hot_vol and "VOL " .. work.mixDb(tr_vol).." DB" or "PAN "..work.mixPan(tr_pan))
+    tip=tip..(hot_pan and dual and " / USE REAPER" or " / SHIFT FINE / RIGHT RESET")
+  elseif hot_title then tip = fit.noMeter and "WHEEL TRACK" or "WHEEL TRACK / RIGHT FAV"
   elseif tap_msg then tip = tap_msg end
 
-  tip = work:tempoTip(hot_bpm,st,mx,C_BPM) or work.beatHover or work:hint(tip,hot_bpm,now)
+  tip = work:tempoTip(hot_bpm,st,mx,C_BPM) or work:hint(work:beatTip(st,work.beatHover or tip),hot_bpm,now)
+  tip=work:mixHint() or tip
   -- ---------------- backdrop + baked compact bg
-  rect(0, 0, cw,fit.focused and 28 or ch, C(228, 218, 233))
+  rect(0, 0, cw,fit.focused and 28 or ch, C(217, 226, 246))
   if night.on then
     fit:backdrop(night.face)
     if not fit.focused then
@@ -1978,6 +2155,15 @@ local function draw_compact(now, dt, key_ch)
     end
   elseif BACKDROPS[scene_idx].slot ~= -1 then
     fit:backdrop(BACKDROPS[scene_idx].slot)
+    -- The centre illustration is baked into the skin. Fade only its
+    -- edges under the LCD readouts, keeping the middle and wings clear.
+    if not fit.focused and GFX.gradrect then
+      local ink=C(42,35,84)
+      GFX.gradrect(308+center,34,68,80,ink[1],ink[2],ink[3],0,0,0,0,.28/68)
+      GFX.gradrect(376+center,34,97,80,ink[1],ink[2],ink[3],.28,0,0,0,-.28/97)
+      GFX.gradrect(516+center,34,94,80,ink[1],ink[2],ink[3],0,0,0,0,.28/94)
+      GFX.gradrect(610+center,34,52,80,ink[1],ink[2],ink[3],.28,0,0,0,-.28/52)
+    end
     if hot_art then
       rect(462+center,146,76,13,DEEP,0.76)
       px_c("<  ART " .. scene_idx .. "/" .. #BACKDROPS .. "  >",500+center,149,1,WHITE)
@@ -1987,17 +2173,22 @@ local function draw_compact(now, dt, key_ch)
   end
 
   -- ---------------- title bar (embedded — NO fake window buttons!)
+  glass:header()
   if fit.focused then
     fit:miniTransport(st,mx,my,clicked,down)
   else
     rect(10, 7, 14, 14, YELLOW_D); rect(11, 8, 12, 12, YELLOW)
     rect(11, 8, 12, 2, YELLOW_L); rect(11, 18, 12, 2, C(222, 178, 44))
     spr("heart", 13, 11, 1, RASPBERRY)
-    px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
-    local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
-    px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
-    if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
-      px("V5.0.1", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+    if fit.legends then
+      if not fit.nano then fit:letter(night.on and "MIDNIGHT" or "HOT DEBUT",30,1,205,26,15,WHITE,0) end
+    else
+      px_sh(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 28, 7, 2, WHITE, 2, 2, DEEP, 0.22)
+      local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
+      px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
+      if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
+        px("V5.1P4", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+      end
     end
   end
   -- FIND ALL keycap (collapsible unified search in the rack area below).
@@ -2005,7 +2196,7 @@ local function draw_compact(now, dt, key_ch)
   if work.globalEntryButton then entryClick=work:globalEntryButton(mx,my,clicked,down) or false end
   local TWc = { { 318, 8, 0.0 }, { 334, 17, 1.7 }, { 540+center, 15, 4.2 } }
   for i = 1, #TWc do
-    if not work.globalEntryBox or TWc[i][1]>work.globalEntryBox.x+80 then
+    if not fit.legends and (not work.globalEntryBox or TWc[i][1]>work.globalEntryBox.x+80) then
       spr("spark", TWc[i][1], TWc[i][2], 1, WHITE, 0.5)
     end
   end
@@ -2014,10 +2205,11 @@ local function draw_compact(now, dt, key_ch)
   if close_zone then
     draw_winbtn(CCLOSE_BTN, hot_win == CCLOSE_BTN, down and hot_win == CCLOSE_BTN)
   else
-    rect(856+extra, 6, 60, 15, WHITE, 0.28)
-    frame(856+extra, 6, 60, 15, WHITE, 0.58, 1)
-    spr("heart5", 861+extra, 11, 1, WHITE, 0.9)
-    px("DECK", 870+extra, 10, 1, WHITE, 0.95)
+    rect(856+extra, 6, 60, 15, night.on and night.bg or LCDBG, .68)
+    frame(856+extra, 6, 60, 15, ICE, .48, 1)
+    if fit.thinBar then spr("heart5",881+extra,9,2,PINK_L)
+    else spr("heart5",861+extra,11,1,PINK_L) end
+    if not fit.thinBar and not fit:letter("DECK",869+extra,6,36,15,9,WHITE) then px("DECK", 870+extra, 10, 1, WHITE) end
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
@@ -2028,64 +2220,76 @@ local function draw_compact(now, dt, key_ch)
 
   if fit.focused then
     local x=st.recing and 235 or 193
-    work:deckHint(tip,x,10,293-x,WHITE,now)
+    work:deckHint(not (st.recing and fit.thinBar) and tip,x,10,min(293,work.globalEntryBox and work.globalEntryBox.x-5 or 293)-x,WHITE,now)
     work:input(mx,my,clicked,rclicked,down,shift,wheel)
     if entryClick then work:globalEntryClick() end
     work:workspace(tr,now)
     return
   end
 
-  -- ---------------- handheld screen (164x164 pastel spotlight MARINE)
-  local SX, SY = 30, 50
-  if view_mode == "debut" and IMG_LOOP[1] ~= -1 then
-    local idx = floor(((now + 1.5) * 1000 / 90) % 24) + 1
-    blit(IMG_LOOP[idx], 0, 0, 214, 214, SX, SY, 164, 164)
-  elseif view_mode == "hero" then
-    local g = GALLERY[hero_idx]
-    if g and g.slot ~= -1 then blit(g.slot, g.sx, g.sy, g.sw, g.sh, SX, SY, 164, 164)
-    elseif IMG_HERO ~= -1 then blit(IMG_HERO, 0, 30, 415, 415, SX, SY, 164, 164) end
-  else
-    rect(SX, SY, 164, 164, MIST); spr("heart", SX + 75, SY + 75, 2, PINK)
-  end
-  for yy = SY, SY + 162, 3 do rect(SX, yy, 164, 1, C(40, 32, 68), 0.04) end
-  if night.on then rect(SX,SY,fit.dock and 164 or 214,fit.dock and 164 or 214,night.bg,.33) end
-  glass:screen(SX,SY,164)
-  rect(SX, SY, 164, 2, C(40, 32, 68), 0.22)
-  frame(SX - 3, SY - 3, 170, 170, PINK, 0.22, 2)
-
   local fills = (st.playing or st.recing) and 3 or (st.paused and 2 or 1)
-  for i = 1, 3 do
-    if i <= fills then spr("heart5", 29 + (i - 1) * 7, 217, 1, PINK)
-    else spr("heart5o", 29 + (i - 1) * 7, 217, 1, LAV, 0.55) end
-  end
-  local chud = night.on and view_mode=="debut" and "MIDNIGHT STAGE" or (view_mode == "debut") and "HOT DEBUT !!!" or (GALLERY[hero_idx] and GALLERY[hero_idx].label or "OFFICIAL HERO")
-  px_r(chud, 176, 217, 1, C(255, 236, 242), 0.95)
-  spr("batt", 182, 217, 1, MINT, 0.72)
+  if not fit.coverHidden then
+    -- ---------------- handheld screen (164x164 pastel spotlight MARINE)
+    local SX, SY = 30, 50
+    if view_mode == "debut" and IMG_LOOP[1] ~= -1 then
+      local idx = floor(((now + 1.5) * 1000 / 90) % 24) + 1
+      blit(IMG_LOOP[idx], 0, 0, 214, 214, SX, SY, 164, 164)
+    elseif view_mode == "hero" then
+      local g = GALLERY[hero_idx]
+      if g and g.slot ~= -1 then blit(g.slot, g.sx, g.sy, g.sw, g.sh, SX, SY, 164, 164)
+      elseif IMG_HERO ~= -1 then blit(IMG_HERO, 0, 30, 415, 415, SX, SY, 164, 164) end
+    else
+      rect(SX, SY, 164, 164, MIST); spr("heart", SX + 75, SY + 75, 2, PINK)
+    end
+    for yy = SY, SY + 162, 3 do rect(SX, yy, 164, 1, C(40, 32, 68), 0.04) end
+    if night.on then rect(SX,SY,fit.dock and 164 or 214,fit.dock and 164 or 214,night.bg,.33) end
+    glass:screen(SX,SY,164)
+    rect(SX, SY, 164, 2, C(40, 32, 68), 0.22)
+    frame(SX - 3, SY - 3, 170, 170, PINK, 0.22, 2)
 
-  for _, t in ipairs(CTABS) do
-    local active, hov = (view_mode == t.id), (hot_tab == t)
-    local pressed = hov and down
-    local base = active and YELLOW or (night.on and night.key or (hov and WHITE or CREAM_L))
-    if pressed then base = active and YELLOW_D or CREAM_D end
-    rect(t.x, t.y, t.w, t.h, active and YELLOW_D or (hov and PINK_D or BORDER_ROSE))
-    rect(t.x + 1, t.y + 1, t.w - 2, t.h - 2, base)
-    local tw, iw = px_w(t.label, 1), spr_w(t.icon, 1)
-    local cx0 = t.x + floor((t.w - (iw + 4 + tw)) / 2) + (pressed and 1 or 0)
-    spr(t.icon, cx0, t.y + 6 + (pressed and 1 or 0), 1, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
-    px(t.label, cx0 + iw + 4, t.y + 5 + (pressed and 1 or 0), 1, active and DEEP or night:ink(PLUM))
+    for i = 1, 3 do
+      if i <= fills then spr("heart5", 29 + (i - 1) * 7, 217, 1, PINK)
+      else spr("heart5o", 29 + (i - 1) * 7, 217, 1, LAV, 0.55) end
+    end
+    local chud = night.on and view_mode=="debut" and "MIDNIGHT STAGE" or (view_mode == "debut") and "HOT DEBUT !!!" or (GALLERY[hero_idx] and GALLERY[hero_idx].label or "OFFICIAL HERO")
+    px_r(chud, 176, 217, 1, C(255, 236, 242), 0.95)
+    spr("batt", 182, 217, 1, MINT, 0.72)
+
+    for _, t in ipairs(CTABS) do
+      local active, hov = (view_mode == t.id), (hot_tab == t)
+      local pressed = hov and down
+      local base = active and (night.on and YELLOW or PINK) or (night.on and night.key or (hov and WHITE or CREAM_L))
+      local edge=night.on and YELLOW_D or PINK_D
+      if pressed then base = active and edge or CREAM_D end
+      rect(t.x, t.y, t.w, t.h, active and edge or (hov and PINK_D or BORDER_ROSE))
+      rect(t.x + 1, t.y + 1, t.w - 2, t.h - 2, base)
+      if not fit:letter(t.label,t.x+1,t.y,t.w-2,t.h,9,active and DEEP or night:ink(PLUM)) then
+        local tw, iw = px_w(t.label, 1), spr_w(t.icon, 1)
+        local cx0 = t.x + floor((t.w - (iw + 4 + tw)) / 2) + (pressed and 1 or 0)
+        spr(t.icon, cx0, t.y + 6 + (pressed and 1 or 0), 1, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
+        px(t.label, cx0 + iw + 4, t.y + 5 + (pressed and 1 or 0), 1, active and DEEP or night:ink(PLUM))
+      end
+    end
   end
 
-  blit(glass.slot,216,50,224,48,224,34,184,44)
+  glass:clock(224,34,184,44)
   -- ---------------- LCD (222,32,444,84) — TRUE TimeMap2 clock/BAR/TS/BPM!
-  px_sh(fmt_time(st.pos), 235, 49, st.pos >= 6000 and 2 or 3, IVORY, 2, 2, C(12, 9, 26), 0.85)
+  if not fit:letter(fmt_time(st.pos),233,46,197,34,fit.nano and 15 or fit.slim and 14 or 21,IVORY,fit.nano and .5 or 0) then
+    px_sh(fmt_time(st.pos),235,49,st.pos>=6000 and 2 or 3,IVORY,2,2,C(12,9,26),.85)
+  end
   local bar_text = string.format("%03d.%d", st.disp_bar, st.disp_beat)
   local bar_scale = px_w(bar_text, 2) > 72 and 1 or 2
   rect(349,76,78,32,LCDBG,0.90)
   rect(346,79,84,26,LCDBG,0.90)
+  glass:readout(349,77,78,30)
   rect(352,76,72,1,PERI,0.52)
   rect(352,107,72,1,PERI,0.42)
-  px_c(string.format("BAR  %d/%d", st.ts_num, st.ts_den), 388, 79, 1, ICE, 0.95)
-  px_c(bar_text, 388, 89, bar_scale, IVORY, 0.98)
+  if fit.legends then
+    fit:letter(bar_text,351,76,74,32,14,IVORY)
+  else
+    px_c(string.format("BAR  %d/%d",st.ts_num,st.ts_den),388,79,1,ICE,.95)
+    px_c(bar_text,388,89,bar_scale,IVORY,.98)
+  end
 
   local st_txt, st_col = "STOPPED", LAV
   if st.recing then st_txt, st_col = "RECORDING", PINK
@@ -2095,14 +2299,26 @@ local function draw_compact(now, dt, key_ch)
   local chip = mix(st_col, DEEP, 1 - st_a)
   rect(234, 40, 6, 6, chip)
   -- Top LCD row shows accurate state + sample rate, OR live hover tip!
-  work:deckHint(tip,244,39,156,YELLOW_L,now)
-  if not tip then
-    px("TIME",244,39,1,IVORY,0.95)
-    px(fmt_srate(st.srate), 279, 39, 1, ICE, 0.92)
+  local badge=st.recing and "REC" or fit.slim and (st.paused and "PAUSE" or st.playing and "PLAY" or "STOP") or st_txt
+  if fit.nano then
+    work:deckHint(not st.recing and tip,30,10,213,YELLOW_L,now)
+    if st.recing or not tip then
+      local showState=st.recing or st.paused or st.active
+      local title=showState and badge or night.on and "MIDNIGHT" or "HOT DEBUT"
+      fit:letter(title,30,1,205,26,12,st.recing and PINK_LL or showState and st_col or WHITE,0)
+    end
+  else work:deckHint(tip,244,39,fit.legends and 185 or 156,YELLOW_L,now) end
+  if not tip and not fit.nano then
+    if not fit:letter(fmt_srate(st.srate),246,34,175,14,9,ICE,0) then
+      px("TIME",244,39,1,IVORY,0.95)
+      px(fmt_srate(st.srate),279,39,1,ICE,.92)
+    end
   end
   -- Bottom state badge
   rect(234, 82, 8, 8, chip); rect(236, 84, 2, 2, WHITE, 0.55)
-  px(st.recing and "REC" or st_txt, 248, 81, 2, st_col)
+  if not fit:letter(badge,248,76,94,23,fit.slim and 10 or 12,st_col,0) then
+    px(st.recing and "REC" or st_txt,248,81,2,st_col)
+  end
   px_r("-"..fmt_time(max(0,st.projlen-st.pos)),652+center,99,1,ICE,.90)
   if center>=144 and st.projlen>0 then
     local x,w=444,center-50
@@ -2129,51 +2345,29 @@ local function draw_compact(now, dt, key_ch)
   end
 
   -- ---------------- BEAT TARGETS + 4 WORKFLOW PILLS (672,32,244,84)
-  -- The meter controls the target count. Only hovering highlights a target.
-  px("BEAT",680+center,38,1,LAV,.95)
-  rect(708+center,34,49,15,work.beatHover and INDIGO or LCDDIM,.88)
-  px(string.format("%d/%d",st.ts_num,st.ts_den),712+center,38,1,PINK_LL)
-  for j=0,2 do rect(747+center+j,40+j,5-j*2,1,ICE) end
-  do
-    local nb = clamp(st.ts_num, 1, 32)
-    local area_x=684+center
-    local step = work:lightSpacing(nb,false)
-    local rad = (nb<=6) and 4 or (nb<=9 and 3 or nb>20 and 1 or 2)
-    local lcy = 60
-    local compound = (st.ts_den == 8 and nb >= 6 and (nb % 3 == 0))
-    for i = 1, nb do
-      local lx = area_x + rad + (i - 1) * step
-      -- Beat positions are seek targets. Live bar/beat numbers stay on the clock.
-      local hot = work.beatIndex == i
-      local accent = i == 1 or (compound and (i-1)%3 == 0)
-      circle_fill(lx, lcy, rad, hot and MINT or (accent and PINK_D or LAV), hot and .95 or .68)
-      if rad >= 3 and not hot then
-        circle_fill(lx, lcy, rad - 1, night.on and C(29,34,59) or C(46,38,84))
-      end
-    end
-  end
-  -- The wings are part of the plate. Draw exactly one unlit heart.
-  spr("heart", 862+extra, 45, 3, night.on and C(149,137,172) or LAV, night.on and 1 or .78)
+  work:drawBeat(st)
   -- 4 cute 1-click workflow keycaps: LOOP / CLIK / UNDO / SAVE
   for _, p in ipairs(CPIL) do
     local hov = (hot_pill == p)
-    local pressed = hov and down
+    local disabled = p.id=="undo" and noUndo
+    local pressed = hov and down and not disabled
     local on = (p.id == "loop" and loop_on) or (p.id == "click" and click_on)
     local save_dirty = (p.id == "save" and dirty)
     local base, bd, ink = C(62, 54, 102), C(124, 118, 178), ICE
     local hi, sh = C(110, 104, 168), C(36, 30, 68)
-    if p.id == "loop" and on then
+    if disabled then
+      base,bd,hi,sh,ink=LCDBG,C(96,89,138),LCDDIM,LCDBG,LAV_D
+    elseif p.id == "loop" and on then
       base, bd, hi, sh, ink = YELLOW, YELLOW_D, YELLOW_L, YELLOW_D, DEEP
     elseif p.id == "click" and on then
       base, bd, hi, sh, ink = MINT, TEAL, WHITE, TEAL, DEEP
     elseif save_dirty then
-      base, bd, hi, sh, ink = PINK, PINK_D, PINK_LL, PINK_D, WHITE
+      base, bd, hi, sh, ink = PINK, PINK_D, PINK_LL, PINK_D, DEEP
     elseif hov then
       base, bd, hi, ink = C(82, 74, 130), WHITE, MIST, WHITE
     end
     draw_keycap(p.x, p.y, p.w, p.h, base, bd, hi, sh, pressed,hov)
-    px_c(p.label, p.x + floor(p.w / 2) + (pressed and 1 or 0), p.y + 6 + (pressed and 1 or 0), 1, ink)
-    if save_dirty then rect(p.x + p.w - 6, p.y + 3, 3, 3, YELLOW) end
+    fit:capLabel(p.label,p,pressed,ink,10)
   end
 
   -- ---------------- transport keys (compact 40x40)
@@ -2193,7 +2387,7 @@ local function draw_compact(now, dt, key_ch)
     elseif hov then base, bd = WHITE, PINK_D end
     if pressed then base = mix(base, DEEP, 0.14) end
     draw_keycap(b.x, b.y, b.w, b.h, base, bd, active and mix(base, WHITE, 0.55) or WHITE,
-                active and mix(base, PLUM, 0.25) or CREAM_D, pressed,hov)
+                active and mix(base, PLUM, 0.25) or CREAM_D, pressed,hov,.58)
     local ox, oy = pressed and 1 or 0, pressed and 1 or 0
     local cx, cy = b.x + floor(b.w/2) + ox, b.y + floor(b.h/2) + oy
     local ink = b.id == "rec" and (active and WHITE or CORAL) or (b.id == "play" and not active and C(43,131,123) or DEEP)
@@ -2217,68 +2411,71 @@ local function draw_compact(now, dt, key_ch)
   -- Tap Tempo and the scrub lane share their geometry with the input hit tests.
   do
     local v = C_VSTAGE
-    glass:badge(v.x,v.y,v.w,v.h)
-    if hot_vstage then
-      frame(v.x-1, v.y-1, v.w+2, v.h+2, PINK_D, 0.65, 1)
+    local pressed=hot_vstage and down
+    local shift=pressed and 1 or 0
+    local fill=work.preview and MINT or (night.on and night.gold or C(255,234,198))
+    local edge=work.preview and TEAL or night.on and night.goldLo or C(204,151,115)
+    draw_keycap(v.x,v.y,v.w,v.h,fill,hot_vstage and PINK_D or edge,IVORY,edge,pressed,hot_vstage,.48)
+    if glass.enabled and not pressed then blit(glass.slot,216,100,106,40,v.x,v.y,v.w,v.h,.55) end
+    if fit.legends then
+      local text=work.preview and string.format("%.2f",work.preview) or tap_msg and "TAP!" or fit.slim and "TAP" or "TAP TEMPO"
+      fit:letter(text,v.x+5+shift,v.y+shift,v.w-10,v.h,fit.slim and 11 or 12,DEEP)
+    else
+      spr("crown", v.x+19+shift, 132+shift, 1, DEEP)
+      px_c(tap_msg and "TAP!" or "V STAGE", v.x+59+shift, 133+shift, 1, DEEP)
+      px_c(work.preview and string.format("TAP %.2f",work.preview) or "TAP TEMPO", v.x+53+shift, 146+shift, 1, RASPBERRY, 0.95)
+      spr("spark", v.x+92, 127, 1, DEEP, 0.54)
     end
-    spr("crown", v.x+19, 132, 1, DEEP)
-    px_c(tap_msg and "TAP!" or "V STAGE", v.x+59, 133, 1, DEEP)
-    px_c(work.preview and string.format("TAP %.2f",work.preview) or "TAP TEMPO", v.x+53, 146, 1, RASPBERRY, 0.95)
-    spr("spark", v.x+92, 127, 1, DEEP, 0.54)
   end
   do
-    work:sectionTitle(st,hot_seek)
+    if not fit.compactSeek then work:sectionTitle(st,hot_seek) end
     local f = st.projlen > 0 and clamp(st.pos / st.projlen, 0, 1) or 0
-    local fw = floor(SEEK_W * f + 0.5)
-    if fw > 0 then
-      rect(SEEK_X,143,fw,6,PINK)
-      rect(SEEK_X,143,fw,1,PINK_LL,0.85)
-      rect(SEEK_X,148,fw,1,PINK_D,0.92)
-      local bx = 0
-      while bx < fw do
-        local x0, x1 = max(0, bx), min(fw, bx+2)
-        if x1 > x0 then rect(SEEK_X+x0,144,x1-x0,4,PINK_L,0.88) end
-        bx = bx+6
-      end
-    end
-    local mark = SEEK_X + fw - 1
-    rect(mark,140,3,12,WHITE)
-    frame(mark,140,3,12,PINK_DD,0.95,1)
-    if hot_seek then
-      local hf = seek_fraction(mx)
-      rect(SEEK_X + floor(hf*SEEK_W),139,1,14,INDIGO,0.85)
-      px_r(fmt_time(hf * st.projlen),914+extra,126,1,(night.on and PINK or RASPBERRY))
+    local hover=hot_seek and seek_fraction(mx)
+    if fit.compactSeek then
+      rect(SEEK_X,137,SEEK_W,14,night.on and night.bg or glass.dayEdge)
+      rect(SEEK_X,138,SEEK_W,12,night.on and night.key or glass.dayRail)
+      glass:progress(SEEK_X,138,SEEK_W,12,f,18,hover)
     else
-      px_r(string.format("%d%%",floor(f*100+0.5)),914+extra,126,1,night:ink(DEEP))
+      glass:progress(SEEK_X,143,SEEK_W,6,f,12,hover)
+      local text=hover and fmt_time(hover*st.projlen) or string.format("%d%%",floor(f*100+.5))
+      local ink=hover and (night.on and PINK or RASPBERRY) or night:ink(DEEP)
+      if not fit:letter(text,914+extra-98,121,98,16,9,ink,1) then px_r(text,914+extra,126,1,ink) end
     end
   end
 
   work:input(mx,my,clicked,rclicked,down,shift,wheel)
   if entryClick and work.globalEntryClick then work:globalEntryClick() end
   work:map(st)
-  work:paint(st,tr,master,master_muted)
+  if not fit.noMeter then work:paint(st,tr,master,master_muted) end
   work:workspace(tr,now)
   -- The channel strip always targets the track shown at the beginning of this frame.
   -- ---------------- LIVE SELECTED TRACK CHANNEL STRIP (658,168,258,82)
   -- Row 1: <  [color dot] Track Name  >
   draw_keycap(C_TR_PREV.x, C_TR_PREV.y, C_TR_PREV.w, C_TR_PREV.h,
               hot_prev and WHITE or CREAM_L, hot_prev and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_prev and down,hot_prev)
-  px_c("<", C_TR_PREV.x + 8, C_TR_PREV.y + 5, 1, night:ink(DEEP))
+  if not fit:letter("<",C_TR_PREV.x,175,17,19,10,night:ink(DEEP)) then px_c("<",C_TR_PREV.x+8,C_TR_PREV.y+5,1,night:ink(DEEP)) end
   draw_keycap(C_TR_NEXT.x, C_TR_NEXT.y, C_TR_NEXT.w, C_TR_NEXT.h,
               hot_next and WHITE or CREAM_L, hot_next and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_next and down,hot_next)
-  px_c(">", C_TR_NEXT.x + 8, C_TR_NEXT.y + 5, 1, night:ink(DEEP))
+  if not fit:letter(">",C_TR_NEXT.x,175,17,19,10,night:ink(DEEP)) then px_c(">",C_TR_NEXT.x+8,C_TR_NEXT.y+5,1,night:ink(DEEP)) end
   -- Track color dot + crisp name
   rect(687+center, 179, 8, 10, BORDER_LAV)
   rect(688+center, 180, 6, 8, tcol)
-  work:text(tname,699+center,180,149+side,night:ink(DEEP))
+  if fit.strip and tr and tnum_s:sub(1,3)=="TR " then tname="#"..tnum_s:sub(4).." "..tname end
+  if not fit:letter(tname,699+center,174,146+side,20,11,night:ink(DEEP),0,true) then
+    work:text(tname,699+center,180,149+side,night:ink(DEEP))
+  end
   work:key(C_TR_TITLE.x+C_TR_TITLE.w-39,175,38,18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
   do
     local x=C_TR_FX.x+C_TR_FX.w+4
-    work:envelopeKey(x,198,min(290,854+extra-x),mx,my,clicked,down,now)
+    if work.mixDrag and not fit.strip then
+      work:mixReadout(x,198,908+extra-x)
+    else
+      work:envelopeKey(x,198,min(290,854+extra-x),mx,my,clicked,down,now)
+    end
   end
   if not tr then
-    px("SELECT A TRACK",677+center,205,1,night:ink(PLUM))
-    px(work.lock and "CLICK LOCK TO RELEASE" or "OR CHOOSE A FAVORITE",677+center,229,1,night:ink(INDIGO))
+    work:text("SELECT A TRACK",677+center,205,116,night:ink(PLUM))
+    work:text(work.lock and "CLICK LOCK TO RELEASE" or "OR CHOOSE A FAVORITE",677+center,229,181,night:ink(INDIGO))
     return
   end
 
@@ -2287,26 +2484,31 @@ local function draw_compact(now, dt, key_ch)
     local pressed = hot and down
     local base = on and on_bg or (hot and WHITE or CREAM_L)
     local bd   = on and on_bd or (hot and PINK_D or BORDER_LAV)
-    local ink  = on and on_ink or night:ink(PLUM)
+    local ink  = on and on_ink or night:ink(glass.dayInk)
     draw_keycap(b.x, b.y, b.w, b.h, base, bd, on and mix(on_bg, WHITE, 0.45) or WHITE,
                 on and on_bd or CREAM_D, pressed,hot)
-    px_c(label, b.x + floor(b.w / 2) + (pressed and 1 or 0), b.y + 6 + (pressed and 1 or 0), 1, ink)
+    fit:capLabel(label,b,pressed,ink,11)
   end
-  mini_btn(C_TR_ARM,  "R",  tr_arm >= 0.5,  PINK,   PINK_D,   WHITE, hot_arm)
+  mini_btn(C_TR_ARM,  "R",  tr_arm >= 0.5,  PINK,   PINK_D,   DEEP, hot_arm)
   mini_btn(C_TR_MUTE, "M",  tr_mute >= 0.5, INDIGO, C(72, 70, 126), WHITE, hot_mute)
   mini_btn(C_TR_SOLO, "S",  tr_solo > 0,    YELLOW, YELLOW_D, DEEP,  hot_solo)
-  mini_btn(C_TR_FX, tr_fx_n > 0 and ("FX" .. min(tr_fx_n, 9)) or "FX+", tr_fx_n > 0, PERI, INDIGO_L, DEEP, hot_fx)
+  mini_btn(C_TR_FX, tr_fx_n==0 and "FX+" or tr_fx_n>99 and "99+" or "FX"..tr_fx_n,
+           tr_fx_n > 0, PERI, INDIGO_L, DEEP, hot_fx)
 
-  local vdb = amp_to_db(tr_vol)
-  local vdb_s = (vdb <= -59.5) and "-INF DB" or (fmt_db(vdb) .. " DB")
-  px_r(vdb_s, 908+extra, 205, 1, (vdb > 0.05) and CORAL or night:ink(DEEP), 0.94)
+  if not work.mixDrag and not fit.strip then
+    local vdb=work.mixDb(tr_vol)
+    local ink=tr_vol>1.006 and (night.on and glass.alarmInk or RASPBERRY) or night:ink(DEEP)
+    if not fit:letter(fit.slim and vdb or vdb.." DB",855+extra,199,54,19,10,ink,1) then
+      px_r(vdb.." DB",908+extra,205,1,ink,.94)
+    end
+  end
 
   -- Row 3: Draggable Volume Fader (0 dB unity tick!) + Pan Pill + Track num
   do
     local fx, fy, fw, fh = C_TR_VOL.x, C_TR_VOL.y, C_TR_VOL.w, C_TR_VOL.h
     local gy, gh = fy + 5, 8
-    rect(fx, gy, fw, gh, night.on and night.edge or BORDER_LAV)
-    rect(fx + 1, gy + 1, fw - 2, gh - 2, (night.on and night.bg or C(230, 220, 238)))
+    rect(fx, gy, fw, gh, night.on and night.edge or glass.dayEdge)
+    rect(fx + 1, gy + 1, fw - 2, gh - 2, night.on and night.bg or glass.dayRail)
     local vn = fader_vol_to_norm(tr_vol)
     local fill_w = floor((fw - 6) * vn + 0.5)
     if fill_w > 0 then rect(fx + 3, gy + 2, fill_w, gh - 4, PINK) end
@@ -2319,13 +2521,16 @@ local function draw_compact(now, dt, key_ch)
   end
   -- Pan pill
   do
-    local pct = floor(abs(tr_pan) * 100 + 0.5)
-    local pstr = (pct < 2) and "C" or ((tr_pan < 0 and "L" or "R") .. pct)
+    local pstr=dual and "DUAL" or work.mixPan(tr_pan)
     draw_keycap(C_TR_PAN.x, C_TR_PAN.y + 1, C_TR_PAN.w, C_TR_PAN.h - 2,
-                hot_pan and WHITE or CREAM_L, hot_pan and PINK_D or BORDER_LAV, WHITE, CREAM_D, drag_mode == "pan")
-    px_c(pstr, C_TR_PAN.x + floor(C_TR_PAN.w / 2), C_TR_PAN.y + 5, 1, night:ink(DEEP))
+                hot_pan and not dual and WHITE or CREAM_L, hot_pan and not dual and PINK_D or BORDER_LAV, WHITE, CREAM_D, drag_mode == "pan")
+    if not fit:letter(pstr,C_TR_PAN.x,224,C_TR_PAN.w,18,9,night:ink(DEEP)) then
+      px_c(pstr,C_TR_PAN.x+floor(C_TR_PAN.w/2),C_TR_PAN.y+5,1,night:ink(DEEP))
+    end
   end
-  px_r(tnum_s, 908+extra, 229, 1, night:ink(PLUM), 0.94)
+  if not fit:letter(tnum_s:gsub("TR ","#"),868+extra,224,41,18,9,night:ink(PLUM),1) then
+    px_r(tnum_s,908+extra,229,1,night:ink(PLUM),.94)
+  end
 end
 
 -- ============================================================================
@@ -2350,6 +2555,16 @@ end
 local function loop()
   if not running then return end
   local now = reaper.time_precise()
+  -- Also run while the tab is parked or the deck is hidden. Do this
+  -- before accepting another SAVE or recording gesture on this frame.
+  work.soloRecoveryFailed=nil
+  if work.fxRack.pendingSolo then
+    local ok=work.fxRack.resumeSolo(now)
+    if not work.fxRack.pendingSolo then
+      if canvas.quitAfterSolo then running=false;return end
+      work.soloRecoveryFailed=not ok
+    end
+  end
   work:peakTick()
   night:read(now,not canvas.hidden)
   canvas:syncWheel(night.marine)
@@ -2369,6 +2584,22 @@ local function loop()
   -- Optional signal history records while playing even when the finder is closed.
   work:trackHistoryTick(now)
   local ch, chcp = GFX.getchar()
+  -- Esc or sync can end a send before this frame reaches the hovered control.
+  -- Consume only the wheel that arrived during the drag.
+  if work.routingDrag and (GFX.mouse_wheel or 0)~=0 then GFX.mouse_wheel=0 end
+  if work.mixWheel then work:mixWheelTick(now,ch) end
+  if work.mixTap then work:mixTapTick(now,ch) end
+  if ch~=0 and work.dropResult then work.dropResult,work.rackNext=nil,0 end
+  -- A release can finish in sync(), before the title bar sees this frame.
+  -- Keep the pointer until both buttons lift so a cancelled edit cannot
+  -- also open a menu, change tracks or start the transport.
+  local rack=work.activeRack
+  if work.mixDrag or work.routingDrag or work.audition or work.listenDrag or work.dryState or
+     rack and rack.monitor and rack.monitor.hold then
+    work.mixCapture=true
+  end
+  if work.listenDrag then work:listenTick(ch) end
+  if work.dryState then work:dryTick(ch,now) end
   if work.activeRack and work.activeRack.monitor then
     if work.fxRack.monitorTick(work.activeRack,ch,GFX.mouse_cap,GFX.getchar(65537),now) then ch=0 end
   end
@@ -2376,10 +2607,25 @@ local function loop()
     if ch~=0 or (GFX.mouse_cap & 3)~=1 or not work:same() or (reaper.GetPlayState() & 4)~=0
        or (GFX.getchar(65537)&work.audition.focus)~=work.audition.focus or now-work.audition.start>=15 then
       work:endTrackListen()
-      if ch==27 and not work.search then ch=0 end
+      if ch~=-1 then ch=0 end
     end
   end
   if ch==-1 then closeDeck(false);return reaper.defer(loop) end
+  -- Cancel before hit testing the strip. A right-click over a fader must
+  -- never reset it as a side effect of putting an FX or send back.
+  if work.cargo and work.cargo.kind~="SAMPLE" and (ch==27 or (fit:buttons()&2)~=0) then
+    work:clearDrop()
+    drag_mode,fit.drag,work.mixCapture=nil,nil,true
+    work:notice("DROP CANCELLED")
+    ch=0
+  end
+  if work.mixCapture then GFX.mouse_wheel=0 end
+  if ch==27 and work.mixDrag then work:endMixDrag("CANCELLED");ch=0
+  elseif ch==27 and work.routingDrag then work:routingCancel(true);ch=0
+  elseif ch==27 and rack and rack.drag then
+    work.mixCapture=true
+    work.fxRack.back(rack);ch=0
+  elseif work.mixCapture or ch~=27 and (work.cargo or rack and rack.drag) then ch=0 end
   -- A click in another REAPER pane never reaches work:input. Ignore the
   -- final queued key on blur so a pending space cannot start transport.
   if work.search and (GFX.getchar(65537)&3)==1 then
@@ -2399,7 +2645,7 @@ local function loop()
   elseif ch==27 and work.playingFile then work:stopSample();ch=0
   elseif work:editKey(ch) then ch=0
   elseif ch==27 and work.activeRack then work.fxRack.back(work.activeRack);ch=0
-  elseif ch==27 and work.routingCancel and work:routingCancel() then ch=0
+  elseif ch==27 and work.routingCancel and work:routingCancel(true) then ch=0
   elseif ch==27 and work.compare then work:cancelMix();ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 and work:leaveLibrary() then ch=0
@@ -2419,6 +2665,8 @@ local function loop()
   -- The sample index keeps loading, scanning, verifying and saving in small
   -- slices on every visible loop iteration, whichever page is open and even
   -- when the draw below is throttled. Hiding the deck pauses this work.
+  local sweep <close> = work:sampleIndexFrame()
+  if sweep then sweep:begin() end
   work:sampleIndexTick(now)
   if work.globalSearchTick then work:globalSearchTick(now) end
   if now - last_draw >= 0.022 and (now-last_draw>=.075 or not backgroundMidi(ch)) then
@@ -2427,8 +2675,13 @@ local function loop()
     last_draw = now
     local ww, hh = GFX.w or W, GFX.h or H
     if ww<=0 or hh<=0 then
+      work:interruptMix()
+      if work.listenDrag then work:cancelListenDrag() end
+      work:wet()
+      if work.routingDrag then work:routingCancel() end
       work:clearTouchTip()
-      if work.activeRack then work.fxRack.unlisten(work.activeRack) end
+      work:stopSample()
+      if work.activeRack then work.fxRack.interrupt(work.activeRack) end
       work.scope:close();work:endTrackListen();work:clearDrop();work:cancelMix();return reaper.defer(loop)
     end
     local ok, err = pcall(function()
@@ -2442,10 +2695,15 @@ local function loop()
         work.rackNext=nil
         work.scope:close();work:clearTouchTip();work:wet()
       end
-      local canDock=fit.returnDock~=nil or (dock & 1)~=0
+      local canDock=fit.returnDock~=nil or (dock & 1)~=0 or fit:smallWindow(ww,hh,ratio)
       if fit.canDock~=canDock then fit.canDock,fit.ww=canDock,nil end
       local compact = fit.focused or canDock or ww/hh>=1.95
       if ww~=fit.ww or hh~=fit.hh or compact~=fit.dock or ratio~=fit.ratio then
+        work:interruptMix()
+        if work.listenDrag then work:cancelListenDrag() end
+        work:wet()
+        if work.routingDrag then work:routingCancel() end
+        if work.activeRack then work.fxRack.interrupt(work.activeRack) end
         work:endTrackListen()
         work:clearTempo();drag_mode=nil;work:clearDrop();work.scrollGrab=nil
         work.sampleSplit,work.rackNext=nil,nil
@@ -2459,6 +2717,7 @@ local function loop()
         work.rackNext=nil
       end
       fit:arrange(ww,hh,compact,ratio)
+      if fit.pageKeysOnly and work.search then work:searchStop() end
       -- Keep the browser accessible when moving to a transport-only docker.
       if moved and not fit.pendingDock and work.fileOpen and not work.finderOpen and
           not fit.focused and fit.rackH<105 then
@@ -2483,15 +2742,21 @@ local function loop()
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on
         fit:show()
-        if compact and fit.rackH>=105 and fit.rackW>=926 then work:drawRackText() end
+        if compact and fit.legends then fit:printLegends() end
+        if compact and (fit.pageKeysOnly or fit.rackH>=105 and fit.rackW>=926) then work:drawRackText() end
         if compact then work:drawHintDetail(now) end
         work:dispatch()
         if fit.dockRequest then fit:moveDeck(dock) end
       end
+      if (GFX.mouse_cap&3)==0 then work.mixCapture=nil end
     end)
     if running and not canvas.hidden then GFX.dest=-1 end
     if not ok then
-      if work.activeRack then work.fxRack.unlisten(work.activeRack) end
+      if work.activeRack then work.fxRack.interrupt(work.activeRack) end
+      work:interruptMix()
+      if work.listenDrag then work:cancelListenDrag() end
+      work:wet()
+      if work.routingDrag then work:routingCancel() end
       work.scope:close()
       work:endTrackListen()
       work:cancelMix()
@@ -2502,6 +2767,7 @@ local function loop()
       end
     end
   end
+  if sweep and running and not canvas.hidden then sweep:finish(now) end
   if running then reaper.defer(loop) end
 end
 

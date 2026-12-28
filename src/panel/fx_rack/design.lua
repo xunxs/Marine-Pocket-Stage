@@ -21,6 +21,10 @@ function R.recipe(s,kind)
   if not R.change(s,spec[1],function()
     assert(r.GetMediaTrackInfo_Value(s.tr,"I_NCHAN")==2,"Stereo only / check track pins")
     local p=R.at(s,s.rid)
+    local target=R.at(s,s.lid)
+    assert(target.parent==p and R.inside(p,s.nodes[s.root]),"Chain changed")
+    local reason=R.busBlock(s.tr,target)
+    assert(not reason,reason)
     local a=p.kids[1]
     local rid,first=p.id,a.id
     -- Never turn a populated layer into a second copy of the input.
@@ -64,9 +68,7 @@ local function safe(s,n,k)
   return work.readModel.fxParamSafe(s.tr,n,k)
 end
 local function allowEdit(s)
-  local mode=r.GetGlobalAutomationOverride()
-  if mode<0 then mode=r.GetTrackAutomationMode(s.tr) end
-  assert(mode<2,"Switch automation to Trim/Read or Read first")
+  assert(R.readMode(s),"Use Trim/Read or Read")
 end
 local function snapshot(s,id)
   local lane=R.at(s,id)
@@ -105,6 +107,7 @@ local function setValue(s,n,k,v)
 end
 function R.compare(s,id,slot,replace)
   s.ab=s.ab or {}
+  s.lastRecall=nil
   local bank=s.ab[id] or {}
   local old=not replace and bank[slot]
   local current
@@ -118,6 +121,7 @@ function R.compare(s,id,slot,replace)
       if abs(v-p.v)>1e-7 then
         R.beginWrite(s)
         setValue(s,p.n,p.k,v)
+        assert(abs(r.TrackFX_GetParamNormalized(s.tr,p.n.idx,p.k)-v)<1e-5,"Check recalled parameters")
       end
     end
   end) then return false end
@@ -125,86 +129,176 @@ function R.compare(s,id,slot,replace)
   for _,p in ipairs(current.values) do p.n=nil end
   if not old then bank[slot]=current end
   s.ab[id]=bank
+  if old then
+    s.lastRecall={id=id,slot=slot,version=r.GetProjectStateChangeCount(0),wet=R.wet(s,s.nodes[id])}
+  end
   R.note(s,(old and "Recalled " or "Captured ")..slot.."  /  "..#current.values.." params"..
     (current.skipped>0 and "  /  "..current.skipped.." skipped" or ""))
   return true
 end
 
 -- A monitor is a temporary exclusive solo. Restore only values we still own.
--- A track tab change can invalidate all addresses without deleting the track.
-local function locate(tr,p,id)
-  local total=p and tonumber(R.get(tr,p,"container_count")) or (not p and r.TrackFX_GetCount(tr)) or 0
-  for i=0,total-1 do
-    local idx=i
-    if p then idx=tonumber(R.get(tr,p,"container_item."..i));if not idx then return end end
-    if r.TrackFX_GetFXGUID(tr,idx)==id then return idx end
-    local found=locate(tr,idx,id)
-    if found then return found end
-  end
+local function enabled(s,n)
+  return r.TrackFX_GetFXGUID(s.tr,n.idx)==n.id and r.TrackFX_GetEnabled(s.tr,n.idx)
+    and not r.TrackFX_GetOffline(s.tr,n.idx)
 end
-function R.unlisten(s)
-  local m=s.monitor
-  if not m then return end
-  s.monitor=nil
-  if not r.ValidatePtr2(s.project,s.tr,"MediaTrack*") or r.GetTrackGUID(s.tr)~=s.track then return end
+local function openPath(s,group)
+  local n=group
+  while n and n.idx>=0 do
+    if not enabled(s,n) or (R.wet(s,n) or 0)<=0 then return false end
+    if n.trim and (not enabled(s,n.trim) or r.TrackFX_GetParam(s.tr,n.trim.idx,0)<=-60
+      or r.TrackFX_GetParam(s.tr,n.trim.idx,2)>.5 or r.TrackFX_GetParam(s.tr,n.trim.idx,4)>.5) then return false end
+    n=n.parent
+  end
+  return true
+end
+-- Re-resolve both the address and the parent used for automation checks.
+-- A parked view may belong to another, still open, project tab.
+local function sameTrack(s)
+  return (not r.ValidatePtr or r.ValidatePtr(s.project,"ReaProject*"))
+    and r.ValidatePtr2(s.project,s.tr,"MediaTrack*") and r.GetTrackGUID(s.tr)==s.track
+end
+local function restoreSolo(s,m)
+  local live={tr=s.tr}
+  if not sameTrack(s) or not pcall(work.readModel.readFx,live) then
+    R.note(s,"SOLO / check levels");return false
+  end
+  local restored=true
   for i=#m,1,-1 do
     local v=m[i]
-    local idx=locate(s.tr,nil,v.id)
-    if idx then
-      local k=v.wet and r.TrackFX_GetParamFromIdent(s.tr,idx,":wet") or v.k
-      if k>=0 and abs(r.TrackFX_GetParamNormalized(s.tr,idx,k)-v.set)<1e-6 then
-        r.TrackFX_SetParamNormalized(s.tr,idx,k,v.was)
-        r.TrackFX_EndParamEdit(s.tr,idx,k)
+    if v.written then
+      local n=live.nodes[v.n.id]
+      local k=n and v.wet and r.TrackFX_GetParamFromIdent(s.tr,n.idx,":wet") or v.k
+      local ok,edited=false,false
+      if not v.taken and n and n.ident==v.n.ident and n.parent.id==v.n.parent.id then
+        ok,edited=R.restoreValue(s,n,k,v.set,v.was)
       end
+      if edited then r.TrackFX_EndParamEdit(s.tr,n.idx,k) end
+      if not ok then restored=false end
     end
   end
   s.version=nil
+  if not restored then R.note(s,"SOLO / check levels") end
+  return restored
+end
+local function writing(s)
+  return r.GetPlayStateEx(s.project)&4~=0 or not R.readMode(s)
+end
+-- A transport or controller outside the deck may start writing before
+-- release. Never write during the pass or forget our temporary mix.
+function R.unlisten(s)
+  local m=s.monitor
+  if not m then return true end
+  s.monitor,s.version=nil,nil
+  if sameTrack(s) and writing(s) then
+    for _,v in ipairs(m) do
+      if v.written then
+        R.pendingSolo={s=s,plan=m}
+        R.note(s,"SOLO / restore pending")
+        return false
+      end
+    end
+    return true
+  end
+  return restoreSolo(s,m)
+end
+function R.resumeSolo(now)
+  local p=R.pendingSolo
+  if not p then return true end
+  local s=p.s
+  if sameTrack(s) and writing(s) then
+    -- Remember a takeover even if the controller later returns to zero.
+    -- No FX tree scan, setters or undo blocks while recording.
+    if now>=(p.nextCheck or 0) then
+      p.nextCheck=now+.08
+      for _,v in ipairs(p.plan) do
+        if v.written and not v.taken and r.TrackFX_GetFXGUID(s.tr,v.n.idx)==v.n.id then
+          local current=r.TrackFX_GetParamNormalized(s.tr,v.n.idx,v.k)
+          if abs(current-v.set)>1e-7 then v.taken=true end
+        end
+      end
+    end
+    return false
+  end
+  R.pendingSolo=nil
+  if not restoreSolo(s,p.plan) then return false end
+  R.note(s,"SOLO restored")
+  return true
 end
 function R.monitor(s,id,hold,focus)
+  if R.pendingSolo then R.note(s,"SOLO / restore pending");return false end
   local was=s.monitor
   if was then
-    R.unlisten(s)
+    if not R.unlisten(s) then return false end
     if was.id==id and not hold then return true end
   end
   if not R.valid(s) or r.GetPlayState()&4~=0 then return false end
   local plan={id=id,hold=hold,start=r.time_precise(),focus=focus}
   local function stage(n,k,x,wet)
     local v=r.TrackFX_GetParamNormalized(s.tr,n.idx,k)
-    if v==x then return end
-    assert(safe(s,n,k),"Cannot isolate automated or mapped levels")
-    plan[#plan+1]={id=n.id,k=k,was=v,set=x,wet=wet}
+    -- A silent automated return may open on the very next beat.
+    assert(safe(s,n,k),"Level mapped or automated")
+    plan[#plan+1]={n=n,k=k,was=v,set=x,wet=wet}
   end
   local ok,err=pcall(function()
     R.read(s);R.verify(s);allowEdit(s)
     local lane=R.at(s,id)
+    plan.group=lane.parent
+    assert(openPath(s,plan.group),"Check rack signal")
     local lanes=lane.parent.kids
     assert(#lanes>1,"Only one chain")
     for _,l in ipairs(lanes) do
-      assert(r.TrackFX_GetEnabled(s.tr,l.idx) and not r.TrackFX_GetOffline(s.tr,l.idx),"Check bypassed or offline chain")
+      assert(enabled(s,l),"Check chain bypass")
       if l~=lane then
         local _,k=R.wet(s,l)
         stage(l,k,0,true)
       end
     end
     local level,k=R.wet(s,lane)
+    if lane.trim then assert(r.TrackFX_GetParam(s.tr,lane.trim.idx,0)>-60,"Raise gain in MIX") end
     local muted=lane.trim and (r.TrackFX_GetParam(s.tr,lane.trim.idx,2)>.5
         or r.TrackFX_GetParam(s.tr,lane.trim.idx,4)>.5)
     -- A silent return may have a very hot insert chain. Start it at -12 dB.
-    if level==0 or muted and level>.25 then stage(lane,k,.25,true) end
+    stage(lane,k,(level==0 or muted and level>.25) and .25 or level,true)
     if lane.trim then stage(lane.trim,2,0);stage(lane.trim,4,0) end
-    s.monitor=plan
-    for _,v in ipairs(plan) do setValue(s,R.at(s,v.id),v.k,v.set) end
+    s.monitor,s.lastRecall=plan,nil
+    for _,v in ipairs(plan) do
+      if v.was~=v.set then
+        setValue(s,v.n,v.k,v.set)
+        v.written=true
+        assert(abs(r.TrackFX_GetParamNormalized(s.tr,v.n.idx,v.k)-v.set)<1e-7,"Check chain levels")
+      end
+    end
   end)
-  if not ok then R.unlisten(s);R.note(s,tostring(err):match(":%d+: (.*)") or tostring(err)) end
+  if not ok and R.unlisten(s) then R.note(s,tostring(err):match(":%d+: (.*)") or tostring(err)) end
   return ok
+end
+local function isolated(s,m)
+  if not R.readMode(s) or not openPath(s,m.group)
+     or tonumber(R.get(s.tr,m.group.idx,"container_count"))~=#m.group.kids then return false end
+  for _,v in ipairs(m) do
+    local n=v.n
+    if not enabled(s,n) or (v.wet and (r.TrackFX_GetParamFromIdent(s.tr,n.idx,":wet")~=v.k
+      or (tonumber(R.get(s.tr,n.idx,"parallel")) or 0)~=n.parallel))
+      or (n.kind=="trim" and r.TrackFX_GetParam(s.tr,n.idx,0)<=-60)
+      or abs(r.TrackFX_GetParamNormalized(s.tr,n.idx,v.k)-v.set)>1e-7
+      or not safe(s,n,v.k) then return false end
+  end
+  return true
 end
 function R.monitorTick(s,ch,cap,focus,now)
   local m=s.monitor
   if m and (ch~=0 or (m.hold and (cap&3~=1 or now-m.start>=15)) or
      (m.focus and focus&m.focus~=m.focus) or not R.valid(s) or r.GetPlayState()&4~=0
      or s.mode~="mix" or s.lid~=m.id) then
-    R.unlisten(s)
-    return ch==27
+    local restored=R.unlisten(s)
+    return ch==27 or not restored and ch~=-1
+  end
+  -- External level and automation edits do not always advance the project
+  -- counter. Check the monitored branches themselves, never the full rack.
+  if m and now>=(m.nextCheck or 0) then
+    m.nextCheck=now+.08
+    if not isolated(s,m) and R.unlisten(s) then R.note(s,"SOLO / path changed") end
   end
 end
 function R.annotate(s,n)
@@ -244,8 +338,8 @@ function R.targetEdit(s,i,b,to)
         if to then
           table.remove(m.targets,j)
           table.insert(m.targets,to,b)
-          s.macroTarget=to
         else b.role=role end
+        if i==s.macro then R.selectTarget(s,to or j) end
         R.persist(s)
         return
       end

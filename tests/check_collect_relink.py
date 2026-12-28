@@ -820,6 +820,56 @@ def exercise(script, tmp):
     only_marine_removes()
     assert [os.path.basename(x) for x in FS["removes"] if not os.path.basename(x).startswith(".marine-write-probe")] == [
         ".marine-old-Kick.wav"], FS["removes"]
+    assert "不可撤销" in menu_last() and "另存" not in menu_last()
+    # A collision with another take cannot be resolved by overwriting it.
+    # Reserve missing references too. Creating a file there would silently
+    # bring an unrelated take back online with the wrong audio.
+    for online in (True, False):
+        proj = conflict_project("taken" + str(online))
+        used = proj / "Media" / "Kick.wav"
+        if not online:
+            used.unlink()
+        reset("E", proj.as_posix() + "/", [[src5.as_posix()], [used.as_posix(), used.as_posix()]])
+        respond(1)
+        rep = collect()
+        assert rep["copied"] == rep["renamed"] == 1 and rep["replaced"] == 0, rep
+        assert menus() == 1 and "REPLACE" not in menu_last()
+        assert take_paths() == [(used.parent / "Kick (2).wav").as_posix(), used.as_posix(), used.as_posix()]
+        assert (used.read_bytes() == old_bytes if online else not used.exists())
+    proj = conflict_project("tray")
+    used = proj / "Media" / "Kick.wav"
+    lua("H.work:setProjectValue('basket.1'," + L(used.as_posix()) + ")")
+    lua("H.work:setProjectValue('basket.2'," + L((used.parent / "Kick (2).wav").as_posix()) + ")")
+    respond(1)
+    assert collect()["renamed"] == 1 and "REPLACE" not in menu_last()
+    assert used.read_bytes() == old_bytes and take_paths() == [(used.parent / "Kick (3).wav").as_posix()]
+    assert not (used.parent / "Kick (2).wav").exists()
+    # A stale confirmation (recording started while a menu was open) cannot write.
+    proj = conflict_project("during")
+    lua("H.oldMenu=gfx.showmenu; gfx.showmenu=function(...) H.ps=4;return H.oldMenu(...) end")
+    respond(3, 1)
+    assert collect() is None and msg() == "RECORDING"
+    lua("gfx.showmenu=H.oldMenu;H.ps=0")
+    assert undo_counts() == (0, 0) and not FS["writes"]
+    assert (proj / "Media" / "Kick.wav").read_bytes() == old_bytes
+    # Another program replaced the same file while the user was deciding.
+    proj = conflict_project("file-changed")
+    dst = proj / "Media" / "Kick.wav"
+    p.rt.globals().swap_file = lambda: dst.write_bytes(b"external edit")
+    lua("gfx.showmenu=function(...) swap_file(); return H.oldMenu(...) end")
+    respond(3, 1)
+    rep = collect()
+    lua("gfx.showmenu=H.oldMenu")
+    assert rep["failed"] == 1 and not rep["replaced"] and dst.read_bytes() == b"external edit"
+    assert undo_counts() == (0, 0) and take_paths() == [src5.as_posix()]
+    # The Windows fallback can use a different fingerprint format for a
+    # non-ASCII source than the normal backend does for a temporary copy.
+    reset("E", (tmp / "different-digests").as_posix() + "/", [[src5.as_posix()]])
+    lua("H.digest=H.fs.digest;H.fs.digest=function(path) local d=H.digest(path);"
+        " if path==" + L(src5.as_posix()) + " then return 'P'..d:sub(2) end;return d end")
+    rep = collect()
+    lua("H.fs.digest=H.digest")
+    assert rep["copied"] == rep["relinked"] == 1 and rep["failed"] == 0, rep
     # cancel all leaves Media, project and undo history alone
     proj = conflict_project("d")
     respond(4)
@@ -952,6 +1002,12 @@ def exercise(script, tmp):
     menus_text = menu_last()
     assert "READY" in menus_text and "APPLY  5 READY" in menus_text and "CANCEL" in menus_text, menus_text
     assert "ROOT READY" in menus_text and "AMBIGUOUS" in menus_text and "MISSING" in menus_text
+    assert ev("H.work.relink==nil") and relink_apply() is None and undo_counts() == (0, 0)
+    assert relink_start(root=new1.as_posix(), manual={old_paths[6]: (new1 / "Manual file.wav").as_posix()}) == summary
+    lua("H.version=H.version+1")
+    assert relink_apply() is None and msg() == "PROJECT CHANGED"
+    assert take_paths() == before and undo_counts() == (0, 0)
+    assert relink_start(root=new1.as_posix(), manual={old_paths[6]: (new1 / "Manual file.wav").as_posix()}) == summary
     # manual override helpers: empty path, missing target, real file
     assert run("local e=H.work:relinkManual(" + L(old_paths[5]) + ",''); return H.work.msg") == "NO TARGET FILE"
     e = run("local e=H.work:relinkManual(" + L(old_paths[5]) + "," + L(tmp.as_posix() + "/nope.wav") + "); return e.status..'/'..tostring(e.new)")
@@ -1130,6 +1186,21 @@ def exercise(script, tmp):
     assert (new3 / "Clash.wav").read_bytes() == content(1.8, b"R3-new")
     assert undo_counts() == (2, 2)  # one undo for collect, one for the relink
     print("[relink]        conflict replacement waits for REPLACE + second confirmation")
+    # Confirming one conflict does not authorize another candidate that
+    # changed after preview, even when that file had originally been READY.
+    r3b = wav(libR3 / "Dry.wav", 0.8, b"dry")
+    reset("R3B", projR3.as_posix() + "/", [[r3.as_posix()], [r3b.as_posix()]])
+    assert collect()["copied"] == 2
+    shutil.rmtree(projR3 / "Media")
+    dry = new3 / "Dry.wav"
+    dry.write_bytes(r3b.read_bytes())
+    relink_start(root=new3.as_posix())
+    assert plan_rows()["status"] == ["CONFLICT", "READY"]
+    before = take_paths()
+    dry.write_bytes(content(1.5, b"wrong"))
+    respond(1)
+    lua("H.work:relinkConfirmReplace(H.plan)")
+    assert take_paths()[1] == before[1] and dry.read_bytes() == content(1.5, b"wrong")
 
     # =====================================================================
     # 10. Failed relink item reports and keeps its original reference.
@@ -1226,8 +1297,17 @@ def exercise(script, tmp):
     first = ev("H.menuLog[1]") or ""
     assert "收集到工程 Media" in first and "检测离线" in first and "批量重定位预览" in first, first
     assert "ALL ONLINE" in first, first
-    # COLLECT through the menu
-    respond(1)
+    # The project menu used to silently rewrite every take after picking COPY.
+    respond(1, 2)
+    click_text("PROJ")
+    assert msg() == "COLLECT CANCELLED" and "2 TAKES" in menu_last() and not FS["writes"]
+    assert undo_counts() == (0, 0) and take_paths() == [u1.as_posix(), u2.as_posix()]
+    lua("gfx.showmenu=function(...) if #H.responses==1 then H.version=H.version+1 end;return H.oldMenu(...) end")
+    respond(1, 1)
+    click_text("PROJ")
+    lua("gfx.showmenu=H.oldMenu")
+    assert msg() == "PROJECT CHANGED" and undo_counts() == (0, 0) and not FS["writes"]
+    respond(1, 1)
     click_text("PROJ")
     assert msg() == "COLLECT 2 NEW", msg()
     umedia = projU / "Media"

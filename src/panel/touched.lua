@@ -176,10 +176,14 @@ function work:envelopeKey(x,y,width,mx,my,clicked,down,now)
   local ink=a and DEEP or night:ink(PLUM)
   draw_keycap(x,y,width,21,fill,edge,a and IVORY or fill,edge,hot and down,hot)
   local d=hot and down and 1 or 0
+  if fit.pocket and width<56 then
+    self:text("ENV",x+2+d,y+7+d,width-4,ink,true)
+    return
+  end
   local left=x+6+d
   for j=0,10 do rect(left+j,y+14+d-floor(j*.8),1,1,ink) end
   rect(left-1,y+13+d,3,3,ink);rect(left+9,y+5+d,3,3,ink)
-  local title=a and width>=106 and ("包络  "..a.param) or "包络"
+  local title=a and width>=106 and ("ENV  "..a.param) or "ENV"
   self:text(title,left+16,y+7+d,width-25,ink,width<106 or not a)
 end
 end

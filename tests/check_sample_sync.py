@@ -57,10 +57,16 @@ function H.startPreview(path,gain,ms,auto,rate,preserve,loop)
 end
 function H.advanceToNow()
   local p=H.playing
+  -- A cold device can accept the stream before any audio block is delivered.
+  -- Keep the panel clock running without accumulating output to catch up on.
+  if p and H.holdAudio then p.last=H.time;return p end
   if p then p.out=p.out+(H.time-p.last);p.last=H.time end
   return p
 end
 function H.sourceMs(p)
+  if H.holdAudio and p.out==0 then
+    return math.floor((p.startMs*.001/p.rate)*p.rate*1000)
+  end
   local src=(p.startMs/1000)+p.out*p.rate
   if p.loop then src=src%p.duration
   elseif src>=p.duration then return math.floor(p.duration*1000)+1 end
@@ -331,8 +337,133 @@ def check_model(code):
     print("OK: shared tempo / rate / effective duration model (120->150 BPM = 3.2 s)")
 
 
-def check_audition(code):
+def check_first_block(code):
     p, h = start(code)
+    w = h.work
+    row = p.rt.table_from({"path": SYNC, "name": SYNC.split("/")[-1]})
+
+    def step(dt):
+        p.step(dt)
+        assert not h.err, h.err
+
+    step(.04)
+    w.showSamples(w, True)
+    w.fileFolder(w, "C:/Lib/Loops/")
+    step(.04)
+    # No Audio_IsRunning API. The native start result is only an offset.
+    h.holdAudio = True
+    w.listen(w, row, 0)
+    step(.1)
+    assert w.samplePos == 0 and not w.syncPlaying.audioWait
+    step(.12)
+    assert w.samplePos == 0 and w.syncPlaying.audioWait, "first block still missing at 220 ms"
+    h.cancel = True
+    w.editSourceBpm(w, w.sample, row)
+    assert len(h.auditions) == 1 and w.syncPlaying.audioWait
+    step(2.7)
+    assert w.samplePos == 0 and h.starts == 1
+    step(.12)
+    assert w.msg == "AUDIO TIMEOUT" and not w.syncPlaying and not h.playing
+    h.holdAudio = False
+    step(.1)
+    assert not w.playingFile and h.starts == 1
+    w.selectSample(w, p.rt.table_from({"path": ROLL, "name": ROLL.split("/")[-1]}))
+    assert w.sample.path == ROLL and not w.previewStatus(w, ROLL)
+
+    # At 1.25x the native positionMs() round trip can truncate 55 to 54
+    # before the first block. A waveform seek gets its own deadline.
+    w.syncOn, h.holdAudio = True, True
+    w.listen(w, row, .014)
+    assert w.samplePos == 55 and h.playing.rate == 1.25
+    assert h.sourceMs(h.playing) == 54
+    step(.25)
+    step(2.3)
+    assert w.samplePos in (54, 55) and w.syncPlaying.audioWait
+    w.listen(w, w.sample, .5)
+    assert w.samplePos == 1999 and not w.syncPlaying.audioWait
+    step(1.3)
+    assert w.samplePos == 1999 and w.syncPlaying.audioWait
+    h.holdAudio = False
+    step(.08)
+    assert 2098 <= w.samplePos <= 2100 and not w.syncPlaying.audioWait
+    h.holdAudio = True
+    step(.7)
+    assert w.playingFile == SYNC and not w.syncPlaying.audioWait
+    step(.4)
+    assert not h.playing and not w.playingFile
+
+    # A real loop wrap counts as progress even when the source offset falls.
+    w.syncLoop, h.holdAudio = True, False
+    w.listen(w, row, .99)
+    step(.08)
+    assert 57 <= w.samplePos <= 61
+    h.holdAudio = True
+    step(.3)
+    assert not w.syncPlaying.audioWait
+    step(.8)
+    assert not h.playing
+    # Legacy DLLs have no Ex entry point. Resume at 1x from the original zero.
+    p.rt.execute("reaper.MarineDeck_AuditionEx=nil; reaper.MarineDeck_AuditionInfo=nil")
+    w.listen(w, row, 0)
+    step(1.4)
+    assert w.samplePos == 0 and w.syncPlaying.audioWait
+    h.holdAudio = False
+    step(.08)
+    assert 79 <= w.samplePos <= 81 and not w.syncPlaying.audioWait
+    w.stopSample(w)
+    assert [h.auditions[i].op for i in range(1, len(h.auditions) + 1)] == [
+        "start", "stop", "start", "seek", "stop", "start", "stop", "start", "stop"]
+
+    # At equal BPM both SYNC settings reuse the stream. The new setting
+    # must govern the next transport transition even though the rate is 1x.
+    p.rt.execute("reaper.MarineDeck_AuditionEx=H.AuditionEx; reaper.MarineDeck_AuditionInfo=H.AuditionInfo")
+    h.bpm, h.holdAudio, w.syncLoop = 120, True, False
+    w.listen(w, row, 0)
+    for active in (False, True):
+        w.syncToggle(w, "sync")
+        assert w.syncPlaying.model.active == active
+        calls = len(h.auditions)
+        h.ps = 1
+        step(.3)
+        assert w.syncPlaying.audioWait and len(h.auditions) == calls
+        h.ps = 0
+
+    # Neither starting transport nor a tempo ramp can re-arm a cold cue.
+    h.ps = 1
+    step(2.8)
+    assert not h.playing and w.msg == "AUDIO TIMEOUT" and len(h.auditions) == calls + 1
+    w.listen(w, row, 0)
+    assert w.syncPlaying.beatLoop
+    calls = len(h.auditions)
+    for bpm in (121, 122, 123):
+        h.bpm = bpm
+        step(.95)
+        assert w.syncPlaying.audioWait and len(h.auditions) == calls
+    step(.2)
+    assert not h.playing and w.msg == "AUDIO TIMEOUT"
+    w.listen(w, row, 0)
+    step(.3)
+    h.ps = 0
+    step(.04)
+    assert not h.playing and not w.syncPlaying and w.msg != "AUDIO TIMEOUT"
+
+    # Once audio actually advances, align once to the latest tempo and beat.
+    h.ps, h.pos, h.bpm = 1, 0, 120
+    w.listen(w, row, 0)
+    starts = h.starts
+    h.pos, h.bpm = 2, 150  # 5 of 8 quarter notes => 2499 source milliseconds
+    step(1.4)
+    assert h.starts == starts and w.syncPlaying.audioWait
+    h.holdAudio = False
+    step(.08)
+    assert h.playing.rate == 1.25 and h.playing.startMs == 2499 and w.syncPlaying.beatLoop
+    step(.08)
+    assert h.starts == starts + 1 and w.samplePos > 2499 and not w.syncPlaying.audioWait
+    print("OK: first block wait, timeout, same-stream seek, loop wrap and SYNC transitions")
+
+
+def check_audition(code):
+    p, h = start(code, size=(1280, 1000))  # full waveform incl. both clocks
     work, fit = h.work, h.fit
 
     def step(x=-200, y=-200, cap=0, ch=0, dt=.04):
@@ -458,6 +589,14 @@ def check_audition(code):
     step()
     assert "120→150  ×1.25" in texts() and "PITCH" in texts() and "3.20 s" in texts(), texts()
     assert "4.00 s" not in texts()
+    # The waveform hover and elapsed readouts use the same scale as the
+    # title. The engine continues to report source milliseconds.
+    assert work.waveHeight >= 95
+    def waveform_seconds():
+        return float(next(a[0][:-2] for a in entries(work.waveY, work.waveY + 1) if a[0].endswith(" s")))
+
+    step(*fit.point(fit, (work.sampleLeft + 4) / 2, work.waveY + 24))
+    assert abs(waveform_seconds() - 1.60) < .02 and "3.20 s" in texts(), texts()
     # Effective length is 3.2 s, not the 4 s source length.
     work.stopSample(work)
     work.listen(work, row(SYNC), 0)
@@ -465,6 +604,7 @@ def check_audition(code):
     run(3.0)
     assert work.playingFile == SYNC, "still playing at 3.0 s"
     assert 3700 <= int(work.samplePos) <= 3800, work.samplePos  # source position = 3.0 * 1.25
+    assert abs(waveform_seconds() - 3.0) < .06, texts()
     run(.16)  # 3.16 s
     assert work.playingFile == SYNC
     run(.08)  # 3.24 s -> past 3.2 s effective length
@@ -755,6 +895,10 @@ def check_unknown_and_fallback(code):
     assert approx(m[0], 1) and approx(m[1], 4) and m[2] is False and m[3] is True and m[4] == "NO BPM"
     assert "原速 / ORIGINAL" in texts() and "NO BPM" in texts(), texts()
     assert "4.00 s" in texts(), texts()
+    step(*fit.point(fit, *button("SYNC")))
+    assert work.hover == "ORIGINAL / NO BPM"
+    step(*fit.point(fit, *button("AUTO")))
+    assert "PREVIEW ONLY" in work.hover
 
     # Cancelling the dialog leaves the manual tags untouched and keeps ORIGINAL.
     h.cancel = True
@@ -1138,6 +1282,9 @@ def check_drop_sync(code):
           end
           w.rackWide=true; w.right=false; w.down=true; w.left=false
           w.x,w.y=100,100
+          -- Each gesture starts back on the sample, including when the
+          -- previous release was over the very same arrange position.
+          gfx.mouse_x,gfx.mouse_y=100,100
           w:beginDrop("SAMPLE",nil,row,row.name)
           w.x,w.y=140,140
           if mode=="mixer" then
@@ -1192,6 +1339,7 @@ def check_drop_sync(code):
     assert approx(r["dlen"], 3.2) and approx(r["rate2"], 1.25) and approx(r["dpos"], 4.0), r
     assert approx(r["len"], 3.2) and approx(r["rate"], 1.25) and r["active"] is True, r
     assert "SYNC" in r["label"] and "120→150" in r["label"] and "×1.25" in r["label"] and "3.20 s" in r["label"] and "PITCH" in r["label"], r["label"]
+    assert "[4.00 s]" not in r["label"], r["label"]
     assert r["width"] == 320 and r["clip"] == 1, r
     assert r["ppitch"] == 1 and r["loop2"] == 0 and r["pitch"] == 0, r
     assert r["pos"] == 0 and r["sel"] == "keep", r
@@ -1250,6 +1398,7 @@ def check_drop_sync(code):
 with TemporaryDirectory() as tmp:
     code = build_panel.assemble()
     check_model(code)
+    check_first_block(code)
     check_audition(code)
     check_unknown_and_fallback(code)
     check_beat_grid(code)

@@ -1,4 +1,5 @@
 """Check the release archives without starting REAPER or reading user preferences."""
+import argparse
 from pathlib import Path, PurePosixPath
 from struct import pack
 from tempfile import TemporaryDirectory
@@ -8,9 +9,18 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from release_zip import BASE, DECK_API, MAC_CANVAS, SCRIPT, VERSION, WIN_DECK, archive, mac_canvas, windows_modules
+from release_zip import BASE, DECK_API, MAC_CANVAS, SCRIPT, VERSION, WIN_DECK, archive, compare, mac_canvas, read_package, windows_modules
 from build_panel import DST
 from build_guide import guide_html
+from build_release import verify
+
+
+def checked_archives(default=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", type=Path, nargs="?" if default else None, default=default)
+    parser.add_argument("--platform", choices=("Win64",), help="Explicit Windows-only check")
+    args = parser.parse_args()
+    return verify(args.folder, args.platform)
 
 
 def universal(slices):
@@ -68,11 +78,33 @@ def check_guards():
                         raise AssertionError("accepted stale Pocket Stage API")
 
 
-def check_files(out):
+def check_files(paths):
+    # The same exact originals must reach all entries, including AddOn.
+    for key, path in paths.items():
+        files = read_package(path)
+        for notice in ("LICENSE", "NOTICE.md"):
+            data = (ROOT / notice).read_bytes()
+            assert data and files[notice] == data
+            for reason in ("missing", "changed"):
+                altered = files.copy()
+                if reason == "missing":
+                    del altered[notice]
+                else:
+                    altered[notice] += b"x"
+                try:
+                    compare(key, files, altered)
+                except ValueError as error:
+                    assert reason + " " + notice in str(error)
+                else:
+                    raise AssertionError((key, reason, notice))
+        if key in ("Theme_Win64", "Full_Win64"):
+            assert files["Source/preview_source_api.h"] == (ROOT / "src/canvas/preview_source_api.h").read_bytes()
+        print("PASS", key, "notice contents, missing and replaced files")
     guide = guide_html()
     assert b'src="data:image/png;base64,' in guide and b'<!--guide-->' not in guide
-    for platform in ("Win64", "macOS"):
-        path = out / f"{VERSION}Theme_{platform}.zip"
+    for platform in (("Win64", "macOS") if "Theme_macOS" in paths else ("Win64",)):
+        path = paths["Theme_" + platform]
+        assert path.name.startswith(VERSION) and path.name.endswith(f"_Theme_{platform}.zip")
         with ZipFile(path) as z:
             assert z.read(path.stem + "/Guide.html") == guide
             assert path.stem + "/Install.lua" in z.namelist()
@@ -115,4 +147,4 @@ def check_files(out):
 
 if __name__ == "__main__":
     check_guards()
-    check_files(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build")
+    check_files(checked_archives(ROOT / "build"))

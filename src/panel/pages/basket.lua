@@ -1,6 +1,6 @@
 -- Compact only the captions. Hide repeated pack/category words in the
 -- same position, keeping numbers, keys and the full name in the monitor.
-local function captions(slots)
+local function captions(slots,count,categories)
   local words,labels={},{}
   for i=1,6 do
     if slots[i] then
@@ -12,7 +12,14 @@ local function captions(slots)
   for i,parts in pairs(words) do
     local list={}
     for j,word in ipairs(parts) do
-      local shared=#word>2 and word:match("^%a+$")
+      local shared=count>1 and #word>2 and word:match("^%a+$")
+      -- A lone candidate has no siblings to compare against. Only drop a
+      -- leading category like Snare_ in Snare_Cloud.wav, never a take number.
+      if count==1 and j==1 and #parts>1 and word:match("^%a+$") then
+        for _,cat in ipairs(categories) do
+          if word:upper()==cat[1] then shared=true;break end
+        end
+      end
       for _,other in pairs(words) do
         if other[j]~=word then shared=false;break end
       end
@@ -81,44 +88,57 @@ local function refresh(self,state)
       end
     end
   end
-  state.count,state.labels,state.version=total,captions(slots),self.index
+  state.count,state.labels,state.version=total,captions(slots,total,self.soundCategories),self.index
   state.offline,state.offlineAt=nil,nil
   return state
 end
 local function load(self)
   return refresh(self,{slots={},open=false,offline={},labels={},count=0})
 end
-local function writeSlot(self,i,s)
-  self:setProjectValue("basket."..i,s and s.path or "")
-  self:setProjectValue("basket.wave."..i,thumbnail(s))
+local function slotPath(s) return s and s.path or "" end
+local function changed(self,state)
+  refresh(self,state)
+  self.rackNext=nil
+  self:notice("BASKET CHANGED")
 end
-local function setSlot(self,state,i,s)
+-- These writes are not part of REAPER's item undo. Check the live occupants
+-- and retain the old paths and thumbnails until the full gesture succeeds.
+local function editSlots(self,state,edits)
   if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("CANNOT EDIT BASKET") end
-  writeSlot(self,i,s)
-  state.slots[i]=s
-  state.offline,state.offlineAt=nil,nil
-  self.index=nil
+  local fields={}
+  for _,e in ipairs(edits) do
+    local i,s=e[1],e[2]
+    local path,wave="basket."..i,"basket.wave."..i
+    local old=self:projectValue(path)
+    if old~=slotPath(state.slots[i]) then return changed(self,state) end
+    fields[#fields+1]={key=path,old=old,want=slotPath(s)}
+    fields[#fields+1]={key=wave,old=self:projectValue(wave),want=thumbnail(s)}
+  end
+  for k,f in ipairs(fields) do
+    self:setProjectValue(f.key,f.want)
+    if self:projectValue(f.key)~=f.want then
+      local restored=true
+      for j=k,1,-1 do
+        local v=fields[j]
+        if self:projectValue(v.key)==v.want then self:setProjectValue(v.key,v.old) end
+        if self:projectValue(v.key)~=v.old then restored=false end
+      end
+      refresh(self,state)
+      self.rackNext=nil
+      return self:notice(restored and "BASKET WRITE FAILED" or "CHECK BASKET")
+    end
+  end
+  for _,e in ipairs(edits) do state.slots[e[1]]=e[2] end
   refresh(self,state)
   state.open,self.keepSample,self.rackNext=true,true,nil
+  return true
 end
-local function swapSlots(self,state,i,j)
+local function swapSlots(self,state,cargo,j)
+  local i=cargo.basketSlot
   if i==j then return false end
-  if not self:same() or (r.GetPlayState()&4)~=0 then
-    self:notice("CANNOT EDIT BASKET")
-    return false
-  end
   local a,b=state.slots[i],state.slots[j]
-  if not a and not b then return false end
-  -- Write the destination before clearing the origin: even an interrupted
-  -- pair leaves both candidates recoverable.
-  writeSlot(self,j,a)
-  writeSlot(self,i,b)
-  state.slots[i],state.slots[j]=b,a
-  state.offline,state.offlineAt=nil,nil
-  self.index=nil
-  refresh(self,state)
-  state.open=true
-  self.keepSample,self.rackNext=true,nil
+  if not self:sameSample(a,cargo.data) or slotPath(b)~=cargo.basketTargetPath then return changed(self,state) end
+  if not editSlots(self,state,{{j,a},{i,b}}) then return false end
   if a and b then self:notice("SWAPPED SLOT "..i.." / "..j)
   elseif b then self:notice("MOVED TO SLOT "..i)
   else self:notice("MOVED TO SLOT "..j) end
@@ -145,9 +165,10 @@ end
 function work:returnSampleFolder(row)
   return returnToFolder(self,row)
 end
-local function keep(self,state,slot)
+local function keep(self,state,slot,candidate)
   if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("CANNOT EDIT BASKET") end
-  local s=self.sample
+  refresh(self,state)
+  local s=candidate or self.sample
   if not s then return self:notice("CHOOSE A SAMPLE") end
   for i=1,6 do
     local row=state.slots[i]
@@ -158,15 +179,14 @@ local function keep(self,state,slot)
   end
   if slot then
     if slot<1 or slot>6 then return end
-    setSlot(self,state,slot,s)
-    self:notice("KEPT IN SLOT "..slot)
+    if state.slots[slot] then return self:notice("SLOT IN USE") end
+    if editSlots(self,state,{{slot,s}}) then self:notice("KEPT IN SLOT "..slot) end
     return
   end
   local empty
   for i=1,6 do if not state.slots[i] then empty=empty or i end end
   if empty then
-    setSlot(self,state,empty,s)
-    self:notice("KEPT IN SLOT "..empty)
+    if editSlots(self,state,{{empty,s}}) then self:notice("KEPT IN SLOT "..empty) end
     return
   end
   -- Full basket: never overwrite silently. The menu is the explicit choice;
@@ -181,8 +201,10 @@ local function keep(self,state,slot)
   local pick=self:menu(choices)
   if not pick or pick<1 or pick>6 then return self:notice("BASKET UNCHANGED") end
   if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("CANNOT EDIT BASKET") end
-  setSlot(self,state,pick,s)
-  self:notice("REPLACED SLOT "..pick)
+  for i=1,6 do
+    if self:projectValue("basket."..i)==s.path then return changed(self,state) end
+  end
+  if editSlots(self,state,{{pick,s}}) then self:notice("REPLACED SLOT "..pick) end
 end
 local function hit(self,state,action,i)
   if action=="toggle" then
@@ -191,7 +213,7 @@ local function hit(self,state,action,i)
     self.keepSample,self.rackNext=true,nil
     return
   end
-  if action=="remove" then return setSlot(self,state,i,nil) end
+  if action=="remove" then return editSlots(self,state,{{i}}) end
   if action=="listen" then
     if state.version~=self.index then refresh(self,state) end
     local row=state.slots[i]
@@ -221,12 +243,25 @@ end
 function work:keepSampleInBasket(slot)
   return ui.hit(self,"BASKET","keep",slot)
 end
+function work:projectBasket()
+  local state=self:pageState("BASKET")
+  if state.version~=self.index then refresh(self,state) end
+  return state
+end
+-- A dragged file can differ from the last preview. Never play a file to
+-- store it and never fall back to the previous sample if decoding fails.
+function work:keepFile(row,slot)
+  if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("CANNOT EDIT BASKET") end
+  if not row or not row.path or isOffline(row.path) then return self:notice("SAMPLE OFFLINE") end
+  local audio=self:readSample(row)
+  if audio then keep(self,self:projectBasket(),slot,audio) end
+end
 -- Clicking a slot only listens on release when the pointer never moved. The
 -- slot is re-checked so an offline or replaced candidate can never fall
 -- through to another file or clear the current selection.
 function work:basketSampleClick(d)
   local state=self:pageState("BASKET")
-  if state.version~=self.index then refresh(self,state) end
+  refresh(self,state)
   local i=d and d.basketSlot
   local row=i and state.slots[i]
   if not row or not d.data or row.path~=d.data.path then return self:notice("BASKET CHANGED") end
@@ -258,9 +293,48 @@ local function slotAt(self,state,px,py)
     if px>=bx and px<bx+bw and py>=y and py<y+g.h-5 then return i end
   end
 end
+-- Reuse the in-memory wave (including a restored slot's thumbnail). Take
+-- the loudest peak in each bin so a short attack survives a narrow layout.
+function focus.miniWave(wave,x,cy,w,h,color,ratio)
+  if not wave or #wave==0 or w<3 then return end
+  local n=min(#wave,w//3)
+  for i=1,n do
+    local peak=0
+    for j=1+(i-1)*#wave//n,i*#wave//n do peak=max(peak,wave[j]) end
+    local bh=max(1,floor(sqrt(min(1,peak))*h))
+    rect(x+(i-1)*w//n,cy-bh//2,max(1,w//n-1),bh,ratio and (i-1)/n<ratio and MINT or color)
+  end
+  if ratio then rect(x+floor((w-2)*ratio),cy-h//2,2,h,PINK) end
+end
+
+-- The same recessed slots appear on the shelf and when dragging from
+-- FIND ALL. Only a valid destination gets a mint edge.
+function focus.sampleSlot(x,y,w,h,filled,hot,active,target,offline,bank)
+  local edge=target and MINT or offline and CORAL or active and PINK or hot and PERI
+  if filled then
+    focus.display(x,y,w,h,bank and "strip")
+    if edge then
+      frame(x,y,w,h,edge)
+      rect(x+1,y+1,w-2,h-2,edge,.09)
+    end
+  else
+    if target or hot then focus.inlay(x,y,w,h,target and focus.signal() or focus.accent())
+    elseif not bank then rect(x,y,w,h,night.on and night.bg or INDIGO,night.on and .54 or .06) end
+    if target then rect(x+2,y+2,w-4,h-4,MINT,.22) end
+  end
+  if active or target then
+    local mark=clamp(w//3,14,32)
+    rect(x+(w-mark)//2,y+h-3,mark,2,edge)
+  end
+end
+
 local function shelf(self,state,x,w,h,line,stripe)
-  local label,accent,primary,soft=focus.label,focus.accent,focus.primary,focus.soft
+  local label,accent,soft=focus.label,focus.accent,focus.soft
   local y=focus.shelfY(self,fit.rackH)
+  -- The project poll can refresh slots on the press frame. For removal,
+  -- compare the visible path and cell before checking the live project.
+  local shown=state.geom
+  local pressed=self.right and slotAt(self,state,self.x,self.y)
   state.geom={x=x,w=w,h=h,y=y}
   local off=offlineFor(self,state,false)
   local cargo=self.cargo
@@ -269,11 +343,13 @@ local function shelf(self,state,x,w,h,line,stripe)
     if self.down and not self.right then
       local over=slotAt(self,state,self.x,self.y)
       cargo.basketTarget=over
+      cargo.basketTargetPath=slotPath(state.slots[over])
       cargo.basketOver=over~=nil
     elseif not self.down and not self.right then
       local to=slotAt(self,state,self.x,self.y)
       if to and to~=cargo.basketSlot then
-        swapSlots(self,state,cargo.basketSlot,to)
+        if cargo.basketTarget==to then swapSlots(self,state,cargo,to)
+        else self:notice("DROP CANCELLED") end
         self:clearDrop();drag_mode=nil
         cargo,dragging=nil,nil
         off=offlineFor(self,state,false)
@@ -288,63 +364,84 @@ local function shelf(self,state,x,w,h,line,stripe)
   end
   local draggingFrom=dragging and cargo and cargo.basketSlot
   local draggingTarget=dragging and cargo and cargo.basketTarget
+  local incoming=cargo and cargo.kind=="SAMPLE" and not cargo.basketSlot and cargo.moved
+  if incoming and not self.right and not cargo.recording and self:same() then
+    local to=slotAt(self,state,self.x,self.y)
+    draggingTarget=to
+    local slot=to and (state.slots[to] and 0 or to)
+    if self.down then cargo.keepSlot=slot
+    elseif to then
+      self:clearDrop()
+      if cargo.lastSlot~=slot then self:notice("DROP CANCELLED")
+      elseif slot==0 then self:notice("SLOT IN USE")
+      else self:keepFile(cargo.data,to) end
+      return true
+    end
+  end
+  -- One shallow recess for the six slots. Only loaded samples have glass.
+  focus.bank(x+6,y,w-9,6,1,h-5)
+  local idleInk=glass.enabled and not night.on and ICE or PERI
   for i=1,6 do
     local bx,bw=cell(x+6,w-9,i,6)
     local s=state.slots[i]
+    state.geom[i]=slotPath(s)
     local offline=s and off[i] or false
     local active=s and self:sameSample(s,self.sample)
     local origin=dragging and draggingFrom==i
-    local dropTarget=dragging and draggingTarget==i
+    local dropTarget=(dragging or incoming) and draggingTarget==i
     local dx,dy,dw,dh=bx+bw-21,y+2,20,18
-    local tip=s and (offline and ("SLOT "..i.." OFFLINE / RIGHT REMOVE / FOLDER") or
-      "LISTEN / DRAG TO TRACK OR SLOT / RIGHT REMOVE") or "KEEP CURRENT SAMPLE"
-    local hot=not self.cargo and self:hit(bx,y,bw,h-5,tip)
+    local hot=not self.cargo and self:hit(bx,y,bw,h-5)
+    if hot then
+      if s then
+        self.hover=(offline and "OFFLINE" or "PLAY / DRAG TO TRACK OR SLOT").." / RIGHT: REMOVE / "..s.name
+      else self.hover=self.sample and "KEEP SAMPLE" or "PICK A FILE FIRST" end
+    end
     local dirHot=s and not self.cargo and self:hit(dx,dy,dw,dh,
       offline and ("SLOT "..i.." OFFLINE / OPEN SAMPLE FOLDER") or "OPEN SAMPLE FOLDER / BACK RETURNS")
-    local keyColor=active and accent() or (dropTarget or origin) and accent() or
-      (hot and INDIGO) or (offline and CORAL) or line
-    local bg=active and (night.on and C(83,53,86) or C(255,216,230)) or
-      dropTarget and (night.on and C(36,84,74) or C(214,250,240)) or
-      origin and (night.on and C(55,62,96) or C(238,236,255)) or stripe
-    rect(bx,y,bw,h-5,keyColor)
-    rect(bx+1,y+1,bw-2,h-7,bg)
-    local color=active and accent() or offline and CORAL or night.on and MINT or INDIGO
-    label(self,tostring(i),bx+3,y+1,23,22,0,s and color or soft())
+    local occupied=dropTarget and incoming and s
+    focus.sampleSlot(bx,y,bw,h-5,s,hot,active or origin,dropTarget and not origin and not occupied,offline or occupied,true)
+    local playing=s and (self.playingFile==s.path or self.compare and self.compare.token and
+      self:sameSample(self.compare.candidate,s))
+    local color=offline and glass.alarmInk or playing and (self:previewStatus(s.path) and YELLOW or MINT)
+      or active and PINK_L or idleInk
+    local emptyInk=mix(soft(),night.on and night.bg or CREAM_L,.27)
+    label(self,tostring(i),bx+3,y+1,23,22,0,s and color or hot and accent() or emptyInk)
     if s then
-      local wave=(active and self.sample and self.sample.wave) or s.wave
+      local wave=s.wave or (active and self.sample and self.sample.wave)
+      local narrow=bw<98 and h>=60
+      local ax,aw=bx+25,dx-bx-27
+      local ay,ah=y+2,h-29
+      if narrow then ax,aw,ay,ah=bx+5,bw-10,y+18,h-43 end
       if dropTarget then
-        label(self,origin and "SAME SLOT" or "SWAP",bx+24,y+2,max(10,dx-bx-27),h-29,13,accent(),.5,true)
+        -- On a narrow slot use the whole waveform band for the action.
+        local action=occupied and "IN USE" or origin and "SAME SLOT" or "SWAP"
+        local ink=occupied and glass.alarmInk or origin and PINK_L or MINT
+        label(self,action,bx+3,ay,bw-6,ah,13,ink,.5,true,"lcd")
       elseif offline then
-        label(self,"OFFLINE",bx+25,y+2,max(10,dx-bx-27),h-29,13,CORAL,.5,true)
+        label(self,"OFFLINE",ax,ay,aw,ah,13,glass.alarmInk,.5,true)
       elseif wave then
-        local mid=y+(h-25)//2
-        local bars=min(#wave,max(1,(dx-bx-30)//3))
-        for j=1,bars do
-          local peak=0
-          for k=1+(j-1)*#wave//bars,j*#wave//bars do peak=max(peak,wave[k]) end
-          local bh=max(1,floor(sqrt(peak)*(h-33)))
-          rect(bx+27+(j-1)*3,mid-bh//2,2,bh,color)
-        end
+        focus.miniWave(wave,ax+2,ay+ah//2,aw-3,ah-2,color)
       else
-        label(self,"LISTEN",bx+25,y+2,max(10,dx-bx-27),h-29,14,soft(),.5)
+        label(self,"LISTEN",ax,ay,aw,ah,14,night.soft,.5)
       end
-      label(self,state.labels[i],bx+7,y+h-27,bw-14,21,15,
-        active and accent() or offline and CORAL or primary(),0,active)
-      if not dragging then
-        local dcol=dirHot and accent() or line
-        rect(dx,dy,dw,dh,dcol)
-        rect(dx+1,dy+1,dw-2,dh-2,dirHot and (night.on and night.key or CREAM_L) or
-          (night.on and C(30,36,57) or CREAM_L))
-        folderIcon(dx+2,dy+5,night.on)
+      label(self,state.labels[i],bx+5,y+h-27,bw-10,20,15,
+        offline and glass.alarmInk or active and PINK_L or night.frost,.5,active)
+      if not dragging and not dropTarget then
+        if dirHot then rect(dx,dy,dw,dh,PERI,.2) end
+        folderIcon(dx+2,dy+5,true)
       end
-      if hot and self.right then ui.hit(self,"BASKET","remove",i);return true end
+      if hot and self.right then
+        if pressed~=i or shown[i]~=s.path then changed(self,state)
+        else ui.hit(self,"BASKET","remove",i) end
+        return true
+      end
       if dirHot and self.left then ui.hit(self,"BASKET","dir",i);return true end
       if hot and self.left then ui.hit(self,"BASKET","drag",i) end
     else
       if dropTarget then
-        label(self,"MOVE",bx,y,bw,h-5,13,accent(),.5,true)
+        label(self,incoming and "+ KEEP" or "MOVE",bx,y,bw,h-5,13,focus.signal(),.5,true,"lcd")
       else
-        label(self,"+",bx,y,bw,h-5,0,hot and accent() or soft())
+        label(self,"+",bx,y,bw,h-5,0,hot and accent() or emptyInk)
       end
       if hot and self.left then self:keepSampleInBasket(i);return true end
     end
@@ -355,7 +452,7 @@ local function draw(self,state,ctx)
   if ctx.key(80,"+ KEEP","SAVE IN PROJECT BASKET","light",not self.sample) then
     self:keepSampleInBasket();return true
   end
-  if ctx.key(116,"BASKET "..state.count,"PROJECT PICKS / KEYS 1-6 / DRAG TO SWAP",state.open and "rose" or "normal") then
+  if ctx.key(116,"BASKET "..state.count,"PROJECT PICKS / KEYS 1-6 / DRAG TO SWAP",state.open and "rose" or "light") then
     ui.hit(self,"BASKET","toggle");return true
   end
   if state.open then return shelf(self,state,ctx.x,ctx.w,focus.shelfHeight(ctx.height),ctx.line,ctx.stripe) end

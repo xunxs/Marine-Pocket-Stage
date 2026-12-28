@@ -13,8 +13,8 @@ local function draw(self,_,c)
   local footer=0
   local top,available,rows,rowH
   top=expanded and 326 or 331
-  if expanded and height>=188 then
-    top=focus.shelfY(self,height)+(self:pageState("BASKET").open and focus.shelfHeight(height) or 0)
+  if expanded and (height>=188 or self.sampleMini) then
+    top=focus.shelfY(self,height)+(height>=188 and self:pageState("BASKET").open and focus.shelfHeight(height) or 0)
   end
   available=height-(top-260)-10
   if not expanded and available>=66 and self.directory and (self.fileDeep or self.hasAudio) then
@@ -49,7 +49,7 @@ local function draw(self,_,c)
   if not c:begin(full) then return end
   local dark,ink,dim,line,stripe=night.on,c.ink,c.dim,c.line,c.stripe
   if expanded then
-    focus.range(self,x+w,c.at,rows,full)
+    focus.range(self,c.at,rows,full)
     focus.list(self,x,w,top,available,c.at,rowH,rows,ink,dim,line,stripe)
     return
   end
@@ -68,15 +68,16 @@ local function draw(self,_,c)
       end
       return
     end
-    local badge=self.sampleIndexBadge and self:sampleIndexBadge(0)
+    local settled=self.fileDeep and not self.searchBusy
+    local badge=not settled and self:sampleIndexBadge(0)
     local idx=self.sampleIdx and self.sampleIdx.idx
-    if idx and idx.limited and not self.searchBusy then
+    if idx and idx.limited and not self.starSamples and not self.searchBusy then
       return c:empty("INDEX LIMITED ("..string.upper(tostring(idx.limitReason or "ROWS"))..") / PARTIAL")
     end
-    return c:empty(self.scan and "READING FOLDER" or badge or self.searchBusy and "SEARCHING SUBFOLDERS" or
+    return c:empty(self.scan and not self.fileDeep and "READING FOLDER" or badge or self.searchBusy and "SEARCHING SUBFOLDERS" or
       self.starSamples and #self.starPaths==0 and "STAR A SAMPLE TO SAVE IT" or
       self.rootClosed and not self.fileDeep and "CLICK FOLDER NAME TO EXPAND" or
-      self.files and #self.files>0 and "NO MATCHES" or "NO AUDIO / CHECK FOLDER")
+      settled and "NO MATCHES" or "NO AUDIO / CHECK FOLDER")
   end
   for i=c.at,c.finish do
     local object=self.fileRows[i+1]

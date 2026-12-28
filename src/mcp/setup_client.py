@@ -11,8 +11,11 @@ PROFILE = HERE.parents[1]
 PYTHON = HERE / ".venv/Scripts/python.exe"
 
 
-def launch(profile, python, server):
-    return {"command": str(python), "args": ["-E", "-s", "-X", "utf8", str(server), "--profile", str(profile)]}
+def launch(profile, python, server, *, on_demand=True):
+    args = ["-E", "-s", "-X", "utf8", str(server)]
+    if on_demand:
+        args.append("--on-demand")
+    return {"command": str(python), "args": [*args, "--profile", str(profile)]}
 
 
 def write_configs(folder, name, entry):

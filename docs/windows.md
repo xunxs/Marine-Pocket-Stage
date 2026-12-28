@@ -1,4 +1,4 @@
-MARINE // POCKET STAGE 5.0.1     MIDNIGHT STAGE
+MARINE // POCKET STAGE 5.1.0-preview.4     MIDNIGHT STAGE
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 
@@ -26,8 +26,8 @@ Windows 按 Ctrl + Shift + P。按一次收起掌机，再按一次唤回。关�
 第三方插件可能自带配色。Windows 11 主窗口标题栏支持随掌机切换。
 原快捷方式与原有 REAPER 配置不变。不要将已运行过的 Profile 用于分发。
 
-更多操作见 使用说明.txt。首次解压后的文件清单见 SHA256SUMS.txt。
-编排背景、标尺和停靠适配由 MarineCanvas.dll 提供，源码和构建命令见 Source。
+更多操作见 Guide.txt 和 Guide.html。首次解压后的文件清单见 SHA256SUMS.txt。
+编排背景、标尺和停靠适配由 MarineCanvas.dll 提供。版本记录在 Profile/Scripts/MarineVSTAGE/MARINE_BUILD.json。
 
-非官方同人主题。曲目为 Miiro 的《To. Jealousy (feat. uyu)》。
+非官方同人主题。本包不含示例工程或歌曲。
 角色、画面与动画归 NEOWIZ、DJMAX Entertainment 及相应创作者所有。

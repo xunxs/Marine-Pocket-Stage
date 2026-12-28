@@ -120,8 +120,18 @@ function reaper.GetLastColorThemeFile() return "" end
 function reaper.file_exists() return false end
 function reaper.UpdateArrange() end
 function reaper.Undo_OnStateChangeEx2(p,desc,which,flags)
+  assert(not H.undoBlock)
   H.undos=H.undos+1
   H.undoDesc[#H.undoDesc+1]=desc
+end
+function reaper.Undo_BeginBlock2()
+  assert(not H.undoBlock)
+  H.undoBlock=true
+end
+function reaper.Undo_EndBlock2(p,desc,flags)
+  assert(H.undoBlock)
+  H.undoBlock=false
+  if flags~=0 then reaper.Undo_OnStateChangeEx2(p,desc,flags,-1) end
 end
 function reaper.TrackFX_GetCount(t) return #(t.fx or {}) end
 function reaper.TrackFX_GetFXName(t,i)
@@ -177,6 +187,9 @@ function reaper.TrackFX_CopyToTrack(st,si,dt,dj,move)
                    strack=st.IP_TRACKNUMBER,dtrack=dt.IP_TRACKNUMBER,name=f.name}
   if move then
     assert(dj>=0 and dj<=#dt.fx-1,"bad move destination")
+    -- REAPER registers a same-track reorder on its own. An extra
+    -- Undo_OnStateChangeEx2 would be an empty first undo on this host.
+    if not H.undoBlock then reaper.Undo_OnStateChangeEx2(0,"Reorder FX",-1,-1) end
     table.remove(st.fx,si+1)
     table.insert(dt.fx,dj+1,f)
   else
@@ -341,6 +354,7 @@ with TemporaryDirectory() as tmp:
     assert lines and "MOVE FX" in lines[0]
     assert h.order(1) == "gB,gC,gA"
     assert h.undos == u + 5 and h.undoDesc[len(h.undoDesc)] == "MARINE - Move FX"
+    assert not h.undoBlock
     op = h.ops[len(h.ops)]
     assert op.move is True and op.sidx == 0 and op.didx == 2 and op.sguid == "gA"
     assert op.strack == 1 and op.dtrack == 1 and len(h.ops) == ops + 1
@@ -438,6 +452,14 @@ with TemporaryDirectory() as tmp:
     p.rt.execute("H.ops={}")
     settle(4)
     bu = h.undos
+    # A preview on the other track is not permission to sort the source
+    # on release if the last frame jumps back to a chain gap.
+    step(*point(handle_x(), cy(0)), 1)
+    step(*point(60, track_y), 1)
+    assert work.cargo.shownTrack
+    step(*point(handle_x(), ry(2) + rowH - 4))
+    settle()
+    assert work.msg == "TARGET CHANGED" and not len(h.ops) and h.undos == bu
     drag(handle_x(), cy(0), 60, track_y)
     assert h.order(1) == "gA,gB,gC" and h.order(2) != ""
     assert h.names(2) == "VST: Echo (Acme)", h.names(2)
@@ -788,5 +810,13 @@ with TemporaryDirectory() as tmp:
     settle(3)
     assert h.order(1) == "gA,gB,gC" and len(h.ops) == bops and h.undos == bu
     assert work.msg is None
+
+    # An append can succeed even if the native reorder refuses the move.
+    # Never open the old occupant or confirm the requested slot as landed.
+    p.rt.execute("function reaper.TrackFX_CopyToTrack() end")
+    ok = work.insertFromLibrary(work, h.tracks[1], "VST: New", True, 1)
+    assert not ok and "CHECK POSITION" in work.msg
+    assert h.showGuid == h.addedGuid and h.order(1).endswith(h.addedGuid)
+    assert not h.undoBlock and h.undos == bu + 1
 
     print("OK: FX chain name open, status bypass, GUID grip reorder/copy, list-change re-check, library insertion gaps, filters, undo and guards")

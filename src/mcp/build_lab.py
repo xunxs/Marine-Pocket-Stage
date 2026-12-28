@@ -51,7 +51,7 @@ def compile_host(bench=False):
     subprocess.run(["g++", "-Ibuild", "-std=c++17", "-O2", "-Wall", "-Wextra", "-static", "-shared",
                     "-s", "-Wl,--no-insert-timestamp", "-DUNICODE", "-D_UNICODE", *(["-DMARINE_BENCH"] if bench else []),
                     "-o", str(dll.relative_to(ROOT)), "src/mcp/host_win.cpp", "-lgdi32", "-luser32",
-                    "-lwinmm", "-ladvapi32", "-lole32"], cwd=ROOT, check=True)
+                    "-lwinmm", "-ladvapi32", "-lole32", "-lbcrypt"], cwd=ROOT, check=True)
     return dll
 
 
@@ -93,23 +93,41 @@ def fixture(extra=0, audio=False):
     return "\n".join(lines + ['>', ''])
 
 
-def assemble_action():
-    source = (HERE / "read.lua").read_text("utf8")
-    for tag, path in (("READ_MODEL", "../panel/read_model.lua"), ("FX", "fx.lua"),
-                      ("AUDIO", "audio.lua"), ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("ENVELOPES", "envelopes.lua"),
-                      ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),
-                      ("INSERT", "insert.lua"), ("REMOVE", "remove.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):
-        marker = "--@@" + tag + "@@"
-        assert source.count(marker) == 1
-        source = source.replace(marker, (HERE / path).read_text("utf8"))
-    return source
+def _insert(source, tag, body):
+    marker = "--@@" + tag + "@@"
+    if source.count(marker) != 1:
+        raise ValueError(f"Expected one insertion point for {tag}")
+    return source.replace(marker, body)
+
+
+def _actions(source, template):
+    begin, end = "--@@PLANNER_BEGIN@@\n", "--@@PLANNER_END@@\n"
+    before, _, rest = source.partition(begin)
+    planner, _, after = rest.partition(end)
+    if source.count(begin) != 1 or source.count(end) != 1 or not after or not planner.strip():
+        raise ValueError("Expected one bounded shared planner")
+    actions = {"Read.lua": before + planner + after, "Render.lua": _insert(template, "PLANNER", planner)}
+    for name, body in actions.items():
+        if "--@@" in body:
+            raise ValueError(f"Unresolved insertion point in {name}")
+    return actions
 
 
 def assembled_actions():
-    source = assemble_action()
-    planner = source[source.index("local reader="):source.index("local ok,data=pcall(read)")]
-    renderer = (HERE / "render.lua").read_text("utf8").replace("--@@PLANNER@@", planner)
-    return {"Read.lua": source, "Render.lua": renderer}
+    source = (HERE / "read.lua").read_text("utf8")
+    for tag, path in (("READ_MODEL", "../panel/read_model.lua"), ("FX", "fx.lua"),
+                      ("FX_STATE", "fx_state.lua"), ("SAMPLER", "sampler.lua"),
+                      ("AUDIO", "audio.lua"), ("STATE_CLOCK", "state_clock.lua"),
+                      ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("NOTE_EDITS", "note_edits.lua"),
+                      ("ENVELOPES", "envelopes.lua"),
+                      ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),
+                      ("INSERT", "insert.lua"), ("REMOVE", "remove.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):
+        source = _insert(source, tag, (HERE / path).read_text("utf8"))
+    return _actions(source, (HERE / "render.lua").read_text("utf8"))
+
+
+def assemble_action():
+    return assembled_actions()["Read.lua"]
 
 
 def make_profile(dll, exe, scan_cache=None, qa=False, tracks=7, audio=False):
@@ -122,7 +140,7 @@ def make_profile(dll, exe, scan_cache=None, qa=False, tracks=7, audio=False):
     for name, body in assembled_actions().items():
         (action.parent / name).write_text(body, "utf8")
     if scan_cache:
-        for name in ("reaper-clap-win64.ini", "reaper-vstplugins64.ini", "reaper-fxtags.ini",
+        for name in ("reaper-clap-win64.ini", "reaper-vstplugins64.ini", "reaper-vstshells64.ini", "reaper-fxtags.ini",
                      "reaper-jsfx.ini", "reaper-midihw.ini"):
             path = scan_cache / name
             if path.is_file():

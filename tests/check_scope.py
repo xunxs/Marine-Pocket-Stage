@@ -44,6 +44,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     work, fit = h.work, h.fit
     ps=1
     def step(x=-1, y=-1, button=0):
+        h.labels=p.rt.table()
         mx,my=fit.point(fit,x,y)
         p.set_state(mx=mx,my=my,cap=button,ps=ps,pos=.8,acc_amp=.5)
         p.step(.06)
@@ -53,17 +54,15 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
         step(x,y)
     step()
     assert h.reads
-    if size:
-        w=fit.meter-21
-        x,y=229+int(w*.65)+7,192
-        width=229+w-x-3
-    else:
-        x,y,width=274,356,360
+    w=fit.meter-21
+    x,y,width=h.scopeX,h.scopeY,h.scopeWidth
     key=(width-6)//3+3
     open_x=x+width-10
     before=h.reads
     click(open_x,y+7)
     assert h.reads==before and h.source==1 and h.ms==20, (size,h.source,h.ms,h.reads,before)
+    if fit.pocket:
+        assert all(h.labels[s] for s in ("OUT","20","HLD","L","R")), (size,list(h.labels))
     for ps in (2,0):
         step()
         assert work.scope.autoHold and work.scope.hold and h.mode&2
@@ -288,11 +287,8 @@ end
     p.set_state(ps=1,acc_amp=.5,pos=1,pkL=.4,pkR=.2)
     p.step(.05)
     fit=h.fit
-    if size:
-        x,y=229+int((fit.meter-21)*.65)+7,192
-        edge=229+fit.meter-21-13
-    else:
-        x,y,edge=274,356,624
+    x,y=h.scopeX,h.scopeY
+    edge=x+h.scopeWidth-10
     def step(cap=0, u=x+11,v=y+26):
         h.labels=p.rt.table()
         mx,my=fit.point(fit,u,v)
@@ -403,15 +399,30 @@ function gfx.getchar(k) if k==65537 then return 1 end return 0 end
 with TemporaryDirectory() as tmp:
     entry="last_draw = reaper.time_precise()\nloop()"
     script=Path(tmp) / build_panel.SCRIPT
-    source=build_panel.assemble().replace(entry,"_G.H.work,_G.H.fit=work,fit\n"+entry)
+    source=build_panel.assemble().replace(entry,"""
+_G.H.work,_G.H.fit=work,fit
+do
+  local draw=work.scope.draw
+  function work.scope:draw(st,tr,x,y,w,h)
+    _G.H.scopeX,_G.H.scopeY,_G.H.scopeWidth=x,y,w
+    return draw(self,st,tr,x,y,w,h)
+  end
+end
+"""+entry)
     px="local function px(s, x, y, d, c, a)"
-    script.write_text(source.replace(px,px+"\n  if _G.H.labels then _G.H.labels[s]=true end"),encoding="utf-8")
+    capture="\n  if _G.H.labels then _G.H.labels[s]=true end"
+    # Small windows stamp the track number after compositing. Observe it
+    # only when the pixel font actually fits, not when it is queued.
+    stamp="  if d<9 then d=7 end"
+    assert source.count(stamp)==1
+    source=source.replace(stamp,stamp+capture)
+    script.write_text(source.replace(px,px+capture),encoding="utf-8")
     exercise_track_meter(script)
     exercise_midi(script)
-    for size in [None,(672,260),(926,260),(1920,260)]:
+    for size in [None,(380,720),(672,260),(926,260),(1920,260)]:
         exercise_mini_views(script,size)
     exercise_mini_views(script,None,modes=False)
-    for size,ratio in [(None,1),((926,260),1),((720,410),1),((2560,1582),2)]:
+    for size,ratio in [(None,1),((340,250),1),((760,1440),2),((926,260),1),((720,410),1),((2560,1582),2)]:
         exercise(script,size,ratio)
 
     exercise(script,None,1,modes=False)

@@ -202,10 +202,10 @@ local function drawVector(x,y,w,h,st,tr)
   if corr and abs(corr)<.005 then corr=0 end
   local value=corr and string.format("%+.2f",corr) or "--"
   local ink=not corr and LAV or corr<0 and PINK or MINT
-  px_c(value,mid,cy-12,1,ink)
+  if not fit:letter(value,left,cy-16,right-left,14,9,ink) then px_c(value,mid,cy-12,1,ink) end
   if right-left>=70 then
-    px("-1",left,cy-12,1,PINK)
-    px_r("+1",right,cy-12,1,MINT)
+    if not fit:letter("-1",left,cy-16,14,14,7,PINK,0) then px("-1",left,cy-12,1,PINK) end
+    if not fit:letter("+1",right-14,cy-16,14,14,7,MINT,1) then px_r("+1",right,cy-12,1,MINT) end
   end
   rect(left,cy+2,right-left,6,LCDDIM)
   if corr then
@@ -239,8 +239,8 @@ end
 
 local function drawPeaks(x,y,w,h)
   local cy=y+h//2
-  px("L",x+1,y+3,1,MINT)
-  px("R",x+1,y+h-11,1,LAV)
+  if not fit:letter("L",x,y,10,13,7,MINT,0) then px("L",x+1,y+3,1,MINT) end
+  if not fit:letter("R",x,y+h-14,10,13,7,LAV,0) then px("R",x+1,y+h-11,1,LAV) end
   x,w=x+10,w-10
   local function bar(v,at,width,left)
     if v<signalFloor then return end
@@ -329,7 +329,7 @@ local function mini(x,y,w,h,st,tr)
   end
   baseline(x,y,w,h)
   local hint=tr and (st.active and "NO SIGNAL" or "IDLE") or (w>=74 and "SELECT TRACK" or "SELECT")
-  px_c(hint,x+w//2,y+h//2+4,1,LAV,.9)
+  if not fit:letter(hint,x,y+h//2,w,15,9,LAV) then px_c(hint,x+w//2,y+h//2+4,1,LAV,.9) end
 end
 
 local function chooseMini()
@@ -378,7 +378,9 @@ function scope:draw(st,tr,x,y,w,h)
     if has then corners(x+w-10,y+8,false,hot) end
     if miniMode=="SCOPE" then
       local tag=num>0 and "TR "..num or "PRE"
-      px((w>=116 and "SCOPE " or "")..tag,x+1,y+3,1,ICE)
+      if not fit:letter(tag,x+1,y,w-(has and 19 or 2),13,9,ICE,0) then
+        px((w>=116 and "SCOPE " or "")..tag,x+1,y+3,1,ICE)
+      end
       if hot and mode=="TREND" then work.hover="TRACK PEAK TREND / RIGHT CLICK VIEW" end
       return
     end
@@ -392,15 +394,26 @@ function scope:draw(st,tr,x,y,w,h)
       title=px_w(full,1)<=w-22 and full or title.."  "..view
       if px_w(title,1)>w-20 then title="T"..num.." "..view end
     end
-    px(title,x+1,y+3,1,ICE)
+    local room=w-(has and 19 or 2)
+    if fit.legends and num>0 then
+      -- The source panel can be wider than the final pixel surface.
+      -- Leave the projection corners clear even for three-digit tracks.
+      title="TR "..num.." "..view
+      local pixels=(fit:point(x+room,y)-fit:point(x+1,y))/fit.ratio
+      if px_w(title,1)>pixels then title="T"..num.." "..view end
+      if px_w(title,1)>pixels then title=num.." "..view end
+    end
+    local stamped=fit:letter(title,x+1,y,room,13,9,ICE,0)
+    if not stamped then px(title,x+1,y+3,1,ICE) end
     if mode=="PEAK" and (miniMode=="FFT" or miniMode=="VEC") and hot then
       work.hover=miniMode.." NEEDS PRE / RIGHT CLICK VIEW"
     end
+    if stamped then return end
     if freq and px_w(title,1)+px_w("20000 HZ",1)<=w-30 then
       px_r(freq,x+w-23,y+3,1,YELLOW_L)
     elseif level then
       local db=level>=signalFloor and string.format("%+.1f DB",20*log(level)/LN10) or "-INF DB"
-      if px_w(title,1)+px_w("-120.0 DB",1)<=w-30 then px_r(db,x+w-23,y+3,1,level>=1 and CORAL or MINT) end
+      if px_w(title,1)+px_w("-120.0 DB",1)<=w-30 then px_r(db,x+w-23,y+3,1,level>=1 and glass.alarmInk or MINT) end
     end
     return
   end
@@ -419,14 +432,20 @@ function scope:draw(st,tr,x,y,w,h)
   local fft,vec=self.view==1,self.view==2
   if modes then
     local name=fft and "FFT" or vec and "VEC" or "SCOPE"
-    work:key(x,y,modeW,16,name.." >","indigo","SCOPE / FFT / VEC")
+    local short=fit.legends and fit.scopeMin>76
+    work:key(x,y,modeW,16,short and name or name.." >","indigo","SCOPE / FFT / VEC")
     local tag=fft and (self.ms and "MS" or "LR") or vec and "LR" or ch
     local room=w-modeW-24
-    if room>=6*(#label+#tag+1) then label=label.." "..tag
+    if short then label=tag -- OUT / PRE is already printed on the first key.
+    elseif room>=6*(#label+#tag+1) then label=label.." "..tag
     elseif room<6*#label then label=self.source==1 and "OUT" or "PRE" end
-    if room>=6*#label then px(label,x+modeW+4,y+4,1,MINT) end
+    if room>=6*#label and not fit:letter(label,x+modeW+4,y,room,16,8,MINT) then
+      px(label,x+modeW+4,y+4,1,MINT)
+    end
   else
-    px((w>=164 and "SCOPE / " or "")..label.."  "..ch,x+1,y+4,1,MINT)
+    if not fit:letter(label.." "..ch,x+1,y,w-20,16,8,MINT,0) then
+      px((w>=164 and "SCOPE / " or "")..label.."  "..ch,x+1,y+4,1,MINT)
+    end
   end
   corners(x+w-10,y+8,true,hot and work.y<y+18 and not cycle)
   local cw=(w-6)//3

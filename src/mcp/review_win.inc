@@ -39,6 +39,10 @@ static std::string linked(const std::string &id,const Plan &p){
     std::string projectField=p.result.find("\"project_ref\":")==std::string::npos ?
         "\"project_ref\":\"p_"+session+"\"," : "";
     if(id==waiting && offline.loading)projectField+=R"("phase":"loading_snapshot",)";
+    if(p.ops.rfind("y,stems,",0)==0 && p.result.find("\"files_created\":")==p.result.npos){
+        StemDelivery requested;
+        if(requested.parse(p.ops))projectField+=requested.receipt(false,id==waiting)+",";
+    }
     return extend(p.result,projectField+"\"plan_id\":\""+id+
                            "\",\"idempotency_key\":\""+p.key+"\"");
 }
@@ -55,7 +59,21 @@ static void clearReview(){
     autoApprove=false;
     dismiss();plans.clear();keys.clear();reviewed=false;
 }
+static void finishStems(std::string base){
+    auto &p=plans.at(waiting);
+    offline.stems.release();
+    auto stems=std::move(offline.stems);
+    bool clean=offline.close();
+    p.result=extend(base,stems.receipt(!clean));
+    p.ops.clear();p.evidence.clear();
+    dismiss();
+}
 static void cancel(const char *code,const char *state){
+    if(!waiting.empty() && !offline.stems.items.empty()){
+        finishStems(offline.stems.delivered ?
+            extend(failure("OUTPUT_PARTIAL","partial"),std::string("\"cause\":\"")+code+"\"") : failure(code,state));
+        return;
+    }
     if(!waiting.empty())plans.at(waiting).result=failure(code,state);
     dismiss();
 }
@@ -86,11 +104,49 @@ static void fileDone(Plan &p,std::string result){
     p.ops.clear();p.evidence.clear();
     dismiss();
 }
+// Re-read the original (including the full dependency proof) once before
+// staging and again at every publication boundary. Keep cancellation live
+// between ticks. There is no rerender or rollback of already released files.
+static void deliverStems(const std::string &state){
+    auto &p=plans.at(waiting);
+    auto &group=offline.stems;
+    if((!group.staged && !group.items.front().dst) || state=="deliver"){
+        if(usesRack(p) && !rackMatches()){cancel("RACK_OUTPUT_UNAVAILABLE","rejected");return;}
+        auto checked=invokeLua("commit "+p.evidence+" "+p.ops);
+        if(!stillValid())return;
+        if(checked.rfind(group.header,0)!=0){
+            cancel("SOURCE_CHANGED","rejected");return;
+        }
+        if(auto err=group.available()){cancel(err,"rejected");return;}
+        if(!stillValid())return;
+    }
+    if(state=="stage"){
+        if(auto err=group.stage())cancel(err,"rejected");
+        return;
+    }
+    if(auto err=group.publishOne()){cancel(err,"rejected");return;}
+    if(group.delivered==group.items.size()){
+        auto &result=offline.reply;
+        const std::string ready=R"("state":"file_ready")";
+        result.replace(result.find(ready),ready.size(),R"("state":"exported")");
+        const std::string warnings=R"("warnings":[])";
+        if(std::any_of(group.items.begin(),group.items.end(),[](const auto &item){return item.peak>1;}) &&
+           result.find(warnings)!=result.npos)
+            result.replace(result.find(warnings),warnings.size(),R"("warnings":["SAMPLE_PEAK_OVER_0_DBFS"])");
+        finishStems(result);
+    }else{
+        p.result=extend(R"({"state":"rendering","writes_performed":0})",group.receipt(false,true));
+    }
+}
 static void countdown(){
     if(!stillValid())return;
     reviewUI.refresh();
     if(!offline.reply.empty()){
-        auto state=offline.read();
+        std::string state;
+        try{
+            state=offline.read();
+            if(state=="stage" || state=="deliver"){deliverStems(state);return;}
+        }catch(const fs::filesystem_error &){cancel("OUTPUT_FAILED","rejected");return;}
         if(!state.empty()){
             if(state=="published"){fileDone(plans.at(waiting),offline.reply);return;}
             if(offline.published){
@@ -101,6 +157,7 @@ static void countdown(){
                 dismiss();return;
             }
             if(state=="RENDERER_DIALOG_BLOCKED"){
+                if(!offline.stems.items.empty()){finishStems(extend(failure(state.c_str()),offline.blockedDetails()));return;}
                 plans.at(waiting).result=extend(failure(state.c_str()),offline.blockedDetails());
                 dismiss();return;
             }
@@ -194,6 +251,12 @@ static void executeReviewed(){
             if(auto err=saveSibling(p.ops))cancel(err,"rejected");
             else fileDone(p,std::move(checked));
         }else{
+            if(p.ops.rfind("y,stems,",0)==0){
+                try{
+                    if(auto err=offline.stems.bind(p.ops,checked)){cancel(err,"rejected");return;}
+                }catch(const fs::filesystem_error &){cancel("OUTPUT_UNAVAILABLE","rejected");return;}
+                if(!stillValid())return;
+            }
             if(!offline.queue(p,0,"",checked)){cancel("RENDERER_UNAVAILABLE","rejected");return;}
             task.active=true;p.until=GetTickCount64()+600000;
             ShowWindow(approveButton,SW_HIDE);
@@ -257,7 +320,10 @@ static void executeReviewed(){
 }
 static bool reviewMessage(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     if(!w || w!=reviewWindow)return false;
-    if(msg==WM_TIMER){if(!executing)countdown();return true;}
+    if(msg==WM_TIMER){
+        if(!executing){executing=true;countdown();executing=false;}
+        return true;
+    }
     if(msg==WM_COMMAND && (LOWORD(wp)==4 || LOWORD(wp)==5)){
         if(!executing && task.active && stillValid())audition.listen(LOWORD(wp)==5);
         return true;
@@ -325,8 +391,11 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         return values==offline.values ? linked(id,p) : failure("ROUND_CONFLICT");
     }
     if(!round){
-        if(verb!="select" || task.limit || task.write || !offline.process)return failure("UNKNOWN_ROUND");
-        p.result=extend(R"({"state":"compared","writes_performed":0,"selected_round":0})",audition.summary);
+        // Keeping the baseline ends any active scope without running the writer.
+        if(verb!="select")return failure("UNKNOWN_ROUND");
+        p.result=R"({"state":"compared","writes_performed":0,"selected_round":0})";
+        if(!audition.summary.empty())p.result=extend(p.result,audition.summary);
+        p.ops.clear();p.evidence.clear();
         dismiss();
         return linked(id,p);
     }
@@ -373,33 +442,47 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     }
     return linked(id,p);
 }
-// One second per bounded message. Only the approving bridge process may
-// retrieve baseline or the latest candidate, and only during the task.
-static std::string clip(const std::string &args,ULONG caller){
+// Both formats use the same owner, lifetime and sample checks. Old bridges
+// request one second of hex. PCM16 fits two seconds under the same pipe cap.
+static std::string clip(const std::string &args,ULONG caller,bool binary){
     std::istringstream in(args);
     std::string id,key,extra;
     unsigned round,part;
-    if(!(in>>id>>key>>round>>part) || in>>extra || part>=4)return failure("BAD_QUERY");
+    if(!(in>>id>>key>>round>>part) || in>>extra || part>=(binary?2u:4u))return failure("BAD_QUERY");
     if(!reviewed || !stillValid() || !task.active || waiting!=id || task.owner!=caller ||
        plans.at(id).key!=key || !offline.share)return failure("AUDIO_NOT_AUTHORIZED");
     if(!offline.reply.empty())return failure("RENDER_PENDING");
     if(round && round!=task.rounds.size())return failure("ROUND_UNAVAILABLE");
     auto &s=round ? audition.candidate : audition.baseline;
-    size_t start=part*rate*2;
+    const size_t count=rate*2*(binary?2:1);
+    size_t start=part*count;
     if(start>=s.size())return failure("ROUND_UNAVAILABLE");
-    double peak=1;
-    for(double v:s)peak=std::max(peak,std::abs(v));
-    std::string hex;
+#ifdef MARINE_BENCH
+    auto begin=std::chrono::steady_clock::now();
+#endif
+    const double peak=audition.monitorPeak();
+    std::string payload;
     const char *alphabet="0123456789abcdef";
-    auto end=std::min(s.size(),start+rate*2);
-    hex.reserve(4*(end-start));
+    auto end=std::min(s.size(),start+count);
+    payload.reserve((binary?2:4)*(end-start));
     for(size_t i=start;i<end;i++){
         auto v=uint16_t(int16_t(std::lround(32767*s[i]/peak)));
-        for(int shift:{4,0,12,8})hex+=alphabet[(v>>shift)&15];
+        if(binary){
+            payload+=char(v&255);
+            payload+=char(v>>8);
+        }else for(int shift:{4,0,12,8})payload+=alphabet[(v>>shift)&15];
     }
-    return R"({"project_ref":"p_)"+session+"\","+offline.point()+
+    auto header=R"({"project_ref":"p_)"+session+"\","+offline.point()+
+        R"(,"paired_round":)"+std::to_string(task.rounds.size())+
         R"(,"frames":)"+std::to_string(s.size()/2)+R"(,"monitor_gain_db":)"+
-        std::to_string(-20*std::log10(peak))+R"(,"pcm16":")"+hex+"\"}";
+        std::to_string(-20*std::log10(peak));
+#ifdef MARINE_BENCH
+    auto elapsed=std::chrono::steady_clock::now()-begin;
+    header+=R"(,"_encode_us":)"+std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+#endif
+    if(binary)return "MPCM1 "+header+R"(,"round":)"+std::to_string(round)+
+        R"(,"offset_frames":)"+std::to_string(start/2)+"}\n"+payload;
+    return header+R"(,"pcm16":")"+payload+"\"}";
 }
 static std::string handle(const std::string &cmd,ULONG caller){
     auto pos=cmd.find(' ');
@@ -409,7 +492,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
         auto reply=invokeLua(std::string(reviewed ? "project reviewed" : "project read")+(audioReady ? " pcm" : ""));
         return autoApprove ? extend(reply,R"("auto_approve":true)") : reply;
     }
-    if(verb=="clip")return clip(args,caller);
+    if(verb=="clip" || verb=="clipbin")return clip(args,caller,verb=="clipbin");
     if(verb=="measure")return invokeLua(cmd);
     if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
     if(verb=="batch"){

@@ -82,14 +82,67 @@ end
 -- page registries, which may have registered additional non-browser tools.
 local sections={"TRACK FINDER","FX RACK","ROUTING","SAMPLES"}
 local names={"TRACKS","FX RACK","ROUTING","SAMPLES"}
+-- The dragged track can differ from both the selection and a pinned deck.
+-- Page navigation must not select either endpoint in REAPER.
+function work:openTrackRoute(src,dst)
+  local fromTracks=self.singlePage and self.finderOpen
+  if self.finderOpen then
+    switchTool(self,sections[1],sections[3])
+  elseif not self.singlePage then
+    switchTool(self,nil,sections[3])
+  end
+  if not self:pageState("ROUTING_WIDE").open then return self:notice("DROP CANCELLED") end
+  self:routeDropPreview("sidechain",src,dst,fromTracks)
+end
+function work:finishTrackRoute(plan,res)
+  if not self.singlePage or not self:same() or plan.proj~=self.proj then return end
+  if plan.fromTracks then switchTool(self,sections[3],sections[1]) end
+  if res then
+    local a,b=get_tr_num(res.src,"IP_TRACKNUMBER",0),get_tr_num(res.dst,"IP_TRACKNUMBER",0)
+    self:showDropResult(string.format("%s %02d > %02d",res.newTrack and "RETURN" or "SENT",a,b),
+      "CH "..res.dstPair.."    "..self:trackLabel(res.dst),true)
+  elseif plan.fromTracks then self:showDropResult("CANCELLED","No send added",false) end
+end
+-- Search and the tab strip share navigation. Only a deliberate destination
+-- change should end a pending route preview or leave the plug-in library.
+function work:openSearchPage(i,row)
+  local gs=self.pageStates.GLOBAL_SEARCH
+  if not gs or not gs.open or not self.singlePage or self.cargo or not self:same() then return end
+  local to=sections[i]
+  local route=self.pageStates.ROUTING_WIDE
+  local from=self.finderOpen and sections[1] or self.fileOpen and sections[4] or
+    route and route.open and sections[3] or sections[2]
+  if row and row.track then
+    if not self:validTrack(row.track) or (r.GetTrackGUID and r.GetTrackGUID(row.track)~=row.guid) then
+      return self:notice("TRACK CHANGED")
+    end
+    if self:target()~=row.track then
+      if self.lock then return self:notice("UNPIN TO SWITCH") end
+      self:chooseTrack(row.track,false)
+      if self:target()~=row.track then return end
+    end
+    if route and route.plan then self:routingCancel() end
+  end
+  if gs.fromDeck then fit:setFocus(true) end
+  self:globalCollapse()
+  switchTool(self,from,to)
+  if i==2 and row then
+    if self.catalogOpen then self:browseFX() end
+    self.parkedRack=nil
+  elseif i==4 and row then
+    self:returnSampleFolder(row)
+  end
+  self.rackNext=nil
+end
 local function singleNav(self,current)
   local bar=fit.sideTabs
   local left=bar and 8 or 13
-  local w=bar and bar[3]-2*left or (current=="SAMPLES" and self.sampleNavEnd or focus.toolLeft())-22
+  local w=bar and bar[3]-2*left+4 or (current=="SAMPLES" and self.sampleNavEnd or focus.toolLeft())-22
   local start,y,h,gap=left,263,29,1
   if bar then
     focus.backdrop(bar[2],bar[3],bar[4])
-    y,h,gap=bar[2]+3,bar[4]-7,4
+    local inset=bar[4]<38 and 1 or 3
+    y,h,gap=bar[2]+inset,bar[4]-inset*2-1,4
   end
   local edges={.229,.486,.743,1}
   for i,id in ipairs(sections) do
@@ -106,12 +159,37 @@ local function singleNav(self,current)
 end
 focus.singleNav=singleNav
 
+-- The shortest folded window is a page selector. Only an explicit press
+-- opens the existing portrait window. Resizing alone never moves the dock.
+function work:pageKeys(tr)
+  self.rackText,self.rackNext,self.rackFontSize={},nil,nil
+  ui.keys={}
+  local active=self.finderOpen and "TRACK FINDER" or self.fileOpen and "SAMPLES"
+    or self:pageState("ROUTING_WIDE").open and "ROUTING" or "FX RACK"
+  local p=fit.parts[#fit.parts]
+  local w,h=p[3],p[4]
+  local y=260+(h-28)//2
+  focus.backdrop(260,w,h)
+  focus.pane(8,260,w-16,h-3)
+  local title=tr and string.format("%02d   %s",get_tr_num(tr,"IP_TRACKNUMBER",0),self:trackLabel(tr))
+    or (self.lock and "PIN MISSING" or "NO TRACK")
+  rect(18,y+5,4,18,tr and get_track_color_rgb(tr) or PINK)
+  focus.label(self,title,30,y,w-171,28,17,focus.primary(),0,true)
+  if focus.button(self,w-134,y,118,28,"PORTRAIT >","OPEN PAGE IN PORTRAIT WINDOW","mint",false,15)==1 then
+    fit.dockRequest=fit.returnDock and (fit.returnSide==1 and "left" or "right") or "toggle"
+  end
+  singleNav(self,active)
+end
+
 -- One destination key in the same slot on the library, editor and pickers.
 function focus.backKey(self,x,parent)
   if fit.sideTabs then
-    return focus.button(self,16,263,focus.toolLeft()-32,29,"< "..parent,"RETURN TO "..parent,"mint",false,16)==1
+    local scale=fit.parts[#fit.parts][3]/fit.rackW
+    local left=floor(16*scale+.5)
+    local half=floor(focus.toolLeft()*scale*.5)
+    return focus.button(self,left,263,2*(half-left),29,"< "..parent,"RETURN TO "..parent,"light",false,16)==1
   end
-  return focus.button(self,x+6,264,84,27,"< "..parent,"RETURN TO "..parent,"mint",false,15)==1
+  return focus.button(self,x+6,264,84,27,"< "..parent,"RETURN TO "..parent,"light",false,15)==1
 end
 local function toolNav(self,current)
   if self.singlePage then return singleNav(self,current) end
@@ -328,7 +406,12 @@ function view.begin(c,n,controls)
     self:key(nextX,264,pw,18,">","normal",nil,true)
   end
   if last>0 then
-    if self:hit(x,top,w,rows*rowH) and self.wheel~=0 and not self.scrollGrab and (not self.cargo or k==1) then
+    local carrying=self.cargo and self.cargo.kind
+    local fxScroll=c.id=="CHAIN" and (carrying=="MOVE FX" or carrying=="FX RANGE" or carrying=="ADD FX")
+    if fxScroll or k==1 and carrying=="SEND" then
+      at=self:dragScroll(c.id,x,top,w-16,rows*rowH,at,last)
+    end
+    if self:hit(x,top,w,rows*rowH) and self.wheel~=0 and not self.scrollGrab and (not carrying or k==1 or fxScroll) then
       local stride=self.shift and rows or max(1,floor(abs(self.wheel)/120+.5))
       at=at+(self.wheel<0 and stride or -stride)
     end
@@ -357,8 +440,7 @@ function view.begin(c,n,controls)
       y=top+floor(at*travel/last+.5)
       grab.start=nil
     end
-    rect(bx,top,11,bh,dark and night.bg or CREAM_D)
-    rect(bx+1,y,9,thumb,grab and PINK or hot and accent or (dark and C(116,128,174) or C(156,136,196)))
+    focus.scroll(bx,top,11,bh,y,thumb,grab and PINK or hot and accent)
     for d=-2,2,2 do rect(bx+3,y+floor(thumb/2)+d,5,1,paper) end
   end
   offsets[k]=at
@@ -429,7 +511,8 @@ function view:row(i,tip,active,group,targetTrack,folder)
   if folder then
     rect(x+3,y,right-x-6,rowH-1,dark and (hot and C(78,69,74) or C(47,46,61)) or
          (hot and C(251,223,191) or C(252,241,228)))
-  elseif hot or active then rect(x+3,y,right-x-6,rowH-1,dark and night.key or PINK_LL,.7)
+  elseif active or hot and not (self.fxWide and self.id=="CHAIN") then
+    rect(x+3,y,right-x-6,rowH-1,dark and night.key or PINK_LL,.7)
   elseif (i-self.at)%2==1 then rect(x+3,y,right-x-6,rowH-1,self.stripe) end
   if targetTrack and hot and owner.cargo and targetTrack~=owner.cargo.src then
     owner.dropRow=targetTrack
@@ -510,10 +593,6 @@ function work:rack(tr,now)
   local paper=dark and C(30,36,57) or CREAM_L
   local stripe=dark and C(35,43,66) or CREAM
   local bg=dark and night.bg or CREAM_D
-  if wide and self.singlePage then
-    stripe=dark and C(166,190,250,11) or C(125,97,195,12)
-    focus.backdrop(260,width,height)
-  else rect(0,260,width,height,bg) end
   local offsets=self.offsets
   if self.rackWide~=wide then
     if self.rackWide then self.wideOffsets=offsets;self.offsets={0,0,0}
@@ -536,7 +615,7 @@ function work:rack(tr,now)
   -- before another page (including FIND ALL) uses the same dock.
   local viewport=fit.parts[#fit.parts]
   if wide and self.singlePage then viewport[3],viewport[4]=width,height end
-  self.sampleStack,self.sampleWrap=nil,nil
+  self.sampleStack,self.sampleWrap,self.sampleMini=nil,nil,nil
   if expanded and not (gs and gs.open or finder or addDrag) then
     edge[3],width,height=focus.sampleLayout(self,viewport,width,height)
     edge[4]=width-4
@@ -545,6 +624,10 @@ function work:rack(tr,now)
     viewport[3]=width
     self.sampleSplit=nil
   else self.sampleSplit=nil end
+  if wide and self.singlePage then
+    stripe=dark and C(166,190,250,11) or C(125,97,195,12)
+    focus.backdrop(260,fit.rackW,max(fit.rackH,viewport[4]))
+  else rect(0,260,width,height,bg) end
   if fxWide then edge[2],edge[3]=catalog and focus.toolLeft() or 10,width-4 end
   if finder then edge[1],edge[2]=focus.toolLeft(),width-4 end
   if routeWide then edge[2],edge[3]=focus.toolLeft(),width-4 end
@@ -563,6 +646,13 @@ function work:rack(tr,now)
   if gs and gs.open then
     -- FIND ALL temporarily owns the whole rack. Closing it restores the
     -- columns with their own filters and offsets untouched.
+    if self.singlePage and viewport[7]/fit.ratio<800 then
+      -- Use the actual available width in the portrait window. The next
+      -- panel restores its own mapping at the start of the rack pass.
+      width=max(410,floor(viewport[7]/fit.ratio+.5))
+      height=min(height,max(105,floor(viewport[8]/fit.ratio+.5)))
+      viewport[3],viewport[4]=width,height
+    end
     local c=setmetatable({
       work=self,k=2,now=now,title="FIND ALL",tr=tr,wide=wide,expanded=false,library=false,files=false,
       x=10,w=width-20,height=height,top=314,available=height-64,rows=rows,rowH=rowH,
@@ -575,11 +665,23 @@ function work:rack(tr,now)
     column(1,"TRACK_FINDER")
   elseif fxWide then
     current="FX RACK"
-    column(2,catalog and "FX_BROWSER" or "CHAIN")
     -- A vertical drag on the grip must always stay a reorder, even at
     -- the far left. Only a name drag is a request to copy to a track.
-    if self.singlePage and not catalog and self.cargo and self.cargo.kind=="COPY FX" and
-       (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
+    local copying=self.singlePage and not catalog and self.cargo and self.cargo.kind=="COPY FX" and self.cargo.moved
+    if copying and fit.sideTabs then
+      -- Leave the source side inert. A slight slip while opening an FX must
+      -- never create a new instance where the pointer started.
+      self.rackText={}
+      focus.pane(8,260,width-16,height-8)
+      local endX=clamp(floor(self.cargo.x)-22,140,width//2)
+      focus.destinations(self,14,294,endX-20,height-46,"COPY FX TO TRACK",self.cargo.src)
+      rect(endX,300,1,height-58,line,.6)
+      -- The list covers the chain. Keep its source visible in the same
+      -- inert area as the channel pair when dragging a route.
+      local d=self.cargo
+      focus.dropCancel(self,endX+4,294,width-endX-12,height-46,d.src,d.sourceLabel or d.label,"readout")
+    else column(2,catalog and "FX_BROWSER" or "CHAIN") end
+    if copying and not fit.sideTabs then
       local w=focus.toolLeft()
       -- Text is painted in a separate pass. Hide chain labels covered by
       -- the temporary track list, but keep the rest of the chain sortable.
@@ -588,7 +690,7 @@ function work:rack(tr,now)
         if labels[i][2]<w-6 and labels[i][3]>=294 then table.remove(labels,i) end
       end
       rect(10,294,w-16,height-42,paper)
-      focus.destinations(self,15,300,w-27,height-52,"COPY FX TO TRACK")
+      focus.destinations(self,15,300,w-27,height-52,"COPY FX TO TRACK",self.cargo.src)
     end
   elseif addDrag then
     -- Expanded FX library keeps its destination list in the sidebar and draws
@@ -614,7 +716,7 @@ function work:rack(tr,now)
   end
   -- Repaint after a gesture changes an index or a tab. Do not present an
   -- intermediate blank column or process the same mouse edge twice.
-  if not self.activeRack and not self.rackNext and (self.left or self.right) and self.y>=260 and self:same() then
+  if not self.activeRack and not self.rackNext and (self.left or self.right or self.wheel~=0) and self.y>=260 and self:same() then
     self.left,self.right,self.wheel=false,false,0
     self:rack(tr,now)
   end
@@ -632,6 +734,7 @@ function work:chainPane(x,w,top,available,rows,rowH,height,tr,wide,id)
     paper=dark and C(30,36,57) or CREAM_L,stripe=dark and C(35,43,66) or CREAM,
     accent=accents[1],accents=accents,changed=false,id=id or "CHAIN",
     header=function() return false end,
+    dropList=self.singlePage or fit.sideTabs~=nil,
   },view)
   ui.draw(self,"CHAIN",c)
   return c

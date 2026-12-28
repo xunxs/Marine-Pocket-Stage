@@ -46,14 +46,22 @@ if op=="fx" and a[4]=="installed" then
 end
 
 -- Per-Action FX lookup. Never cache a host index across requests.
-local trees={}
-local function fxTree(t)
-  if trees[t] then return trees[t] end
+local trees,sampler={}
+local function fxTree(t,inspect)
+  if trees[t] then
+    if inspect then for _,node in ipairs(trees[t].order) do inspect(node,node.kids and #node.kids) end end
+    return trees[t]
+  end
   local s={tr=t,byRef={}}
-  reader.readFx(s,budget)
+  reader.readFx(s,budget,inspect)
   budget=budget-#s.order
   local prefix=ref(t).."_fx_"
   for _,n in ipairs(s.order) do
+    -- RS5k derives this title from the loaded filename and can even cut a
+    -- UTF-8 character in half. Only the verified slot may report that name.
+    if n.alias=="" and sampler.stock(n.ident) then
+      n.sampleTitle,n.name=n.name,"ReaSamplOmatic5000"
+    end
     n.ref=prefix..n.id:gsub("[{}%-]","")
     requireThat(not s.byRef[n.ref],"AMBIGUOUS_FX")
     s.byRef[n.ref]=n
@@ -87,14 +95,62 @@ local function fxInfo(t,n)
     param_count=not offline and r.TrackFX_GetNumParams(t,n.idx) or nil}
 end
 
-local function fxAvailable(t,n)
-  local p=n
-  while p and p.id~="" do
-    requireThat(r.TrackFX_GetFXGUID(t,p.idx)==p.id,"STALE_FX")
-    requireThat(not r.TrackFX_GetOffline(t,p.idx),"FX_OFFLINE")
-    p=p.parent
+local function fxOnline(t,n)
+  requireThat(r.TrackFX_GetFXGUID(t,n.idx)==n.id,"STALE_FX")
+  local offline=r.TrackFX_GetOffline(t,n.idx)
+  requireThat(type(offline)=="boolean","FX_UNAVAILABLE")
+  requireThat(not offline,"FX_OFFLINE")
+end
+
+-- A fixed slot carries its own identity. Only edits can follow an
+-- approved address change, using the full tree below.
+local function fxAtSlot(t,n)
+  fxOnline(t,n)
+  requireThat(n.ident and n.ident~="" and reader.fxGet(t,n.idx,"fx_ident")==n.ident,"FX_UNAVAILABLE")
+  return n
+end
+
+-- For a nested edit, follow the approved positions even when the old
+-- address still returns the right GUID. A move can mask an address change.
+-- Only this track's own outstanding appends may change the encoding.
+local function fxAvailable(t,n,appended)
+  local parent=n.parent
+  if parent.idx~=-1 then
+    parent=fxAvailable(t,parent,appended)
+    if appended~=nil then
+      requireThat(tonumber(reader.fxGet(t,parent.idx,"container_count"))==#parent.kids,"STALE_FX")
+      local idx=tonumber(reader.fxGet(t,parent.idx,"container_item."..(n.pos-1)))
+      requireThat(idx and idx>=0 and idx%1==0 and (idx==n.idx or appended>0),"STALE_FX")
+      if idx~=n.idx or parent~=n.parent then
+        local copy={}
+        for k,v in pairs(n) do copy[k]=v end
+        copy.parent,copy.idx=parent,idx
+        n=copy
+      end
+    end
+  elseif appended~=nil then
+    requireThat(n.idx==n.pos-1 and r.TrackFX_GetCount(t)==#parent.kids+appended,"STALE_FX")
   end
-  requireThat(n.ident~="" and reader.fxGet(t,n.idx,"fx_ident")==n.ident,"FX_UNAVAILABLE")
+  return fxAtSlot(t,n)
+end
+local function valid(o)
+  return r.EnumProjects(-1,"")==proj and r.ValidatePtr2(proj,o.t,"MediaTrack*")
+    and ref(o.t)==o.actual
+end
+local function currentFx(o,n)
+  requireThat(n,"STALE_FX")
+  if o.actual then requireThat(valid(o),"STALE_TARGET") end
+  -- Top-level copies maintain their own layout. Never rescan or edit the
+  -- approved tree: compensation may visit it again after deleting an append.
+  return fxAvailable(o.t,n,n.parent.idx~=-1 and (o.appended or 0) or nil)
+end
+local function setFxParam(step,n,k,value)
+  local t=step.dst.t
+  local ok,changed=pcall(r.TrackFX_SetParamNormalized,t,n.idx,k,value)
+  -- End even a refused edit, but never close a gesture on a replacement.
+  requireThat(currentFx(step.dst,step.node or step.added).idx==n.idx,"STALE_FX")
+  local ended,closed=pcall(r.TrackFX_EndParamEdit,t,n.idx,k)
+  return ok and changed and ended and closed
 end
 
 local function fxDisplay(t,n,k,v)
@@ -298,6 +354,13 @@ local function scanParams(t,n,count,offset,limit,term,hash)
   return total,page,string.format("f%016x",hash)
 end
 
+local tones=(function()
+--@@FX_STATE@@
+end)()
+sampler=(function()
+--@@SAMPLER@@
+end)()
+
 local function describeFx(row,t)
   local s=fxTree(t)
   if not a[5] then
@@ -311,7 +374,8 @@ local function describeFx(row,t)
   local count=r.TrackFX_GetNumParams(t,n.idx)
   local term=unpackName(a[10])
   requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=64
-    and (not a[9] or a[9]=="options" or (a[9]=="-" and term)) and not a[11],"BAD_QUERY")
+    and (not a[9] or a[9]=="options" or (a[9]=="-" and (term or a[11]))) and
+    (not a[11] or a[11]=="state") and not a[12],"BAD_QUERY")
   requireThat(offset<=count,"STALE_CURSOR")
   local total,page,token=count,{}
   if term or count>limit or a[8]~="-" then
@@ -324,6 +388,9 @@ local function describeFx(row,t)
   end
   requireThat(offset<=total and ((offset==0 and a[8]=="-") or (token and a[8]==token)),"STALE_CURSOR")
   local info=fxInfo(t,n)
+  tones.describe(t,n,info,a[11]=="state")
+  local sample=sampler.inspect(t,n)
+  if sample then info.sampler=sample.info end
   row.fx=array()
   row.fx[1]=info
   info.parameters=array()

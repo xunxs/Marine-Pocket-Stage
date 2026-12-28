@@ -6,6 +6,7 @@ Drives the real assembled panel through gfx_preview/lupa:
   * same-name tracks, FX and samples remain distinguishable
   * arrow preselect never writes; Enter / GO / LISTEN / + ADD are explicit
   * recording locks FX add and sample audition
+  * LISTEN waits for the first audio block, and STOP wins over EOF or timeout
   * Esc leaves the editor first, then collapses and restores the original
     page filter and scroll position; keys return to the deck
   * Chinese, spaces, multi-word, IME code points, paste and Backspace
@@ -95,7 +96,7 @@ function reaper.GetSelectedTrack() return H.tracks[H.sel] end
 function reaper.CountSelectedTracks() return 1 end
 function reaper.SetMixerScroll(t) H.scroll=t.IP_TRACKNUMBER end
 function reaper.GetProjectStateChangeCount() return H.version end
-function reaper.GetExtState(s,k) if k=="rackLayout" then return "columns" end;return H.prefs[k] or "" end
+function reaper.GetExtState(s,k) if k=="rackLayout" then return H.layout or "columns" end;return H.prefs[k] or "" end
 function reaper.SetExtState(s,k,v) H.prefs[k]=v end
 function reaper.DeleteExtState(s,k) H.prefs[k]=nil end
 function reaper.SetProjExtState(p,s,k,v) H.ext[H.project][k]=(v~="" and v or nil);H.version=H.version+1 end
@@ -189,7 +190,7 @@ def headers(s):
     return out
 
 
-def make_preview(tmp, dock=(1280, 791), scale=1):
+def make_preview(tmp, dock=(1280, 791), scale=1, *, single_page=False):
     root = Path(tempfile.mkdtemp(dir=str(tmp)))
     (root / "Scripts" / "MarineVSTAGE").mkdir(parents=True, exist_ok=True)
     code = build_panel.assemble()
@@ -197,7 +198,8 @@ def make_preview(tmp, dock=(1280, 791), scale=1):
     assert entry in code
     script = root / build_panel.SCRIPT
     script.write_text(code.replace(entry, "_G.H.work,_G.H.fit=work,fit\n" + entry), encoding="utf-8")
-    with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA + MOCK):
+    mock = MOCK + ('\nH.layout=""\n' if single_page else "")
+    with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA + mock):
         p = gfx.PanelPreview(str(script), scale=scale, dock_size=dock, auto_dock=False)
     h = p.H
     h.root = str(root)
@@ -789,11 +791,182 @@ def short_and_scaled_flow(tmp):
     print("OK: short rack scrolling, extra-wide fractional scale and night entry keycap")
 
 
+def single_preview_flow(tmp):
+    """A LISTEN gesture owns one file, even at the instant it would stop."""
+    p, h, step, point, click, _, key, _ = make_preview(tmp, (380, 720), single_page=True)
+    h.bigFiles = 0
+    work = h.work
+    step()
+    step()
+    key(47)
+    s = work.pageStates.GLOBAL_SEARCH
+    for ch in "kick":
+        key(ord(ch))
+    settle(step, work)
+    for _ in range(30):
+        if s.scan and s.scan.complete:
+            break
+        step()
+    assert s.sampleTotal >= 2
+
+    def center(box):
+        return box.x + box.w / 2, box.y + box.h / 2
+
+    click(*center(s.hits.groups.SAMPLES))
+    step()
+    # Keep elapsed time independent of this machine's rendering speed.
+    p.rt.execute("""
+    local offset=reaper.time_precise()-H.time
+    function reaper.time_precise() return H.time+offset end
+    function reaper.Audio_IsRunning() return H.running end
+    """)
+
+    def listen(running, index=1):
+        h.running = running
+        starts = h.starts
+        click(*center(s.hits.rows[index].button))
+        assert h.starts == starts + 1 and h.listening == s.flat[index].path
+        assert work.samplePos == 0 and work.syncPlaying and not work.syncPlaying.series
+        return h.starts
+
+    # STOP is dispatched on press for buttons, on release for draggable names.
+    # Crossing EOF or the deadline mid-gesture must never start another preview.
+    for event in ("eof", "timeout"):
+        for target in ("row", "player", "name"):
+            starts = listen(int(event == "eof"))
+            if event == "eof":
+                h.cue = 120
+                step()
+            else:
+                step(dt=.2)
+            assert s.hits.rows[1].button.label == "STOP"
+            if target == "name":
+                row = s.hits.rows[1].row
+                xy = point(row.x + 40, row.y + row.h / 2)
+                step(*xy, 1, dt=2.66 if event == "timeout" else .06)
+                if event == "eof":
+                    h.cue = 510
+                step(*xy, dt=.14)
+            else:
+                button = s.hits.player.run if target == "player" else s.hits.rows[1].button
+                xy = point(*center(button))
+                if event == "eof":
+                    h.cue = 510
+                step(*xy, 1, dt=3.01 if event == "timeout" else .06)
+                step(*xy)
+            step()
+            assert h.starts == starts and not h.listening and not work.syncPlaying, (event, target)
+            if target != "name" or event != "timeout":
+                assert work.msg != "AUDIO TIMEOUT", (event, target)
+
+    # A running flag does not guarantee that the first audio block has arrived.
+    starts = listen(1)
+    step(dt=.2)
+    assert work.syncPlaying.audioWait
+    assert any(row[1] == "WAIT" for row in work.rackText.values())
+    step(dt=1.3)
+    assert h.starts == starts and h.listening and work.samplePos == 0
+    h.cue = 46
+    step()
+    assert h.starts == starts and work.samplePos == 46 and not work.syncPlaying.audioWait
+    assert all(row[1] != "WAIT" for row in work.rackText.values())
+    h.cue = 510
+    step()
+    assert not h.listening and h.starts == starts
+
+    starts = listen(0)
+    step(dt=.2)
+    assert work.syncPlaying.audioWait
+    key(1685026670)  # Preselect the next result without playing it.
+    assert s.pick == 2 and any(row[1] == "WAIT" for row in work.rackText.values())
+    step(dt=2.4)
+    assert h.starts == starts and h.listening and work.samplePos == 0
+    step(dt=.5)
+    assert h.starts == starts and not h.listening and not work.syncPlaying
+    assert work.msg == "AUDIO TIMEOUT"
+    assert s.pick == 2 and any(row[1] == "TIMEOUT" for row in work.rackText.values())
+    starts = listen(1, 2)
+    h.cue = 138
+    step()
+    assert work.samplePos == 138 and h.starts == starts and work.msg != "AUDIO TIMEOUT"
+    key(27)
+    assert not h.listening
+    settle(step, work)
+    print("OK: FIND ALL single preview wait, recovery, timeout, retry and STOP at deadline or EOF")
+
+
+def changed_target_flow(tmp):
+    for size, single in (((340, 250), True), ((380, 720), True), ((1280, 791), False)):
+        p, h, step, _, click, _, key, _ = make_preview(tmp, size, single_page=single)
+        step()
+        if size[1] < 400:
+            h.fit.setFocus(h.fit, True)
+        step()
+        work = h.work
+        key(47)
+        h.clip = "star light"
+        key(22)
+        settle(step, work)
+        s = work.pageStates.GLOBAL_SEARCH
+
+        # The keyboard and the mouse can arrive between a native selection
+        # change and the first frame showing it. Even the names are identical.
+        key(1685026670)
+        assert s.pick == 1 and s.drawn.target == "01  Kick In"
+        p.rt.execute("reaper.SetOnlyTrackSelected(H.tracks[6])")
+        key(13)
+        assert not h.addsCount and not h.undos and not s.pick, (size, work.msg)
+        assert work.msg == "TARGET CHANGED"
+        step()
+        button = s.hits.rows[2].button
+        assert s.drawn.target == "06  Kick In"
+        p.rt.execute("reaper.SetOnlyTrackSelected(H.tracks[4]);H.version=H.version+1")
+        click(button.x + 8, button.y + 6)
+        assert not h.addsCount and not h.undos and work.msg == "TARGET CHANGED"
+        step()
+        assert s.drawn.target == "04  Vox Lead"
+
+        # A prior highlight does not silently follow a newly selected track.
+        key(1685026670)
+        assert s.pick == 1
+        p.rt.execute("reaper.SetOnlyTrackSelected(H.tracks[2])")
+        step()
+        assert not s.pick and s.drawn.target == "02  Snare Top"
+        key(13)
+        assert not h.addsCount and not h.undos
+
+        # A different matching FX now occupies the former +ADD hit area.
+        button = s.hits.rows[1].button
+        p.rt.execute("""
+            local s=H.work.pageStates.GLOBAL_SEARCH
+            s.trackIndex=nil
+            H.work.catalog={s.flat[2].item,s.flat[1].item}
+        """)
+        expected = s.flat[2].label
+        click(button.x + 8, button.y + 6)
+        step()
+        assert s.flat[1].label == expected and not h.addsCount and not h.undos, (size, work.msg)
+
+        # Selection changes elsewhere are harmless if the visible pin still owns the insert.
+        work.pin(work, h.tracks[4])
+        step()
+        assert "PIN" in s.drawn.target
+        p.rt.execute("reaper.SetOnlyTrackSelected(H.tracks[1])")
+        button = s.hits.rows[1].button
+        click(button.x + 8, button.y + 6)
+        assert h.addsCount == h.undos == 1
+        assert h.added[1].track.ID == "tr4" and h.added[1].name == expected
+        settle(step, work)
+    print("OK: FIND ALL checks the displayed target, PIN and FX before inserting")
+
+
 def main():
     with TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        changed_target_flow(tmp)
         wide_flow(tmp)
         narrow_flow(tmp)
         short_and_scaled_flow(tmp)
+        single_preview_flow(tmp)
     print("Passed FIND ALL cross-browser search")
 
 

@@ -137,7 +137,8 @@ class PanelPreview:
             setattr(g, name, _wrap)
         self.rt.execute(MOCK_LUA)
         self.H = g.H
-        src = open(self.lua_path, encoding='utf-8').read()
+        with open(self.lua_path, encoding='utf-8') as script:
+            src = script.read()
         loader = self.rt.eval('function(src, name) return load(src, name) end')
         lf = loader(src, '@' + self.lua_path.replace('\\', '/'))
         if isinstance(lf, tuple):
@@ -227,7 +228,8 @@ class PanelPreview:
         S = self.S
         if len(pts) < 6:
             return
-        xy = [(round(float(pts[i]) * S), round(float(pts[i + 1]) * S)) for i in range(0, len(pts) - 1, 2)]
+        # gfx.triangle passes a Lua array, with the first x coordinate at 1.
+        xy = [(round(float(pts[i]) * S), round(float(pts[i + 1]) * S)) for i in range(1, len(pts), 2)]
         self.draw.polygon(xy, fill=self._rgba())
 
     # ------------------------------------------------------------------ fonts / text

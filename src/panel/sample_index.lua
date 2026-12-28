@@ -12,14 +12,18 @@ Loading
     local mod = dofile("src/panel/sample_index.lua")   -- or require / load
     local idx = mod.new(root, {
       list     = function(dir) return files, dirs end,  -- name arrays; dir ends with sep
+      -- Or read(dir, isDirectory, zeroBasedIndex, cursor, deadline).
+      -- Return a name, nil for end, or nil,true to resume next frame.
       clock    = function() return seconds end,          -- optional, default os.clock
-      metadata = function(name, dir, rel)                -- optional L01 metadata
+      metadata = function(name, dir, rel, folderCache)   -- optional, cache is local to this build and folder
                    return {bpm=, key=, bars=, conf=, src=} or nil end,
       sep      = "/",                                    -- optional, detected from root
       maxDepth = nil, maxDirs = nil, maxRows = nil,      -- nil = unlimited (default)
     })
     mod.reaperLister(r) returns a list callback for 0-based EnumerateFiles /
-    EnumerateSubdirectories so integration stays small.
+    EnumerateSubdirectories. mod.reaperReader(r, onEnumerate) is its framed
+    counterpart. The optional callback receives the path on a host read,
+    never while consuming staged names.
 
     Row fields kept in SoA arrays (display order is computed once at build):
       name, rel, type ("DIR" or upper-case extension), category, kind,
@@ -100,13 +104,14 @@ Cache file (versioned, TSV lines, escaped fields, CRC32 trailer)
     idx:saveStart(path) -> true|nil, err
     idx:saveProgress(now, budgetMs) -> "writing"|"done"|"error", progress, err
     idx:loadStart(path) -> true|nil, err
+    idx:cacheCurrent(path) -> bool  -- quick check after a no-change refresh
     idx:loadProgress(now, budgetMs) -> "loading"|"done"|"error", value
         "loading" value = parsed/expected; "done" value = row count;
         "error" value = err code ("format","version","schema","root",
-        "truncated","corrupt","count","open","write","rename","missing").
+        "truncated","corrupt","count","open","read","write","rename","missing").
     Writes go to <path>.tmp and are renamed over the target only after the
-    trailer is flushed; on Windows an existing target is removed first because
-    os.rename does not overwrite.  Deleting the cache never affects the source
+    file closes successfully. Windows stages an existing target at <path>.prev
+    during replacement. Deleting the cache never affects the source
     tree or favourites.  A failed load leaves committed rows untouched so the
     caller can rebuild with idx:start().  Corrupt rows, truncation, trailing
     data, wrong magic/version/schema/root all fail cleanly.  Rows are stored in
@@ -140,14 +145,15 @@ local sbytef = sbyte
 local EMPTY = {}
 
 local RUN_CHUNK = 1024
-local FILE_CHUNK = 128
-local DIR_CHUNK = 64
-local EMIT_CHUNK = 2048
-local PREP_CHUNK = 4096
-local VERIFY_CHUNK = 4096
+local FILE_CHUNK = 32
+local DIR_CHUNK = 32
+local EMIT_CHUNK = 256
+local PREP_CHUNK = 512
+local VERIFY_CHUNK = 512
 local Q_CHUNK = 512
-local SAVE_CHUNK = 256
-local LOAD_CHUNK = 256
+local SAVE_CHUNK = 64
+local LOAD_CHUNK = 64
+local END_BYTE = sbyte("e")
 local ROW_ARRAY_BYTES = 11 * 16   -- 11 SoA slots per row
 local STR_HEADER = 26             -- approximate Lua string overhead
 
@@ -221,6 +227,18 @@ function M.kind(s)
   if sfind(s, "loop", 1, true) then return "LOOP" end
 end
 
+-- Filename wins, then the nearest recognised pack. The first category is
+-- also returned so v1 caches which used the outermost pack can be repaired.
+function M.folderTags(rel)
+  local cat, kind, first
+  for part in rel:gmatch("[^/\\]+") do
+    local group = M.words(part)
+    cat, kind = M.classify(group) or cat, M.kind(group) or kind
+    first = first or cat
+  end
+  return cat, kind, first
+end
+
 function M.isAudioName(name)
   local ext = name and name:match("%.([^.]+)$")
   return ext ~= nil and AUDIO[slower(ext)] == true
@@ -259,6 +277,46 @@ function M.reaperLister(host)
   end
 end
 
+-- Keep raw enumeration close together. On a large directory the host can
+-- repeat an expensive listing if parsing each name stretches the read over
+-- many frames. Stage just names, bounded by time, calls and page capacity.
+-- The owning cursor is discarded on cancel, folder change or refresh.
+local PAGE_NAMES, FRAME_NAMES = 65536, 4096
+function M.reaperReader(host, onEnumerate)
+  return function(path, sub, i, cursor, deadline)
+    local page = cursor.page
+    if not page or not page.ready then
+      if onEnumerate then onEnumerate(path) end
+      local read = sub and host.EnumerateSubdirectories or host.EnumerateFiles
+      if not page then
+        local first = read(path, i)
+        if not first then return nil end
+        page = {first, base = i}
+        cursor.page = page
+        if host.time_precise() >= deadline then return nil, true end
+      end
+      local at = #page
+      while at < PAGE_NAMES do
+        local name = read(path, page.base + at)
+        if not name then break end
+        at = at + 1
+        page[at] = name
+        if at % 32 == 0 and (at % FRAME_NAMES == 0 or host.time_precise() >= deadline) then
+          -- A full page resumes with a cached name, no new host listing.
+          if at == PAGE_NAMES then page.ready = true end
+          return nil, true
+        end
+      end
+      page.ready = true
+    end
+    local slot = i - page.base + 1
+    local name = page[slot]
+    page[slot] = nil
+    if not name or slot == PAGE_NAMES then cursor.page = nil end
+    return name
+  end
+end
+
 -- ---------------------------------------------------------------------------
 -- Cache encoding helpers
 -- ---------------------------------------------------------------------------
@@ -266,43 +324,138 @@ local ESC_MAP = {["\\"] = "\\\\", ["\t"] = "\\t", ["\r"] = "\\r", ["\n"] = "\\n"
 local UNESC_MAP = {["\\"] = "\\", t = "\t", r = "\r", n = "\n"}
 
 local function esc(s)
-  return (sgsub(tostring(s or ""), "[\\\t\r\n]", ESC_MAP))
+  s = tostring(s or "")
+  if not sfind(s, "[\\\t\r\n]") then return s end
+  return (sgsub(s, "[\\\t\r\n]", ESC_MAP))
 end
+
+local function unescByte(c) return UNESC_MAP[c] or c end
 
 local function unesc(s)
   if not sfind(s, "\\", 1, true) then return s end
-  return (sgsub(s, "\\(.)", function(c) return UNESC_MAP[c] or c end))
+  return (sgsub(s, "\\(.)", unescByte))
 end
 
-local function splitTabs(line)
-  local out, pos, n = {}, 1, 0
-  while true do
-    local i = sfind(line, "\t", pos, true)
-    if not i then out[n + 1] = ssub(line, pos); break end
-    out[n + 1] = ssub(line, pos, i - 1)
-    n = n + 1
-    pos = i + 1
-  end
-  return out
-end
-
-local CRC_TABLE
-local function crcUpdate(crc, s)
-  local t = CRC_TABLE
-  if not t then
-    t = {}
-    for i = 0, 255 do
-      local c = i
-      for _ = 1, 8 do
-        if (c & 1) == 1 then c = 0xEDB88320 ~ (c >> 1) else c = c >> 1 end
-      end
-      t[i] = c
+-- Headers and records share a bounded binary reader. Keep the unfinished
+-- tail across blocks, even when the boundary splits UTF-8 or an escape.
+-- A malformed cache must not turn an unterminated line into a whole-file
+-- synchronous read. The v1 format has five header fields plus "rows".
+local READ_BYTES, MAX_RECORD = 16384, 262144
+local function cacheRecord(l)
+  local data, pos = l.data, l.pos
+  local last = sfind(data, "\n", pos, true)
+  while not last do
+    local tail = ssub(data, pos)
+    if #tail > MAX_RECORD then return nil, "corrupt" end
+    local block, err = l.fh:read(READ_BYTES)
+    if err then return nil, "read" end
+    if not block then
+      if #tail == 0 then return nil, "truncated" end
+      -- v1 readers also accept a trailer without a final newline.
+      block = "\n"
+    else
+      l.bytesRead = l.bytesRead + #block
     end
-    CRC_TABLE = t
+    data, pos = tail .. block, 1
+    last = sfind(data, "\n", #tail+1, true)
   end
+  if last - pos > MAX_RECORD then return nil, "corrupt" end
+  l.data, l.pos = data, last + 1
+  return data, pos, last
+end
+
+local function headerLine(l)
+  local data, pos, last = cacheRecord(l)
+  if not data then return nil, pos end
+  return ssub(data, pos, last - 1)
+end
+
+-- Reuse the encoded metadata tail shared by neighbouring files. A new
+-- tail is parsed in full, including empty columns; the relative directory
+-- and any inherited category are evaluated separately for each record.
+local function recordFields(l, data, pos, last)
+  local flag = ssub(data, pos, pos)
+  if (flag ~= "D" and flag ~= "F") or sbytef(data, pos+1) ~= 9 then return nil, "format" end
+  local a = sfind(data, "\t", pos+2, true)
+  if not a or a >= last then return nil, "corrupt" end
+  local b = sfind(data, "\t", a+1, true)
+  if flag == "D" then
+    if b and b < last then return nil, "corrupt" end
+    b = last
+  else
+    if not b or b >= last then return nil, "corrupt" end
+    local suffix = ssub(data, b+1, last-1)
+    if suffix ~= l.suffix then
+      local ty, cat, kind, bpm, key, bars, conf, src =
+        suffix:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)$")
+      if not ty then return nil, "corrupt" end
+      l.suffix, l.ty = suffix, ty
+      l.cat, l.kind = cat ~= "" and cat or nil, kind ~= "" and kind or nil
+      l.bpm, l.bars, l.conf, l.src = tonumber(bpm), tonumber(bars), tonumber(conf), tonumber(src)
+      l.key = key ~= "" and unesc(key) or nil
+    end
+  end
+  local encoded = ssub(data, pos+2, a-1)
+  if encoded ~= l.encodedRel then
+    -- Global filename order interleaves packs. Lua does not intern long
+    -- strings, so keep one decoded copy of each deep path while loading.
+    local rel = #encoded > 40 and l.longPaths[encoded]
+    if not rel then
+      rel = unesc(encoded)
+      if #encoded > 40 then l.longPaths[encoded] = rel end
+    end
+    l.encodedRel, l.lastRel = encoded, rel
+  end
+  return flag, l.lastRel, unesc(ssub(data, a+1, b-1))
+end
+
+local crc1, crc2, crc3, crc4, crc5, crc6, crc7, crc8
+local function initCRC()
+  local t, sets = {}, {}
+  for i = 0, 255 do
+    local c = i
+    for _ = 1, 8 do
+      if (c & 1) == 1 then c = 0xEDB88320 ~ (c >> 1) else c = c >> 1 end
+    end
+    t[i] = c
+  end
+  -- Each table advances the byte's contribution by one more zero byte.
+  sets[1] = t
+  for k = 2, 8 do
+    local prev, nextTable = sets[k-1], {}
+    for i = 0, 255 do
+      local c = prev[i]
+      nextTable[i] = t[c & 255] ~ (c >> 8)
+    end
+    sets[k] = nextTable
+  end
+  crc1, crc2, crc3, crc4, crc5, crc6, crc7, crc8 = table.unpack(sets)
+end
+
+local function crcUpdate(crc, s, first, last)
+  if not crc1 then initCRC() end
+  local t = crc1
   crc = crc ~ 0xFFFFFFFF
-  for i = 1, #s do
-    crc = t[(crc ~ sbytef(s, i)) & 0xFF] ~ (crc >> 8)
+  first, last = first or 1, last or #s
+  -- Slicing by eight, including ranges within a shared input block.
+  local rest = last + 1 - (last - first + 1) % 8
+  for i = first, rest - 1, 8 do
+    local a,b,c,d,e,f,g,h = sbytef(s, i, i + 7)
+    crc = crc8[(crc ~ a) & 255] ~ crc7[((crc >> 8) ~ b) & 255] ~
+          crc6[((crc >> 16) ~ c) & 255] ~ crc5[(crc >> 24) ~ d] ~
+          crc4[e] ~ crc3[f] ~ crc2[g] ~ t[h]
+  end
+  if last - rest >= 3 then
+    local a,b,c,d = sbytef(s, rest, rest + 3)
+    crc = crc4[(crc ~ a) & 255] ~ crc3[((crc >> 8) ~ b) & 255] ~
+          crc2[((crc >> 16) ~ c) & 255] ~ t[(crc >> 24) ~ d]
+    rest = rest + 4
+  end
+  if rest <= last then
+    local a,b,c = sbytef(s, rest, last)
+    crc = t[(crc ~ a) & 255] ~ (crc >> 8)
+    if b then crc = t[(crc ~ b) & 255] ~ (crc >> 8) end
+    if c then crc = t[(crc ~ c) & 255] ~ (crc >> 8) end
   end
   return crc ~ 0xFFFFFFFF
 end
@@ -454,7 +607,9 @@ end
 function M.new(root, opts)
   if type(root) ~= "string" or root == "" then error("sample_index: root path required") end
   opts = opts or {}
-  if type(opts.list) ~= "function" then error("sample_index: opts.list(dir) is required") end
+  if type(opts.read) ~= "function" and type(opts.list) ~= "function" then
+    error("sample_index: provide opts.read or opts.list")
+  end
   local sep = opts.sep
   if not sep or sep == "" then
     sep = sfind(root, "\\", 1, true) and "\\" or "/"
@@ -462,7 +617,7 @@ function M.new(root, opts)
   local normRoot = (sgsub(root, "[/\\]+$", "")) .. sep
   return setmetatable({
     root = normRoot, sep = sep,
-    list = opts.list,
+    list = opts.list, read = opts.read,
     metadata = opts.metadata,
     clock = opts.clock or os.clock,
     limits = {maxDepth = opts.maxDepth, maxDirs = opts.maxDirs, maxRows = opts.maxRows},
@@ -499,72 +654,49 @@ function Index:clearSnapshots() self.snapshots = {} end
 -- ---------------------------------------------------------------------------
 -- Build: prep / scan / heap-merge phases
 -- ---------------------------------------------------------------------------
-local function addFileRow(self, build, job, name)
+local function addFileRow(build, job, name)
   if ssub(name, 1, 1) == "." then return end
   local ext = name:match("%.([^.]+)$")
   if not ext then return end
   ext = slower(ext)
   if not AUDIO[ext] then return end
+  if job.audioDirs and job.audioDirs[name] then
+    build.unstable = true
+    return
+  end
   local limits = build.limits
   if limits.maxRows and build.rawN >= limits.maxRows then
     build.limited, build.reason, build.stop = true, "rows", true
     return
   end
+  build.rawN = build.rawN + 1
+  local rel, diff = job.rel, build.diff
+  local oi = job.known and job.known[name]
+  if oi and build.old.type[oi] ~= "DIR" then
+    job.known[name] = nil
+    diff.reused = diff.reused + 1
+    build.reusedByRel[rel] = (build.reusedByRel[rel] or 0) + 1
+    return
+  end
+  -- Only new files and directories need staging. The previous snapshot
+  -- already contains unchanged files in natural order.
   local raw = build.raw
-  local ri = build.rawN + 1
-  local rel = job.rel
-  local reused = false
-  if build.refresh then
-    local oi = build.oldMap[rel .. "\0" .. name]
-    if oi and build.oldType[oi] ~= "DIR" then
-      reused = true
-      raw.name[ri] = name
-      raw.rel[ri] = rel
-      raw.type[ri] = build.oldType[oi]
-      raw.cat[ri] = build.oldCat[oi]
-      raw.kind[ri] = build.oldKind[oi]
-      raw.search[ri] = build.oldSearch[oi]
-      raw.bpm[ri] = build.oldBpm[oi]
-      raw.key[ri] = build.oldKey[oi]
-      raw.bars[ri] = build.oldBars[oi]
-      raw.conf[ri] = build.oldConf[oi]
-      raw.src[ri] = build.oldSrc[oi]
-      raw.sort[ri] = M.natural(name)
-      build.diff.reused = build.diff.reused + 1
-      build.reusedByRel[rel] = (build.reusedByRel[rel] or 0) + 1
-    end
+  local ri = build.rawN - (diff and diff.reused or 0)
+  raw.name[ri], raw.rel[ri] = name, rel
+  -- Single-format packs do not need an entire temporary type column.
+  -- Directories and exceptions are explicit, final rows are always complete.
+  local ty = EXT_UPPER[ext]
+  if not build.commonType then build.commonType = ty end
+  if ty ~= build.commonType then raw.type[ri] = ty end
+  raw.sort[ri] = M.natural(name)
+  build.folders[rel] = job
+  if diff then
+    local previous = build.addedByName[name]
+    if previous then build.nextAdded[ri] = previous end
+    build.addedByName[name] = ri
+    diff.addedTotal = diff.addedTotal + 1
+    build.addedByRel[rel] = (build.addedByRel[rel] or 0) + 1
   end
-  if not reused then
-    local s = M.words(name)
-    raw.name[ri] = name
-    raw.rel[ri] = rel
-    raw.type[ri] = EXT_UPPER[ext]
-    raw.cat[ri] = M.classify(s) or job.cat or "OTHER"
-    raw.kind[ri] = M.kind(s) or job.kind
-    raw.search[ri] = job.prefix .. s
-    raw.sort[ri] = M.natural(name)
-    if self.metadata then
-      local md = self.metadata(name, job.path, rel)
-      if type(md) == "table" then
-        raw.bpm[ri] = tonumber(md.bpm)
-        raw.key[ri] = md.key ~= nil and tostring(md.key) or nil
-        raw.bars[ri] = tonumber(md.bars)
-        raw.conf[ri] = tonumber(md.conf)
-        raw.src[ri] = tonumber(md.src)
-      end
-    end
-    if build.refresh then
-      local oldRel = build.oldByName[name]
-      if oldRel then
-        build.diff.moved = build.diff.moved + 1
-        build.movedOutByRel[oldRel] = (build.movedOutByRel[oldRel] or 0) + 1
-      else
-        build.diff.addedTotal = build.diff.addedTotal + 1
-        build.addedByRel[rel] = (build.addedByRel[rel] or 0) + 1
-      end
-    end
-  end
-  build.rawN = ri
   local fb = build.fileBuf
   fb[#fb + 1] = ri
   if #fb >= RUN_CHUNK then
@@ -574,21 +706,88 @@ local function addFileRow(self, build, job, name)
   end
 end
 
+-- The snapshot already owns both strings. Group by folder so neither
+-- verification nor refresh has to allocate a full key for every lookup.
+local function rememberName(map, rel, name, value)
+  local group = map[rel]
+  if not group then group = {}; map[rel] = group end
+  group[name] = value
+end
+
+-- Ordinary columns keep small libraries cheap. Avoid doubling eleven
+-- columns on the same frame at large powers of two. Sequential work uses
+-- the underlying arrays; the UI still gets one immutable 1-based snapshot.
+local INLINE_ROWS, TAIL_ROWS = 32768, 8192
+local function newRows()
+  return {name = {}, rel = {}, type = {}, cat = {}, kind = {}, search = {},
+          bpm = {}, key = {}, bars = {}, conf = {}, src = {}}
+end
+
+local function extendRows(rows)
+  local pages = {n = INLINE_ROWS}
+  for key, col in pairs(rows) do
+    local mt = {}
+    function mt.__index(_, i)
+      if type(i) ~= "number" or i <= INLINE_ROWS or i > pages.n then return nil end
+      return pages[(i-1) // TAIL_ROWS][key][(i-1) % TAIL_ROWS + 1]
+    end
+    function mt.__len(t)
+      for k = (pages.n-1) // TAIL_ROWS, INLINE_ROWS // TAIL_ROWS, -1 do
+        local n = #pages[k][key]
+        if n > 0 then return k * TAIL_ROWS + n end
+      end
+      return rawlen(t)
+    end
+    function mt.__pairs(t)
+      local i = 0
+      return function()
+        while i < pages.n do
+          i = i + 1
+          local v = t[i]
+          if v ~= nil then return i, v end
+        end
+      end
+    end
+    setmetatable(col, mt)
+  end
+  setmetatable(rows, pages)
+  return pages
+end
+
+-- Call only for an existing row or the next row being appended.
+local function rowPage(rows, i)
+  if i <= INLINE_ROWS then return rows, i end
+  local pages = getmetatable(rows) or extendRows(rows)
+  local k = (i-1) // TAIL_ROWS
+  local page = pages[k]
+  if not page then page = newRows(); pages[k] = page end
+  if i > pages.n then pages.n = i end
+  return page, (i-1) % TAIL_ROWS + 1
+end
+
+-- Chunks may start partway through a page, for example just after the
+-- directory rows. Keep candidate IDs absolute and page offsets local.
+local function rowRange(rows, i, last)
+  local page, slot = rowPage(rows, i)
+  local offset = i - slot
+  return page, offset, min(last, offset + (offset == 0 and INLINE_ROWS or TAIL_ROWS))
+end
+
 local function prepStep(self, build, deadline)
   local old, oldN = build.old, build.oldN
   local p = build.prepPos
-  local oldRel, oldName, oldType = old.rel, old.name, old.type
-  local oldMap, oldByName, oldRelCount = build.oldMap, build.oldByName, build.oldRelCount
+  local oldMap, oldRelCount = build.oldMap, build.oldRelCount
   while p <= oldN do
-    local lim = min(oldN, p + PREP_CHUNK - 1)
+    local page, offset, lim = rowRange(old, p, min(oldN, p + PREP_CHUNK - 1))
+    local oldRel, oldName, oldType = page.rel, page.name, page.type
     while p <= lim do
-      local rel, name = oldRel[p], oldName[p]
-      oldMap[rel .. "\0" .. name] = p
-      if oldType[p] == "DIR" then
+      local i = p - offset
+      local rel, name = oldRel[i], oldName[i]
+      rememberName(oldMap, rel, name, p)
+      if oldType[i] == "DIR" then
         build.oldDirCount = build.oldDirCount + 1
       else
         build.oldFileCount = build.oldFileCount + 1
-        if oldByName[name] == nil then oldByName[name] = rel end
         oldRelCount[rel] = (oldRelCount[rel] or 0) + 1
       end
       p = p + 1
@@ -602,6 +801,39 @@ local function prepStep(self, build, deadline)
   return true
 end
 
+-- Keep one cursor per in-flight directory. Callers with an in-memory listing
+-- still supply the original two arrays and pay for just one list() per path.
+local function openDirectory(self, job, map)
+  job.sub, job.pos = true, 0
+  if map then
+    job.known = map[job.rel] or EMPTY
+    map[job.rel] = nil
+  end
+  if not self.read then
+    local files, dirs = self.list(job.path)
+    job.files, job.dirs = files or EMPTY, dirs or EMPTY
+  end
+end
+
+local function nextName(self, job, deadline)
+  local name, waiting
+  if self.read then
+    name, waiting = self.read(job.path, job.sub, job.pos, job, deadline)
+  else
+    name = (job.sub and job.dirs or job.files)[job.pos + 1]
+  end
+  if name then job.pos = job.pos + 1 end
+  return name, waiting
+end
+
+local function closeDirectory(build, job)
+  -- Only unmatched source names can be moves. Drop the whole group for
+  -- unchanged folders as soon as the cursor finishes.
+  if job.known and next(job.known) then build.oldMap[job.rel] = job.known end
+  job.page, job.files, job.dirs, job.known, job.audioDirs = nil, nil, nil, nil, nil
+  build.job = nil
+end
+
 local function scanStep(self, build, deadline)
   local raw = build.raw
   local clock = self.clock
@@ -612,34 +844,38 @@ local function scanStep(self, build, deadline)
     if not job then
       local qhead = build.qhead
       if qhead > build.qtail then return "done" end
-      local e = build.queue[qhead]
+      job = build.queue[qhead]
       build.queue[qhead] = nil
       build.qhead = qhead + 1
-      local files, dirs = self.list(e.path)
+      openDirectory(self, job, build.oldMap)
       build.dirsListed = build.dirsListed + 1
-      if e.depth > build.maxDepthSeen then build.maxDepthSeen = e.depth end
-      files = files or EMPTY
-      dirs = dirs or EMPTY
-      job = {path = e.path, rel = e.rel, prefix = e.prefix, depth = e.depth, cat = e.cat, kind = e.kind,
-             files = files, nfiles = #files, dirs = dirs, ndirs = #dirs, di = 1, fi = 1}
+      if job.depth > build.maxDepthSeen then build.maxDepthSeen = job.depth end
       build.job = job
     end
-    if job.di <= job.ndirs then
-      local lim = min(job.ndirs, job.di + DIR_CHUNK - 1)
-      while job.di <= lim do
-        local name = job.dirs[job.di]
-        job.di = job.di + 1
+    -- A host may populate its own directory cache on the first call. Check
+    -- the deadline immediately afterwards, even for an empty/hidden batch.
+    if job.sub then
+      for _ = 1, (job.pos == 0 and self.read) and 1 or DIR_CHUNK do
+        local name, waiting = nextName(self, job, deadline)
+        if waiting then return "scanning" end
+        if not name then job.sub, job.pos = false, 0; break end
         if ssub(name, 1, 1) ~= "." and slower(name) ~= "peaks" then
           local limits = build.limits
           if limits.maxRows and build.rawN >= limits.maxRows then
             build.limited, build.reason, build.stop = true, "rows", true
             break
           end
-          local ri = build.rawN + 1
-          build.rawN = ri
+          build.rawN = build.rawN + 1
+          local ri = build.rawN - (build.diff and build.diff.reused or 0)
           raw.name[ri] = name
           raw.rel[ri] = job.rel
           raw.type[ri] = "DIR"
+          -- A directory may itself be called "01.wav". If it turns into a
+          -- file between the two enumerations, the listing is inconsistent.
+          if sfind(name, ".", 1, true) and M.isAudioName(name) then
+            job.audioDirs = job.audioDirs or {}
+            job.audioDirs[name] = true
+          end
           raw.sort[ri] = M.natural(name)
           local db = build.dirBuf
           db[#db + 1] = ri
@@ -649,8 +885,9 @@ local function scanStep(self, build, deadline)
             build.dirBuf = {}
           end
           if build.refresh then
-            local oi = build.oldMap[job.rel .. "\0" .. name]
-            if oi and build.oldType[oi] == "DIR" then
+            local oi = job.known[name]
+            if oi and build.old.type[oi] == "DIR" then
+              job.known[name] = nil
               build.matchedDirs = build.matchedDirs + 1
             else
               build.diff.dirsAdded = build.diff.dirsAdded + 1
@@ -677,7 +914,7 @@ local function scanStep(self, build, deadline)
               rel = childRel,
               prefix = M.words(childRel),
               depth = childDepth,
-              cat = job.cat or M.classify(group),
+              cat = M.classify(group) or job.cat,
               kind = M.kind(group) or job.kind,
             }
           end
@@ -685,18 +922,18 @@ local function scanStep(self, build, deadline)
       end
       if build.stop then return "done" end
       if clock() >= deadline then return "scanning" end
-    elseif job.fi <= job.nfiles then
-      local lim = min(job.nfiles, job.fi + FILE_CHUNK - 1)
-      while job.fi <= lim do
-        local name = job.files[job.fi]
-        job.fi = job.fi + 1
-        addFileRow(self, build, job, name)
+    else
+      for _ = 1, (job.pos == 0 and self.read) and 1 or FILE_CHUNK do
+        local name, waiting = nextName(self, job, deadline)
+        if waiting then return "scanning" end
+        if not name then
+          closeDirectory(build, job)
+          break
+        end
+        addFileRow(build, job, name)
         if build.stop then break end
       end
       if build.stop then return "done" end
-      if clock() >= deadline then return "scanning" end
-    else
-      build.job = nil
       if clock() >= deadline then return "scanning" end
     end
   end
@@ -709,7 +946,96 @@ local function flushScan(self, build)
   if #fb > 0 then tsort(fb, build.less); build.fileRuns[#build.fileRuns + 1] = fb end
   build.fileBuf = {}
   build.queue = {}
-  build.job = nil
+  if build.job then closeDirectory(build, build.job) end
+end
+
+-- Surviving files form a single sorted run. Negative IDs address the
+-- previous immutable columns. Positive IDs address this scan's scratch rows.
+-- Pair a new destination with a move only if its source actually vanished.
+local function refreshRun(self, build, deadline)
+  local diff, old = build.diff, build.old
+  if not diff then return true end
+  if diff.reused == build.oldFileCount then
+    -- Adding a file does not require a second list of every existing ID.
+    -- The unchanged files occupy one contiguous run after the directories.
+    local count, dirs = build.oldFileCount, build.oldDirCount
+    if count > 0 then
+      build.fileRuns[#build.fileRuns + 1] = setmetatable({}, {
+        __len = function() return count end,
+        __index = function(_, i) return -(dirs + i) end,
+      })
+    end
+    return true
+  end
+  local run = build.survivors
+  local p = build.movePos or build.oldDirCount + 1
+  while p <= build.oldN do
+    local page, offset, last = rowRange(old, p, min(build.oldN, p + PREP_CHUNK - 1))
+    local rels, names = page.rel, page.name
+    while p <= last do
+      local i = p - offset
+      local src, name = rels[i], names[i]
+      local missing = build.oldMap[src]
+      if not missing or not missing[name] then
+        run[#run + 1] = -p
+      else
+        local ri = build.addedByName[name]
+        if ri then
+          build.addedByName[name] = build.nextAdded[ri]
+          local dest = build.raw.rel[ri]
+          build.addedByRel[dest] = build.addedByRel[dest] - 1
+          build.movedOutByRel[src] = (build.movedOutByRel[src] or 0) + 1
+          diff.moved, diff.addedTotal = diff.moved + 1, diff.addedTotal - 1
+        end
+      end
+      p = p + 1
+    end
+    if self.clock() >= deadline then build.movePos = p; return false end
+  end
+  if #run > 0 then build.fileRuns[#build.fileRuns + 1] = run end
+  build.survivors = nil
+  return true
+end
+
+-- Only the head of the old run competes with newly sorted files. Compute
+-- that key on demand instead of allocating a second copy for every name.
+local function refreshOrder(build)
+  local raw, old = build.raw, build.old
+  local prev, key
+  local function fields(i)
+    if i > 0 then return raw.sort[i], raw.name[i], raw.rel[i] end
+    local name = old.name[-i]
+    if name ~= prev then prev, key = name, M.natural(name) end
+    return key, name, old.rel[-i]
+  end
+  local function less(a, b)
+    local sa, na, ra = fields(a)
+    local sb, nb, rb = fields(b)
+    if sa ~= sb then return sa < sb end
+    if na ~= nb then return na < nb end
+    return ra < rb
+  end
+  -- With a small batch of new files there are only two sorted runs.
+  -- Find the next insertion boundary once, rather than formatting a key
+  -- for every old file in front of it. File IDs stay absolute across holes.
+  local added = build.diff.addedTotal + build.diff.moved
+  if added == 0 or added > RUN_CHUNK or added * 64 > build.oldFileCount then return less end
+  local first, last = build.oldDirCount, build.oldN
+  local pivot, boundary
+  return function(a, b)
+    if (a > 0) == (b > 0) then return less(a, b) end
+    local item = a > 0 and a or b
+    if item ~= pivot then
+      local lo, hi = first, last
+      while lo < hi do
+        local mid = (lo + hi + 1) // 2
+        if less(-mid, item) then lo = mid else hi = mid - 1 end
+      end
+      pivot, boundary = item, lo
+    end
+    if a > 0 then return -b > boundary end
+    return -a <= boundary
+  end
 end
 
 local function heapInit(build, runs)
@@ -741,11 +1067,13 @@ local function mergeStep(self, build, deadline)
   if hn == 0 then return true end
   local hr, hp, hk, less = build.hr, build.hp, build.hk, build.less
   local raw, final = build.raw, build.final
-  local rn, rr, rt, rc, rk, rs = raw.name, raw.rel, raw.type, raw.cat, raw.kind, raw.search
-  local rb, rky, rba, rcf, rsc = raw.bpm, raw.key, raw.bars, raw.conf, raw.src
-  local fn, fr, ft, fc, fk, fs = final.name, final.rel, final.type, final.cat, final.kind, final.search
-  local fb, fky, fba, fcf, fsc = final.bpm, final.key, final.bars, final.conf, final.src
+  local rn, rr, rt = raw.name, raw.rel, raw.type
+  local old, metadata = build.old, self.metadata
   local n = build.outN
+  local dst, slot = rowPage(final, n)
+  local folders = build.folders
+  local lastName, words, cat, kind
+  local classified, parsed = 0, 0
   local files, dirs = build.outFiles, build.outDirs
   local byteSum = build.byteSum
   local clock = self.clock
@@ -778,32 +1106,69 @@ local function mergeStep(self, build, deadline)
         else break end
       end
     end
-    n = n + 1
-    local nm, ty = rn[ri], rt[ri]
-    fn[n] = nm
-    fr[n] = rr[ri]
-    ft[n] = ty
-    fc[n] = rc[ri]
-    fk[n] = rk[ri]
-    fs[n] = rs[ri]
-    fb[n] = rb[ri]
-    fky[n] = rky[ri]
-    fba[n] = rba[ri]
-    fcf[n] = rcf[ri]
-    fsc[n] = rsc[ri]
-    if ty == "DIR" then
-      dirs = dirs + 1
-      byteSum = byteSum + ROW_ARRAY_BYTES + STR_HEADER + #nm
+    -- The heap no longer references this sort key. Other snapshots never
+    -- own the private build tables.
+    local nm, rel, ty, oi, src
+    if ri < 0 then
+      src, oi = rowPage(old, -ri)
+      nm, rel, ty = src.name[oi], src.rel[oi], src.type[oi]
     else
-      files = files + 1
-      local sr = rs[ri]
-      byteSum = byteSum + ROW_ARRAY_BYTES + STR_HEADER + #nm + STR_HEADER + #sr
-      local ky = rky[ri]
-      if ky then byteSum = byteSum + STR_HEADER + #ky end
+      raw.sort[ri] = nil
+      nm, rel, ty = rn[ri], rr[ri], rt[ri] or build.commonType
+    end
+    -- Equal paths are adjacent even across sorted runs. If the directory
+    -- shifted while enumerating it, do not persist a repeated offset.
+    if dst.name[slot] == nm and dst.rel[slot] == rel and dst.type[slot] == ty then
+      build.unstable = true
+    else
+      n = n + 1
+      dst, slot = rowPage(final, n)
+      dst.name[slot] = nm
+      dst.rel[slot] = rel
+      dst.type[slot] = ty
+      if ty == "DIR" then
+        dirs = dirs + 1
+        byteSum = byteSum + ROW_ARRAY_BYTES + STR_HEADER + #nm
+      else
+        files = files + 1
+        local sr
+        if oi then
+          dst.cat[slot], dst.kind[slot], sr = src.cat[oi], src.kind[oi], src.search[oi]
+          dst.bpm[slot], dst.key[slot], dst.bars[slot] = src.bpm[oi], src.key[oi], src.bars[oi]
+          dst.conf[slot], dst.src[slot] = src.conf[oi], src.src[oi]
+        else
+          -- Allocate the searchable strings in display order, the order in
+          -- which every text query visits them. Equal names are adjacent, but
+          -- the inherited category, kind and path still belong to each folder.
+          if nm ~= lastName then
+            lastName, words = nm, M.words(nm)
+            cat, kind = M.classify(words), M.kind(words)
+            classified = classified + 1
+          end
+          local folder = folders[rel]
+          dst.cat[slot], dst.kind[slot] = cat or folder.cat or "OTHER", kind or folder.kind
+          sr = folder.prefix .. words
+          if metadata then
+            folder.tagCache = folder.tagCache or {}
+            local md = metadata(nm, folder.path, rel, folder.tagCache)
+            if type(md) == "table" then
+              dst.bpm[slot], dst.bars[slot] = tonumber(md.bpm), tonumber(md.bars)
+              dst.key[slot] = md.key ~= nil and tostring(md.key) or nil
+              dst.conf[slot], dst.src[slot] = tonumber(md.conf), tonumber(md.src)
+            end
+            parsed = parsed + 1
+          end
+        end
+        dst.search[slot] = sr
+        byteSum = byteSum + ROW_ARRAY_BYTES + STR_HEADER + #nm + STR_HEADER + #sr
+        local ky = dst.key[slot]
+        if ky then byteSum = byteSum + STR_HEADER + #ky end
+      end
     end
     processed = processed + 1
-    if processed >= EMIT_CHUNK then
-      processed = 0
+    -- A custom metadata callback may be much slower than copying a row.
+    if processed >= EMIT_CHUNK or classified >= FILE_CHUNK or parsed >= 8 then
+      processed, classified, parsed = 0, 0, 0
       if clock() >= deadline then
         build.outN, build.outFiles, build.outDirs, build.byteSum, build.hn = n, files, dirs, byteSum, hn
         return false
@@ -827,12 +1192,13 @@ function Index:_beginBuild(refresh, opts)
     if l.fh then pcall(l.fh.close, l.fh) end
   end
   self.verifyOp = nil
-  local raw = {name = {}, rel = {}, type = {}, cat = {}, kind = {}, search = {}, bpm = {}, key = {}, bars = {}, conf = {}, src = {}, sort = {}}
-  local final = {name = {}, rel = {}, type = {}, cat = {}, kind = {}, search = {}, bpm = {}, key = {}, bars = {}, conf = {}, src = {}}
+  local raw = {name = {}, rel = {}, type = {}, sort = {}}
+  local final = newRows()
   local doRefresh = refresh == true and self.rows ~= nil
   local build = {
     phase = doRefresh and "prep" or "scan",
     refresh = doRefresh,
+    folders = {},
     old = doRefresh and self.rows or nil,
     oldN = doRefresh and self.n or 0,
     limits = mergeLimits(self.limits, opts),
@@ -853,12 +1219,9 @@ function Index:_beginBuild(refresh, opts)
     return raw.rel[a] < raw.rel[b]
   end
   if doRefresh then
-    local old = self.rows
-    build.oldType, build.oldCat, build.oldKind = old.type, old.cat, old.kind
-    build.oldSearch, build.oldBpm, build.oldKey = old.search, old.bpm, old.key
-    build.oldBars, build.oldConf, build.oldSrc = old.bars, old.conf, old.src
+    build.survivors = {}
     build.oldMap = {}
-    build.oldByName = {}
+    build.addedByName, build.nextAdded = {}, {}
     build.oldRelCount = {}
     build.oldFileCount, build.oldDirCount, build.matchedDirs = 0, 0, 0
     build.reusedByRel, build.movedOutByRel, build.addedByRel = {}, {}, {}
@@ -925,6 +1288,19 @@ function Index:step(now, budgetMs)
       local res = scanStep(self, build, deadline)
       if res == "scanning" then return "scanning", progressOf(self, build) end
       flushScan(self, build)
+      build.phase = "diff"
+    elseif phase == "diff" then
+      if build.refresh and not build.unstable and build.rawN == build.oldN and
+         build.diff.reused == build.oldFileCount and build.matchedDirs == build.oldDirCount then
+        -- Preserve the generation change and refresh report without copying
+        -- a large unchanged snapshot into eleven new arrays.
+        build.final, build.byteSum = build.old, self.bytes
+        build.outN, build.outFiles, build.outDirs = self.n, self.files, self.dirs
+        return self:_commitBuild(build), 1
+      end
+      if not refreshRun(self, build, deadline) then return "scanning", progressOf(self, build) end
+      if build.refresh then build.less = refreshOrder(build) end
+      build.oldMap, build.addedByName, build.nextAdded = nil, nil, nil
       heapInit(build, build.dirRuns)
       build.dirRuns = nil
       build.phase = "mergeDir"
@@ -943,6 +1319,13 @@ end
 
 function Index:_commitBuild(build)
   local n = build.outN
+  if build.unstable and self.rows then
+    -- A refresh must not replace a stable snapshot with a moving target.
+    self.build, self.lastDiff = nil, nil
+    self.stale, self.staleInfo = true, {changed = true}
+    self.state = self.limited and "limited" or "done"
+    return self.state
+  end
   if build.refresh then
     local diff = build.diff
     local renamed = 0
@@ -964,6 +1347,7 @@ function Index:_commitBuild(build)
   else
     self.lastDiff = nil
   end
+  if self.rows ~= build.final then self.saved = nil end
   self.rows = build.final
   self.n = n
   self.dirs = build.outDirs
@@ -974,8 +1358,8 @@ function Index:_commitBuild(build)
   self.limitReason = build.reason
   self.generation = self.generation + 1
   self.dataVersion = self.dataVersion + 1
-  self.stale = false
-  self.staleInfo = nil
+  self.stale = build.unstable == true
+  self.staleInfo = self.stale and {changed = true} or nil
   self.scanMs = (self.clock() - build.startedAt) * 1000
   self.snapshots = {}
   for i = 1, #self.queries do
@@ -993,6 +1377,10 @@ end
 -- ---------------------------------------------------------------------------
 function Index:_pushSnapshot(q)
   if q.stale then return end
+  -- Further letters often leave all matches in the same order. In that
+  -- case the narrowed snapshot can share the already sorted ID vector.
+  if q.base and q.hits == q.baseN then q.cands = q.base end
+  q.base = nil
   local snaps = self.snapshots
   snaps[#snaps + 1] = {
     cands = q.cands, n = q.hits, filter = q.filter,
@@ -1053,10 +1441,38 @@ function Index:query(filter)
       self:_pushSnapshot(q)
       return q
     end
+    -- A completed snapshot guarantees its exact words. Keep the full
+    -- canonical filter for future snapshots, but test only new or extended
+    -- words against these candidates (e.g. "bass loo" -> "bass loop").
+    local known = best.filter.toks
+    if #known > 0 then
+      local checks, j = {}, 1
+      for _, token in ipairs(nf.toks) do
+        while known[j] and known[j] < token do j = j + 1 end
+        if known[j] ~= token then checks[#checks + 1] = token end
+      end
+      q.checks = checks
+    end
   else
     q.sourceN = n
   end
   return q
+end
+
+-- A narrowed search visits sorted but possibly non-contiguous IDs. Split
+-- its next chunk only if it spans a physical page. The first and last IDs
+-- suffice for most chunks, even with sparse matches.
+local function queryRange(rows, base, pos, last)
+  if not base then return rowRange(rows, pos, last) end
+  local page, offset, boundary = rowRange(rows, base[pos], base[last])
+  if boundary < base[last] then
+    local lo = pos
+    while lo < last do
+      local mid = (lo + last + 1) // 2
+      if base[mid] <= boundary then lo = mid else last = mid - 1 end
+    end
+  end
+  return page, offset, last
 end
 
 function Index:stepQuery(q, now, budgetMs)
@@ -1077,15 +1493,15 @@ function Index:stepQuery(q, now, budgetMs)
   if budget < 0 then budget = 0 end
   local deadline = now + budget / 1000
   local f = q.filter
-  local types, cats, kinds, searches = rows.type, rows.cat, rows.kind, rows.search
-  local bpms, keys, barss = rows.bpm, rows.key, rows.bars
-  local toks = f.toks
+  local searches = rows.search
+  local paged = self.n > INLINE_ROWS
+  local toks = q.checks or f.toks
   local nt = #toks
   local ftype, fcat, fkind, fkey = f.type, f.category, f.kind, f.key
   local bmin, bmax, rmin, rmax = f.bpmMin, f.bpmMax, f.barsMin, f.barsMax
   local inc = f.includeUnknown
   local mdFilter = fkey ~= nil or bmin ~= nil or bmax ~= nil or rmin ~= nil or rmax ~= nil
-  local simple = ftype == nil and fcat == nil and fkind == nil and not mdFilter
+  local simple = nt <= 2 and ftype == nil and fcat == nil and fkind == nil and not mdFilter
   local base, sourceN = q.base, q.sourceN
   local startPos = q.nextPos
   local pos = startPos
@@ -1094,131 +1510,73 @@ function Index:stepQuery(q, now, budgetMs)
   local dirsCount = self.dirs or 0
   local chunk = Q_CHUNK
   if pos <= sourceN then
-    if simple and nt == 0 then
-      -- Unconstrained: every row (directories included) in display order.
+    if simple then
+      -- An unconstrained snapshot contains all rows in display order.
+      -- Its candidate IDs are identical to the row numbers.
+      if q.baseHasDirs then base = nil end
+      if nt > 0 and not base and pos <= dirsCount then pos = dirsCount + 1 end
+      local t1, t2 = toks[1], toks[2]
       while pos <= sourceN do
         local chunkEnd = min(sourceN, pos + chunk - 1)
-        local k = hits
-        if base then
-          local b = base
-          for i = pos, chunkEnd do k = k + 1; cands[k] = b[i] end
-        else
-          for i = pos, chunkEnd do k = k + 1; cands[k] = i end
+        local col, offset = searches, 0
+        if paged and nt > 0 then
+          local page
+          page, offset, chunkEnd = queryRange(rows, base, pos, chunkEnd)
+          col = page.search
         end
-        hits = k
-        pos = chunkEnd + 1
+        local k = hits
+        if nt == 0 then
+          if base then
+            for i = pos, chunkEnd do k = k + 1; cands[k] = base[i] end
+          else
+            for i = pos, chunkEnd do k = k + 1; cands[k] = i end
+          end
+        elseif nt == 1 then
+          if base then
+            for i = pos, chunkEnd do
+              local ri = base[i]
+              if sfind(col[ri - offset], t1, 1, true) then k = k + 1; cands[k] = ri end
+            end
+          else
+            for i = pos, chunkEnd do
+              if sfind(col[i - offset], t1, 1, true) then k = k + 1; cands[k] = i end
+            end
+          end
+        else
+          for i = pos, chunkEnd do
+            local ri = base and base[i] or i
+            local s = col[ri - offset]
+            if sfind(s, t1, 1, true) and sfind(s, t2, 1, true) then k = k + 1; cands[k] = ri end
+          end
+        end
+        pos, hits = chunkEnd + 1, k
         if clock() >= deadline then break end
       end
-    elseif simple and base then
-      -- Incremental narrowing over the previous candidate list.
-      local b, sr = base, searches
-      local t1, t2 = toks[1], toks[2]
-      local i, k = pos, hits
-      if nt == 1 then
-        if q.baseHasDirs then
-          while i <= sourceN do
-            local chunkEnd = min(sourceN, i + chunk - 1)
-            while i <= chunkEnd do
-              local ri = b[i]
-              if ri > dirsCount and sfind(sr[ri], t1, 1, true) then k = k + 1; cands[k] = ri end
-              i = i + 1
-            end
-            if clock() >= deadline then break end
-          end
-        else
-          while i <= sourceN do
-            local chunkEnd = min(sourceN, i + chunk - 1)
-            while i <= chunkEnd do
-              local ri = b[i]
-              if sfind(sr[ri], t1, 1, true) then k = k + 1; cands[k] = ri end
-              i = i + 1
-            end
-            if clock() >= deadline then break end
-          end
-        end
-      else
-        if q.baseHasDirs then
-          while i <= sourceN do
-            local chunkEnd = min(sourceN, i + chunk - 1)
-            while i <= chunkEnd do
-              local ri = b[i]
-              if ri > dirsCount then
-                local s = sr[ri]
-                if sfind(s, t1, 1, true) and sfind(s, t2, 1, true) then k = k + 1; cands[k] = ri end
-              end
-              i = i + 1
-            end
-            if clock() >= deadline then break end
-          end
-        else
-          while i <= sourceN do
-            local chunkEnd = min(sourceN, i + chunk - 1)
-            while i <= chunkEnd do
-              local ri = b[i]
-              local s = sr[ri]
-              if sfind(s, t1, 1, true) and sfind(s, t2, 1, true) then k = k + 1; cands[k] = ri end
-              i = i + 1
-            end
-            if clock() >= deadline then break end
-          end
-        end
-      end
-      pos, hits = i, k
-    elseif simple then
-      -- Full scan for one or two text tokens. Directories occupy indices
-      -- 1..dirsCount and never match a constrained filter, so skip them.
-      if pos <= dirsCount then pos = dirsCount + 1 end
-      local sr = searches
-      local i, k = pos, hits
-      if nt == 1 then
-        local t1 = toks[1]
-        while i <= sourceN do
-          local chunkEnd = min(sourceN, i + chunk - 1)
-          while i <= chunkEnd do
-            if sfind(sr[i], t1, 1, true) then k = k + 1; cands[k] = i end
-            i = i + 1
-          end
-          if clock() >= deadline then break end
-        end
-      else
-        local t1, t2 = toks[1], toks[2]
-        while i <= sourceN do
-          local chunkEnd = min(sourceN, i + chunk - 1)
-          while i <= chunkEnd do
-            local s = sr[i]
-            if sfind(s, t1, 1, true) and sfind(s, t2, 1, true) then k = k + 1; cands[k] = i end
-            i = i + 1
-          end
-          if clock() >= deadline then break end
-        end
-      end
-      pos, hits = i, k
     else
       -- General path: type / category / kind / metadata filters or 3+ tokens.
       if not base and pos <= dirsCount then pos = dirsCount + 1 end
-      local constrained = nt > 0 or not simple
       local i, k = pos, hits
       while i <= sourceN do
         local chunkEnd = min(sourceN, i + chunk - 1)
+        local page, offset = rows, 0
+        if paged then page, offset, chunkEnd = queryRange(rows, base, i, chunkEnd) end
+        local types, cats, kinds, col = page.type, page.cat, page.kind, page.search
+        local bpms, keys, barss = page.bpm, page.key, page.bars
         while i <= chunkEnd do
           local ri = base and base[i] or i
-          local ok = true
-          if ri <= dirsCount then
-            if constrained then ok = false end
-          else
-            local ty = types[ri]
+          local slot = ri - offset
+          local ok = ri > dirsCount and (not ftype or types[slot] == ftype)
+            and (not fcat or cats[slot] == fcat) and (not fkind or kinds[slot] == fkind)
+          if ok then
             if nt > 0 then
-              local s = searches[ri]
+              local s = col[slot]
               for j = 1, nt do
                 if not sfind(s, toks[j], 1, true) then ok = false; break end
               end
             end
-            if ok and ftype ~= nil and ty ~= ftype then ok = false end
-            if ok and fcat ~= nil and cats[ri] ~= fcat then ok = false end
-            if ok and fkind ~= nil and kinds[ri] ~= fkind then ok = false end
             if ok and mdFilter then
               if bmin ~= nil or bmax ~= nil then
-                local v = bpms[ri]
+                local v = bpms[slot]
                 if v == nil then
                   if not inc then ok = false end
                 elseif (bmin ~= nil and v < bmin) or (bmax ~= nil and v > bmax) then
@@ -1226,7 +1584,7 @@ function Index:stepQuery(q, now, budgetMs)
                 end
               end
               if ok and (rmin ~= nil or rmax ~= nil) then
-                local v = barss[ri]
+                local v = barss[slot]
                 if v == nil then
                   if not inc then ok = false end
                 elseif (rmin ~= nil and v < rmin) or (rmax ~= nil and v > rmax) then
@@ -1234,7 +1592,7 @@ function Index:stepQuery(q, now, budgetMs)
                 end
               end
               if ok and fkey ~= nil then
-                local v = keys[ri]
+                local v = keys[slot]
                 if v == nil then
                   if not inc then ok = false end
                 elseif slower(v) ~= fkey then
@@ -1294,11 +1652,12 @@ function Index:stepVerify(now, budgetMs)
     if v.phase == "prep" then
       local rows, n = self.rows, self.n
       local p = v.p
-      local rels, names = rows.rel, rows.name
       while p <= n do
-        local lim = min(n, p + VERIFY_CHUNK - 1)
+        local page, offset, lim = rowRange(rows, p, min(n, p + VERIFY_CHUNK - 1))
+        local rels, names, types = page.rel, page.name, page.type
         while p <= lim do
-          v.map[rels[p] .. "\0" .. names[p]] = true
+          local i = p - offset
+          rememberName(v.map, rels[i], names[i], types[i] == "DIR")
           p = p + 1
         end
         if clock() >= deadline then
@@ -1309,7 +1668,7 @@ function Index:stepVerify(now, budgetMs)
       v.p = p
       v.phase = "scan"
     else
-      if v.qhead > v.qtail then
+      if not v.job and v.qhead > v.qtail then
         local removed = self.n - v.matched
         if removed < 0 then removed = 0 end
         self.verifyOp = nil
@@ -1322,35 +1681,34 @@ function Index:stepVerify(now, budgetMs)
         self.staleInfo = {added = 0, removed = 0}
         return "clean"
       end
-      local e = v.queue[v.qhead]
-      v.queue[v.qhead] = nil
-      v.qhead = v.qhead + 1
-      local files, dirs = self.list(e.path)
-      files = files or EMPTY
-      dirs = dirs or EMPTY
-      for i = 1, #files do
-        local name = files[i]
-        if ssub(name, 1, 1) ~= "." then
-          local ext = name:match("%.([^.]+)$")
-          if ext and AUDIO[slower(ext)] then
-            if v.map[e.rel .. "\0" .. name] then
-              v.matched = v.matched + 1
-            else
-              v.extra = v.extra + 1
-              v.stale = true
-            end
-          end
-        end
+      local e = v.job
+      if not e then
+        e = v.queue[v.qhead]
+        v.queue[v.qhead] = nil
+        v.qhead = v.qhead + 1
+        openDirectory(self, e, v.map)
+        v.job = e
       end
-      for i = 1, #dirs do
-        local name = dirs[i]
-        if ssub(name, 1, 1) ~= "." and slower(name) ~= "peaks" then
-          local key = e.rel .. "\0" .. name
-          local childRel = e.rel .. name .. sep
-          if v.map[key] then
+      local count = e.sub and DIR_CHUNK or FILE_CHUNK
+      if self.read and e.pos == 0 then count = 1 end
+      for _ = 1, count do
+        local name, waiting = nextName(self, e, deadline)
+        if waiting then return "verifying" end
+        if not name then
+          if e.sub then e.sub, e.pos = false, 0 else v.job = nil end
+          break
+        end
+        if ssub(name, 1, 1) ~= "." and
+           ((e.sub and slower(name) ~= "peaks") or (not e.sub and M.isAudioName(name))) then
+          -- Require the same type and match only once. An insertion between
+          -- reads can move a name to the following offset and repeat it.
+          if e.known[name] == e.sub then
+            e.known[name] = nil
             v.matched = v.matched + 1
-            v.qtail = v.qtail + 1
-            v.queue[v.qtail] = {path = e.path .. name .. sep, rel = childRel}
+            if e.sub then
+              v.qtail = v.qtail + 1
+              v.queue[v.qtail] = {path = e.path .. name .. sep, rel = e.rel .. name .. sep}
+            end
           else
             v.extra = v.extra + 1
             v.stale = true
@@ -1365,14 +1723,8 @@ end
 -- ---------------------------------------------------------------------------
 -- Versioned cache: framed save / load
 -- ---------------------------------------------------------------------------
-function Index:saveStart(path)
-  if not path or path == "" then return nil, "path" end
-  if not self.rows then return nil, "empty" end
-  if self.saveOp or self.loadOp then return nil, "busy" end
-  local tmp = path .. ".tmp"
-  local fh = io.open(tmp, "wb")
-  if not fh then return nil, "open" end
-  local header = tconcat({
+local function cacheHeader(self)
+  return tconcat({
     M.MAGIC .. "\t" .. tostring(M.VERSION),
     "schema\t" .. tostring(M.SCHEMA),
     "root\t" .. esc(self.root),
@@ -1381,13 +1733,72 @@ function Index:saveStart(path)
     "counts\trows=" .. tostring(self.n) .. "\tdirs=" .. tostring(self.dirs or 0) .. "\tfiles=" .. tostring(self.files or 0),
     "rows",
   }, "\n") .. "\n"
+end
+
+-- A successful write can outlive a no-change refresh. Compare the header,
+-- length and trailer of that file in constant time. Reloads always perform
+-- full format and CRC validation.
+function Index:cacheCurrent(path)
+  local mark = self.saved
+  if not mark or path ~= mark.path or self.stale or self.saveOp or self.build or self.loadOp
+      or self.limited ~= mark.limited or self.limitReason ~= mark.reason then return false end
+  local f = io.open(path, "rb")
+  if not f then return false end
+  local header = cacheHeader(self)
+  local ok = f:read(#header) == header and f:seek("end", -#mark.trailer) == mark.offset
+      and f:read(#mark.trailer) == mark.trailer
+  f:close()
+  return ok
+end
+
+-- Windows cannot rename over an existing file. Keep the previous cache
+-- until its replacement is installed, including on delayed write errors.
+local function replaceCache(tmp, path)
+  if os.rename(tmp, path) then return true end
+  local prev = path .. ".prev"
+  local old = io.open(path, "rb")
+  if not old then return false end
+  old:close()
+  -- Both names can survive an interrupted cleanup. Reclaim only a cache
+  -- backup, never an unrelated file that happened to have this suffix.
+  local leftover = io.open(prev, "rb")
+  if leftover then
+    local magic = leftover:read(#M.MAGIC + 1)
+    leftover:close()
+    if magic ~= M.MAGIC .. "\t" or not os.remove(prev) then return false end
+  end
+  if not os.rename(path, prev) then return false end
+  if not os.rename(tmp, path) then
+    os.rename(prev, path)
+    return false
+  end
+  os.remove(prev)
+  return true
+end
+
+function Index:saveStart(path)
+  if not path or path == "" then return nil, "path" end
+  if not self.rows then return nil, "empty" end
+  if self.stale then return nil, "stale" end
+  if self.saveOp or self.loadOp or self.build or self.verifyOp then return nil, "busy" end
+  self.saved = nil
+  local tmp = path .. ".tmp"
+  local fh = io.open(tmp, "wb")
+  if not fh then return nil, "open" end
+  local header = cacheHeader(self)
   if not fh:write(header) then
     fh:close()
     os.remove(tmp)
     return nil, "write"
   end
-  self.saveOp = {path = path, tmp = tmp, fh = fh, row = 1, crc = 0, written = 0}
+  self.saveOp = {path = path, tmp = tmp, fh = fh, row = 1, crc = 0, written = 0, parts = {}, offset = #header}
   return true
+end
+
+-- Equal float and integer values can have different v1 spellings (120.0
+-- and 120). Rebuild the suffix for floats, including signed zero.
+local function sameInteger(a, b)
+  return a == b and (a == nil or math.type(a) == "integer" and math.type(b) == "integer")
 end
 
 function Index:saveProgress(now, budgetMs)
@@ -1399,52 +1810,69 @@ function Index:saveProgress(now, budgetMs)
   if budget < 0 then budget = 0 end
   local deadline = now + budget / 1000
   local rows, n = self.rows, self.n
-  local names, rels, types, cats, kinds = rows.name, rows.rel, rows.type, rows.cat, rows.kind
-  local bpms, keys, barss, confs, srcs = rows.bpm, rows.key, rows.bars, rows.conf, rows.src
   local fh = s.fh
   local crc, row = s.crc, s.row
-  local processed = 0
+  local parts = s.parts
   local function fail(code)
-    pcall(fh.close, fh)
+    if s.fh then pcall(fh.close, fh) end
     os.remove(s.tmp)
     self.saveOp = nil
     return "error", s.written, code
   end
   while row <= n do
-    local ty = types[row]
-    local line
-    if ty == "DIR" then
-      line = "D\t" .. esc(rels[row]) .. "\t" .. esc(names[row]) .. "\n"
-    else
-      line = "F\t" .. esc(rels[row]) .. "\t" .. esc(names[row]) .. "\t" .. ty .. "\t" .. (cats[row] or "") ..
-        "\t" .. (kinds[row] or "") .. "\t" .. (bpms[row] ~= nil and tostring(bpms[row]) or "") ..
-        "\t" .. esc(keys[row] or "") .. "\t" .. (barss[row] ~= nil and tostring(barss[row]) or "") ..
-        "\t" .. (confs[row] ~= nil and tostring(confs[row]) or "") ..
-        "\t" .. (srcs[row] ~= nil and tostring(srcs[row]) or "") .. "\n"
-    end
-    if not fh:write(line) then return fail("write") end
-    crc = crcUpdate(crc, line)
-    row = row + 1
-    processed = processed + 1
-    if processed >= SAVE_CHUNK then
-      processed = 0
-      if clock() >= deadline then
-        s.row, s.crc, s.written = row, crc, row - 1
-        return "writing", (row - 1) / max(1, n), nil
+    local count = 0
+    local page, offset, last = rowRange(rows, row, min(row + SAVE_CHUNK - 1, n))
+    local names, rels, types, cats, kinds = page.name, page.rel, page.type, page.cat, page.kind
+    local bpms, keys, barss, confs, srcs = page.bpm, page.key, page.bars, page.conf, page.src
+    for i = row - offset, last - offset do
+      local rel, ty = rels[i] or "", types[i]
+      local dir = ty == "DIR"
+      if rel ~= s.lastRel or dir ~= s.lastDir then
+        s.lastRel, s.lastDir = rel, dir
+        s.prefix = (dir and "D\t" or "F\t") .. esc(rel) .. "\t"
       end
+      -- Keep one suffix, never a dictionary of arbitrary file metadata.
+      local prev = i - 1
+      if dir then
+        s.suffix = "\n"
+      elseif ty ~= types[prev] or cats[i] ~= cats[prev] or kinds[i] ~= kinds[prev]
+          or keys[i] ~= keys[prev] or not sameInteger(bpms[i], bpms[prev])
+          or not sameInteger(barss[i], barss[prev]) or not sameInteger(confs[i], confs[prev])
+          or not sameInteger(srcs[i], srcs[prev]) then
+        s.suffix = "\t" .. ty .. "\t" .. (cats[i] or "") .. "\t" .. (kinds[i] or "") ..
+          "\t" .. (bpms[i] ~= nil and tostring(bpms[i]) or "") .. "\t" .. esc(keys[i] or "") ..
+          "\t" .. (barss[i] ~= nil and tostring(barss[i]) or "") ..
+          "\t" .. (confs[i] ~= nil and tostring(confs[i]) or "") ..
+          "\t" .. (srcs[i] ~= nil and tostring(srcs[i]) or "") .. "\n"
+      end
+      parts[count+1], parts[count+2], parts[count+3] = s.prefix, esc(names[i]), s.suffix
+      count = count + 3
+    end
+    -- Pass the existing strings directly to the buffered file. Copying
+    -- the entire cache again into transient lines can stall the next edit.
+    if not fh:write(table.unpack(parts, 1, count)) then return fail("write") end
+    local offset = s.offset
+    for k = 1, count do
+      local chunk = parts[k]
+      crc = crcUpdate(crc, chunk)
+      offset = offset + #chunk
+    end
+    s.offset = offset
+    row = last + 1
+    s.written = last
+    if clock() >= deadline then
+      s.row, s.crc = row, crc
+      return "writing", last / n, nil
     end
   end
   local trailer = "end\t" .. tostring(n) .. "\t" .. sformat("%08x", crc & 0xFFFFFFFF) .. "\n"
   if not fh:write(trailer) then return fail("write") end
-  fh:close()
+  local ok = fh:close()
   s.fh = nil
-  os.remove(s.path) -- Windows os.rename does not replace an existing target
-  local ok = os.rename(s.tmp, s.path)
-  if not ok then
-    self.saveOp = nil
-    return "error", n, "rename"
-  end
-  s.written = n
+  if not ok then return fail("write") end
+  if not replaceCache(s.tmp, s.path) then return fail("rename") end
+  self.saved = {path = s.path, offset = s.offset, trailer = trailer,
+                limited = self.limited, reason = self.limitReason}
   self.saveOp = nil
   return "done", 1, nil
 end
@@ -1462,23 +1890,28 @@ end
 
 function Index:loadStart(path)
   if not path or path == "" then return nil, "path" end
-  if self.saveOp or self.loadOp or self.build then return nil, "busy" end
+  if self.saveOp or self.loadOp or self.build or self.verifyOp then return nil, "busy" end
   local fh = io.open(path, "rb")
+  -- A failed rollback can leave the previous good file under its backup
+  -- name. Read it through the same validation as a normal cache.
+  if not fh then fh = io.open(path .. ".prev", "rb") end
   if not fh then return nil, "missing" end
+  local l = {path = path, fh = fh, data = "", pos = 1, bytesRead = 0}
   local function bail(code)
     fh:close()
     return nil, code
   end
-  local first = fh:read("l")
+  local first = headerLine(l)
   if not first then return bail("format") end
   local magic, ver = first:match("^(%S+)\t(%d+)$")
   if not magic or magic ~= M.MAGIC then return bail("format") end
   if tonumber(ver) ~= M.VERSION then return bail("version") end
   local header = {}
-  while true do
-    local line = fh:read("l")
-    if not line then return bail("truncated") end
+  for i = 1, 16 do
+    local line, err = headerLine(l)
+    if not line then return bail(err) end
     if line == "rows" then break end
+    if i == 16 then return bail("format") end
     local k, v = line:match("^(%S+)\t?(.*)$")
     if not k then return bail("format") end
     header[k] = v
@@ -1491,6 +1924,7 @@ function Index:loadStart(path)
     local r, d, f = header.counts:match("^rows=(%d+)\tdirs=(%d+)\tfiles=(%d+)$")
     if not r then return bail("format") end
     rowsN, dirs, files = tonumber(r), tonumber(d), tonumber(f)
+    if dirs + files ~= rowsN then return bail("count") end
   end
   local limited, reason = false, nil
   if header.flags then
@@ -1500,12 +1934,11 @@ function Index:loadStart(path)
       reason = (rsn ~= "" and unesc(rsn)) or nil
     end
   end
-  local final = {name = {}, rel = {}, type = {}, cat = {}, kind = {}, search = {}, bpm = {}, key = {}, bars = {}, conf = {}, src = {}}
-  self.loadOp = {
-    path = path, fh = fh, expect = rowsN, parsed = 0, crc = 0,
-    limited = limited, reason = reason, dirs = dirs, files = files,
-    final = final, relWords = {}, byteSum = 0,
-  }
+  local final = newRows()
+  l.expect, l.parsed, l.crc, l.byteSum = rowsN, 0, 0, 0
+  l.limited, l.reason, l.dirs, l.files = limited, reason, dirs, files
+  l.final, l.relWords, l.recategorize, l.longPaths = final, {}, {}, {}
+  self.loadOp = l
   return true
 end
 
@@ -1519,8 +1952,6 @@ function Index:loadProgress(now, budgetMs)
   local deadline = now + budget / 1000
   local fh = l.fh
   local final = l.final
-  local names, rels, types, cats, kinds, searches = final.name, final.rel, final.type, final.cat, final.kind, final.search
-  local bpms, keys, barss, confs, srcs = final.bpm, final.key, final.bars, final.conf, final.src
   local parsed, crc, byteSum = l.parsed, l.crc, l.byteSum
   local relWords = l.relWords
   local processed = 0
@@ -1531,17 +1962,26 @@ function Index:loadProgress(now, budgetMs)
     return "error", code
   end
   while true do
-    local line = fh:read("l")
-    if not line then return fail("truncated") end
-    if ssub(line, 1, 4) == "end\t" then
+    local data, pos, last = cacheRecord(l)
+    if not data then return fail(pos) end
+    if sbytef(data, pos) == END_BYTE then
+      local line = ssub(data, pos, last-1)
       local cnt, hex = line:match("^end\t(%d+)\t(%x+)$")
       if not cnt then return fail("corrupt") end
       if tonumber(cnt) ~= parsed or parsed ~= l.expect then return fail("count") end
       if slower(hex) ~= sformat("%08x", crc & 0xFFFFFFFF) then return fail("corrupt") end
-      if fh:read("l") ~= nil then return fail("corrupt") end
+      if last < #data then return fail("corrupt") end
+      local extra, err = fh:read(1)
+      if extra or err then return fail("corrupt") end
       fh:close()
       self.loadOp = nil
       self.loadError = nil
+      self.saved = nil
+      if not l.changed then
+        local trailer = line .. "\n"
+        self.saved = {path = l.path, trailer = trailer, offset = l.bytesRead - #trailer,
+                      limited = l.limited, reason = l.reason}
+      end
       self.rows = final
       self.n = parsed
       self.dirs = l.dirs
@@ -1563,46 +2003,43 @@ function Index:loadProgress(now, budgetMs)
       self.state = self.limited and "limited" or "done"
       return "done", parsed
     end
-    local f = splitTabs(line)
-    local flag = f[1]
+    local flag, rel, nm = recordFields(l, data, pos, last)
+    if not flag then return fail(rel) end
+    local dst, slot = rowPage(final, parsed+1)
     if flag == "D" then
-      if #f ~= 3 then return fail("corrupt") end
+      if parsed >= l.dirs then return fail("count") end
       parsed = parsed + 1
-      local rel, nm = unesc(f[2]), unesc(f[3])
-      names[parsed] = nm
-      rels[parsed] = rel
-      types[parsed] = "DIR"
+      dst.name[slot], dst.rel[slot], dst.type[slot] = nm, rel, "DIR"
       byteSum = byteSum + ROW_ARRAY_BYTES + STR_HEADER + #nm
-    elseif flag == "F" then
-      if #f ~= 11 then return fail("corrupt") end
+    else
+      if parsed < l.dirs then return fail("count") end
       parsed = parsed + 1
-      local rel, nm = unesc(f[2]), unesc(f[3])
-      local ty = f[4]
-      names[parsed] = nm
-      rels[parsed] = rel
-      types[parsed] = ty
-      cats[parsed] = f[5] ~= "" and f[5] or nil
-      kinds[parsed] = f[6] ~= "" and f[6] or nil
-      bpms[parsed] = f[7] ~= "" and tonumber(f[7]) or nil
-      local ky = f[8] ~= "" and unesc(f[8]) or nil
-      keys[parsed] = ky
-      barss[parsed] = f[9] ~= "" and tonumber(f[9]) or nil
-      confs[parsed] = f[10] ~= "" and tonumber(f[10]) or nil
-      srcs[parsed] = f[11] ~= "" and tonumber(f[11]) or nil
+      if nm ~= l.lastName then l.lastName, l.words = nm, M.words(nm) end
+      dst.name[slot], dst.rel[slot], dst.type[slot] = l.lastName, rel, l.ty
+      dst.cat[slot], dst.kind[slot] = l.cat, l.kind
+      local ky = l.key
+      dst.bpm[slot], dst.key[slot], dst.bars[slot] = l.bpm, ky, l.bars
+      dst.conf[slot], dst.src[slot] = l.conf, l.src
       local pref = relWords[rel]
       if pref == nil then
         pref = M.words(rel)
         relWords[rel] = pref
+        local nearest, _, first = M.folderTags(rel)
+        if first ~= nearest then l.recategorize[rel] = nearest end
         byteSum = byteSum + STR_HEADER + #rel
       end
-      local sr = pref .. M.words(nm)
-      searches[parsed] = sr
+      local words = l.words
+      local nearest = l.recategorize[rel]
+      if nearest then
+        local cat = M.classify(words) or nearest
+        if cat ~= dst.cat[slot] then dst.cat[slot], l.changed = cat, true end
+      end
+      local sr = pref .. words
+      dst.search[slot] = sr
       byteSum = byteSum + ROW_ARRAY_BYTES + STR_HEADER + #nm + STR_HEADER + #sr
       if ky then byteSum = byteSum + STR_HEADER + #ky end
-    else
-      return fail("format")
     end
-    crc = crcUpdate(crc, line .. "\n")
+    crc = crcUpdate(crc, data, pos, last)
     processed = processed + 1
     if parsed > l.expect then return fail("count") end
     if processed >= LOAD_CHUNK then

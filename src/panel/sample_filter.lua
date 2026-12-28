@@ -228,19 +228,17 @@ function work:metaSaveFixes()
   self.metaFixPages=#pages
 end
 
-local function autoKeyLabel(auto)
-  local root=normAcc(auto and auto.keyRoot)
-  if auto and auto.key and root and auto.keyMode then return keyLabel(root,auto.keyMode) end
+-- A favourite or tray item may belong to another registered root.
+function work:sampleRelativePath(path)
+  local root=self.libraryRoot
+  if root and #root>0 and path:sub(1,#root)==root then return path:sub(#root+1) end
+  local owner=self:libraryFor(path)
+  return owner and path:sub(#owner.path+1) or path
 end
 
--- Parse the automatic tags once for the D01 sample index. The index cache
--- keeps these values instead of the full parser tables, so indexing a large
--- library never grows metaCache file by file. metaBuilds still counts every
--- parse so the L02 acceptance check can compare cached re-filtering.
+-- Full tag details for unindexed paths. Both parsing paths count metaBuilds.
 function work:metaParseAuto(path)
-  local rel=path
-  local root=self.libraryRoot
-  if root and #root>0 and #path>#root and path:sub(1,#root)==root then rel=path:sub(#root+1) end
+  local rel=self:sampleRelativePath(path)
   local auto={}
   local mod=work.sampleMetadata
   if mod and mod.parse then
@@ -251,34 +249,22 @@ function work:metaParseAuto(path)
   return auto
 end
 
-function work:metaIndexMeta(path)
-  local auto=self:metaParseAuto(path)
-  if auto.bpm==nil and auto.key==nil and auto.bars==nil then return nil end
-  local function conf(v) if v=="high" then return 1 elseif v=="medium" then return 2 elseif v=="low" then return 3 end end
-  local function src(v) if v=="filename" then return 1 elseif v=="directory" then return 2 end end
-  local c=auto.confidence or {}
-  local s=auto.source or {}
-  return {bpm=auto.bpm,key=autoKeyLabel(auto),bars=auto.bars,
-          conf=conf(c.bpm) or conf(c.key) or conf(c.bars),
-          src=src(s.bpm) or src(s.key) or src(s.bars)}
-end
-
 -- Index rows carry automatic tags only. Rebuild the same auto shape that the
 -- parser returns so display, filters and manual edits stay identical when the
 -- index was restored from its cache.
+local function hintKey(key)
+  if type(key)=="string" and key~="" then
+    local k=normAcc(key)
+    local root,suffix=k:match("^([A-G][#b]?)(m?)$")
+    if root then return root,suffix=="m" and "minor" or "major" end
+  end
+end
 local function autoFromHint(row)
   local auto={source={},confidence={}}
   auto.bpm=tonumber(row.bpm)
   auto.bars=tonumber(row.bars)
-  local key=row.key
-  if type(key)=="string" and key~="" then
-    local k=key:gsub("♯","#"):gsub("♭","b")
-    local root,suffix=k:match("^([A-G][#b]?)(m?)$")
-    if root then
-      auto.keyRoot,auto.keyMode=root,suffix=="m" and "minor" or "major"
-      auto.key=keyLabel(root,auto.keyMode)
-    end
-  end
+  auto.keyRoot,auto.keyMode=hintKey(row.key)
+  auto.key=keyLabel(auto.keyRoot,auto.keyMode)
   return auto
 end
 
@@ -360,9 +346,12 @@ end
 function work:keyMatchesFilter(m)
   local f=self.metaKey
   if not f then return true end
-  if not m.keyRoot or not m.keyMode then return nil end
-  if f.root and m.keyRoot~=f.root then return false end
-  if f.mode and m.keyMode~=f.mode then return false end
+  local root,mode
+  if rawget(m,"_i") then root,mode=hintKey(m.key)
+  else root,mode=m.keyRoot,m.keyMode end
+  if not root or not mode then return nil end
+  if f.root and root~=f.root then return false end
+  if f.mode and mode~=f.mode then return false end
   return true
 end
 function work:barsMatchesFilter(m)
@@ -378,17 +367,24 @@ function work:barsMatchesFilter(m)
   return false
 end
 
-function work:rowMatchesMeta(row)
+function work:rowMatchesMeta(row,tempo)
   if not self:metaFilterActive() then return true end
-  if not row or row.dir or not row.path then return true end
-  local m=self:rowMeta(row)
+  if not row or row.dir then return true end
+  -- An unedited index row already carries all filter values. Reserve the
+  -- source, confidence and manual-tag tables for actual edits and display.
+  local m
+  if rawget(row,"_i") then
+    local fixes=self:metaEnsureFixes()
+    m=next(fixes) and fixes[row.path] and self:rowMeta(row) or row
+  elseif row.path then m=self:rowMeta(row)
+  else return true end
   local unknownAllowed=self.metaUnknown~=false
   local tol=self.metaNearTol or 0
   if tol>0 then
     if m.bpm==nil then
       if not unknownAllowed then return false end
     else
-      local target=self:projectTempo()
+      local target=tempo or self:projectTempo()
       if abs(m.bpm-target)>target*tol/100+1e-9 then return false end
     end
   end
@@ -438,7 +434,7 @@ function work:setMetaNear(tol)
   self.metaNearTol=tol
   if tol>0 then
     self.metaBpmMin,self.metaBpmMax,self.metaBpmText=nil,nil,nil
-    self.projBpm=self:projectTempo()
+    if not self.directory then self.projBpm=self:projectTempo() end
   end
   self:metaApplyChange(false)
   return tol
@@ -557,6 +553,7 @@ function work:metaSetFix(path,fix,label)
 end
 function work:metaAfterEdit(keepOffset)
   self.rackNext=nil
+  if self.returnSearch then self.returnSearch.dirty=true end
   if self.fileDeep or self.starSamples then
     local at=keepOffset and self.offsets[3] or nil
     self:fileFilter(self.fileQuery,true)

@@ -3,9 +3,14 @@
 // ReaScript, one reply. No scripting/Action identifiers supplied by clients.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602 // Declare FileIdInfo for GetFileInformationByHandleEx.
+#endif
 #include <windows.h>
+#include <bcrypt.h>
 #include <mmsystem.h>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -129,6 +134,33 @@ static bool transfer(IO kind,void *buffer,DWORD len,DWORD &done,DWORD timeout){
     CloseHandle(op.hEvent);
     return ok!=FALSE;
 }
+// Only the payload of a separate, explicit envelope operation can exceed
+// the ordinary request budget. The fixed Action validates every decoded
+// point, target and interval again before any plan is made.
+static bool envelopePayload(std::string_view op,size_t &extra){
+    for(int i=0;i<6;++i){
+        auto comma=op.find(',');
+        if(comma==0 || comma==op.npos)return false;
+        op.remove_prefix(comma+1);
+    }
+    auto comma=op.find(',');
+    if(comma==op.npos)return false;
+    auto unit=op.substr(0,comma);
+    op.remove_prefix(comma+1);
+    if(unit=="clear")return op=="-";
+    bool text=unit=="display";
+    if(!text && unit!="fx_raw" && unit!="pan" && unit!="db")return false;
+    extra+=op.size();
+    for(int n=0;n<4096;++n){
+        auto sep=op.find('_');
+        auto p=op.substr(0,sep);
+        if(text ? (p.size()<35 || p.size()>545 || !(p.size()%2)) : p.size()!=49)return false;
+        if(p[16]<'0' || p[16]>'5' || p.find_first_not_of("0123456789abcdefABCDEF")!=p.npos)return false;
+        if(sep==op.npos)return true;
+        op.remove_prefix(sep+1);
+    }
+    return false;
+}
 static std::string ask(std::string data){
     const auto prefix=secret+" ";
     if(data.compare(0,prefix.size(),prefix)!=0)return "{\"error\":\"ACCESS_DENIED\"}";
@@ -138,7 +170,28 @@ static std::string ask(std::string data){
     data.erase(0,prefix.size());
     if(data.empty()||data.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_ ,-")!=std::string::npos)
         return "{\"error\":\"BAD_QUERY\"}";
-    if(data.size()+prefix.size()>16384 && !(data.rfind("batch ",0)==0 &&
+    size_t bytes=data.size()+prefix.size();
+    if(data.rfind("batch_env ",0)==0){
+        // Older extensions do not dispatch this verb, even in a mixed batch.
+        std::string_view ops(data);
+        ops.remove_prefix(10);
+        bool found=false;
+        size_t extra=0;
+        while(!ops.empty()){
+            auto end=ops.find(' ');
+            auto op=ops.substr(0,end);
+            if(op.substr(0,2)=="A,"){
+                if(!envelopePayload(op,extra))return R"({"error":"BAD_ENVELOPE"})";
+                found=true;
+            }
+            if(end==ops.npos)break;
+            ops.remove_prefix(end+1);
+        }
+        if(!found)return R"({"error":"BAD_ENVELOPE"})";
+        data.erase(5,4);
+        bytes-=extra;
+    }else if(data.find(" A,")!=std::string::npos)return R"({"error":"BAD_ENVELOPE"})";
+    if(bytes>16384 && !(data.rfind("batch ",0)==0 &&
         (data.find(" M,")!=std::string::npos || data.find(" E,")!=std::string::npos || data.find(" e,")!=std::string::npos)))
         return R"({"error":"BATCH_TOO_LARGE"})";
     uint64_t id;
@@ -218,6 +271,7 @@ static char replyDef[]="void\0const char*\0result\0Return a result for this MARI
 
 #include "audio_win.inc"
 #include "param_page_win.inc"
+#include "sample_win.inc"
 
 static std::string invokeLua(const std::string &command){
     if(!current())return "{\"error\":\"PROJECT_CHANGED\"}";
@@ -225,7 +279,10 @@ static std::string invokeLua(const std::string &command){
         return "{\"error\":\"ACTION_UNAVAILABLE\"}";
     payload=session+" "+std::to_string(ticks)+" "+command;
     active=1;taken=false;actionReply.clear();
-    execute(readAction,0);
+    {
+        sample::Action samples(command);
+        execute(readAction,0);
+    }
     active=0;payload.clear();
     if(actionReply.empty())return "{\"error\":\"ACTION_UNAVAILABLE\"}";
     if(actionReply.rfind("@pcm ",0)==0)return audioReply(command,actionReply);
@@ -233,6 +290,7 @@ static std::string invokeLua(const std::string &command){
 }
 
 #include "review_win.inc"
+#include "sample_picker_win.inc"
 
 static void dispatch(uint64_t id){
     if(executing || !enabled())return;
@@ -254,6 +312,8 @@ static void dispatch(uint64_t id){
 static void poll(){++ticks;dispatch(0);}
 
 static void disconnect(){
+    picker::close();
+    sample::revoke();
     clearReview();
     if(infoUI.w)DestroyWindow(infoUI.w);
     if(timerInstalled){reg("-timer",(void*)poll);timerInstalled=false;}
@@ -374,6 +434,10 @@ static void showInfo(ReviewUI::Mode kind){
 }
 static LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==wake && win==dispatchWindow){dispatch(wp);return 0;}
+    if(msg==WM_TIMER && win==dispatchWindow && wp==1){
+        if(!current())sample::revoke();
+        return 0;
+    }
     LRESULT themed=0;
     auto ui=win==infoUI.w ? &infoUI : win==reviewUI.w ? &reviewUI : nullptr;
     if(ui && ui->message(msg,wp,lp,themed))return themed;
@@ -396,11 +460,14 @@ static Action actions[]={
     {{}, "MARINE MCP: Show binding status / pending review"},
     {{}, "MARINE MCP: Bind current project for reviewed changes / disconnect"},
     {{}, "MARINE MCP: Toggle full access for this open project (writes, render and WAV)"},
+    {{}, "MARINE MCP: Choose an extra sample folder for this binding..."},
+    {{}, "MARINE MCP: Stop sharing the extra sample folder"},
 #ifdef MARINE_BENCH
     {{}, "MARINE MCP: Benchmark timer / disconnect"},
 #endif
 };
-static const char *names[]={"MARINE_MCP_READ","MARINE_MCP_EXAMPLE","MARINE_MCP_STATUS","MARINE_MCP_REVIEW","MARINE_MCP_AUTO","MARINE_MCP_TIMER"};
+static const char *names[]={"MARINE_MCP_READ","MARINE_MCP_EXAMPLE","MARINE_MCP_STATUS","MARINE_MCP_REVIEW",
+                            "MARINE_MCP_AUTO","MARINE_MCP_SAMPLE_FOLDER","MARINE_MCP_SAMPLE_STOP","MARINE_MCP_TIMER"};
 static int state(int id){
     if(id==actions[0].accel.cmd)return enabled() && !reviewed ? 1 : 0;
     if(id==actions[3].accel.cmd)return enabled() && reviewed ? 1 : 0;
@@ -408,13 +475,19 @@ static int state(int id){
         if(!enabled())return 0;
         return !current() ? -1 : autoApprove ? 1 : 0;
     }
+    if(id==actions[5].accel.cmd)return enabled() && current() && !sample::selection.ref.empty() ? 1 : 0;
     return -1;
 }
 static bool command(int id,int){
     for(size_t i=0;i<std::size(actions);i++){
         if(!actions[i].accel.cmd || id!=actions[i].accel.cmd)continue;
+        // A local stop also takes effect on a reentrant plug-in callback.
+        if(i==6){sample::revoke();picker::close();return true;}
         if(executing)return true;
-        if(i==1 || i==2)showInfo(i==1 ? ReviewUI::Preview : ReviewUI::Status);
+        if(i==5){
+            if(enabled() && current())picker::show();
+        }
+        else if(i==1 || i==2)showInfo(i==1 ? ReviewUI::Preview : ReviewUI::Status);
         else if(i==4 && enabled()){
             // A local policy change never promotes a read-only session or
             // approves a request that is already pending.
@@ -426,7 +499,7 @@ static bool command(int id,int){
         }
         else if(enabled())disconnect();
         else{
-            timerMode=i==5;reviewed=i==3 || i==4;
+            timerMode=i==7;reviewed=i==3 || i==4;
             autoApprove=i==4;
             if(!enable()){
                 disconnect();
@@ -444,6 +517,8 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"APIvararg_MarineRead_Reply",(void*)replyArgs},{"APIdef_MarineRead_Reply",replyDef},
     {"API_MarineRead_ParamPage",(void*)paramPage},{"APIvararg_MarineRead_ParamPage",(void*)paramPageArgs},
     {"APIdef_MarineRead_ParamPage",paramPageDef},
+    {"API_MarineRead_Sample",(void*)sample::read},{"APIvararg_MarineRead_Sample",(void*)sample::args},
+    {"APIdef_MarineRead_Sample",sample::def},
     {"hookcommand",(void*)command},{"toggleaction",(void*)state},
     {"projectconfig",&observer}
 };
@@ -482,6 +557,7 @@ static bool install(HINSTANCE instance,Host *h){
 }
 static void unload(){
     disconnect();
+    picker::unload();
     while(hotkeys)reg("-gaccel",&actions[--hotkeys]);
     while(registered){
         auto &a=apis[--registered];

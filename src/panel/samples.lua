@@ -283,7 +283,7 @@ function work:clearSourceBpm(s,row)
   if not s or not s.path then return end
   local fixes=self:metaEnsureFixes()
   local existing=fixes[s.path]
-  if not existing or not existing.bpm then self:syncApply();return end
+  if not existing or not existing.bpm then return end
   local fix={}
   if existing.keyRoot and existing.keyMode then fix.keyRoot,fix.keyMode=existing.keyRoot,existing.keyMode end
   if existing.bars then fix.bars=existing.bars end
@@ -311,7 +311,7 @@ function work:syncToggle(which,right)
     local m=self:sampleSyncModel(self.sample,self.sampleRow)
     if m.fallback and m.reason=="NO BPM" then
       self:notice("SOURCE BPM UNKNOWN / ENTER BPM")
-      self:editSourceBpm(self.sample,self.sampleRow)
+      self:editSourceBpm(self.sample,self.sampleRow,true)
       return true
     end
   end
@@ -320,7 +320,7 @@ function work:syncToggle(which,right)
 end
 -- Manual source tempo for files without a reliable tag. Stored with the L02
 -- manual tags (ExtState, per machine); manual values win over parsed ones.
-function work:editSourceBpm(s,row)
+function work:editSourceBpm(s,row,syncChanged)
   if not s or not s.path then return end
   local path=s.path
   if path:find("[\t\r\n]") then return self:notice("UNSUPPORTED PATH") end
@@ -328,7 +328,12 @@ function work:editSourceBpm(s,row)
   local current=meta.bpm and sampleSync.fmtNum(meta.bpm) or ""
   local ok,v=r.GetUserInputs("MARINE  /  SOURCE BPM",1,
     "源速度 BPM（20-400；留空恢复自动解析）,extrawidth=260,separator="..string.char(31),current)
-  if not ok or not self:same() then self:syncApply();return end
+  if not self:same() then return end
+  -- Dismissing the editor alone must never seek a waiting preview.
+  local function unchanged()
+    if syncChanged then self:syncApply() end
+  end
+  if not ok then return unchanged() end
   v=tostring(v or ""):match("^%s*(.-)%s*$")
   local fixes=self:metaEnsureFixes()
   local existing=fixes[path]
@@ -338,11 +343,12 @@ function work:editSourceBpm(s,row)
     if existing.bars then fix.bars=existing.bars end
   end
   if v=="" then
-    if not existing or not existing.bpm then self:syncApply();return end
+    if not existing or not existing.bpm then return unchanged() end
     self:metaSetFix(path,(fix.keyRoot or fix.bars) and fix or nil,"BPM AUTO")
   else
     local bpm=tonumber(v)
-    if not bpm or bpm<20 or bpm>400 then self:notice("INVALID BPM 20-400");self:syncApply();return end
+    if not bpm or bpm<20 or bpm>400 then self:notice("INVALID BPM 20-400");return unchanged() end
+    if existing and existing.bpm==bpm then return unchanged() end
     fix.bpm=bpm
     self:metaSetFix(path,fix,"BPM SAVED")
   end
@@ -410,6 +416,7 @@ function work:sameSample(a,b)
 end
 function work:selectSample(row)
   if not row or row.dir then return end
+  if self.msg=="AUDIO TIMEOUT" then self.msg=nil end
   if self.sample and self.sample.path==row.path then return self.sample end
   -- Keep the previous selection when the new file cannot be opened; a
   -- failed or offline click must never clear a valid candidate.
@@ -433,19 +440,38 @@ function work:setListen(db,automatic)
   self.rackNext=nil
 end
 function work:saveListenSettings()
-  if not self.saveListen then return end
+  if not self.saveListen or self.listenDrag then return end
   self.saveListen=nil
   r.SetExtState(ns,"auditionGain",tostring(min(self.listenDB,-18)),true)
   r.SetExtState(ns,"auditionAuto",self.listenAuto and "1" or "0",true)
 end
+
+-- Both start and seek acknowledge a source offset before REAPER has mixed
+-- a block. Give each explicit cue its own clock, even on a reused stream.
+local function cuePreview(self,path,m,fraction,series,pos)
+  local now=r.time_precise()
+  self.syncPlaying={path=path,model=m,fraction=fraction,loop=m.loop,beatLoop=m.beatLoop,
+    series=series,targetBpm=m.targetBpm,rate=m.rate,started=now,startPos=not series and pos or nil}
+  self.syncView,self.playingFile=m,path
+  self.samplePos,self.sampleChanged=pos,now
+  self.rackNext=nil
+end
+
 -- fraction nil: automatic start (beat phase when following a playing project,
 -- otherwise the beginning); a number seeks to that source fraction (waveform).
-function work:startSamplePreview(row,fraction)
+function work:startSamplePreview(row,fraction,series)
   local s=self:selectSample(row)
   if not s then return end
   if not r.MarineDeck_Audition then return self:notice("RESTART WITH NEW DECK") end
   if self.listenDB<=-49 then return self:notice("PREVIEW MUTED") end
-  local m=self:sampleSyncModel(s,row)
+  -- One pass through search results uses the same gain, rate and pitch,
+  -- but always starts at the attack and never changes the saved loop mode.
+  local function model()
+    local m=self:sampleSyncModel(s,row)
+    if series then m.loop,m.beatLoop,m.startFraction=false,false,0 end
+    return m
+  end
+  local m=model()
   -- Clicks from lists and the keyboard pass 0 (start); waveform clicks pass a
   -- source fraction. When following a playing project, 0 means "on the beat".
   local srcFraction=tonumber(fraction)
@@ -455,17 +481,11 @@ function work:startSamplePreview(row,fraction)
   -- Seeking inside the same playing preview keeps the stream (no reopen).
   -- Looping previews restart instead so the shifter and loop phase are fresh.
   local prev=self.syncPlaying
-  if prev and prev.path==s.path and self.playingFile==s.path and prev.model and
+  if prev and not series and not prev.series and prev.path==s.path and self.playingFile==s.path and prev.model and
      not prev.loop and not m.loop and abs(prev.rate-m.rate)<1e-9 and
      prev.model.preserve==m.preserve and prev.loop==m.loop and prev.beatLoop==m.beatLoop then
     local pos=r.MarineDeck_Audition("",self.listenDB,ms,self.listenAuto and 1 or 0)
-    if pos>=0 then
-      self.samplePos=pos
-      self.sampleChanged=r.time_precise()
-      prev.fraction=srcFraction
-      self.syncView=m
-      return
-    end
+    if pos>=0 then return cuePreview(self,s.path,m,srcFraction,nil,pos) end
   end
   local ex=r.MarineDeck_AuditionEx
   local function call(model)
@@ -481,16 +501,12 @@ function work:startSamplePreview(row,fraction)
   if pos<0 and ex and m.rate~=1 and not self.syncDenied then
     -- The host refused the speed change: retry at original speed, never fake it.
     self.syncDenied=true
-    m=self:sampleSyncModel(s,row)
+    m=model()
     pos,m=call(m)
     if pos>=0 then self:notice("ORIGINAL / 原速") end
   end
   if pos<0 then self:stopSample();return self:notice("PREVIEW FAILED") end
-  self.playingFile,self.samplePos=s.path,pos
-  self.sampleChanged=r.time_precise()
-  self.syncPlaying={path=s.path,model=m,fraction=srcFraction,loop=m.loop,beatLoop=m.beatLoop,
-    targetBpm=m.targetBpm,rate=m.rate,started=r.time_precise()}
-  self.syncView=m
+  cuePreview(self,s.path,m,srcFraction,series,pos)
 end
 function work:listen(row,ratio)
   if self.compare then return self:auditionMix(row) end
@@ -499,6 +515,64 @@ function work:listen(row,ratio)
   if not self:same() or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
   return self:startSamplePreview(row,ratio)
 end
+
+-- REAPER can close the device on deactivation and resume the same preview
+-- later. Keep the deadline on this pass only. Never reopen or seek a file.
+local deviceGrace,focusGrace,waitDelay=3,.12,.2
+local function audioTimeout(self)
+  self:stopSample()
+  self:notice("AUDIO TIMEOUT")
+  return false
+end
+
+-- Keep feedback on the clip when the dock is too short for the hint bar.
+function work:previewStatus(path)
+  if self.compare or not self.sample or self.sample.path~=path then return end
+  if self.syncPlaying and self.syncPlaying.audioWait then return "WAIT" end
+  if self.msg=="AUDIO TIMEOUT" and r.time_precise()<self.untilTime then return "TIMEOUT" end
+end
+
+local function firstBlock(self,sp,now,ms)
+  -- Converting a nonzero cue through the playback rate can truncate 1 ms.
+  -- Any other change counts, including a loop wrapping back to the start.
+  if ms~=sp.startPos and ms~=sp.startPos-1 then
+    sp.startPos,sp.audioWait=nil,nil
+    return true
+  end
+  local elapsed=now-sp.started
+  if elapsed>=deviceGrace then return audioTimeout(self) end
+  if elapsed>=waitDelay and not sp.audioWait then
+    sp.audioWait=sp.started
+    self.rackNext=nil
+  end
+  return false
+end
+
+local function seriesReady(self,sp,now,ms,ended)
+  local running=r.Audio_IsRunning and r.Audio_IsRunning()
+  local offline=running==0 or running==false
+  -- Keyboard focus can drop a few frames before the device closes. Don't
+  -- let a blurred deck start another file, even during that short gap.
+  if not offline and (GFX.getchar(65537)&3)==1 then
+    sp.blurAt=sp.blurAt or now
+    if ended or running==nil or now-sp.blurAt>=focusGrace then
+      self:stopSample();return false
+    end
+  else sp.blurAt=nil end
+  if offline and not sp.audioWait then
+    sp.audioWait=now
+    self.rackNext=nil
+  end
+  if sp.audioWait then
+    if now-sp.audioWait>=deviceGrace then return audioTimeout(self) end
+    -- The running flag can come back before the first audio block.
+    if offline or (not ended and ms==self.samplePos) then return false end
+    sp.audioWait=nil
+    self.rackNext=nil
+  end
+  return true
+end
+
 function work:sampleTick(now,visible)
   if self.compare then
     if not visible or not self.sampleWide or fit.rackH<188 then self:cancelMix()
@@ -506,13 +580,22 @@ function work:sampleTick(now,visible)
   end
   if self.saveListen and now>=self.saveListen then self:saveListenSettings() end
   if not self.playingFile then return end
-  if not visible or not self.sample or (r.GetPlayState()&4)~=0 then self:stopSample();return end
+  local state=r.GetPlayState()
+  if not visible or not self.sample or (state&4)~=0 then self:stopSample();return end
   local sp=self.syncPlaying
-  if sp and self.playingFile==sp.path and sp.model and sp.model.active then
-    local playing=((r.GetPlayState() or 0)&1)~=0
+  -- Dispatch a press against the displayed file before an EOF or timeout
+  -- can turn KEEP into the next file's action, or STOP into PLAY.
+  if sp and (GFX.mouse_cap&1)~=0 and not self.down then return end
+  local playing=(state&1)~=0
+  if sp and sp.beatLoop and not playing then self:stopSample();return end
+  local ms=r.MarineDeck_Audition("",0,-1,0)
+  if ms<0 then self:stopSample();return end
+  -- Transport and tempo changes cannot extend a cold start indefinitely.
+  -- Wait for a block before realigning once to the current grid.
+  if sp and sp.startPos and not firstBlock(self,sp,now,ms) then return end
+  if sp and not sp.series and self.playingFile==sp.path and sp.model and sp.model.active then
     local row=self.sampleRow or {path=self.sample.path,name=self.sample.name}
     if sp.beatLoop then
-      if not playing then self:stopSample();return end
       -- A tempo change while beat-looping restarts on the new grid.
       local tempo=r.GetPlayPosition and self:tempoAt(r.GetPlayPosition()) or self:projectTempo()
       if sp.targetBpm and abs(tempo-sp.targetBpm)>0.005 then
@@ -523,9 +606,16 @@ function work:sampleTick(now,visible)
       self:startSamplePreview(row,nil);return
     end
   end
-  local ms=r.MarineDeck_Audition("",0,-1,0)
   local loop=sp and sp.loop
-  if ms<0 or (not loop and ms>=self.sample.duration*1000) or (ms==self.samplePos and now-self.sampleChanged>1) then
+  if sp and sp.series then
+    local ended=not loop and ms>=floor(self.sample.duration*1000)
+    if not seriesReady(self,sp,now,ms,ended) then return end
+    if ended then
+      self:stopSample()
+      return self:nextSearchSample(sp)
+    end
+  end
+  if (not loop and ms>=self.sample.duration*1000) or (ms==self.samplePos and now-self.sampleChanged>1) then
     self:stopSample();return
   end
   if self.samplePos~=ms then self.sampleChanged=now;self.samplePos=ms;self.rackNext=nil end

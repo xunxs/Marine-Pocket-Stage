@@ -8,6 +8,8 @@ do
     local review=lookup("_MARINE_MCP_REVIEW")
     local status=lookup("_MARINE_MCP_STATUS")
     local example=lookup("_MARINE_MCP_EXAMPLE")
+    local folder=lookup("_MARINE_MCP_SAMPLE_FOLDER") or 0
+    local stop=lookup("_MARINE_MCP_SAMPLE_STOP") or 0
     local modes={"OFF","READ","ASK","AUTO","LOST"}
     local function current()
       local a=r.GetToggleCommandState(auto)
@@ -20,6 +22,11 @@ do
     local function change(old,choice)
       if choice==5 then r.Main_OnCommand(status,0);return end
       if choice==6 then r.Main_OnCommand(example,0);return end
+      if (choice==7 or choice==8) and old>=2 and old<=4 and current()==old and folder>0 and stop>0 then
+        if choice==7 then r.Main_OnCommand(folder,0)
+        elseif get_toggle(folder) then r.Main_OnCommand(stop,0) end
+        return
+      end
       if choice<1 or choice>4 or choice==old or current()~=old then return end
       -- ASK and AUTO share a write-capable binding. Changing the tool set
       -- (read-only vs writes) instead creates a fresh session.
@@ -51,8 +58,14 @@ do
         local labels={"OFF    断开连接","READ   只读","ASK    逐批确认","AUTO   完全授权（仅本次打开的工程）"}
         if mode<=4 then labels[mode]="!"..labels[mode] end
         GFX.x,GFX.y=self:point(x,23)
-        local menu=table.concat(labels,"|").."||连接状态 / 查看当前任务|模拟确认（不写入）"..
-          "||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
+        local menu=table.concat(labels,"|").."||连接状态 / 查看当前任务|模拟确认（不写入）"
+        if folder<=0 or stop<=0 then menu=menu.."|#当前扩展仅支持 Media 采样目录"
+        elseif mode>=2 and mode<=4 then
+          local shared=get_toggle(folder)
+          menu=menu.."|"..(shared and "查看或更换额外采样目录..." or "选择额外采样目录...")..
+            "|"..(shared and "" or "#").."停止共享额外采样目录"
+        else menu=menu.."|#绑定已保存的工程后可选择额外采样目录" end
+        menu=menu.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
         if mode==4 then menu=menu.."|#切回逐批确认会终止正在执行的自动任务" end
         if mode==5 then menu=menu.."|#原绑定已失效，请重新选择模式" end
         change(mode,GFX.showmenu(menu))

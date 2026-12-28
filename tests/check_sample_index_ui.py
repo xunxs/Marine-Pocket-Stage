@@ -236,10 +236,38 @@ function reaper.atexit(f) H.exit=f end
 
 -- Pump the exact tick the main loop calls without paying for a PIL draw on
 -- every slice. Each iteration is one frame's index/query budget, timed in Lua.
+-- Capture the work in flight outside the timed interval. A tick may finish
+-- one phase and begin another. Heap deltas are context, not GC timings.
+local function position(w)
+  local st=w.sampleIdx
+  local ix=st and st.idx
+  if not ix then return "idle",0 end
+  local b,v,res=ix.build,ix.verifyOp,st.result
+  if ix.loadOp then return "load",ix.loadOp.parsed end
+  if b then
+    if b.phase=="prep" then return "refresh-prep",b.prepPos end
+    if b.phase=="scan" then return b.refresh and "refresh" or "scan",b.rawN end
+    if b.phase=="diff" then return "diff",b.movePos or 0 end
+    return b.phase,b.outN
+  end
+  if v then
+    if v.phase=="prep" then return "verify-prep",v.p end
+    if v.job then return v.job.sub and "verify-dirs" or "verify-files",v.job.pos end
+    return "verify",v.qhead
+  end
+  if res and not res.complete then
+    if not res.qdone then return ix.saveOp and "save+query" or "query",res.q.scanned end
+    return ix.saveOp and "save+emit" or "emit",#res.rows
+  end
+  if ix.saveOp then return "save",ix.saveOp.row end
+  return "idle",0
+end
+
 function H.pump(w,mode,limit)
   limit=limit or 400000
   local clock=os.clock
   local n,maxms,total=0,0,0
+  local startStage,first,endStage,last,delta
   local function cond()
     local st=w.sampleIdx
     local ix=st and st.idx
@@ -261,14 +289,22 @@ function H.pump(w,mode,limit)
   end
   while n<limit do
     if not cond() then break end
+    local stage,at=position(w)
+    local heap=collectgarbage("count")
     local a=clock()
     w:sampleIndexTick(reaper.time_precise())
     local d=(clock()-a)*1000
-    if d>maxms then maxms=d end
+    if n==0 or d>maxms then
+      maxms,startStage,first=d,stage,at
+      endStage,last=position(w)
+      delta=collectgarbage("count")-heap
+    end
     total=total+d
     n=n+1
   end
-  return n,maxms,total,cond() and 1 or 0
+  local peak=n==0 and "idle" or ("%s@%d -> %s@%d, heap %+.0f KiB"):format(
+      startStage,first,endStage,last,delta)
+  return n,maxms,total,cond() and 1 or 0,peak
 end
 """
 
@@ -470,6 +506,7 @@ def main():
         cache_dir = cache_root / "Scripts" / "MarineVSTAGE"
         cache_dir.mkdir(parents=True, exist_ok=True)
         p, h = start(code, cache_root)
+        print(f"[bench] {p.rt.lua_implementation} / os.clock / sampleIndexTick")
         work, fit = h.work, h.fit
 
         def step(x=-200, y=-200, cap=0, ch=0, dt=.06):
@@ -493,9 +530,12 @@ def main():
 
         def pump(mode, limit=400000):
             t = time.perf_counter()
-            n, mx, tot, left = lua("return H.pump(w, ...)", mode, limit)
+            n, mx, tot, left, peak = lua("return H.pump(w, ...)", mode, limit)
+            wall = time.perf_counter() - t
+            if mx >= 40.0:
+                print(f"[slow tick] {work.libraryRoot} {mode} {mx:.1f}ms {peak}")
             return {"ticks": int(n), "max_ms": float(mx), "total_ms": float(tot),
-                    "wall": time.perf_counter() - t, "left": int(left)}
+                    "wall": wall, "left": int(left), "peak": peak}
 
         def rack_texts():
             out = []
@@ -658,6 +698,11 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         step()
         assert work.sampleIdx.root == "C:/Big24/" and status() in ("idle", "loading", "scanning")
         reads0, dirs0 = int(h.fileReads), int(h.dirReads)
+        # Ask Lua for the visible prefix. Python's len/values on a Lupa
+        # proxy only see raw slots, bypassing the result view's metamethods.
+        def row_count():
+            return int(lua("return #w.fileRows"))
+
         builds0 = int(work.metaBuilds or 0)
         t0 = time.perf_counter()
         work.setMetaBpmRange(work, "126-130")
@@ -667,10 +712,11 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         r_cold = pump("busy")
         cold = time.perf_counter() - t0
         assert wait(lambda: not work.searchBusy)
-        assert len(work.fileRows) == 12000, len(work.fileRows)
+        assert row_count() == 12000, row_count()
+        assert lua("return rawget(w.fileRows,1)==nil and #w.sampleIdx.result.filtered==12000")
         exp = big24_expected(bpm_min=126, bpm_max=130)
         assert len(exp) == 12000
-        got = [(x.name, x.rel) for x in work.fileRows.values()]
+        got = [(x.name, x.rel) for x in (work.fileRows[i] for i in range(1, row_count() + 1))]
         assert got == [(x["name"], x["rel"]) for x in exp], got[:3]
         assert int(h.fileReads) > reads0 and int(h.dirReads) > dirs0
         assert int(work.metaBuilds) - builds0 == 24000, (work.metaBuilds, builds0)
@@ -684,11 +730,11 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         # Cached narrowing must not enumerate or parse again.
         work.setMetaUnknown(work, False)
         assert wait(lambda: not work.searchBusy)
-        assert len(work.fileRows) == 4000, len(work.fileRows)
+        assert row_count() == 4000, row_count()
         work.setMetaBpmRange(work, "124-132")
         work.setMetaUnknown(work, True)
         assert wait(lambda: not work.searchBusy)
-        assert len(work.fileRows) == len(big24_expected(bpm_min=124, bpm_max=132))
+        assert row_count() == len(big24_expected(bpm_min=124, bpm_max=132))
         assert int(h.fileReads) == reads1 and int(h.dirReads) == dirs1
         assert int(work.metaBuilds) == builds1
         work.setMetaKeyFilter(work, "Am")
@@ -703,15 +749,17 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
             pump("busy")
             assert wait(lambda: not work.searchBusy)
             el = time.perf_counter() - t
-            assert len(work.fileRows) == expect, (q, len(work.fileRows), expect)
+            assert row_count() == expect, (q, row_count(), expect)
             if check_no_io:
                 assert int(h.fileReads) == reads1 and int(h.dirReads) == dirs1, (q, h.fileReads, reads1)
                 assert int(work.metaBuilds) == builds1, (q, work.metaBuilds, builds1)
             return el
 
         el_loop = timed_search("loop", 16000)
-        assert [(x.name, x.rel) for x in list(work.fileRows.values())[:2]] == \
-               [(x["name"], x["rel"]) for x in big24_expected(["loop"])[:2]]
+        loop_rows = work.fileRows
+        assert [(loop_rows[i].name, loop_rows[i].rel) for i in range(1, row_count() + 1)] == \
+               [(x["name"], x["rel"]) for x in big24_expected(["loop"])]
+        del loop_rows
         el_kick = timed_search("kick", 8000)
         t = time.perf_counter()
         work.fileFilter(work, "loop 12")
@@ -720,10 +768,10 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         el_narrow = time.perf_counter() - t
         res = work.sampleIdx.result
         expect_narrow = len(big24_expected(["loop", "12"]))
-        assert len(work.fileRows) == expect_narrow and expect_narrow > 0, (len(work.fileRows), expect_narrow)
+        assert row_count() == expect_narrow and expect_narrow > 0, (row_count(), expect_narrow)
         assert res.q.reused and res.q.scanned == 16000, (res.q.reused, res.q.scanned)
         assert int(h.fileReads) == reads1 and int(h.dirReads) == dirs1 and int(work.metaBuilds) == builds1
-        print(f"[bench] 24k: cold {cold*1000:.0f}ms (tick max {float(r_cold['max_ms']):.1f}ms), "
+        print(f"[bench] 24k: cold {cold*1000:.0f}ms (tick max {r_cold['max_ms']:.1f}ms, {r_cold['peak']}), "
               f"warm loop {el_loop*1000:.1f}ms, kick {el_kick*1000:.1f}ms, narrow {el_narrow*1000:.1f}ms "
               f"(scan {res.q.scanned} rows)")
 
@@ -762,7 +810,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         work.fileFilter(work, "kick")
         r_rebuild = pump("busy")
         assert wait(lambda: not work.searchBusy)
-        assert len(work.fileRows) == 8000 and not work.sampleIdx.loadedFromCache
+        assert row_count() == 8000 and not work.sampleIdx.loadedFromCache
         pump("save")
         assert c24.exists() and work.sampleIdx.cacheState == "saved"
         assert pref("sampleStars1") == stars24 and work.starSet[fav24]
@@ -781,7 +829,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         assert wait(lambda: not work.searchBusy)
         st = work.sampleIdx
         assert st.rebuilt == True and str(st.cacheError) in ("corrupt", "count", "truncated", "format"), st.cacheError
-        assert len(work.fileRows) == 8000
+        assert row_count() == 8000
         assert "CACHE REBUILT" in rack_texts(), rack_texts()
         assert "REBUILT" in str(work.msg or ""), work.msg
         pump("save")
@@ -809,7 +857,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         work.fileFilter(work, "kick")
         pump("busy")
         assert wait(lambda: not work.searchBusy)
-        assert len(work.fileRows) == 8000
+        assert row_count() == 8000
         pump("save")
         assert st.cacheState == "saved"
         assert pref("sampleStars1") == stars24 and work.starSet[fav24]
@@ -821,12 +869,12 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         step()
         assert work.sampleIdx and work.sampleIdx.root == "C:/Big24/"
         # A project change folds the sample browser; the index and its rows stay.
-        assert not work.fileOpen and len(work.fileRows) == 8000
+        assert not work.fileOpen and row_count() == 8000
         work.showSamples(work, True)
         step()
         pump("verify")
         assert not work.sampleIdx.idx.isStale(work.sampleIdx.idx)
-        assert len(work.fileRows) == 8000
+        assert row_count() == 8000
         work.fileAction(work, "clear")
         assert wait(lambda: work.scan is None and not work.fileDeep)
 
@@ -861,7 +909,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         r_partial = pump("partial")
         assert r_partial["ticks"] > 5, r_partial
         st = work.sampleIdx
-        partial_n = len(work.fileRows)
+        partial_n = row_count()
         assert 0 < partial_n < 16000 and work.searchBusy, partial_n
         t_first = time.perf_counter() - t_cold
         for _ in range(2):
@@ -872,7 +920,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         r_finish = pump("busy")
         assert wait(lambda: not work.searchBusy)
         cold150 = time.perf_counter() - t_cold
-        assert len(work.fileRows) == 16000, len(work.fileRows)
+        assert row_count() == 16000, row_count()
         first = work.fileRows[1]
         assert first.name == "Snare_00000_One_Shot.wav", first.name
         assert first.path == "C:/Deep150/Grp_00/Set_00_000/Snare_00000_One_Shot.wav", first.path
@@ -893,13 +941,15 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         mem_after = float(lua("return collectgarbage('count')"))
         cache_keys = int(lua("local n=0 for _ in pairs(w.metaCache or {}) do n=n+1 end return n"))
         assert cache_keys < 500, cache_keys
-        tick_max = max(float(r_partial["max_ms"]), float(r_finish["max_ms"]), float(r_save150["max_ms"]))
+        slowest = max((r_partial, r_finish, r_save150), key=lambda phase: phase["max_ms"])
+        tick_max = slowest["max_ms"]
         print(f"[bench] 150k: rows={stats.rows} dirs={stats.dirs} files={stats.files} "
               f"cold {cold150*1000:.0f}ms (first slice {t_first*1000:.0f}ms, ui frame {worst_ui*1000:.1f}ms, "
-              f"idle frame {base_med*1000:.1f}ms, tick max {tick_max:.1f}ms), save {r_save150['wall']*1000:.0f}ms, "
+              f"idle frame {base_med*1000:.1f}ms, tick max {tick_max:.1f}ms, {slowest['peak']}), "
+              f"save {r_save150['wall']*1000:.0f}ms, "
               f"index~{stats.bytes/1048576:.1f}MB, lua_delta={(mem_after-mem_before)/1024:.1f}MB, "
               f"metaCache={cache_keys}, cache={c150.stat().st_size/1048576:.1f}MB")
-        assert tick_max < 40.0, tick_max
+        assert tick_max < 40.0, slowest
         assert worst_ui < 0.5, worst_ui
         assert 25 * 1048576 < stats.bytes < 90 * 1048576, stats.bytes
 
@@ -911,7 +961,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
             pump("busy")
             assert wait(lambda: not work.searchBusy)
             el = time.perf_counter() - t
-            assert len(work.fileRows) == expect, (q, len(work.fileRows), expect)
+            assert row_count() == expect, (q, row_count(), expect)
             assert int(h.fileReads) == reads_d1 and int(h.dirReads) == dirs_d1, (q, h.fileReads, reads_d1)
             return el
 
@@ -928,7 +978,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         assert wait(lambda: not work.searchBusy)
         el_narrow150 = time.perf_counter() - t
         res = work.sampleIdx.result
-        assert len(work.fileRows) == 1 and work.fileRows[1].name == "Kick_00001_128BPM_Loop.wav"
+        assert row_count() == 1 and work.fileRows[1].name == "Kick_00001_128BPM_Loop.wav"
         narrow_scanned = int(res.q.scanned)
         assert res.q.reused and narrow_scanned == 16002, (res.q.reused, res.q.scanned)
         assert int(h.fileReads) == reads_d1 and int(h.dirReads) == dirs_d1
@@ -940,9 +990,15 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         timed150("深夜", 16000)
         timed150("中文", 1)
         assert work.fileRows[1].name == "中文_Only.wav" and work.fileRows[1].rel == "中文素材/"
+        # Rows collide in a bounded view cache. Holding an earlier selection
+        # across those collisions must never rebind its filename or path.
+        assert first.name == "Snare_00000_One_Shot.wav"
+        assert first.path == "C:/Deep150/Grp_00/Set_00_000/Snare_00000_One_Shot.wav"
+        views = lua("local n=0 for k in pairs(w.sampleIdx.views) do if type(k)=='number' then n=n+1 end end return n")
+        assert 0 < views <= 32768, views
         work.fileFilter(work, "ignored")
         pump("busy")
-        assert wait(lambda: not work.searchBusy) and len(work.fileRows) == 0
+        assert wait(lambda: not work.searchBusy) and row_count() == 0
 
         # ---- Repeat-edit counters and playback while SAMPLES is closed ----
         work.fileFilter(work, "snare")
@@ -950,12 +1006,12 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         step()
         pump("busy")
         assert wait(lambda: not work.searchBusy)
-        assert len(work.fileRows) == 16000
+        assert row_count() == 16000
         assert int(h.fileReads) == reads_d1 and int(h.dirReads) == dirs_d1
         work.showSamples(work, True)
         work.sampleWide = True; work.rackNext = None
         step()
-        assert len(work.fileRows) == 16000
+        assert row_count() == 16000
         print(f"[bench] 150k warm: repeat 'snare' {el_repeat*1000:.1f}ms (snapshot, 0 scanned), "
               f"'kick' {el_kick150*1000:.1f}ms, narrow {el_narrow150*1000:.1f}ms "
               f"(scan {narrow_scanned} of {stats.rows})")
@@ -982,13 +1038,15 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
         pump("busy")
         assert wait(lambda: not work.searchBusy)
         el_cached_search = time.perf_counter() - t
-        assert len(work.fileRows) == 16000 and work.sampleIdx.idx.build is None
+        assert row_count() == 16000 and work.sampleIdx.idx.build is None
         assert work.fileRows[1].name == "Snare_00000_One_Shot.wav"
 
         # Refresh picks up the late file, reuses metadata and clears stale.
         work.fileFolder(work, "C:/Deep150/", True)
         assert wait(lambda: work.scan is None, 20)
-        pump("busy")
+        refreshed = pump("busy")
+        print(f"[bench] 150k refresh: {refreshed['wall']*1000:.0f}ms in pump, "
+              f"tick max {refreshed['max_ms']:.1f}ms, {refreshed['peak']}")
         assert wait(lambda: not work.searchBusy)
         st = work.sampleIdx
         assert st.event == "refresh" and st.idx.isStale(st.idx) == False
@@ -1057,4 +1115,7 @@ H.special["C:/Lib/"]["dirs"][#H.special["C:/Lib/"]["dirs"]+1]="AddedDir"
 
 
 if __name__ == "__main__":
+    if "--lua54" in sys.argv:
+        from lupa import lua54
+        gfx.lupa = lua54
     main()

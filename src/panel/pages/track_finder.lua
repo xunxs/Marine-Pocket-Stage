@@ -102,13 +102,18 @@ function work:setQuery(query)
   self.rackNext=nil
 end
 
-function work:chooseTrack(t,extend,order)
-  if self.lock then return self:notice("UNPIN TO SWITCH") end
-  if not self:same() or not self:validTrack(t) then return end
+function work:trackAnchor()
   local prev=self.navAnchor
   if not self:validTrack(prev) or not r.IsTrackSelected or not r.IsTrackSelected(prev) then
     prev=r.GetSelectedTrack(0,0)
   end
+  return prev
+end
+
+function work:chooseTrack(t,extend,order)
+  if self.lock then return self:notice("UNPIN TO SWITCH") end
+  if not self:same() or not self:validTrack(t) then return end
+  local prev=self:trackAnchor()
   local range=extend and self:validTrack(prev) and r.SetTrackSelected and r.IsTrackSelected
   if range then
     local a=floor(get_tr_num(prev,"IP_TRACKNUMBER",0))-1
@@ -249,8 +254,19 @@ function work:trackFilter(folder,reset,finderState)
   return ok
 end
 
-local function hit(self,_,t,label,wide,start)
-  if wide and self.x<start then self:beginDrop("SEND",t,nil,label)
+local function hit(self,state,t,label,wide,start)
+  if wide and self.x<start then
+    self:beginDrop("SEND",t,nil,label)
+    local d=self.cargo
+    local at,rows=self.offsets[1],state.matches
+    local anchor=d.shift and self:trackAnchor()
+    d.selectTrack=function()
+      if at~=self.offsets[1] or rows~=state.matches or (d.shift and anchor~=self:trackAnchor()) or
+          (d.version and d.version~=r.GetProjectStateChangeCount(0)) then
+        return self:notice("SELECTION CHANGED")
+      end
+      self:chooseTrack(t,d.shift,rows)
+    end
   else self:chooseTrack(t,wide and self.shift) end
 end
 
@@ -260,19 +276,31 @@ local function controls(self,tool,query)
   if tool("FIND",40,"FIND TRACK / #NUMBER / SHIFT: DIALOG","light")==1 then
     if self.shift then self:findTrack()
     else
-      self:searchStart("tracks",self:pageState("TRACKS").query or "",{
+      local state=self:pageState("TRACKS")
+      local pickId
+      state.pick=nil
+      self:searchStart("tracks",state.query or "",{
         apply=function(v) self:setQuery(tostring(v):match("^%s*(.-)%s*$")) end,
         commit=function(v,ed)
-          if not v:match("^#%d+$") then return end
+          if not v:match("^#%d+$") then
+            if state.pick then
+              local index=state.matches and state.matches[state.pick]
+              local tr=index and r.GetTrack(0,index)
+              if self:validTrack(tr) and r.GetTrackGUID(tr)==pickId then self:chooseTrack(tr,false)
+              else self:notice("TRACK CHANGED") end
+            end
+            return
+          end
           local i=tonumber(v:sub(2))
           if i and i>=1 and i<=r.CountTracks(0) then self:jumpTrack(v)
           else self:setQuery(ed.seed or "");self:notice("TRACK NOT FOUND") end
         end,
         move=function(dir)
-          local state=self:pageState("TRACKS")
           local n,matches=self:trackRows()
           if n==0 then return end
           local k=clamp((state.pick or 0)+dir,1,n)
+          local tr=r.GetTrack(0,matches and matches[k] or k-1)
+          pickId=tr and r.GetTrackGUID(tr)
           state.pick=k
           local rows=max(1,self.rackRows or 1)
           self.offsets[1]=clamp(floor((k-1)/rows)*rows,0,max(0,n-rows))
@@ -284,8 +312,29 @@ local function controls(self,tool,query)
   end
 end
 
+-- The wheel and native folder changes can both move a different track
+-- under the pointer before this frame sees the press. Snapshot GUIDs,
+-- not mutable live rows. A drag already in progress keeps its own target.
+function work:trackPressGuard(state,c)
+  local old=state.displayedTracks
+  local rows={proj=self.proj,x=c.x,w=c.w,top=c.top,h=c.rowH,at=c.at}
+  state.displayedTracks=rows
+  local same=old and old.proj==rows.proj and old.x==c.x and old.w==c.w
+    and old.top==c.top and old.h==c.rowH and old.at==c.at
+  return function(i,guid,hot)
+    rows[i]=guid
+    if hot and (self.left or self.right) and not (same and old[i]==guid) then
+      self:notice("TRACK CHANGED")
+      self.rackNext=nil
+      return false
+    end
+    return true
+  end
+end
+
 local function draw(self,state,c)
   local count,matches=self:trackRows(not c.wide)
+  if state.pick and (not self:searchEditing("tracks") or state.pick>count) then state.pick=nil end
   if c.wide then c.query=state.query end
   if c.changed then
     local tr,offsets,rows=c.tr,self.offsets,c.rows
@@ -298,6 +347,7 @@ local function draw(self,state,c)
     if i>0 and (i<=offsets[1] or i>offsets[1]+rows) then offsets[1]=(i-1)//rows*rows end
   end
   if not c:begin(count,controls) then return end
+  if state.pick and (state.pick<=c.at or state.pick>c.finish+1) then state.pick=nil end
   if c.wide then
     local bw=min(94,floor(c.room*.46))
     local key=c:chip("ALL",state.trackMode,bw,"FILTER TRACKS")
@@ -305,6 +355,7 @@ local function draw(self,state,c)
     key=c:chip("FOLDER",state.folderName,min(171,c.room-bw-4),"FILTER FOLDER")
     if key then self:trackFilter(true,key==2);return end
   end
+  local guard=self:trackPressGuard(state,c)
   if count==0 then return c:empty(matches and "NO MATCHES" or "NO TRACKS") end
   for i=c.at,c.finish do
     local real=matches and matches[i+1] or i
@@ -314,10 +365,11 @@ local function draw(self,state,c)
     local color=get_track_color_rgb(t) or c.accent
     local active=t==c.tr or (c.wide and r.IsTrackSelected and r.IsTrackSelected(t))
     local picked=c.wide and state.pick==i+1
-    local tip=c.wide and "DRAG NUMBER: SEND / SHIFT: RANGE" or "SELECT TRACK"
+    local tip=c.wide and ("DRAG NUMBER: SEND / "..(onMac and "CMD" or "CTRL").."+DRAG: SIDECHAIN / SHIFT: RANGE") or "SELECT TRACK"
     local indent=min(4,r.GetTrackDepth and r.GetTrackDepth(t) or 0)*8
     local group=get_tr_num(t,"I_FOLDERDEPTH",0)>0 and real or nil
     local hot,cy=c:row(i,tip,active or picked,group,t)
+    if not guard(i,r.GetTrackGUID and r.GetTrackGUID(t) or t,hot) then hot=false end
     local start=c:label(cy,string.format("%02d",real+1),label,color,db(get_tr_num(t,"D_VOL",1)),indent+(group and 18 or 0))
     if group and self:folderButton(t,start-18,cy+3,hot) and (self.left or self.right) then return end
     if hot and self.left and self:same() then ui.hit(self,"TRACKS",t,label,c.wide,start) end

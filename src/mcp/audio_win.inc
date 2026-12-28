@@ -19,6 +19,8 @@ static constexpr int rate=48000;
 struct Audition {
     std::vector<Samples> stems;
     Samples baseline,candidate;
+    double baselinePeak=0,candidatePeak=0;
+    double monitorPeak() const{return std::max({1.,baselinePeak,candidatePeak});}
     std::string summary;
     std::vector<char> wav;
     void stop(){
@@ -29,10 +31,7 @@ struct Audition {
         const auto &data=second ? candidate : baseline;
         if(data.empty() || playState()!=0)return;
         stop();
-        // Same attenuation for A and B, only for local 16-bit monitoring.
-        double peak=1;
-        for(auto source:{&baseline,&candidate})
-            for(double x:*source)peak=std::max(peak,std::abs(x));
+        const double peak=monitorPeak();
         wav.resize(44+data.size()*2);
         auto put=[this](int i,DWORD x){memcpy(wav.data()+i,&x,4);};
         memcpy(wav.data(),"RIFF",4);put(4,wav.size()-8);
@@ -47,13 +46,14 @@ struct Audition {
     }
 };
 static Audition audition;
-static std::string metrics(const Samples &s){
+static std::string metrics(const Samples &s,double *measuredPeak=nullptr){
     double peak=0,left=0,right=0,cross=0;
     for(size_t i=0;i<s.size();i+=2){
         double l=s[i],r=s[i+1];
         peak=std::max({peak,std::abs(l),std::abs(r)});
         left+=l*l;right+=r*r;cross+=l*r;
     }
+    if(measuredPeak)*measuredPeak=peak;
     auto db=[](double x){return x>0 ? std::to_string(20*std::log10(x)) : std::string("null");};
     return std::string(R"("valid":true,"state":")")+(peak ? "measured" : "silent")+
         R"(","frames":)"+std::to_string(s.size()/2)+R"(,"sample_peak_dbfs":)"+db(peak)+
@@ -62,24 +62,24 @@ static std::string metrics(const Samples &s){
 }
 static std::string capture(int index,int start,Samples &out,ULONGLONG until){
     if(!audioReady)return "ACCESSOR_UNAVAILABLE";
+    if(GetTickCount64()>=until)return "READ_TIMEOUT";
     auto t=trackAt(bound,index-1);
     if(!t)return "STALE_TARGET";
     std::unique_ptr<void,decltype(destroyAccessor)> source(createAccessor(t),destroyAccessor);
     if(!source)return "ACCESSOR_UNAVAILABLE";
-    int frames=int(out.size()/2);
-    bool valid=false;
-    for(int i=0;i<frames;i+=4096){
-        if(GetTickCount64()>=until)return "READ_TIMEOUT";
-        int count=std::min(4096,frames-i);
-        auto buf=out.data()+2*i;
-        int rc=getSamples(source.get(),rate,2,start*.001+double(i)/rate,count,buf);
-        if(rc<0)return "READ_FAILED";
-        if(!rc)std::fill_n(buf,count*2,0.);
-        else valid=true;
-    }
-    if(accessorChanged(source.get()))return "SOURCE_CHANGED";
+    // On REAPER 7.86 successive reads on one accessor can repeat samples
+    // across item boundaries. Read the bounded window (at most 4 s) once.
+    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    int rc=getSamples(source.get(),rate,2,start*.001,int(out.size()/2),out.data());
+    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    if(rc!=0 && rc!=1)return "READ_FAILED";
+    bool changed=accessorChanged(source.get());
+    source.reset();
+    if(GetTickCount64()>=until)return "READ_TIMEOUT";
+    if(changed)return "SOURCE_CHANGED";
+    if(!rc)return "NO_AUDIO";
     for(double v:out)if(!std::isfinite(v) || std::abs(v)>1e12)return "INVALID_SAMPLES";
-    return valid ? "" : "NO_AUDIO";
+    return GetTickCount64()>=until ? "READ_TIMEOUT" : "";
 }
 static std::string audioReply(const std::string &cmd,const std::string &reply){
     const bool initial=cmd.rfind("begin ",0)==0, trial=cmd.rfind("trial ",0)==0;
@@ -97,7 +97,8 @@ static std::string audioReply(const std::string &cmd,const std::string &reply){
     auto until=GetTickCount64()+300;
     while(input>>index>>id>>before>>after>>reason){
         if(index<1 || n>=4 || !std::isfinite(before) || !std::isfinite(after))return error("BAD_TARGETS");
-        Samples data(size);
+        // The API returns status, not a frame count. Reject any unwritten samples.
+        Samples data(size,std::nan(""));
         if(reason=="ok")reason=capture(index,start,data,until);
         if(n)items+=",";
         items+=R"({"track_ref":")"+id+"\",";
@@ -125,8 +126,8 @@ static std::string audioReply(const std::string &cmd,const std::string &reply){
         if(initial)audition.baseline=std::move(mix);
         else audition.candidate=std::move(mix);
         summary+=R"(,"model":"pre_fx_media_times_fader_sum","excludes":["fx","pan","routing","mute_solo","fader_automation"],"baseline":{)"+
-              metrics(audition.baseline)+"}";
-        if(trial)summary+=R"(,"candidate":{)"+metrics(audition.candidate)+"}";
+              metrics(audition.baseline,&audition.baselinePeak)+"}";
+        if(trial)summary+=R"(,"candidate":{)"+metrics(audition.candidate,&audition.candidatePeak)+"}";
         audition.summary=summary+"}";
     }
     return json+","+summary+"}}";

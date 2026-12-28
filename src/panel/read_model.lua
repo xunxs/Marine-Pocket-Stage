@@ -102,6 +102,29 @@ local function feedbackPath(src,dst,number,graph)
   end
 end
 
+-- UI uses the compact pair label. The query API also needs exact widths,
+-- disabled audio and mono destinations. Preserve encoded flags separately.
+local function channels(src,dst)
+  if src<0 then return 0,0,0,0 end
+  local width=src>>10
+  width=width==0 and 2 or width==1 and 1 or 2*width
+  return (src&1023)+1,width,(dst&1023)+1,(dst&1024)~=0 and 1 or width
+end
+
+-- A new connection may already use the channels we just enabled.
+local function canShrink(t,limit)
+  for cat=-1,1 do
+    for i=0,r.GetTrackNumSends(t,cat)-1 do
+      local a=r.GetTrackSendInfo_Value(t,cat,i,"I_SRCCHAN")
+      local b=r.GetTrackSendInfo_Value(t,cat,i,"I_DSTCHAN")
+      if type(a)~="number" or type(b)~="number" or not math.tointeger(a) or not math.tointeger(b) then return false end
+      local src,n,dst,m=channels(a,b)
+      if (cat==-1 and dst+m-1 or src+n-1)>limit then return false end
+    end
+  end
+  return true
+end
+
 -- A matching mapping needs a closer look before a preview can call it a no-op.
 -- Return the first match and its count, never a track chosen by name.
 local function sendError(src,dst,opts)
@@ -121,7 +144,20 @@ local function sendError(src,dst,opts)
       if opts.number and (type(a)~="number" or type(b)~="number") then
         error({error="ROUTE_UNAVAILABLE"},0)
       end
-      if channelOffset(a)==from and channelOffset(b)==to then
+      local match
+      if opts.exactStereo then
+        -- Only the in-place level editor specifies both widths. A panel
+        -- pair label also groups mono, disabled and offset sends.
+        if not math.tointeger(a) or not math.tointeger(b) or a < -1 or b<0 or b>=2048 or (b&1023)>=128 then
+          error({error="ROUTE_UNAVAILABLE"},0)
+        end
+        local s,n,d,m=channels(a,b)
+        if s+n-1>128 or d+m-1>128 then error({error="ROUTE_UNAVAILABLE"},0) end
+        match=s==from+1 and n==2 and d==to+1 and m==2
+      else
+        match=channelOffset(a)==from and channelOffset(b)==to
+      end
+      if match then
         first,count=first or i,count+1
       end
     end
@@ -163,21 +199,37 @@ local function fxParamSafe(t,n,k,editingEnvelope)
      and (n.parent.idx==-1 or not get(t,n.parent.idx,"container_map.get."..n.idx.."."..k))
 end
 
-local function readFx(s,limit)
+-- Render preflight uses the same order and ancestors as the Rack. Only
+-- tracks needed for later control lookup retain a budgeted tree as well.
+local function readFx(s,limit,consume)
   local t=s.tr
+  local stream=consume and not limit
   local root={idx=-1,id="",name="",path="",kids={},base=0x2000000,step=1}
   s.tree,s.nodes,s.order=root,{},{}
   local function visit(parent,level)
-    local n=parent==root and r.TrackFX_GetCount(t) or tonumber(get(t,parent.idx,"container_count"))
+    local raw
+    if parent==root then raw=r.TrackFX_GetCount(t) else raw=get(t,parent.idx,"container_count") end
+    local n=tonumber(raw)
+    if consume and (parent==root or raw~=nil or parent.ident=="__builtin_container") and (not n or n<0 or n%1~=0) then
+      error({error="SNAPSHOT_CHANGED"},0)
+    end
+    -- Report the actual width, including zero, before streaming the children.
+    if consume and parent~=root then consume(parent,n) end
     if not n then return end
     assert(level<48 and n<8192,"FX hierarchy too large")
     parent.kids={}
     for j=1,n do
       if limit and #s.order>=limit then error({error="RESULT_TOO_LARGE"},0) end
       local i=parent==root and j-1 or tonumber(get(t,parent.idx,"container_item."..(j-1)))
+      if consume and (not i or i<0 or i%1~=0) then error({error="SNAPSHOT_CHANGED"},0) end
       assert(i,"FX hierarchy changed")
       local id=r.TrackFX_GetFXGUID(t,i)
-      assert(id and id~="" and not s.nodes[id],"FX identity unavailable")
+      assert(id and id~="","FX identity unavailable")
+      local key=stream and id:gsub("[{}%-]","") or id
+      if s.nodes[key] then
+        if consume then error({error="AMBIGUOUS_FX"},0) end
+        error("FX identity unavailable")
+      end
       local _,title=r.TrackFX_GetFXName(t,i,"")
       local alias=get(t,i,"renamed_name") or ""
       local name=alias~="" and alias or title or "FX"
@@ -189,10 +241,17 @@ local function readFx(s,limit)
       local ident=get(t,i,"fx_ident") or ""
       if ident:gsub("\\","/"):sub(-#R.file)==R.file then kind="trim" end
       local base=parent.base+j*parent.step
+      -- A missing mode is not evidence of serial routing for a render.
+      local parallel=tonumber(get(t,i,"parallel"))
+      if not consume then parallel=parallel or 0 end
       local node={idx=i,id=id,pos=j,parent=parent,name=name,kind=kind,alias=alias,title=title or name,ident=ident,
-        path=parent.path=="" and name or parent.path.." / "..name,base=base,step=parent.step*(n+1),
-        parallel=tonumber(get(t,i,"parallel")) or 0}
-      parent.kids[j]=node;s.nodes[id]=node;s.order[#s.order+1]=node
+        path=stream and "" or (parent.path=="" and name or parent.path.." / "..name),base=base,step=parent.step*(n+1),
+        parallel=parallel}
+      if stream then
+        s.nodes[key]=true
+      else
+        parent.kids[j]=node;s.nodes[id]=node;s.order[#s.order+1]=node
+      end
       visit(node,level+1)
       if not node.kids and (kind=="rack" or kind=="chain") then node.kind="fx" end
       if kind=="chain" and node.kids then
@@ -200,26 +259,21 @@ local function readFx(s,limit)
         if last and last.kind=="trim" then node.trim=last end
       end
     end
+    if consume and parent~=root and tonumber(get(t,parent.idx,"container_count"))~=n then
+      error({error="SNAPSHOT_CHANGED"},0)
+    end
   end
   visit(root,1)
+  if stream then return end
   s.version=r.GetProjectStateChangeCount(0)
   s.nextCheck=r.time_precise()+.35
   return root
 end
 
--- UI uses the compact pair label. The query API also needs exact widths,
--- disabled audio and mono destinations. Preserve encoded flags separately.
-local function channels(src,dst)
-  if src<0 then return 0,0,0,0 end
-  local width=src>>10
-  width=width==0 and 2 or width==1 and 1 or 2*width
-  return (src&1023)+1,width,(dst&1023)+1,(dst&1024)~=0 and 1 or width
-end
-
 return {
   guid=guid, guidOf=guidOf, name=name, number=get_tr_num,
   pairName=pairName, sendOffset=sendOffset, sendSide=sendSide,
-  modeName=modeName, channels=channels, fxSpec=R, fxGet=get, readFx=readFx,
+  modeName=modeName, channels=channels, canShrink=canShrink, fxSpec=R, fxGet=get, readFx=readFx,
   fxBinding=fxBinding, fxParamSafe=fxParamSafe,
   feedbackPath=feedbackPath,sendError=sendError, routeWriteBlocked=routeWriteBlocked, requiredChannels=requiredChannels
 }

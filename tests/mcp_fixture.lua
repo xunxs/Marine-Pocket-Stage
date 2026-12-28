@@ -16,8 +16,41 @@ local function state()
     r.GetTrackNumSends(r.GetTrack(0,1),0),r.GetMediaTrackInfo_Value(r.GetTrack(0,4),"I_NCHAN"),
     r.CountSelectedTracks(0),r.GetCursorPosition(),r.GetHZoomLevel()},"|")
 end
+-- Step the assembled deck at known input times. Only gfx input, layout and
+-- scheduling are synthetic. Both Actions use the same real project/undo stack.
+local stripFrame
+local function strip(cmd)
+  if not stripFrame then
+    local tick,now=nil,r.time_precise()
+    local g=setmetatable({w=926,h=260,mouse_x=-1,mouse_y=233,mouse_cap=0,mouse_wheel=0,
+      getchar=function(k) return k==65537 and 7 or 0 end},{__index=gfx,__newindex=gfx})
+    local host=setmetatable({time_precise=function() return now end,
+      defer=function(f) tick=f end,ShowConsoleMsg=function(s) error(s) end},{__index=r})
+    local env=setmetatable({gfx=g,reaper=host},{__index=_G})
+    assert(loadfile(root.."Scripts/strip_qa.lua","t",env))()
+    stripFrame=function(x,cap,wheel,ms)
+      g.mouse_x,g.mouse_cap,g.mouse_wheel=x,cap,wheel
+      now=now+ms/1000
+      tick()
+    end
+    stripFrame(-1,0,0,50)
+  end
+  if cmd=="strip undo" then
+    assert((r.Undo_CanUndo2(0) or ""):match("^MARINE %- "))
+    assert(r.Undo_DoUndo2(0)~=0)
+  elseif cmd~="strip read" then
+    for x,cap,wheel,ms in cmd:gmatch("(%-?%d+),(%d+),(%-?%d+),(%d+)") do
+      stripFrame(tonumber(x),tonumber(cap),tonumber(wheel),tonumber(ms))
+    end
+  end
+  local t=r.GetTrack(0,6)
+  return string.format("%.12f %.12f",r.GetMediaTrackInfo_Value(t,"D_VOL"),r.GetMediaTrackInfo_Value(t,"D_PAN"))
+end
 local function run(cmd)
   if cmd=="state" then return state()
+  elseif cmd=="a1Paths" then return r.GetResourcePath().."|"..select(2,r.EnumProjects(-1,""))
+  elseif cmd:match("^a1 ") then
+    return assert(loadfile(root.."../../../tests/mcp_envelope_identity.lua"))(cmd:sub(4))
   elseif cmd=="firstDir" then
     assert(select(2,r.EnumProjects(-1,""))=="")
     local dir=r.GetResourcePath()
@@ -100,11 +133,26 @@ local function run(cmd)
     local t=r.GetTrack(0,3)
     r.SetMediaTrackInfo_Value(t,"D_VOL",cmd=="fader" and .5 or 1)
     r.TrackFX_SetEnabled(t,1,cmd=="resetFader")
+  elseif cmd:match("^labParam %d+$") or cmd:match("^moveLabParam %d+$") then
+    local t=r.GetTrack(0,r.CountTracks(0)-1)
+    local j=tonumber(cmd:match("(%d+)$"))
+    assert(r.TrackFX_GetCount(t)==1 and j<r.TrackFX_GetNumParams(t,0))
+    if cmd:match("^move") then
+      local v=r.TrackFX_GetParamNormalized(t,0,j)
+      assert(r.TrackFX_SetParamNormalized(t,0,j,v>.5 and .2 or .8))
+      r.TrackFX_EndParamEdit(t,0,j)
+      assert(math.abs(r.TrackFX_GetParamNormalized(t,0,j)-v)>.1)
+    end
+    return string.format("%.17g %.17g",r.GetMediaTrackInfo_Value(t,"D_VOL"),r.TrackFX_GetParamNormalized(t,0,j))
   elseif cmd=="gainEnvelope" then
     r.SetOnlyTrackSelected(r.GetTrack(0,1))
     r.Main_OnCommand(40406,0)
   elseif cmd=="fraction" then
     r.SetMediaTrackInfo_Value(r.GetTrack(0,1),"D_VOL",10^(-2.9/20))
+  elseif cmd=="loudSource" then
+    local item=r.GetTrackMediaItem(r.GetTrack(0,1),0)
+    r.SetMediaItemInfo_Value(item,"D_VOL",3.5)
+    r.UpdateItemInProject(item)
   elseif cmd=="changeSource" then
     local item=r.GetTrackMediaItem(r.GetTrack(0,1),0)
     r.SetMediaItemInfo_Value(item,"D_VOL",.5)
@@ -163,6 +211,7 @@ local function run(cmd)
   elseif cmd=="select" then r.SetOnlyTrackSelected(r.GetTrack(0,6))
   elseif cmd=="zoom" then r.adjustZoom(1,0,true,-1)
   elseif cmd=="level" then r.SetMediaTrackInfo_Value(r.GetTrack(0,6),"D_VOL",.61)
+  elseif cmd:match("^strip ") then return strip(cmd)
   elseif cmd=="channels" then r.SetMediaTrackInfo_Value(r.GetTrack(0,3),"I_NCHAN",6)
   elseif cmd=="send" then r.SetTrackSendInfo_Value(r.GetTrack(0,1),0,0,"I_DSTCHAN",4)
   elseif cmd=="play" then r.OnPlayButton()

@@ -201,9 +201,12 @@ with TemporaryDirectory() as tmp:
     click(fx + 110, 272)
     assert work.fileOpen and not work.fileQuery
     work.fileFolder(work,"C:/Test/")
-    assert wait(lambda: work.scan is None and len(work.files) > 4200, 8)
+    # Ask Lua for the logical length of a large, lazily displayed folder.
+    size = p.rt.eval("function(rows) return #rows end")
+    assert wait(lambda: work.scan is None and size(work.files) > 4200, 8)
     step()
-    assert len(work.fileRows) > 4200
+    assert size(work.fileRows) > 4200
+    assert work.fileRows[4200].name and work.fileRows[size(work.fileRows)].name
     reads = h.fileReads
     typein(end - 147, 272, "Snare")
     assert wait(lambda: not work.searchBusy, 8)

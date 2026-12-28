@@ -99,16 +99,20 @@ async def exercise(profile, qa, proc):
             assert data["audio"]["model"] == "reaper_offline"
             return data
 
-        async def start(key, pos, track=None, ops=None, share=True, write=False, wait=True):
+        async def start(key, pos, track=None, ops=None, share=True, write=False, wait=True, lead=0):
             render = dict(position=pos, start_ms=125 if track else 0, duration_ms=1275 if track else 4000)
             if track:
                 render["track_ref"] = track
             if share:
                 render["recipient"] = "mcp_client"
+            if lead:
+                render["pre_roll_ms"] = lead
             scope = dict(max_rounds=2 if ops else 0, duration_seconds=80, render=render,
                          delivery="apply_selected" if write else "compare_only")
             plan = await call("changes_preview", project_ref=project, operations=ops or [], scope=scope)
             assert ("WAV" in plan["confirmation_text"]) == share
+            if lead:
+                assert "预热" in plan["confirmation_text"] and plan["scope"]["render"]["pre_roll_ms"] == lead
             args = dict(plan_id=plan["plan_id"], idempotency_key=key)
             assert (await call("changes_apply", **args))["state"] == "awaiting_confirmation"
             hwnd = review(proc.pid)
@@ -120,13 +124,19 @@ async def exercise(profile, qa, proc):
                 return args, hwnd, {}
             data = await ready(args,"authorized")
             assert data["audio"]["position"] == pos and data["audio"].get("track_ref") == track
+            assert data["audio"].get("pre_roll_ms", 0) == lead
             assert len(list(root.glob("Render-*"))) == 1
             assert bridge.query(f"clip {args['plan_id']} {key} 0 0")["error"] == "AUDIO_NOT_AUTHORIZED"
+            assert bridge.query(f"clipbin {args['plan_id']} {key} 0 0")["error"] == "AUDIO_NOT_AUTHORIZED"
             return args, hwnd, data["audio"]["baseline"]
 
-        async def listen(args, n, expected):
+        async def listen(args, n, expected, paired_peak=None):
             reply = await call("audio_listen", full_reply=True, **args, round=n)
             data = reply.structuredContent
+            if paired_peak is not None:
+                assert data["paired_round"] == 1 and data["pre_roll_ms"] == 125
+                assert data["frames"] == 1275*48 and data["start_ms"] == 125
+                assert abs(data["monitor_gain_db"]+paired_peak) < .00001, data
             audio, = [item for item in reply.content if item.type=="audio"]
             assert audio.mimeType == "audio/wav" and data["round"] == n
             buf = base64.b64decode(audio.data, validate=True)
@@ -167,6 +177,12 @@ async def exercise(profile, qa, proc):
                 await listen(args,0,amp)
             await finish(args,hwnd,0)
         print("track FX, track fader, bus FX, bounded WAV and local-only policy OK")
+        args,hwnd,_ = await start("keep","post_fader",kick,ops=[gain],share=False,write=True)
+        await call("changes_apply", **args, proposal=dict(round=1,values=[3]))
+        await ready(args,"candidate")
+        kept = await finish(args,hwnd,0)
+        assert kept["selected_round"] == kept["writes_performed"] == 0 and qa("state")==before
+        print("Explicit baseline selection after candidate under write authorization: zero writes OK")
         args,hwnd,base = await start("target","post_fader",kick,ops=[gain],share=False)
         await call("changes_apply",**args,proposal=dict(round=1,values=[3]))
         trial = await ready(args,"candidate")
@@ -208,6 +224,22 @@ async def exercise(profile, qa, proc):
         assert abs(result["audio"]["candidate"]["sample_peak_dbfs"]+30.103)<.005
         qa("undoBatch")
         print("two wet settings rendered, earlier choice applied once, undo OK")
+        invalid = await call("changes_preview", "INVALID_ARGUMENTS", project_ref=project, operations=[],
+            scope=dict(max_rounds=0, duration_seconds=30, delivery="compare_only",
+                       render=dict(position="master", start_ms=125, duration_ms=500, pre_roll_ms=126)))
+        assert invalid["writes_performed"] == 0 and invalid["path"][-1] == "pre_roll_ms"
+        qa("loudSource")
+        args,hwnd,_ = await start("matched","post_fader",kick,ops=[gain],lead=125)
+        await call("changes_apply",**args,proposal=dict(round=1,values=[3]))
+        trial = await ready(args,"candidate")
+        peak = trial["audio"]["candidate"]["sample_peak_dbfs"]
+        assert peak > 0 and abs(peak-trial["audio"]["baseline"]["sample_peak_dbfs"]-3)<.005
+        print("Raw peaks", peak-3, peak)
+        b = await listen(args,1,1.,paired_peak=peak)
+        a = await listen(args,0,10**(-3/20),paired_peak=peak)
+        assert abs(b-a-3)<.005
+        await finish(args,hwnd,0)
+        print("Pre-roll trimmed, >0 dBFS float retained, A/B monitoring difference preserved OK")
         qa("fraction")
         args,hwnd,_ = await start("conflict","master",ops=[gain],write=True)
         qa("select")

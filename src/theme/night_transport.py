@@ -1,15 +1,11 @@
 """Static native transport art for Midnight Stage. WALTER places each piece in free space."""
 from math import sin
-from PIL import Image, ImageDraw, ImageColor
-import pxfont
-from build_theme import (guides, icon_home, icon_end, icon_play, icon_pause, icon_rec_t,
-                         icon_loop, tri3_states)
-from stage_art import sprite, txt
+from PIL import Image, ImageDraw
+from build_theme import guides, transport_key, transport_plate
+from glass import blend, readout
+from stage_art import sprite
 
 GOLD = '#E6C896'
-PINK = '#F19ABA'
-ICE = '#D1DAF9'
-MINT = '#8AE6CF'
 HEIGHT = 46
 # Fixed sizes in WALTER units keep the sprite grid and the portrait undistorted.
 ART = (400, 224, 142)
@@ -47,73 +43,16 @@ def layout(text):
     return text.replace(anchor, '\n'.join(rules))
 
 
-def blend(a, b, t):
-    return tuple(round(x+(y-x)*t) for x, y in zip(a,b))
-
-
-def panel(size):
-    w,h = size
-    im = Image.new('RGBA', size)
-    d = ImageDraw.Draw(im)
-    for y in range(1,h-1):
-        d.line((1,y,w-2,y), blend((36,43,68),(26,32,53),y/(h-1)))
-    d.line((1,1,w-2,1),'#4D5777')
-    d.line((1,h-3,w-2,h-3),'#745778')
-    d.line((1,h-2,w-2,h-2),'#181D31')
-    return guides(im, 24, 24, 6, 6)
-
-
-def field(size, kind):
-    w,h = size
-    im = Image.new('RGBA',size)
-    d = ImageDraw.Draw(im)
-    rim,fill = {'bpm':('#CAA576',GOLD), 'status':('#576187','#1B2036'),
-                'edit':('#596384','#2A324C')}[kind]
-    d.rounded_rectangle((1,1,w-2,h-2),4,fill=rim)
-    d.rounded_rectangle((2,2,w-3,h-3),3,fill=fill)
-    return guides(im,6,6,6,6)
-
-
-def keystrip(size, name):
-    w,h = size[0]//3, size[1]
-    action = name.split('_')[1]
-    active = name.endswith('_on')
-    ink = {'play':MINT,'record':PINK,'pause':'#CDC0E9'}.get(action, ICE)
-    fill,edge = '#303A56','#56638A'
-    if active:
-        fill,edge,ink = {
-            'play':('#32645F','#82CFBF','#C3FFEB'),
-            'pause':('#544776','#BB9EDB','#F1E4FF'),
-            'record':('#944560',PINK,'#FFE9F1'),
-            'repeat':('#50477E','#AE9BDD','#F2E8FF'),
-        }[action]
-    icon = {'home':icon_home,'end':icon_end,'play':icon_play,'pause':icon_pause,
-            'record':icon_rec_t,'repeat':icon_loop}.get(action)
-    states = []
-    for state in range(3):
-        im = Image.new('RGBA',(w,h))
-        d = ImageDraw.Draw(im)
-        tint = '#111528' if state==2 else '#C6C7F9'
-        face = blend(ImageColor.getrgb(fill),ImageColor.getrgb(tint),(0,.13,.22)[state])
-        d.rounded_rectangle((0,0,w-1,h-1),5,fill=face,outline=edge if state!=1 else '#BCA8DB')
-        d.line((4,1,w-5,1),blend(face,(210,212,255),.13) if state!=2 else '#272D43')
-        if action=='stop':
-            d.rectangle((w//2-6,h//2-6,w//2+5,h//2+5),fill=ink)
-        elif action=='tap':
-            txt(d,'TAP',(w-pxfont.measure('TAP'))//2,(h-7)//2,1,ink)
-        else:
-            icon(d,w,h,ImageColor.getrgb(ink))
-        states.append(im)
-    return tri3_states(*states)
-
-
 def surface(filename, size):
-    name = filename.removesuffix('.png')
-    if name == 'transport_bg':
-        return panel(size)
+    name = filename.removeprefix('transport_').removesuffix('.png')
+    if name == 'bg':
+        return transport_plate(night=True)
     if name.endswith('_bg'):
-        return field(size,name.split('_')[1])
-    return keystrip(size,name)
+        field = Image.new('RGBA', size)
+        # The native tempo field uses dark ink on gold in both themes.
+        readout(field,night=name!='bpm_bg',gold=name=='bpm_bg',recessed=name=='status_bg')
+        return guides(field,6,6,6,6)
+    return transport_key(name,night=True)
 
 
 def ticket(width, photo):

@@ -3,6 +3,11 @@ import io
 import zipfile
 from PIL import Image, ImageDraw, ImageColor
 
+if __package__:
+    from . import glass
+else:
+    import glass
+
 # Each pair is DEBUT / MIDNIGHT. The ruler doubles as the CC lane canvas.
 # The host shares its playhead between the piano roll and arrange. Keep a
 # solid colour so the wallpaper can find exactly the native cursor column.
@@ -122,8 +127,8 @@ def piano_key(night, black, selected):
     for run in ((0, 0, 3, 0), (0, 0, 0, 2), (13, 11, 17, 11), (17, 9, 17, 11)):
         d.line(run, "#FF00FF")
     if black:
-        base, top, lip, edge = (("544971", "706595", "413759", "BAA6DC"),
-                                ("232A44", "3F496A", "151A32", "8294C5"))[night]
+        base, top, lip, edge = (("3B4878", "6073A9", "29365E", "90B2EF"),
+                                ("232E4D", "476087", "151A32", "89A6DC"))[night]
         if selected:
             base, top, lip, edge = (("AC3664", "CE5283", "8F244D", "F695AC"),
                                     ("884967", "B47994", "5B3659", "FBCF94"))[night]
@@ -133,8 +138,8 @@ def piano_key(night, black, selected):
         d.line((1, 10, 14, 10), "#"+lip)
         d.rectangle((13, 3, 14, 8), "#"+edge)
     else:
-        base, top, lip, edge = (("FFFAFE", "FFFFFF", "CBBEDD", "E2D6EE"),
-                                ("AFBCD9", "CCD5EE", "56617F", "94A2CA"))[night]
+        base, top, lip, edge = (("F4F8FF", "FFFFFF", "B6C7E7", "D8E6FD"),
+                                ("A8BADC", "CBD7EF", "52678F", "90A8CD"))[night]
         if selected:
             base, top, lip, edge = (("FFBDCF", "FFEAF3", "C47996", "E76891"),
                                     ("F4D39E", "FFE7B3", "9B6E69", "E4A476"))[night]
@@ -142,67 +147,85 @@ def piano_key(night, black, selected):
         d.line((1, 1, 16, 1), "#"+top)
         d.line((1, 10, 16, 10), "#"+lip)
         d.rectangle((15, 1, 16, 9), "#"+edge)
+    # Shade the fixed ends only. REAPER stretches the flat centre with the
+    # width of the keyboard and the height of each note row.
+    if not selected:
+        end = 12 if black else 14
+        d.line((2,2,end,2),mix(rgb(base),rgb(top),.42))
+        d.line((2,9,end,9),mix(rgb(base),rgb(lip),.36))
+        d.line((end,3,end,8),mix(rgb(base),rgb(edge),.31))
     return key
 
 
-def toolbar_icon(kind, night, enabled=False):
-    """Three native button states, aligned with the transport's pixel keycaps."""
-    strip = Image.new("RGBA", (90, 30))
-    for state in range(3):
-        cap = Image.new("RGBA", (30, 30))
-        d = ImageDraw.Draw(cap)
-        if enabled or state == 2:
-            face, rim, ink, accent = (("#FCE0E8", "#D38CAA", "#993960", "#A53668"),
-                                      ("#914368", "#B26084", "#FFE6F3", "#FFDBA3"))[night]
-        else:
-            face, rim, ink, accent = (("#FAF7FD", "#BEADD2", "#5E589D", "#AF4873"),
-                                      ("#2B334F", "#576489", "#CBD5F6", "#F69DB7"))[night]
-        d.rounded_rectangle((2, 2, 27, 27), 5, face, accent if state == 1 else rim)
-        if state != 2:
-            d.line((6, 3, 23, 3), "#677193" if night else "#FFFFFF")
-            d.line((6, 26, 23, 26), rim)
-        if kind == "piano_roll":
-            d.rectangle((7, 8, 22, 21), outline=ink, width=2)
-            for x in (12, 17):
-                d.line((x, 9, x, 20), ink)
-                d.rectangle((x-1, 9, x+1, 15), ink)
-        elif kind in ("named_notes", "event_list"):
-            for y, length in ((9, 9), (14, 6), (19, 10)):
-                d.rectangle((7, y, 9, y+2), accent)
-                d.rectangle((12, y, 12+length, y+1), ink)
-            if kind == "event_list":
-                d.rectangle((17, 8, 18, 21), face)
-                d.rectangle((19, 14, 22, 15), ink)
-        elif kind == "musical_notation":
-            for x, y in ((10, 19), (19, 17)):
-                d.ellipse((x-3, y-2, x+2, y+2), ink)
-                d.rectangle((x+1, 10, x+2, y), ink)
-            d.polygon([(11, 10), (21, 7), (21, 10), (11, 13)], ink)
-        elif kind == "normal_rectangle":
-            for x, y in ((7, 18), (11, 13), (15, 8)):
-                d.rectangle((x, y, x+7, y+3), accent if y == 13 else ink)
-        elif kind == "drum_triangle":
-            d.polygon([(9, 7), (22, 14), (9, 22)], ink)
-        elif kind == "drum_diamond":
-            d.polygon([(7, 14), (14, 7), (22, 14), (14, 22)], ink)
-            d.rectangle((13, 13, 15, 15), face)
-        elif kind == "step":
-            for x, y in ((7, 19), (12, 15), (17, 11)):
-                d.rectangle((x, y, x+4, y+2), ink)
-            d.line((7, 9, 13, 9), accent, 2)
-            d.polygon([(11, 6), (15, 9), (11, 12)], accent)
-        elif kind == "quant":
-            d.ellipse((7, 7, 20, 20), outline=ink, width=2)
-            d.line((16, 16, 22, 22), ink, 3)
-        elif kind == "tracksel":
-            for y in (8, 13, 18):
-                d.rectangle((7, y, 22, y+2), accent if y == 13 else ink)
-        elif kind == "itemsel":
-            d.rectangle((7, 8, 22, 21), outline=ink, width=2)
-            d.rectangle((10, 14, 14, 17), accent)
-            d.rectangle((15, 11, 19, 13), ink)
-        strip.paste(cap, (state*30, 0))
-    return strip
+def toolbar_glyph(kind, night, enabled):
+    glyph = Image.new("RGBA", (30,30))
+    d = ImageDraw.Draw(glyph)
+    ink = glass.toolbar_palette(night)['on' if enabled else 'tool'][0]
+    accent = (("#FFD698" if enabled else "#FFB0CD") if night else
+              ("#713366" if enabled else "#9B305F"))
+    face = (0,0,0,0)
+    if kind == "piano_roll":
+        d.rectangle((7, 8, 22, 21), outline=ink, width=2)
+        for x in (12, 17):
+            d.line((x, 9, x, 20), ink)
+            d.rectangle((x-1, 9, x+1, 15), ink)
+    elif kind in ("named_notes", "event_list"):
+        for y, length in ((9, 9), (14, 6), (19, 10)):
+            d.rectangle((7, y, 9, y+2), accent)
+            d.rectangle((12, y, 12+length, y+1), ink)
+        if kind == "event_list":
+            d.rectangle((17, 8, 18, 21), face)
+            d.rectangle((19, 14, 22, 15), ink)
+    elif kind == "musical_notation":
+        for x, y in ((10, 19), (19, 17)):
+            d.ellipse((x-3, y-2, x+2, y+2), ink)
+            d.rectangle((x+1, 10, x+2, y), ink)
+        d.polygon([(11, 10), (21, 7), (21, 10), (11, 13)], ink)
+    elif kind == "normal_rectangle":
+        for x, y in ((7, 18), (11, 13), (15, 8)):
+            d.rectangle((x, y, x+7, y+3), accent if y == 13 else ink)
+    elif kind == "drum_triangle":
+        d.polygon([(9, 7), (22, 14), (9, 22)], ink)
+    elif kind == "drum_diamond":
+        d.polygon([(7, 14), (14, 7), (22, 14), (14, 22)], ink)
+        d.rectangle((13, 13, 15, 15), face)
+    elif kind == "step":
+        for x, y in ((7, 19), (12, 15), (17, 11)):
+            d.rectangle((x, y, x+4, y+2), ink)
+        d.line((7, 9, 13, 9), accent, 2)
+        d.polygon([(11, 6), (15, 9), (11, 12)], accent)
+    elif kind == "quant":
+        d.ellipse((7, 7, 20, 20), outline=ink, width=2)
+        d.line((16, 16, 22, 22), ink, 3)
+    elif kind == "tracksel":
+        for y in (8, 13, 18):
+            d.rectangle((7, y, 22, y+2), accent if y == 13 else ink)
+    elif kind == "itemsel":
+        d.rectangle((7, 8, 22, 21), outline=ink, width=2)
+        d.rectangle((10, 14, 14, 17), accent)
+        d.rectangle((15, 11, 19, 13), ink)
+    return glyph
+
+
+def toolbar_icon(kind, night, enabled=False, dpi=100):
+    """REAPER holds the third frame for modes without a separate on strip."""
+    latched = None
+    if kind not in ("quant", "tracksel", "itemsel") and not enabled:
+        latched = toolbar_glyph(kind, night, True)
+    return glass.toolbar_strip(toolbar_glyph(kind, night, enabled), dpi, night,
+                               enabled, latched_glyph=latched)
+
+
+def toolbar_names():
+    for mode in ("piano_roll", "named_notes", "event_list", "musical_notation"):
+        yield "toolbar_midi_mode_"+mode+".png", (mode, False)
+    for shape in ("normal_rectangle", "drum_triangle", "drum_diamond"):
+        yield "toolbar_midi_events_mode_"+shape+".png", (shape, False)
+    yield "toolbar_midi_step.png", ("step", False)
+    for kind in ("tracksel", "itemsel", "quant"):
+        prefix = "toolbar_" if kind == "quant" else "toolbar_midi_"
+        for on in (False, True):
+            yield prefix+kind+("_on.png" if on else "_off.png"), (kind, on)
 
 
 def assets(night):
@@ -211,15 +234,10 @@ def assets(night):
         for selected in (False, True):
             name = "piano_" + ("black" if black else "white") + "_key"
             yield name + ("_sel.png" if selected else ".png"), piano_key(night, black, selected)
-    for mode in ("piano_roll", "named_notes", "event_list", "musical_notation"):
-        yield "toolbar_midi_mode_"+mode+".png", toolbar_icon(mode, night)
-    for shape in ("normal_rectangle", "drum_triangle", "drum_diamond"):
-        yield "toolbar_midi_events_mode_"+shape+".png", toolbar_icon(shape, night)
-    yield "toolbar_midi_step.png", toolbar_icon("step", night)
-    for kind in ("tracksel", "itemsel", "quant"):
-        prefix = "toolbar_" if kind == "quant" else "toolbar_midi_"
-        for on in (False, True):
-            yield prefix+kind+("_on.png" if on else "_off.png"), toolbar_icon(kind, night, on)
+    for filename,(kind,active) in toolbar_names():
+        for dpi in (100,150,200):
+            prefix = "" if dpi == 100 else f"{dpi}/"
+            yield prefix+filename,toolbar_icon(kind,night,active,dpi)
 
 
 def apply(archive, night):

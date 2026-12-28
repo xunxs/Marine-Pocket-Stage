@@ -657,35 +657,79 @@ function work:endTrackListen()
   self.audition=nil
   self.rackNext=nil
   if r.ValidatePtr and not r.ValidatePtr(a.proj,"ReaProject*") then return end
+  local function solo(d)
+    if r.ValidatePtr2 then
+      if not r.ValidatePtr2(a.proj,d.tr,"MediaTrack*") then return end
+    elseif r.EnumProjects and r.EnumProjects(-1,"")~=a.proj then return end
+    -- A failed read cannot prove ownership of a temporarily cleared solo.
+    if id(d.tr)==d.id then return get_tr_num(d.tr,"I_SOLO") end
+  end
+  local failed=false
   for i=#a.changes,1,-1 do
     local d=a.changes[i]
-    if (not r.ValidatePtr2 or r.ValidatePtr2(a.proj,d.tr,"MediaTrack*"))
-      and id(d.tr)==d.id and get_tr_num(d.tr,"I_SOLO",0)==d.applied then
+    -- Release may also be our last frame. Retry one refused restore only
+    -- while both the track and the value still belong to this gesture.
+    for attempt=1,2 do
+      if solo(d)~=d.applied then break end
       set_tr_num(d.tr,"I_SOLO",d.old)
+      local value=solo(d)
+      if value==d.old then break end
+      if value~=d.applied or attempt==2 then failed=true;break end
     end
   end
+  if failed then self:notice("CHECK SOLO") end
+end
+
+-- Stop the hold if another controller takes over a solo or if the
+-- project starts writing automation while the button is still down.
+function activity.checkListen(self)
+  local a=self.audition
+  if not a then return end
+  if not activity.exists(self,a.track) or get_tr_num(a.track.tr,"B_MUTE",0)>0 or
+      get_tr_num(a.track.tr,"I_SOLO",0)~=a.solo then
+    return self:endTrackListen()
+  end
+  local reason=self:routeWriteBlocked(a.track.tr)
+  for _,d in ipairs(a.changes) do
+    if not self:validTrack(d.tr) or id(d.tr)~=d.id or get_tr_num(d.tr,"I_SOLO",0)~=d.applied then
+      return self:endTrackListen()
+    end
+    reason=reason or self:routeWriteBlocked(d.tr)
+  end
+  if reason then self:notice(reason);self:endTrackListen() end
 end
 function activity.listen(self,s,e)
-  if self.audition or not activity.exists(self,e) or (r.GetPlayState()&4)~=0 then return end
+  if self.audition or (GFX.mouse_cap&3)~=1 then return end
+  if not activity.exists(self,e) or (r.GetPlayState()&4)~=0 then return end
   if get_tr_num(e.tr,"B_MUTE",0)>0 then return self:notice("TRACK MUTED") end
-  local a={proj=self.proj,track=e,start=r.time_precise(),changes={},focus=GFX.getchar(65537)&6}
-  self.audition=a
-  local function change(t,old,v)
-    a.changes[#a.changes+1]={tr=t,id=id(t),old=old,applied=v}
-    set_tr_num(t,"I_SOLO",v)
-    return get_tr_num(t,"I_SOLO",0)==v
-  end
+  -- Preflight every affected track before changing the sound of the mix.
+  local changes={}
+  local reason=self:routeWriteBlocked(e.tr)
+  if reason then return self:notice(reason) end
   -- Solo the destination first. Restore it last so the full mix never leaks
   -- through between two exclusive solo configurations.
-  if get_tr_num(e.tr,"I_SOLO",0)==0 and not change(e.tr,0,2) then
-    self:endTrackListen();return self:notice("SOLO UNAVAILABLE")
+  local solo=get_tr_num(e.tr,"I_SOLO",0)
+  if solo==0 then
+    changes[1]={tr=e.tr,id=e.id,old=0,applied=2}
   end
   for _,v in ipairs(s.tracks) do
     if v~=e and self:validTrack(v.tr) then
       local old=get_tr_num(v.tr,"I_SOLO",0)
-      if (old==1 or old==2) and not change(v.tr,old,0) then
-        self:endTrackListen();return self:notice("SOLO UNAVAILABLE")
+      if old==1 or old==2 then
+        if not activity.exists(self,v) then return self:notice("TRACK CHANGED") end
+        reason=self:routeWriteBlocked(v.tr)
+        if reason then return self:notice(reason) end
+        changes[#changes+1]={tr=v.tr,id=v.id,old=old,applied=0}
       end
+    end
+  end
+  self.audition={proj=self.proj,track=e,start=r.time_precise(),solo=solo==0 and 2 or solo,
+    changes={},focus=GFX.getchar(65537)&6}
+  for i,d in ipairs(changes) do
+    self.audition.changes[i]=d
+    set_tr_num(d.tr,"I_SOLO",d.applied)
+    if get_tr_num(d.tr,"I_SOLO",0)~=d.applied then
+      self:notice("SOLO UNAVAILABLE");return self:endTrackListen()
     end
   end
 end

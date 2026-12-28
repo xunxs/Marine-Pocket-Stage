@@ -66,7 +66,10 @@ function r.SetExtState(s,k,v) H.global[k]=v end
 function r.DeleteExtState(s,k) H.global[k]=nil end
 function r.EnumProjects() return H.project end
 function r.GetProjectStateChangeCount() return H.version end
-function r.SetProjExtState(p,s,k,v) H.ext[H.project][k]=(v~="" and v or nil);H.version=H.version+1 end
+function r.SetProjExtState(p,s,k,v)
+  if k==H.refuse then return 0 end
+  H.ext[H.project][k]=(v~="" and v or nil);H.version=H.version+1
+end
 function r.GetProjExtState(p,s,k) return 1,H.ext[H.project][k] or "" end
 function r.EnumProjExtState(p,s,i) for k,v in pairs(H.ext[H.project]) do if i==0 then return true,k,v end;i=i-1 end;return false end
 function r.GetSet_LoopTimeRange2(p,set,loop,a,b) if set then H.a=a;H.b=b end;return H.a or 0,H.b or 0 end
@@ -189,7 +192,11 @@ function r.AddTakeToMediaItem(it) return it end
 function r.DeleteTrackMediaItem() end
 function r.GetUserInputs() return true,H.text or "" end
 function r.MB() end
-function gfx.showmenu(items) H.menu=items;return H.response or 0 end
+function gfx.showmenu(items)
+  H.menu=items
+  if H.duringMenu then H.ext[H.project]["basket.4"]=H.duringMenu end
+  return H.response or 0
+end
 function r.atexit(f) H.exit=f end
 function r.GetResourcePath() return "MARINE" end
 H.theme="MarinePocketStage.ReaperThemeZip"
@@ -473,6 +480,23 @@ def exercise(script):
     assert h.listening == "C:/Lib/Slot1_B.wav" and h.starts == starts + 1
     print("[keys]          1-6 fixed slots, empty/offline guards and inline-search digit protection")
 
+    # Another writer changes the slot just as the project poll becomes due.
+    # Right-click refers to what was drawn, not the newly loaded occupant.
+    refresh(dt=.3)
+    a, b = point(*slot_xy(1))
+    assert basket_paths()[0] == "C:/Lib/Slot1_B.wav"
+    ext()["basket.1"] = "C:/Lib/Added_H.wav"
+    ext()["basket.wave.1"] = "a" * 64
+    h.version += 1
+    version = h.version
+    step(a, b, 2, dt=.3)
+    assert msg() == "BASKET CHANGED" and h.version == version, msg()
+    assert ext("A", "basket.1") == "C:/Lib/Added_H.wav" and ext("A", "basket.wave.1") == "a" * 64
+    step(a, b, 0)
+    assert basket_paths()[0] == "C:/Lib/Added_H.wav"
+    click_slot(1, right=True)
+    assert count() == 2 and not ext("A", "basket.1") and not ext("A", "basket.wave.1")
+
     # ------------------------------------------------------------------ 2
     # Drag slot 1 onto slot 3: highlight first, exchange on release only.
     reset_basket()
@@ -486,6 +510,21 @@ def exercise(script):
                                      "basket.wave.1", "basket.wave.2", "basket.wave.3")}
     x1, y1 = slot_xy(1)
     x3, y3 = slot_xy(3)
+    lua("""
+      local banner=H.work.dropBanner
+      function H.work:dropBanner(line,...)
+        H.banner=line
+        return banner(self,line,...)
+      end
+    """)
+    # A file from the list cannot replace an occupied slot by drag.
+    step(*point(h.work.sampleLeft+68, h.work.sampleTop+10), 1)
+    for _ in range(2):
+        step(*point(x1, y1), 1)
+    assert "IN USE" in all_text() and h.banner == "SLOT IN USE"
+    step(*point(x1, y1), 0)
+    assert msg() == "SLOT IN USE" and basket_paths() == paths0 and slot_sigs() == sigs0
+    assert h.drops == 0 and not h.work.cargo
     a, b = point(x1, y1)
     step(a, b, 1)
     assert ev("H.work.cargo ~= nil and H.work.cargo.basketSlot == 1")
@@ -495,6 +534,7 @@ def exercise(script):
     step(a, b, 1)
     assert ev("H.work.cargo.moved and H.work.cargo.basketTarget == 3 and H.work.cargo.basketOver")
     assert any(t == "SWAP" for t in all_text()), all_text()
+    assert "SWAP SLOT 1 <> 3" in h.banner
     assert basket_paths() == paths0  # not written yet
     # Esc cancels the drag without touching either candidate.
     step(a, b, 1, ch=27)
@@ -516,6 +556,37 @@ def exercise(script):
     refresh()
     assert basket_paths() == paths0 and slot_sigs() == sigs0
     assert [ext("A", k) for k in ext0] == list(ext0.values())
+
+    # Crossing onto a third slot on the release frame does not swap it.
+    step(*point(x1, y1), 1)
+    step(*point(x3, y3), 1)
+    assert ev("H.work.cargo and H.work.cargo.basketTarget == 3")
+    step(*point(*slot_xy(2)), 0)
+    refresh()
+    assert not h.work.cargo and basket_paths() == paths0 and slot_sigs() == sigs0
+    assert [ext("A", k) for k in ext0] == list(ext0.values())
+
+    # A slot can change before the throttled project poll. Compare against
+    # the actual drag origin and the destination shown on the last held frame.
+    for changed in (1, 3):
+        step(*point(x1, y1), 1)
+        step(*point(x3, y3), 1)
+        k = f"basket.{changed}"
+        ext()[k] = "C:/Lib/Added_H.wav"
+        step(*point(x3, y3))
+        assert msg() == "BASKET CHANGED" and not h.work.cargo
+        assert ext("A", k) == "C:/Lib/Added_H.wav"
+        assert all(ext("A", key) == value for key, value in ext0.items() if key != k)
+        # Recreate the original full resolution, in-memory candidate.
+        ext()[k] = None
+        keep_path(ext0[k], slot=changed)
+        assert slot_sigs() == sigs0
+    # A refused second write cannot overwrite the destination of a swap.
+    h.refuse = "basket.1"
+    drag(x1, y1, x3, y3, hold=2)
+    h.refuse = None
+    assert msg() == "BASKET WRITE FAILED" and basket_paths() == paths0
+    assert slot_sigs() == sigs0 and {k: ext("A", k) for k in ext0} == ext0
 
     # Real exchange.
     drag(x1, y1, x3, y3, hold=2)
@@ -545,6 +616,7 @@ def exercise(script):
 
     # Move to an empty slot via drag: slot 3 -> empty slot 5.
     drag(*slot_xy(3), *slot_xy(5), hold=2)
+    assert "MOVE SLOT 3 > 5" in h.banner
     refresh()
     assert basket_paths()[2] == "" and basket_paths()[4] == "C:/Lib/Slot1_B.wav"
     assert "MOVED" in msg(), msg()
@@ -561,6 +633,18 @@ def exercise(script):
     dropped = p.rt.eval("function() local it=H.dropped[1]; return it.file end")()
     assert dropped == "C:/Lib/Slot1_B.wav", dropped
     assert not ev("H.work.cargo ~= nil")
+    # One frame over the slot is enough, but changing the target on the
+    # release frame must still cancel without auditioning or overwriting.
+    source = h.work.sampleLeft + 68, h.work.sampleTop + 10
+    before, starts = basket_paths(), h.starts
+    step(*point(*source), 1)
+    step(*point(*slot_xy(6)), 1)
+    assert h.banner == "KEEP IN SLOT 6"
+    step(*point(*slot_xy(4)), 0)
+    assert msg() == "DROP CANCELLED" and basket_paths() == before
+    drag(*source, *slot_xy(6), hold=1)
+    assert basket_paths()[5] == "C:/Lib/Original_A.wav"
+    assert h.starts == starts and not h.work.cargo and h.drops == 1
     print("[swap]          drag exchange/move, highlight, Esc/right cancel, keys and track drag follow slots")
 
     # ------------------------------------------------------------------ 3
@@ -590,6 +674,20 @@ def exercise(script):
     click_text("+ KEEP")
     assert basket_paths() == paths0 and slot_sigs() == sigs0
     assert {k: ext("A", k) for k in ext0} == ext0
+    # The project slot changed while the native menu was up. An explicit
+    # choice for Slot4_E does not authorize replacing the new occupant.
+    h.response = 4
+    h.duringMenu = "C:/Lib/Original_A.wav"
+    click_text("+ KEEP")
+    h.duringMenu = None
+    assert msg() == "BASKET CHANGED" and ext("A", "basket.4") == "C:/Lib/Original_A.wav"
+    ext()["basket.4"] = paths0[3]
+    lua("H.version=H.version+1;H.work.index=nil")
+    refresh()
+    h.refuse = "basket.wave.4"
+    click_text("+ KEEP")
+    h.refuse = None
+    assert msg() == "BASKET WRITE FAILED" and {k: ext("A", k) for k in ext0} == ext0
     # Choose slot 4 explicitly.
     h.response = 4
     refresh()
@@ -666,6 +764,22 @@ def exercise(script):
     assert h.listening == "C:/Lib/Slot2_C.wav" and ev("H.work.sample.path") == "C:/Lib/Slot2_C.wav"
     assert wait_refresh(lambda: not ev("H.work:pageState('BASKET').offline[2]"), 12)
     assert "OFFLINE" not in all_text(), all_text()
+
+    # A retained waveform is still useful for identification. When its
+    # file disappears the title owns the warning and seeking is disabled.
+    wave_y = h.work.waveY + h.work.waveHeight / 2
+    click(60, wave_y, right=True)
+    assert not h.listening
+    h.offline["C:/Lib/Slot2_C.wav"] = True
+    refresh()
+    assert "OFFLINE" in all_text() and "SAMPLE OFFLINE" not in all_text()
+    starts = h.starts
+    click(60, wave_y)
+    assert msg() == "SAMPLE OFFLINE" and h.starts == starts
+    h.offline["C:/Lib/Slot2_C.wav"] = None
+    refresh()
+    click(60, wave_y)
+    assert h.starts == starts + 1 and h.listening == "C:/Lib/Slot2_C.wav"
 
     # IN MIX shares the same candidate. When its file goes offline the badge
     # and slot say so, digits/B stay safe, A remains and the candidate is kept.
@@ -950,6 +1064,14 @@ def exercise(script):
     assert ext("C", "basket.wave.1") == legacy_thumb
     assert ext("C", "basket.2") == "C:/Lib/Legacy_I.wav"
     assert ext("C", "basket.wave.2") == ""
+    # The first narrow slot should describe the sound, even without siblings.
+    # Keep the take number and the exact filename for hover, playback and drag.
+    lua('H.ext.D={["basket.1"]="C:/Lib/Snare_Cloud_02.wav"}')
+    h.project = "D"
+    step(dt=.3)
+    sample_view()
+    assert ev("H.work:projectBasket().labels[1]") == "Cloud 02"
+    assert ev("H.work:projectBasket().slots[1].name") == "Snare_Cloud_02.wav"
     h.project = "A"
     step(dt=.3)
     sample_view()

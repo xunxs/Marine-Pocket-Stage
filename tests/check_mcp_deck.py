@@ -12,11 +12,13 @@ import build_panel
 MOCK = """
 local r=reaper
 local ids={READ=53000,EXAMPLE=53001,STATUS=53002,REVIEW=53003,AUTO=53004}
+if H.folders then ids.SAMPLE_FOLDER=53005;ids.SAMPLE_STOP=53006 end
 H.mode=1
 H.theme="MarinePocketStage_Night.ReaperThemeZip"
 function r.GetLastColorThemeFile() return H.theme end
 function r.NamedCommandLookup(s) return ids[s:match("^_MARINE_MCP_(.+)$")] or 0 end
 function r.GetToggleCommandState(id)
+  if id==ids.SAMPLE_FOLDER then return H.shared and 1 or 0 end
   if id==ids.AUTO and H.mode==5 then return -1 end
   if id==ids.READ and H.mode==2 or id==ids.REVIEW and H.mode>=3 or id==ids.AUTO and H.mode==4 then return 1 end
   return 0
@@ -30,8 +32,10 @@ function gfx.showmenu(text) H.menu=text;return H.choice or 0 end
 """
 
 
-def exercise(script, size, enabled=True, wheel=False):
+def exercise(script, size, enabled=True, wheel=False, folders=False):
     config = MOCK if enabled else MOCK + "reaper.NamedCommandLookup=nil"
+    if folders:
+        config = "H.folders=true\n" + config
     if wheel:
         config += "function reaper.MarineDeck_Wheel(mode) return mode end"
     with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA+config):
@@ -68,9 +72,25 @@ def exercise(script, size, enabled=True, wheel=False):
     assert h.action == 53002
     pick(6, 4)
     assert h.action == 53001
+    pick(7, 4)
+    if folders:
+        assert h.action == 53005 and "选择额外采样目录" in h.menu
+        pick(8, 4)
+        assert h.action == 53005 and "#停止共享额外采样目录" in h.menu
+        h.shared = True  # Test only the menu state reported by a host.
+        pick(8, 4)
+        assert h.action == 53006 and "查看或更换额外采样目录" in h.menu
+    else:
+        assert h.action == 53001 and "仅支持 Media" in h.menu
     h.mode = 5
+    previous = h.action
+    pick(7, 5)
+    assert h.action == previous
     pick(3, 3)
     pick(1, 1)
+    previous = h.action
+    pick(7, 1)
+    assert h.action == previous
     print(size, "MCP states, menu mapping, reconnect and hit bounds OK")
 
 
@@ -83,3 +103,4 @@ if __name__ == "__main__":
             exercise(script, shape)
         exercise(script, None, wheel=True)
         exercise(script, (926, 260), False)
+        exercise(script, (926, 260), folders=True)

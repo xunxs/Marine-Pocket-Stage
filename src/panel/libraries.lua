@@ -62,6 +62,7 @@ function work:addLibrary(path)
     end
   end
   list[#list+1]=e
+  self.metaCache={}
   save(self)
   return e
 end
@@ -111,6 +112,7 @@ function work:libraryPick(v,manage)
     self:fileFolder(v.path,true);return
   elseif pick==4 then
     for i,row in ipairs(self.libraries) do if row==v then table.remove(self.libraries,i);break end end
+    self.metaCache={}
     r.SetExtState(ns,"library"..(#self.libraries+1),"",true)
   else return end
   if pick==4 or v.disabled then
@@ -135,13 +137,15 @@ function work:libraryAdvance()
   end
   local v=self.libraries[job.next]
   if not v then
-    self.allSearch,self.searchBusy,self.rackNext=nil,false,nil
+    self:sampleIndexStop()
+    self.rackNext=nil
     return
   end
   job.next=job.next+1
   if online(v,true) then
     self.libraryRoot=v.path
     if not self.sampleIdx or self.sampleIdx.root~=v.path then self:sampleIndexReset(v.path,true) end
+    if self.sampleIdx==job.resume then job.resume=nil end
     job.offset,job.current=#self.fileRows,v
     self:sampleIndexBegin()
   end

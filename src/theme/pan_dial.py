@@ -14,13 +14,15 @@ STEPS=100
 SPAN=135
 SCALE=6
 DPI_SIZES={100:SIZE,150:41,200:54}
-ICE='#6EB8F2'
-LEMON='#F8CE22'
+DAY_INK=('#237AC4','#C5840A','#CE3D77')
+NIGHT_INK=('#6EB8F2','#F8CE22','#F38DAE')
 BERRY='#F38DAE'
 KINDS={'A':'糖果圆钮','B':'马卡龙弧光钮','C':'天使爱心钮'}
 
-def color(pos):
-    return ICE if pos<0 else BERRY if pos>0 else LEMON
+def color(pos,night=False):
+    # The bright night inks disappear against the pale daytime face.
+    left,center,right=NIGHT_INK if night else DAY_INK
+    return left if pos<0 else right if pos>0 else center
 
 def point(degrees,r):
     a=math.radians(degrees)
@@ -51,18 +53,21 @@ def shell(style,night=False):
     im=Image.new('RGBA',(SIZE*SCALE,)*2)
     d=ImageDraw.Draw(im)
     center=(SIZE/2,SIZE/2)
-    if style=='A':
-        dot(d,(13.5,14.4),12.4,'#14192B' if night else '#E4D6EA')
-        dot(d,center,12.3,'#4B5578' if night else '#D2BDE7')
-        dot(d,center,11.35,'#303953' if night else '#FFFEFF')
-        dot(d,(13.5,13.9),9.35,'#262F49' if night else '#F8F1F7')
-    else:
-        arc(d,-SPAN,SPAN,'#495578' if night else '#E9DDF5')
-        dot(d,(13.5,14.45),9.6,'#121A29' if night else '#E8DCEC')
-        dot(d,center,9.75,'#586189' if night else '#DCC9EC')
-        dot(d,center,9.0,'#303953' if night else '#FFFEFF')
-        if style=='C':
-            dot(d,(13.5,13.8),8.45,'#2B324B' if night else '#FCF8FC')
+    rail,rim,foot,face,shade=(
+        ('#536286','#7989B1','#131B2D','#36415E','#2D3752') if night else
+        ('#BACCF0','#8EA0D4','#7383B6','#F5F8FF','#E2EBFB'))
+    radius=12.3 if style=='A' else 9.75
+    if style!='A':
+        arc(d,-SPAN,SPAN,rail)
+    dot(d,(13.5,14.4),radius,foot)
+    dot(d,center,radius,rim)
+    # One diagonal plane, aligned with the cut on the track keys.
+    mask=Image.new('L',im.size)
+    dot(ImageDraw.Draw(mask),center,radius-1,255)
+    plate=Image.new('RGBA',im.size,face)
+    w=plate.width
+    ImageDraw.Draw(plate).polygon(((w,0),(w,w),(w//2,w)),fill=shade)
+    im.paste(plate,mask=mask)
     return im
 
 def frame(pos,style='C',night=False,size=SIZE):
@@ -70,23 +75,24 @@ def frame(pos,style='C',night=False,size=SIZE):
     im=shell(style,night).copy()
     d=ImageDraw.Draw(im)
     degrees=SPAN*pos/STEPS
-    ink=color(pos)
+    ink=color(pos,night)
     if style=='A':
         stroke(d,point(degrees,3.0),point(degrees,8.55),2.1,ink)
     elif style=='C' and not pos:
         # Leave the entire face clear except for one 7x6 pixel heart.
-        dot(d,(13.5,1.55),1.52,LEMON)
+        dot(d,(13.5,1.55),1.52,ink)
     else:
         if pos:
             arc(d,0,degrees,ink)
         dot(d,point(degrees,6),1.78,ink)
     out=im.resize((size,size),Image.Resampling.BOX)
     if style=='C' and not pos:
-        # Draw at the same relative position at every DPI. The source sprite
-        # is pixel art, so nearest-neighbor keeps the heart stable when the
-        # host switches between 100%, 150%, and 200% assets.
-        scale=size/SIZE
-        pxfont.draw_sprite(ImageDraw.Draw(out),'heart',round(10*scale),round(11*scale),max(1,round(scale)),ImageColor.getrgb(BERRY))
+        # At 150% the 7x6 heart occupies 11x9 pixels, not a 2x sprite.
+        heart=Image.new('RGBA',(7,6))
+        pxfont.draw_sprite(ImageDraw.Draw(heart),'heart',0,0,1,ImageColor.getrgb(BERRY))
+        w,h=round(7*size/SIZE),round(6*size/SIZE)
+        heart=heart.resize((w,h),Image.Resampling.NEAREST)
+        out.alpha_composite(heart,((size-w)//2,(size-h+1)//2))
     return out
 
 def stack(style,night=False,size=SIZE):

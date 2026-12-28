@@ -131,7 +131,13 @@ do
   -- The four pages share a tab row. Decide from the space an unfolded deck
   -- would leave, never from the active page or the current folded height.
   function fit:ribbonRow(w)
-    return clamp(floor(w/18),24,32)
+    return clamp(floor(w/18),21,32)
+  end
+
+  -- A tab dragged free of its docker can be resized without using our own
+  -- portrait command. Keep the 660 x 462 standalone design at native size.
+  function fit:smallWindow(ww,hh,ratio)
+    return self.singlePage and (ww<610*ratio or hh<398*ratio or hh>=ww*1.2)
   end
 
   function fit:windowFocus(dock,ww,hh,ratio,now)
@@ -147,15 +153,23 @@ do
     self.pendingDock=nil
     local w,h=floor(ww/ratio+.5),floor(hh/ratio+.5)
     local short=false
-    if self.singlePage and (attached or self.floatBox) and w>=340 and w<720 and
+    local portrait=attached or self.floatBox or self:smallWindow(ww,hh,ratio)
+    if self.singlePage and portrait and w>=340 and w<720 and
         h>=480 and h*1.2>=w then
-      local scale=w/max(672,w)
-      local room=h-floor(260*scale+.5)+floor(28*scale+.5)-2*self:ribbonRow(w)
+      local room=h-self:pocketHeight(w)
       short=room*max(480,w)<self.stackMin*w
     end
     -- nil outside the small size range, false after an explicit unfold.
     if not short then self.autoFocus=nil
     elseif self.autoFocus==nil then self.autoFocus=true end
+    -- Leave room for the header, seven results and one line of audition
+    -- controls. A newly visible but tiny rack is still too small for search.
+    local find=work.pageStates and work.pageStates.GLOBAL_SEARCH
+    if self.singlePage and find and find.open then
+      local room=self:deckRoom(max(1,w),max(1,h),true)
+      find.fromDeck=room<188 or not (portrait or w/h>=1.95)
+      if room<266 or find.fromDeck then return true end
+    end
     return self.wantFocus or self.autoFocus or false
   end
 
@@ -200,11 +214,15 @@ do
     if not self.singlePage or not self.canDock then return end
     local w,h=floor(ww/ratio),floor(hh/ratio)
     if w>=340 and h>=94 then return end
-    if self.ww~=ww or self.hh~=hh then
+    if self.ww~=ww or self.hh~=hh or self.ratio~=ratio then
+      local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
+      if gs and gs.open then work:globalCollapse() end
       work:clearTouchTip();work:searchStop();work.scope:close()
       work:stopSample();work:cancelMix();work:wet()
       if work.activeRack then work:parkRack() end
       self.ww,self.hh,self.ratio,self.parts=ww,hh,ratio,{}
+      self.sideTabs,self.navPart,self.wholePart,self.drag,self.hover=nil,nil,nil,nil,nil
+      self.pageKeysOnly=false
       self.rackH,work.rackNext,work.sampleStack=0,nil,nil
     end
     work:sync(r.time_precise(),true)

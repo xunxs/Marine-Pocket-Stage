@@ -118,7 +118,10 @@ static std::string vstPaths(const fs::path &profile,const std::string &fallback)
     }
     return fallback;
 }
+#include "stems_win.inc"
 struct Offline {
+    StemDelivery stems;
+    bool received=false;
     fs::path root,output;
     std::vector<fs::path> tones;
     unsigned published=0;
@@ -127,12 +130,14 @@ struct Offline {
     HWND dialog=nullptr;
     ULONGLONG nextCheck=0,dialogSince=0;
     bool loading=false;
-    unsigned frames=0,start=0,number=0;
+    unsigned frames=0,start=0,number=0,preRoll=0;
     std::string position,track,reply,values;
     bool share=false;
     ULONGLONG deadlineAt=0;
 
-    void close(){
+    bool close(){
+        stems.release();
+        bool clean=true;
         if(job)CloseHandle(job); // kill-on-close, including host exit
         if(process){WaitForSingleObject(process,500);CloseHandle(process);}
         if(!root.empty()){
@@ -140,13 +145,18 @@ struct Offline {
             auto parent=fs::canonical(fs::path(entryPath).parent_path(),ec);
             if(!ec && root.parent_path()==parent && root.filename().wstring().rfind(L"Render-",0)==0 &&
                fs::canonical(root,ec)==root && !ec)fs::remove_all(root,ec);
+            else clean=false;
+            clean=clean && !ec;
         }
         *this=Offline{};
+        return clean;
     }
     bool open(const Plan &p){
         const auto &ops=p.ops;
         if(!saveCopy && ops.rfind("y,tone,",0)!=0)return false;
-        if(ops.rfind("y,",0)==0){
+        if(!stems.items.empty()){
+            output=stems.media;
+        }else if(ops.rfind("y,",0)==0){
             std::istringstream input(ops);
             std::string spec;
             while(input>>spec){
@@ -163,10 +173,13 @@ struct Offline {
             unsigned seconds,count,write,ms;
             if(std::sscanf(q.c_str(),"q,%u,%u,%u,%u,%u",&count,&seconds,&write,&start,&ms)!=5 ||
                ms<20 || ms>4000 || spec.rfind("r,",0)!=0)return false;
-            auto i=spec.find(',',2),j=spec.rfind(',');
-            if(i>=j)return false;
+            auto i=spec.find(',',2),j=spec.find(',',i+1),last=spec.rfind(',');
+            if(i>=j || j>last || last+2!=spec.size())return false;
+            preRoll=0;
+            if(j<last && (std::sscanf(spec.c_str()+j+1,"%u",&preRoll)!=1 ||
+                          !preRoll || preRoll>4000 || preRoll>start))return false;
             position=spec.substr(2,i-2);track=spec.substr(i+1,j-i-1);
-            share=spec.substr(j+1)=="1";frames=ms*48;
+            share=spec.back()=='1';frames=ms*48;
         }
         wchar_t modulePath[32768];
         DWORD len=GetModuleFileNameW(nullptr,modulePath,std::size(modulePath));
@@ -178,12 +191,19 @@ struct Offline {
         PrivateAccess acl;
         if(id.empty() || !acl.init() || !CreateDirectoryW(location.c_str(),&acl.sa))return false;
         root=location;
+        if(!stems.items.empty() && (!stems.space(root) || !fs::create_directory(root/"stems") ||
+           stems.parents.emplace_back().open(root.native(),true,FILE_SHARE_READ|FILE_SHARE_WRITE) ||
+           stems.parents.emplace_back().open((root/"stems").native(),true,FILE_SHARE_READ|FILE_SHARE_WRITE)))return false;
         fs::create_directory(root/"Scripts");
         fs::copy_file(dir/"Render.lua",root/"Scripts"/"__startup.lua");
         // Pair the host's discovery cache with its own VST search paths.
         auto profile=fs::u8path(resource());
         for(auto name:{"reaper-install-rev.txt","reaper-vstplugins64.ini","reaper-clap-win64.ini","reaper-jsfx.ini"})
             if(fs::is_regular_file(profile/name))fs::copy_file(profile/name,root/name);
+        // Multi-plugin modules also need the host's per-module list of class IDs.
+        constexpr auto shells="reaper-vstshells64.ini";
+        if(fs::is_regular_file(root/"reaper-vstplugins64.ini") && fs::is_regular_file(fs::symlink_status(profile/shells)))
+            fs::copy_file(profile/shells,root/shells);
         auto effects=exe.parent_path()/"InstallData"/"Effects";
         if(fs::is_directory(effects))fs::copy(effects,root/"Effects",fs::copy_options::recursive|fs::copy_options::skip_symlinks);
         if(usesRack(p)){
@@ -244,6 +264,7 @@ struct Offline {
     std::string point() const{
         auto fields=R"("position":")"+position+R"(","start_ms":)"+std::to_string(start)+
             R"(,"duration_ms":)"+std::to_string(frames/48)+R"(,"channels":2,"sample_rate_hz":48000)";
+        if(preRoll)fields+=R"(,"pre_roll_ms":)"+std::to_string(preRoll);
         if(track!="-")fields+=R"(,"track_ref":")"+track+"\"";
         return fields;
     }
@@ -325,11 +346,17 @@ struct Offline {
         if(WaitForSingleObject(process,0)!=WAIT_TIMEOUT)return "RENDERER_EXITED";
         auto now=GetTickCount64();
         if(now>=deadlineAt)return "RENDER_TIMEOUT";
+        if(received)return stems.verified ? "deliver" : "stage";
         auto path=root/(std::to_string(number)+".ready");
         std::ifstream file(path,std::ios::binary|std::ios::ate);
         if(!file)return loadBlocked(now) ? "RENDERER_DIALOG_BLOCKED" : "";
         loading=false;
         auto size=file.tellg();file.seekg(0);
+        if(!stems.items.empty() && size==std::streamoff(5+36*stems.items.size()) && file.peek()=='s'){
+            if(auto err=stems.accept(root,file))return err;
+            received=true;
+            return "stage";
+        }
         if(size>0 && size<80){
             std::string code(size_t(size),' ');
             if(!file.read(code.data(),size))return "INVALID_RENDER";
@@ -341,7 +368,7 @@ struct Offline {
                 }
                 return "published";
             }
-            if(!output.empty() && tones.empty() && size==22 && code.compare(0,6,"levels")==0){
+            if(stems.items.empty() && !output.empty() && tones.empty() && size==22 && code.compare(0,6,"levels")==0){
                 double peak,rms;
                 std::memcpy(&peak,code.data()+6,8);
                 std::memcpy(&rms,code.data()+14,8);
@@ -369,8 +396,8 @@ struct Offline {
         auto &samples=number ? audition.candidate : audition.baseline;
         samples.assign(raw.begin(),raw.end());
         audition.summary=R"("audio":{"model":"reaper_offline",)"+point()+
-            R"(,"baseline":{)"+metrics(audition.baseline)+"}";
-        if(number)audition.summary+=R"(,"candidate":{)"+metrics(samples)+"}";
+            R"(,"baseline":{)"+metrics(audition.baseline,&audition.baselinePeak)+"}";
+        if(number)audition.summary+=R"(,"candidate":{)"+metrics(samples,&audition.candidatePeak)+"}";
         audition.summary+="}";
         return "ready";
     }

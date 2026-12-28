@@ -169,8 +169,7 @@ local function classify(item,tags)
   end
   return "OTHER"
 end
-local function prepare(item,tags)
-  if item.kind then return end
+function fxGroups.displayName(item)
   local display=item.name
   if item.maker~="OTHER" then
     if item.format=="AU" and display:sub(1,#item.maker+1)==item.maker..":" then
@@ -180,7 +179,136 @@ local function prepare(item,tags)
       if display:sub(-#suffix)==suffix then display=display:sub(1,-#suffix-1) end
     end
   end
-  item.display=display
+  return display~="" and display or item.name
+end
+
+local function identity(item)
+  local name=item.display or fxGroups.displayName(item)
+  local maker=item.maker~="OTHER" and item.maker or ""
+  local fmt=item.format
+  if fmt=="JS" and maker=="" and name:match("^<Project>[/\\]") then
+    -- A slash in a plug-in name (Reader/Meter) needn't be a path.
+    local dir,leaf=name:match("^(.+)[/\\]([^/\\]+)$")
+    if leaf then name,maker=leaf,dir end
+  end
+  if item.inst and not fmt:match("[iI]$") then fmt=fmt.."i" end
+  return name,maker,fmt
+end
+
+-- A controller may change the selection between painting a target name
+-- and the next mouse-down. A carried FX has its own drop preview guards.
+function fxGroups.targetChanged(self,s,c)
+  if self.cargo or c.dropList then return end
+  local id=self.readModel.guid(c.tr)
+  local changed=s.drawnProject~=self.proj or s.drawnTrack~=c.tr or s.drawnID~=id
+  s.drawnProject,s.drawnTrack,s.drawnID=self.proj,c.tr,id
+  if (self.left or self.right) and self:hit(c.x,260,c.w,c.height) and
+      (changed or not self:same() or self:target()~=c.tr) then
+    self.rackNext=nil
+    self:notice("TRACK CHANGED")
+    return true
+  end
+end
+
+-- Both FX pages address the same track. A pin replaces the picker, but
+-- the original field still explains how to resume following selection.
+function fxGroups.targetField(self,tr,x,y,w,h,title,sz,tag,allowRight)
+  local key
+  local pad,tail=17,20
+  local tint=tr and focus.fxTint
+  if self.lock then
+    local hot=not self.cargo and self:hit(x,y,w,h,"UNPIN TO SWITCH")
+    key=hot and (self.left or allowRight and self.right)
+    focus.inlay(x,y,w,h)
+    if tint then tint(x+1,y+1,w-2,h-2) end
+    local u,v=x+7,y+h//2
+    local ink=hot and focus.primary() or focus.accent()
+    rect(u+3,v-7,6,2,ink)
+    rect(u+2,v-5,2,4,ink);rect(u+8,v-5,2,4,ink)
+    rect(u,v-1,12,8,ink)
+    rect(u+5,v+1,2,4,night.on and DEEP or WHITE)
+    pad,tail=25,6
+    if not tr then title="PIN MISSING" end
+  else
+    key=focus.picker(self,x,y,w,h,"CHOOSE TARGET TRACK",allowRight,tint)
+    rect(x+6,y+5,4,h-10,tr and get_track_color_rgb(tr) or focus.accent())
+    if tag then
+      pad=tag=="TO" and 53 or 74
+      focus.label(self,tag,x+17,y,pad-18,h,13,focus.soft(),.5,true,"lcd")
+    end
+  end
+  focus.label(self,title,x+pad,y,w-pad-tail,h,sz,focus.primary(),0,true)
+  return key
+end
+
+-- A short list normally omits the maker. Compare the complete source,
+-- not just today's visible page. Keep only the ambiguous labels afterwards.
+function fxGroups.variants(self,catalog,tr)
+  local first,variants={},{}
+  local n=catalog and #catalog or r.TrackFX_GetCount(tr)
+  for i=1,n do
+    local item=catalog and catalog[i]
+    if not catalog then
+      local _,name=r.TrackFX_GetFXName(tr,i-1,"")
+      item=self:chainInfo(name or "")
+    end
+    if item then
+      local name,_,fmt=identity(item)
+      local key=fmt:lower().."\t"..name:lower()
+      local other=first[key]
+      if not other then first[key]=item.label
+      elseif other~=item.label then
+        variants[item.label],variants[other]=true,true
+      end
+    end
+  end
+  return variants
+end
+
+-- Track instances and library entries use the same reading order. Keep
+-- the format at the action edge, even when the maker moves below the name.
+local makerDay,makerNight=C(87,96,137),C(163,177,207)
+function fxGroups.row(self,item,x,y,w,h,sz,ink,bold,stacked,kind,short,variants)
+  local name,maker,fmt=identity(item)
+  local dim=night.on and makerNight or makerDay
+  local label=focus.label
+  local right=x+w
+  local ambiguous=short and w<305 and variants and variants[item.label] and maker~=""
+  if ambiguous then
+    local p=fit.parts[#fit.parts]
+    if h*p[8]/p[4]>=30*fit.ratio then
+      short,stacked,sz=false,true,min(sz,(h+2)//2)
+    end
+  end
+  if short then
+    -- On one baseline the format distinguishes plug-in variants. Give
+    -- manufacturers a column only if the name can still have most of it.
+    local mw=ambiguous and w*38//100 or w>=305 and min(135,w//4) or 0
+    local fw=ambiguous and 43 or 64
+    label(self,name,x,y,w-fw-5-mw,h,sz,ink,0,bold)
+    if mw>0 then label(self,maker,right-fw-mw,y,mw-6,h,ambiguous and 14 or max(14,sz-4),dim) end
+    return label(self,fmt,right-fw,y,fw,h,14,dim,1,true,"lcd")
+  elseif stacked then
+    local top=h-min(19,(h-4)//2)
+    -- Keep the two baselines closer to one another than to the next FX.
+    local inset=clamp((h-29)//3,1,4)
+    label(self,name,x,y+inset,w,top-inset,sz,ink,0,bold)
+    label(self,maker,x,y+top,w-70,h-top-inset,14,dim)
+    y,h=y+top,h-top-inset
+  else
+    local kindW=kind and 104 or 0
+    local mw=min(228,w//4)
+    local mx=right-76-kindW-mw
+    label(self,name,x,y,mx-x-10,h,sz,ink,0,bold)
+    label(self,maker,mx,y,mw-4,h,math.max(14,sz-4),dim)
+    if kind then label(self,kind,mx+mw,y,kindW,h,0,dim,.5) end
+  end
+  label(self,fmt,right-64,y,64,h,14,dim,1,true,"lcd")
+end
+
+local function prepare(item,tags)
+  if item.kind then return end
+  item.display=fxGroups.displayName(item)
   item.kind=classify(item,tags)
   local fields={item.label,item.kind}
   if item.format~="OTHER" then fields[#fields+1]=item.format end
@@ -217,7 +345,7 @@ function fxGroups.results(self,s)
   local stars=table.concat(self.fxStars,"\t")
   if s.results and s.catalog==self.catalog and s.stars==stars and s.recent==col.recent then return end
   local tags=self:fxTags()
-  if s.catalog~=self.catalog then s.tags=tags end
+  if s.catalog~=self.catalog then s.tags,s.variants=tags,nil end
   s.catalog,s.stars,s.recent=self.catalog,stars,col.recent
   s.starred,s.formats,s.makers,s.counts=setOf(self.fxStars),{},{},{}
   s.results,s.names={},col.names

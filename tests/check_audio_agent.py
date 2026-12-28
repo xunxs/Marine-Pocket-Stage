@@ -156,10 +156,80 @@ async def check_loop():
     print("MCP WAV -> agent feedback -> bounded proposal -> select OK")
 
 
+async def check_decisions():
+    from unittest.mock import patch
+    waits, actions, heard = [], [], []
+
+    async def sleep(delay):
+        waits.append(delay)
+
+    async def call(name, **args):
+        if name == "audio_listen":
+            return FakeReply({"round": args["round"]}, wav_bytes())
+        if name == "changes_status":
+            return {"state": "candidate" if heard else "authorized"}
+        if "stop" in args or "select_round" in args:
+            actions.append(args)
+            return {"state": "cancelled" if args.get("stop") else "compared"}
+        return {"state": "rendering", "retry_after_ms": 2000}
+
+    class Client:
+        def analyze(self, wav, context):
+            heard.append(context["round"])
+            return Feedback("continue", (-1.,)) if context["remaining_rounds"] else last
+
+    for last in (Feedback("continue", (-2.,)), Feedback("stop", select_round=1),
+                 Feedback("select", select_round=0), Feedback("select", select_round=1),
+                 Feedback("select", select_round=2), Feedback("select")):
+        waits.clear()
+        actions.clear()
+        heard.clear()
+        with (patch("audio_agent.asyncio.sleep", sleep),
+              patch("audio_agent.perf_counter", lambda: sum(waits), create=True)):
+            try:
+                await run_listen_adjust(call, {"plan_id": "p", "idempotency_key": "k"}, Client(),
+                                        ranges=[[-6, 3]], max_rounds=1)
+            except AudioAgentError as exc:
+                assert last.decision == "select" and last.select_round in (None, 2)
+                assert str(exc) == "AUDIO_MODEL_ROUND_OUT_OF_RANGE"
+            else:
+                assert last.decision != "select" or last.select_round in (0, 1)
+        assert heard == [0, 1] and waits == [2., 2.] and len(actions) == 1
+        if last.decision == "select" and last.select_round in (0, 1):
+            assert actions[0]["select_round"] == last.select_round
+        else:
+            assert actions[0]["stop"] and "select_round" not in actions[0]
+    print("Last review, explicit choice only, invalid feedback, stop and render back-off OK")
+
+
+def check_measurements():
+    from audio_agent import assess_rms
+
+    def compare(values, **kw):
+        return assess_rms([-12]*3, values, target_db=.1, tolerance_db=.02, **kw)
+
+    assert compare([-11.9])["status"] == "insufficient"
+    assert compare([-11.9]*3)["status"] == "within"
+    assert compare([-12]*3)["status"] == "below"
+    assert compare([-11.87]*3)["status"] == "above"
+    assert compare([-11.87]*3, previously_met=True, hysteresis_db=.02)["status"] == "within"
+    noisy = compare([-11.9, -11.9, -11.5])
+    assert noisy["candidate"]["mad_db"] == 0 and noisy["status"] == "uncertain"
+    for value in (None, float("inf"), float("nan"), False):
+        try:
+            compare([value]*3)
+        except ValueError:
+            continue
+        raise AssertionError(value)
+    print("Repeated float readings, outlier, hysteresis and silence OK")
+
+
 def main():
+    check_measurements()
     check_http_client()
     check_command_client()
     asyncio.run(check_loop())
+    asyncio.run(check_decisions())
 
 
 if __name__ == "__main__":

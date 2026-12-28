@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """MARINE // POCKET STAGE 3.1 — native REAPER 7 pixel theme and WALTER layout."""
 import os, sys, math, zipfile
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageColor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 import pxfont
 import pan_dial
 import glass
-from stage_art import box, sprite, charm, wings, txt, WINGS, ART
+import strip_controls
+from stage_art import box, sprite, charm, wings, txt, WINGS, card_portrait
 
 OUT = os.path.join(ROOT, 'build', 'theme')
 UI = os.path.join(OUT, 'MarinePocketStage')
@@ -110,8 +111,8 @@ def disc(d, cx, cy, r, ink):
 # Native panel surfaces. Pink guides protect motifs through REAPER's 9-slice scaling.
 def shell(w, h, sel=False, master=False):
     im, d = new(w,h)
-    box(d,3,4,w-4,h-5,'#bfacd2',6)
-    box(d,1,1,w-3,h-5,'#997ac0' if sel else '#bcacce',6)
+    box(d,3,4,w-4,h-5,'#B4C1DF',6)
+    box(d,1,1,w-3,h-5,'#B985BA' if sel else '#A6B7DF',6)
     box(d,2,2,w-5,h-7,'#fffdfc',5)
     box(d,3,4,w-7,h-10,'#fff7ed' if sel else '#f9f4fb',4)
     box(d,6,h-8,w-13,2,'#f8c9b6' if sel else '#e4d9f2',1)
@@ -144,8 +145,8 @@ def build_tcp_classic(sel=False):
 def build_tcp(sel=False):
     """To. Jealousy window card. Pink-guide edges are outside the visible art."""
     w,h=300,94
-    im,d=new(w,h,'#e4dae9')
-    box(d,3,3,w-4,h-4,'#c8b6d9',8)
+    im,d=new(w,h,'#D9E1F4')
+    box(d,3,3,w-4,h-4,'#B3C3E5',8)
     # Draw a single variable-opacity window silhouette, with no track tint in the gutters.
     mask=Image.new('L',(w,h))
     md=ImageDraw.Draw(mask)
@@ -181,10 +182,10 @@ def build_tcp(sel=False):
     R(d,11,59,w-43,1,WHITE)
     glass.title(im,tcp=True,selected=sel)
     # Preserve the height, width and hit area of the meter, as well as the PAN row.
-    box(d,w-25,5,18,h-13,'#b4a4ce',5)
-    box(d,w-24,6,16,h-15,'#fffdff',4)
-    box(d,w-23,7,14,h-17,'#dfd4e8',3)
-    glass.well(im,w-23,7,14,h-17)
+    box(d,w-25,5,18,h-13,'#93add6',5)
+    box(d,w-24,6,16,h-15,'#ffffff',4)
+    box(d,w-23,7,14,h-17,'#d8e7fd',3)
+    R(d,w-21,h-10,10,1,'#b5c7ed')
     guides(im,L=14,R_=31,T=61,B=11)
     save(im,'tcp_bgsel.png' if sel else 'tcp_bg.png')
 
@@ -194,11 +195,11 @@ def tcp_name_veil():
     save(Image.new('RGBA',(17,17)),'tcp_namebg.png')
     im,d=new(176,26)
     for x in range(1,175):
-        t=min(1,(x-1)/85)
-        alpha=round(178*t*t*(3-2*t))
+        t=min(1,(x-1)/76)
+        alpha=round(193*t*t*(3-2*t))
         for y in range(1,25):
             edge=min(1,y/5,(25-y)/5,(175-x)/6)
-            im.putpixel((x,y),(255,253,255,round(alpha*edge)))
+            im.putpixel((x,y),(237,243,255,round(alpha*edge)))
     guides(im,4,7,6,6)
     save(im,'marine_name_mist.png')
 
@@ -209,9 +210,7 @@ def sticker_and_labels():
             box(d,0,0,44,24,'#ee8cae',6)
             box(d,1,1,42,22,WHITE,5)
             # Native WALTER art occupies a dedicated bottom-row slot, with no hit target.
-            wink=Image.open(ART/'marine_cards'/'wink_v.png').convert('RGB')
-            tile=wink.resize((40,20), Image.Resampling.LANCZOS, box=(14,70,164,145))
-            im.paste(tile,(2,2))
+            im.paste(card_portrait(40,20),(2,2))
             sprite(d,'spark',0,3,'#ffc456')
             sprite(d,'heart5',39,17,'#e46190')
         else:
@@ -233,7 +232,9 @@ def sticker_and_labels():
         box(d,2,2,13,13,face,3)
         R(d,5,14,7,1,(255,255,255,160))
         if name.startswith('tcp_idxbg') or name.endswith('_label'):
-            glass.readout(im)
+            glass.readout(im,gold=name in ('tcp_idxbg_sel','mcp_master_vol_label'))
+        elif name.startswith('transport_'):
+            glass.readout(im,gold=name=='transport_bpm_bg',recessed=name=='transport_status_bg')
         guides(im,6,6,6,6)
         save(im,name+'.png')
 
@@ -242,10 +243,9 @@ def build_mcp(name,W=84,H=320,sel=False,master=False):
     glass.title(im,selected=sel,master=master)
     if master:
         R(d,6,2,W-13,3,YELLOW_S)
-        card=Image.open(ART/'marine_cards'/'wink_v.png').convert('RGB')
         box(d,8,32,52,46,'#bca2d7',6)
         box(d,9,33,50,44,WHITE,5)
-        im.paste(card.resize((46,40),Image.Resampling.LANCZOS,box=(0,22,207,202)),(11,35))
+        im.paste(card_portrait(46,40),(11,35))
         sprite(d,'spark',5,29,'#ffc549')
         sprite(d,'spark',54,67,'#ff87ac')
         badge=Image.open(os.path.join(HERE,'marine_logo_badge.png')).convert('RGBA')
@@ -258,9 +258,9 @@ def build_mcp(name,W=84,H=320,sel=False,master=False):
     # Leave open space around the dial. Its complete artwork lives in the PAN sprite.
     # Two long inset wells. The middle is the only elastic region.
     for x,width in ([(10,34),(45,62)] if master else [(14,30),(47,20)]):
-        box(d,x,112,width,H-140,'#e5dbee',5)
-        box(d,x+1,113,width-2,H-142,'#fffafd',4)
-        box(d,x+2,114,width-4,H-145,'#f4eef9',3)
+        box(d,x,112,width,H-140,'#c6d4f1',5)
+        box(d,x+1,113,width-2,H-142,'#ffffff',4)
+        box(d,x+2,114,width-4,H-145,'#e6f0ff',3)
         glass.well(im,x+2,114,width-4,H-145)
     for x in (7,W-13):
         if not master: sprite(d,'heart5',x,H-21,'#dc91ae' if sel else '#cebcdf')
@@ -336,67 +336,13 @@ def knob_assets(night):
 def build_item_buttons():
     for name, image in knob_assets(False):
         save(image,name)
-    for typ, label in [('mute','M'),('fx','FX'),('note',None),('env',None),('lock',None)]:
-        for active in (False,True):
-            states=[]
-            for i in range(3):
-                im,d=new(14,14)
-                outline='#ba709c' if active or i else '#ac98c5'
-                fill=('#7662a9' if typ=='mute' else '#b8507e') if active else ('#fff9fb','#ffe0ef','#e0d3fa')[i]
-                ink=WHITE if active else '#644e83'
-                box(d,0,0,14,14,outline,3)
-                box(d,1,1,12,12,fill,2)
-                if label:
-                    txt(d,label,(14-pxfont.measure(label))//2,3+(i==2),1,ink)
-                elif typ=='note':
-                    sprite(d,'note',3,3,ink)
-                elif typ=='lock':
-                    d.arc((4,2,9,9),180,350 if active else 275,fill=ink)
-                    box(d,3,6,8,5,ink,1)
-                else:
-                    d.line((2,9,5,5,9,8,11,4),fill=ink)
-                    box(d,4,4,3,3,ink,0)
-                states.append(im)
-            strip=tri3_states(*states)
-            base='item_'+typ+('_on' if active else '_off')
-            save(strip,base+'.png')
-            save(strip.resize((84,28),Image.Resampling.NEAREST),base+'_hidpi.png')
+    for name, image in strip_controls.item_buttons(False).items():
+        save(image,name)
+
 
 def build_scrollbar():
-    # Native REAPER composite, 17px strips. Preserve the centre grip in both orientations.
-    im,d=new(204,238,'#e7dff0')
-    for i in (0,1):
-        col=('#e9e1f2','#f5ddec')[i]
-        R(d,0,i*17,204,17,col)
-        R(d,170+17*i,37,17,201,col)
-    for x,n in [(0,14),(190,14)]: R(d,x,35,n,1,MAGENTA)
-    for x,n in [(0,12),(77,13),(155,12)]: R(d,x,89,n,1,MAGENTA)
-    for y,n in [(37,14),(224,14)]: R(d,168,y,1,n,MAGENTA)
-    for y,n in [(91,12),(158,13),(226,12)]: R(d,52,y,1,n,MAGENTA)
-    for i in range(3):
-        rim=['#a999c9','#d485aa','#a95189'][i]
-        base=['#c8bce9','#fbb3cb','#ea8bb4'][i]
-        for vert in (False,True):
-            x,y,w,h=(17*i+3,93,11,143) if vert else (2,37+17*i+3,163,11)
-            box(d,x,y,w,h,rim,4)
-            box(d,x+1,y+1,w-2,h-2,base,3)
-            R(d,x+1 if vert else x+4,y+4 if vert else y+1,1 if vert else w-8,h-8 if vert else 1,'#fdf6ff')
-            sprite(d,'heart',x+w//2-3,y+h//2-3,WHITE)
-        for j in range(6):
-            x,y=116+i*17,121+j*20
-            box(d,x+1,y+1,15,15,rim,4)
-            box(d,x+2,y+2,13,13,'#fffaff' if i==0 else base,3)
-            cx,cy=x+8,y+8
-            ink='#705895' if i!=2 else WHITE
-            if j<4:
-                for k in range(-3,4):
-                    a=abs(k)-1
-                    xx,yy=[(k,a),(a,k),(-a,k),(k,-a)][j]
-                    R(d,cx+xx,cy+yy,2 if j in (1,2) else 1,2 if j in (0,3) else 1,ink)
-            else:
-                R(d,cx-3,cy,7,1,ink)
-                if j==4: R(d,cx,cy-3,1,7,ink)
-    save(im,'scrollbar.png')
+    save(strip_controls.scrollbar(False),'scrollbar.png')
+
 
 def build_meters():
     import mixer
@@ -437,13 +383,13 @@ def build_rail_v(name, W=22, H=36):
     save(im, name)
 
 # ============================================================================ soft rounded capsule fader thumbs
-def build_thumb(name, W, H, body, border, grip):
+def thumb_image(W, H, body, border, grip, night=False):
     im, d = new(W, H, (0, 0, 0, 0))
     # rounded capsule border
     pill_h(d, 0, 0, W - 1, H - 2, 3, border)
     # rounded capsule fill
     pill_h(d, 1, 1, W - 2, H - 3, 2, body)
-    glass.thumb(im,gold=body==YELLOW_S)
+    glass.thumb(im,gold=body==YELLOW_S,night=night)
     # subtle center grip line (cream-white, not black!)
     gy = (H - 1) // 2
     if W >= 20:
@@ -453,8 +399,10 @@ def build_thumb(name, W, H, body, border, grip):
     else:
         sprite(d,'heart',W//2-4,gy-2,'#df749c')
         sprite(d,'heart',W//2-4,gy-3,WHITE)
-    save(im, name)
+    return im
 
+def build_thumb(name, W, H, body, border, grip):
+    save(thumb_image(W,H,body,border,grip),name)
 def dpi_theme_assets():
     """Write high-DPI copies of the small native fader controls.
 
@@ -510,14 +458,6 @@ def build_knob(name, S=24, body=(202, 200, 244, 255), hi=WHITE, sh=INDIGO_L, bor
     disc(d, c, c, 1, border)
     save(im, name)
 
-def tri3(im):
-    """REAPER track/transport button images are 3x wide (normal / hover / pressed)."""
-    w, h = im.size
-    out = Image.new('RGBA', (w * 3, h), (0, 0, 0, 0))
-    for i in range(3):
-        out.paste(im, (i * w, 0))
-    return out
-
 def tri3_states(im_n, im_h, im_p):
     w, h = im_n.size
     out = Image.new('RGBA', (w * 3, h), (0, 0, 0, 0))
@@ -563,59 +503,87 @@ def icon_rec(d, w, h, ink):
     ring(d, cx, cy, 4, ink)
     disc(d, cx, cy, 1, ink)
 
-def icon_rec_on(d, w, h, ink):
-    cx, cy = w // 2, h // 2
-    disc(d, cx, cy, 4, ink)
-    R(d, cx - 2, cy - 2, 2, 2, PINK_LL)
-
 def icon_phase(d, w, h, ink):
     cx, cy = w // 2, h // 2
     ring(d, cx, cy, 4, ink)
     for i in range(-4, 5):
         d.point((cx + i, cy + i), fill=ink)
 
+# Track controls have a single 2x master. WALTER still owns the original
+# 20/22/24-unit slots, including the mouse hit boxes at fractional scaling.
+TRACK_KEYS = {
+    'track_'+action+'.png' for action in (
+        'recarm_off', 'recarm_on', 'mute_off', 'mute_on', 'solo_off', 'solo_on',
+        'fx_off', 'fx_norm', 'fx_empty', 'io', 'env', 'phase_norm', 'phase_inv')
+} | {'mcp_'+action+'.png' for action in ('mute_off','solo_off','fx_empty','recarm_off')}
+
+# Ink, face, edge and lip. A single palette serves the track and mixer strips.
+TRACK_COLORS = {
+    'key':   ('#353C7A','#EFF4FF','#8F9CD4','#757FB6'),
+    'rose':  ('#9B2F60','#FFF0F7','#E99ABB','#C66A99'),
+    'empty': ('#685877','#EFEDF5','#D6CDE2','#AFA4C6'),
+    'fx':    ('#393979','#B5D1FF','#9E99DB','#7677B9'),
+    'mute':  ('#FFFFFF','#5852A6','#5546A2','#443B88'),
+    'solo':  ('#493243','#FFDA42','#E6B02D','#C08B24'),
+    'armed': ('#6C103A','#FF94B8','#EC6795','#BB4474'),
+    **glass.toolbar_palette(False),
+}
+NIGHT_COLORS = {
+    'key':   ('#DCE4FF','#2F3856','#818BB3','#141826'),
+    'rose':  ('#FFB2D1','#472B48','#B86D97','#22152C'),
+    'empty': ('#BBC6E8','#2F3650','#566185','#141826'),
+    'fx':    ('#F5F6FF','#40528B','#849EE9','#273061'),
+    'mute':  ('#282943','#E0DCFF','#C1BAF3','#655F96'),
+    'solo':  ('#4A2536','#FFDA70','#F4C973','#896839'),
+    'armed': ('#FFF3F8','#A32B5C','#F383AF','#702545'),
+    **glass.toolbar_palette(True),
+}
+
+
+def track_key(name, night=False):
+    panel, mode = name[:-4].split('_', 1)
+    action = mode.split('_')[0]
+    role = {
+        'recarm_off':'rose', 'recarm_on':'armed', 'phase_inv':'armed',
+        'mute_on':'mute', 'solo_on':'solo', 'fx_norm':'fx',
+        'fx_empty':'empty' if panel == 'mcp' else 'rose',
+    }.get(mode, 'key')
+    colors = (NIGHT_COLORS if night else TRACK_COLORS)[role]
+    text = {'mute':'M', 'solo':'S', 'fx':'FX', 'io':'I/O', 'env':'ENV'}.get(action)
+    w = {'io':22, 'env':24}.get(action, 20)
+    frames = []
+    for state in range(3):
+        im, ink = glass.plate((w*2,40), colors, state, night=night)
+        dy = int(state == 2)
+        if text:
+            pxfont.draw(None, ImageDraw.Draw(im), text, w-pxfont.measure(text), 12+dy, 2, ink)
+        else:
+            # Reuse the original pixel ring and polarity silhouettes.
+            symbol, draw = new(w,20)
+            if mode == 'recarm_on':
+                disc(draw,w//2,9,4,ink)
+            else:
+                (icon_rec if action == 'recarm' else icon_phase)(draw,w,19,ink)
+            im.alpha_composite(symbol.resize(im.size, Image.Resampling.NEAREST), (0,dy))
+        frames.append(im)
+    return tri3_states(*frames)
+
+
 def build_track_buttons():
-    def btn(name, w, h, fill, glyph=None, ink=PLUM, icon=None, border=BORDER_ROSE, sh=(214, 198, 224, 255)):
-        hv_fill = (255, 248, 250, 255) if fill == CREAM_L else fill
-        pr_fill = CREAM_D if fill == CREAM_L else fill
-        n  = make_key(w, h, fill, glyph, ink, icon, border, sh, pressed=False)
-        hv = make_key(w, h, hv_fill, glyph, ink, icon, PINK_D, sh, pressed=False, hover=True)
-        pr = make_key(w, h, pr_fill, glyph, ink, icon, BORDER_MAUVE, sh, pressed=True)
-        save(tri3_states(n, hv, pr), name)
-
-    btn('track_recarm_off.png', 20, 20, CREAM_L, icon=icon_rec, ink=PINK_DD, border=BORDER_ROSE, sh=(228, 204, 218, 255))
-    btn('track_recarm_on.png',  20, 20, PINK,    icon=icon_rec_on, ink=WHITE, border=PINK_D, sh=(208, 114, 144, 255))
-    btn('track_mute_off.png',   20, 20, CREAM_L, 'M', PLUM, border=BORDER_LAV)
-    btn('track_mute_on.png',    20, 20, INDIGO,  'M', WHITE, border=INDIGO_D, sh=(72, 70, 126, 255))
-    btn('track_solo_off.png',   20, 20, CREAM_L, 'S', PLUM, border=BORDER_LAV)
-    btn('track_solo_on.png',    20, 20, YELLOW,  'S', INK, border=YELLOW_D, sh=(206, 160, 40, 255))
-    btn('track_fx_off.png',     20, 20, CREAM_L, 'FX', PLUM, border=BORDER_LAV)
-    btn('track_fx_norm.png',      20, 20, PERI,    'FX', INK, border=INDIGO_L, sh=(124, 124, 192, 255))
-    btn('track_fx_empty.png',   20, 20, CREAM_D, 'FX', (136,112,154,255), border=HAIRLINE, sh=(216, 204, 224, 255))
-    btn('track_io.png',         22, 20, CREAM_L, 'I/O', PLUM, border=BORDER_LAV)
-    btn('track_env.png',        24, 20, CREAM_L, 'ENV', PLUM, border=BORDER_LAV)
-    btn('track_phase_norm.png', 20, 20, CREAM_L, icon=icon_phase, ink=PLUM, border=BORDER_LAV)
-    btn('track_phase_inv.png',  20, 20, PINK,    icon=icon_phase, ink=WHITE, border=PINK_D, sh=(208, 114, 144, 255))
-
-# ============================================================================ transport buttons 34x34 (soft pastel!)
-def window_keys():
-    # Give the three real title controls the window-card silhouette.
-    # Keep the previous pale mixer buttons, including their hover and down states.
-    for action,text in [('mute_off','M'),('solo_off','S'),('fx_empty','FX'),('recarm_off',None)]:
-        name='track_'+action+'.png'
-        with Image.open(os.path.join(UI,name)) as base:
-            save(base,'mcp_'+action+'.png')
-            save(base,'Classic/'+name)
-        states=[]
-        for active in (0,1,2):
-            icon=icon_rec if text is None else None
-            pink=text is None or text=='FX'
-            face=('#fff6fc' if not pink else '#ffeff5') if active==0 else ('#fffdfd' if active==1 else '#f4e6f7')
-            ink=(185,68,113) if text is None else ((139,81,125) if pink else (73,65,112))
-            border=('#b46998' if pink else '#8377af') if not active else '#d96194'
-            lip='#efc3d3' if pink else '#dcd7f4'
-            states.append(make_key(20,20,face,text,ink,icon,border,lip,active==2,active==1))
-        save(tri3_states(*states),name)
+    for name in sorted(TRACK_KEYS):
+        save(track_key(name), name)
+    # Classic remains the original soft card layout.
+    for key, text in (('mute_off','M'),('solo_off','S'),('fx_empty','FX'),('recarm_off',None)):
+        frames = []
+        for state in range(3):
+            rec, empty = text is None, text == 'FX'
+            fill = CREAM_D if empty or state == 2 else (255,248,250,255) if state else CREAM_L
+            ink = PINK_DD if rec else (136,112,154,255) if empty else PLUM
+            edge = BORDER_ROSE if rec else HAIRLINE if empty else BORDER_LAV
+            lip = (228,204,218,255) if rec else (216,204,224,255) if empty else None
+            frames.append(make_key(20,20,fill,text,ink,icon_rec if rec else None,
+                                   (edge,PINK_D,BORDER_MAUVE)[state],lip,state==2,state==1))
+        save(tri3_states(*frames),'Classic/track_'+key+'.png')
 
 def icon_home(d, w, h, ink):
     cx, cy = w // 2, h // 2
@@ -638,7 +606,6 @@ def icon_pause(d, w, h, ink):
 def icon_stop(d, w, h, ink):
     cx, cy = w // 2, h // 2
     R(d, cx - 6, cy - 6, 12, 12, ink)
-    R(d, cx - 5, cy - 5, 10, 1, WHITE)
 
 def icon_rec_t(d, w, h, ink):
     cx, cy = w // 2, h // 2
@@ -648,33 +615,64 @@ def icon_rec_t(d, w, h, ink):
 def icon_loop(d, w, h, ink):
     pxfont.draw_sprite(d, 'loop', (w - 9) // 2, (h - 11) // 2, 1, ink)
 
+TRANSPORT = ('home','end','play','play_on','pause','pause_on','stop',
+             'record','record_on','repeat_off','repeat_on','tap')
+
+
+def transport_colors(name,night):
+    colors = NIGHT_COLORS if night else TRACK_COLORS
+    if name=='play_on':
+        return (('#123942','#91EAD9','#65C7BF','#376485') if night else
+                ('#113E52','#8AEBDC','#48B6BC','#388B9B'))
+    if name=='pause_on':
+        return colors['fx']
+    if name=='record_on':
+        return colors['armed']
+    if name=='repeat_on':
+        return colors['mute']
+    if name in ('record','tap'):
+        return colors['rose']
+    return colors['key']
+
+
+def transport_key(name,night):
+    """Draw one resting, hovering and pressed frame at the original button pitch."""
+    action = name.split('_')[0]
+    w,h = (56,26) if name=='tap' else (28 if name=='end' else 34,34)
+    colors = transport_colors(name,night)
+    icon = {'home':icon_home,'end':icon_end,'play':icon_play,'pause':icon_pause,
+            'stop':icon_stop,'record':icon_rec_t,'repeat':icon_loop}.get(action)
+    glyph,d = new(w,h)
+    ink = ImageColor.getrgb(colors[0])
+    if action=='tap':
+        pxfont.draw(None,d,'TAP',(w-pxfont.measure('TAP'))//2,(h-7)//2,1,ink)
+    else:
+        icon(d,w,h,ink)
+    frames = []
+    for state in range(3):
+        cell,_ = glass.plate((w,h),colors,state,transport=True,night=night)
+        cell.alpha_composite(glyph,(0,1 if state==2 else -1))
+        frames.append(cell)
+    return tri3_states(*frames)
+
+
 def build_transport():
-    save(tri3(make_key(34, 34, CREAM_L, icon=icon_home, ink=INK, border=BORDER_LAV, sh=CREAM_D)), 'transport_home.png')
-    save(tri3(make_key(34, 34, CREAM_L, icon=icon_play, ink=INK, border=BORDER_LAV, sh=CREAM_D)), 'transport_play.png')
-    save(tri3(make_key(34, 34, YELLOW,  icon=icon_play, ink=INK, border=YELLOW_D, sh=YELLOW_D)), 'transport_play_on.png')
-    save(tri3(make_key(34, 34, CREAM_L, icon=icon_pause, ink=INK, border=BORDER_LAV, sh=CREAM_D)), 'transport_pause.png')
-    save(tri3(make_key(34, 34, MIST,    icon=icon_pause, ink=INK, border=INDIGO_L, sh=INDIGO_L)), 'transport_pause_on.png')
-    save(tri3(make_key(34, 34, CREAM_L, icon=icon_stop, ink=INK, border=BORDER_LAV, sh=CREAM_D)), 'transport_stop.png')
-    save(tri3(make_key(34, 34, CREAM_L, icon=icon_rec_t, ink=PINK_D, border=BORDER_ROSE, sh=CREAM_D)), 'transport_record.png')
-    save(tri3(make_key(34, 34, PINK,    icon=icon_rec_t, ink=WHITE, border=PINK_D, sh=PINK_D)), 'transport_record_on.png')
-    save(tri3(make_key(34, 34, CREAM_L, icon=icon_loop, ink=PLUM, border=BORDER_LAV, sh=CREAM_D)), 'transport_repeat_off.png')
-    save(tri3(make_key(34, 34, PERI,    icon=icon_loop, ink=INK, border=INDIGO_L, sh=INDIGO_L)), 'transport_repeat_on.png')
-    save(tri3(make_key(28, 34, CREAM_L, icon=icon_end, ink=INK, border=BORDER_LAV, sh=CREAM_D)), 'transport_end.png')
-
-    save(tri3_states(*[make_key(56,26,c,'TAP',INK,border=BORDER_ROSE,pressed=(i==2))
-                        for i,c in enumerate([PINK_LL,PINK_L,PINK])]), 'transport_tap.png')
-
+    for name in TRANSPORT:
+        save(transport_key(name,False), 'transport_'+name+'.png')
     save(transport_plate(),'transport_bg.png')
 
 
-def transport_plate():
+def transport_plate(night=False):
     w,h=1060,48
-    im,d=new(w,h,'#efe7f7')
+    top,base,edge,foot = (((40,50,80),(26,33,55),(79,97,140),(16,21,39))
+                          if night else
+                          ((250,252,255),(224,235,255),(255,255,255),(165,181,222)))
+    im,d=new(w,h,base)
     for y in range(1,h-1):
-        t=y/(h-1)
-        R(d,1,y,w-2,1,(255-int(16*t),246-int(21*t),249-int(8*t),255))
-    R(d,1,1,w-2,1,WHITE)
-    R(d,1,h-3,w-2,2,'#dd97b9')
+        R(d,1,y,w-2,1,glass.blend(top,base,y/(h-1)))
+    R(d,1,1,w-2,1,edge)
+    R(d,1,h-3,w-2,1,glass.blend(base,foot,.43))
+    R(d,1,h-2,w-2,1,foot)
     return guides(im,24,24,6,6)
 
 
@@ -688,41 +686,15 @@ def transport_portrait():
     return print_area
 
 
-# ============================================================================ custom flat linear toolbar icons (90x30)
-def make_toolbar_icon(name, draw_fn, on=False):
-    im = Image.new('RGBA', (90, 30), (0, 0, 0, 0))
-    for state in range(3):
-        cell = Image.new('RGBA', (30, 30), (0, 0, 0, 0))
-        d = ImageDraw.Draw(cell)
-        ox = state * 30
-        if on:
-            # tactile strawberry-pink keycap with 2px bottom shadow thickness
-            pill_h(d, 2, 2, 27, 27, 5, BORDER_ROSE if state == 0 else PINK_D)
-            pill_h(d, 3, 3, 26, 26, 4, PINK_LL if state != 2 else PINK_L)
-            if state != 2:
-                R(d, 6, 3, 18, 1, (255, 255, 255, 230))
-                R(d, 5, 25, 20, 2, (226, 152, 178, 255))
-            ink = RASPBERRY
-        else:
-            if state == 0:
-                # Pocket Stage tactile pearl-white capsule keycap sitting on #E4DAE9!
-                pill_h(d, 2, 2, 27, 27, 5, (196, 182, 212, 255))
-                pill_h(d, 3, 3, 26, 26, 4, (249, 246, 252, 255))
-                R(d, 6, 3, 18, 1, (255, 255, 255, 255))
-                R(d, 5, 25, 20, 2, (218, 204, 228, 255))
-            elif state == 1:
-                pill_h(d, 2, 2, 27, 27, 5, PINK_D)
-                pill_h(d, 3, 3, 26, 26, 4, WHITE)
-                R(d, 6, 3, 18, 1, (255, 255, 255, 255))
-                R(d, 5, 25, 20, 2, (228, 206, 222, 255))
-            elif state == 2:
-                pill_h(d, 2, 2, 27, 27, 5, BORDER_ROSE)
-                pill_h(d, 3, 3, 26, 26, 4, PINK_LL)
-            ink = INDIGO if state != 2 else RASPBERRY
-        glass.key(cell,inset=2,pressed=state==2,hover=state==1)
-        draw_fn(d, ink)
-        im.paste(cell, (ox, 0))
-    save(im, name)
+# The native toolbar reads the matching DPI directory directly. Rasterise the
+# rim at the final size and keep each pixel of the original icon on its grid.
+def toolbar_key(name, dpi, night=False):
+    draw_fn, on = TOOLBAR[name]
+    colors = (NIGHT_COLORS if night else TRACK_COLORS)['on' if on else 'tool']
+    glyph, d = new(30,30)
+    draw_fn(d, colors[0])
+    return glass.toolbar_strip(glyph,dpi,night,on)
+
 
 def _tb_new(d, c):
     d.rectangle([9, 7, 20, 22], outline=c, width=2)
@@ -824,9 +796,8 @@ def _tb_razor(d, c):
     d.line([(10, 19), (19, 10)], fill=c, width=2)
 
 def _tb_marquee(d, c):
-    # soft tinted marquee box + crisp dashed border + corner dots
-    fill_c = (224, 218, 246, 115) if c == INDIGO else (252, 214, 226, 120)
-    d.rectangle([9, 9, 20, 20], fill=fill_c)
+    # Keep the selection translucent so the dashes stay distinct at night.
+    d.rectangle([9, 9, 20, 20], fill=(*ImageColor.getrgb(c), 16))
     for x in range(8, 22, 3):
         d.line([(x, 8), (min(x + 1, 21), 8)], fill=c, width=2)
         d.line([(x, 21), (min(x + 1, 21), 21)], fill=c, width=2)
@@ -839,50 +810,53 @@ def _tb_ruler_tri(d, c):
     for k in (12, 16, 19):
         d.line([(k, 22), (k, 19)], fill=c, width=1)
 
+TOOLBAR = {
+    'toolbar_new.png': (_tb_new, False),
+    'toolbar_load.png': (_tb_load, False),
+    'toolbar_save.png': (_tb_save, False),
+    'toolbar_projprop.png': (_tb_projprop, False),
+    'toolbar_undo.png': (_tb_undo, False),
+    'toolbar_redo.png': (_tb_redo, False),
+    'toolbar_metro_off.png': (_tb_metro, False),
+    'toolbar_metro_on.png': (_tb_metro, True),
+    'toolbar_xfade_off.png': (_tb_xfade, False),
+    'toolbar_xfade_on.png': (_tb_xfade, True),
+    'toolbar_group_off.png': (_tb_group, False),
+    'toolbar_group_on.png': (_tb_group, True),
+    'toolbar_ripple_off.png': (_tb_ripple, False),
+    'toolbar_ripple_one.png': (_tb_ripple_one, True),
+    'toolbar_ripple_all.png': (_tb_ripple, True),
+    'toolbar_envitem_off.png': (_tb_envitem, False),
+    'toolbar_envitem_on.png': (_tb_envitem, True),
+    'toolbar_grid_off.png': (_tb_grid, False),
+    'toolbar_grid_on.png': (_tb_grid, True),
+    'toolbar_snap_off.png': (_tb_snap, False),
+    'toolbar_snap_on.png': (_tb_snap, True),
+    'toolbar_lock_off.png': (_tb_lock, False),
+    'toolbar_lock_on.png': (_tb_lock, True),
+    'toolbar_relsnap_off.png': (_tb_relsnap, False),
+    'toolbar_relsnap_on.png': (_tb_relsnap, True),
+    'toolbar_filter_off.png': (_tb_filter, False),
+    'toolbar_filter_on.png': (_tb_filter, True),
+    'toolbar_dock_off.png': (_tb_dock, False),
+    'toolbar_dock_on.png': (_tb_dock, True),
+    'toolbar_razor_off.png': (_tb_razor, False),
+    'toolbar_razor_on.png': (_tb_razor, True),
+    'toolbar_marquee_off.png': (_tb_marquee, False),
+    'toolbar_marquee_on.png': (_tb_marquee, True),
+    'toolbar_marqueesel_off.png': (_tb_marquee, False),
+    'toolbar_marqueesel_on.png': (_tb_marquee, True),
+    'toolbar_marquee_cursor_selection_off.png': (_tb_marquee, False),
+    'toolbar_marquee_cursor_selection_on.png': (_tb_marquee, True),
+    'toolbar_ex_off.png': (_tb_ruler_tri, False),
+    'toolbar_ex_on.png': (_tb_ruler_tri, True),
+}
+
+
 def build_toolbar_icons():
-    spec = [
-        ('toolbar_new.png', _tb_new, False),
-        ('toolbar_load.png', _tb_load, False),
-        ('toolbar_save.png', _tb_save, False),
-        ('toolbar_projprop.png', _tb_projprop, False),
-        ('toolbar_undo.png', _tb_undo, False),
-        ('toolbar_redo.png', _tb_redo, False),
-        ('toolbar_metro_off.png', _tb_metro, False),
-        ('toolbar_metro_on.png', _tb_metro, True),
-        ('toolbar_xfade_off.png', _tb_xfade, False),
-        ('toolbar_xfade_on.png', _tb_xfade, True),
-        ('toolbar_group_off.png', _tb_group, False),
-        ('toolbar_group_on.png', _tb_group, True),
-        ('toolbar_ripple_off.png', _tb_ripple, False),
-        ('toolbar_ripple_one.png', _tb_ripple_one, True),
-        ('toolbar_ripple_all.png', _tb_ripple, True),
-        ('toolbar_envitem_off.png', _tb_envitem, False),
-        ('toolbar_envitem_on.png', _tb_envitem, True),
-        ('toolbar_grid_off.png', _tb_grid, False),
-        ('toolbar_grid_on.png', _tb_grid, True),
-        ('toolbar_snap_off.png', _tb_snap, False),
-        ('toolbar_snap_on.png', _tb_snap, True),
-        ('toolbar_lock_off.png', _tb_lock, False),
-        ('toolbar_lock_on.png', _tb_lock, True),
-        ('toolbar_relsnap_off.png', _tb_relsnap, False),
-        ('toolbar_relsnap_on.png', _tb_relsnap, True),
-        ('toolbar_filter_off.png', _tb_filter, False),
-        ('toolbar_filter_on.png', _tb_filter, True),
-        ('toolbar_dock_off.png', _tb_dock, False),
-        ('toolbar_dock_on.png', _tb_dock, True),
-        ('toolbar_razor_off.png', _tb_razor, False),
-        ('toolbar_razor_on.png', _tb_razor, True),
-        ('toolbar_marquee_off.png', _tb_marquee, False),
-        ('toolbar_marquee_on.png', _tb_marquee, True),
-        ('toolbar_marqueesel_off.png', _tb_marquee, False),
-        ('toolbar_marqueesel_on.png', _tb_marquee, True),
-        ('toolbar_marquee_cursor_selection_off.png', _tb_marquee, False),
-        ('toolbar_marquee_cursor_selection_on.png', _tb_marquee, True),
-        ('toolbar_ex_off.png', _tb_ruler_tri, False),
-        ('toolbar_ex_on.png', _tb_ruler_tri, True),
-    ]
-    for nm, fn, on in spec:
-        make_toolbar_icon(nm, fn, on)
+    for dpi in (100, 150, 200):
+        for name in TOOLBAR:
+            save(toolbar_key(name, dpi), name if dpi == 100 else f'{dpi}/{name}')
 
 # ============================================================================ rtconfig (soft borders, clean track meters!)
 RTCONFIG = '''; ============================================================================
@@ -916,14 +890,15 @@ set tcp.size [300 94]
 set tcp.recarm [12 5 20 20 0 0 0 0]
 set marineLuma / + + * trackcolor_r 213 * trackcolor_g 715 * trackcolor_b 72 1000
 custom tcp.custom.nameMist '' 0 '' 'marine_name_mist'
-set tcp.custom.nameMist !trackcolor_valid [0] marineLuma{0}<162 w<145 [30 3 222 24 0 0 1 0] [30 3 178 24 0 0 1 0] [0]
-set tcp.label w<145 [36 5 210 20 0 0 1 0] [36 5 166 20 0 0 1 0]
+; A deeply indented child can lose the FX button. Give its space to the name.
+set tcp.custom.nameMist !trackcolor_valid [0] marineLuma{0}<162 w<92 [30 3 248 24 0 0 1 0] w<145 [30 3 222 24 0 0 1 0] [30 3 178 24 0 0 1 0] [0]
+set tcp.label w<92 [36 5 238 20 0 0 1 0] w<145 [36 5 210 20 0 0 1 0] [36 5 166 20 0 0 1 0]
 set tcp.label.color [59 49 86 255 0 0 0 0]
 set tcp.label.margin [4 0 2 0]
-front tcp.label
 set tcp.mute w<145 [0] [206 5 20 20 1 0 1 0]
 set tcp.solo w<145 [0] [228 5 20 20 1 0 1 0]
 set tcp.fx w<92 [0] [250 5 20 20 1 0 1 0]
+front tcp.label
 set tcp.volume h<54 [0] w<192 [12 35 225 18 0 0 1 0] [12 35 139 18 0 0 1 0]
 ; The whole pan dial is one custom frame. C is the default, A and B share its bounds.
 set tcp.pan h<54 [0] w<192 [242 29 27 27 1 0 1 0] [156 29 27 27 1 0 1 0]
@@ -951,6 +926,26 @@ set tcp.meter.scale.color.lit.bottom [0 0 0 0 0 0 0 0]
 set tcp.meter.scale.color.lit.top [0 0 0 0 0 0 0 0]
 set tcp.meter.scale.color.unlit.bottom [0 0 0 0 0 0 0 0]
 set tcp.meter.scale.color.unlit.top [0 0 0 0 0 0 0 0]
+
+; ---- Envelope controls ----
+; A single row needs 40 more units for parameter modulation and MIDI learn.
+; Right-align the unit before those keys. Keep two-line readings by the fader.
+clear envcp.*
+set envcp.size [300 100]
+set envcp.margin folderdepth<1 [16 0 0 0] +:folderdepth:0 [22 0 0 0]
+set marineEnvFx envcp_type==4 w>202 [1] [0] [0]
+set marineEnvRow h>47 [0] w>242 [1] envcp_type==4 [0] w>202 [1] [0]
+set envcp.hide [273 1 20 20 1 0 1 0]
+set envcp.bypass [253 1 20 20 1 0 1 0]
+set envcp.learn ?marineEnvFx [233 1 20 20 1 0 1 0] [0]
+set envcp.mod ?marineEnvFx [213 1 20 20 1 0 1 0] [0]
+set envcp.arm h>47 [4 25 20 20] ?marineEnvRow [4 1 20 20] [0]
+set envcp.label ?marineEnvRow [28 1 156 20 0 0 1 0] [4 1 245 20 0 0 1 0]
+set envcp.label ?marineEnvFx + envcp.label [0 0 -40 0] envcp.label
+set envcp.fader h<=47 [0] w>202 [28 25 205 20 0 0 .93 0] h>70 [0 45 296 20 0 0 1 0] [0]
+set envcp.value h>47 w>202 [237 25 59 20 .93 0 1 0] [28 25 268 20 0 0 1 0] [0]
+set envcp.value ?marineEnvRow ?marineEnvFx [149 1 60 20 1 0 1 0] [189 1 60 20 1 0 1 0] envcp.value
+set envcp.value.margin ?marineEnvRow [0 0 0 0 1] [0 0 0 0 0]
 
 ; ---- Mixer Control Panel (MCP — spacious 84px cards w/ sleek 14px light meter!) ----
 clear mcp.*
@@ -1028,12 +1023,18 @@ set trans.rate.color [99 78 147 255 0 0 0 0]
 def rgb_int(c):
     return int(c[0]) + (int(c[1]) << 8) + (int(c[2]) << 16)
 
+def theme_color(key, color):
+    # Bit 31 enables these native theme colours. Without col_seltrack2
+    # uncoloured tracks expose the host's system colour through the ramp.
+    value = rgb_int(color)
+    return value - (1 << 31) if key in ('col_main_bg', 'col_seltrack2') else value
+
 def build_theme_file():
     from light_colors import light_colors
     cols = light_colors()
     lines = ["[REAPER]", "ui_img=MarinePocketStage", "ui_img_path=MarinePocketStage", "", "[color theme]"]
     for k, v in cols.items():
-        lines.append('%s=%d' % (k, rgb_int(v)))
+        lines.append('%s=%d' % (k, theme_color(k, v)))
     lines.extend(['timesel_drawmode=139264','itembg_drawmode=196608','col_gridlines1dm=142336','col_gridlines2dm=158720','col_gridlines3dm=167936'])
     open(os.path.join(OUT, 'MarinePocketStage.ReaperTheme'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     open(os.path.join(UI, 'rtconfig.txt'), 'w', encoding='utf-8').write(RTCONFIG + '\n' + pan_dial.layouts() +
@@ -1051,6 +1052,10 @@ def zip_theme():
         # Pan stacks have explicit 100/150/200% variants. REAPER selects the
         # matching folder through misc_dpi_translate instead of resampling the
         # 27px control while the mouse is in a fine-adjust gesture.
+        for sub in ('PanA','PanB'):
+            for panel in ('tcp','mcp'):
+                rel = sub + '/' + panel + '_pan_knob_stack.png'
+                z.write(os.path.join(UI,rel), 'MarinePocketStage/'+rel)
         for dpi in ('150','200'):
             for name in (
                 'gen_panbg_horz.png', 'gen_volbg_horz.png', 'gen_volbg_vert.png',
@@ -1061,15 +1066,22 @@ def zip_theme():
             ):
                 f=os.path.join(UI,dpi,name)
                 if os.path.isfile(f): z.write(f,'MarinePocketStage/'+dpi+'/'+name)
+            for name in TOOLBAR:
+                rel = dpi + '/' + name
+                z.write(os.path.join(UI,rel), 'MarinePocketStage/'+rel)
             for sub in ('','PanA','PanB'):
                 for panel in ('tcp','mcp'):
                     f=panel+'_pan_knob_stack.png'
                     rel=os.path.join(dpi,sub,f) if sub else os.path.join(dpi,f)
                     z.write(os.path.join(UI,rel), 'MarinePocketStage/'+rel.replace('\\','/'))
-    import mixer, piano, deck_button
     from pathlib import Path
+    from src.theme import midnight_theme
     path = Path(zp)
-    path.write_bytes(deck_button.apply(piano.apply(mixer.apply(path.read_bytes(), False), False), False))
+    # Both themes start from the same unmodified WALTER geometry. Applying
+    # mixer.layout to a finished day archive a second time corrupts the chain.
+    raw = path.read_bytes()
+    path.with_name(midnight_theme.N + '.ReaperThemeZip').write_bytes(midnight_theme.create(raw))
+    path.write_bytes(midnight_theme.day_shell(raw))
     return zp
 
 def contact_sheet():
@@ -1102,6 +1114,7 @@ def contact_sheet():
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, ROOT)
     # Clean stale files from UI folder first
     for f in os.listdir(UI):
         if os.path.isfile(os.path.join(UI,f)):
@@ -1139,7 +1152,6 @@ if __name__ == '__main__':
     build_knob('gen_knob_bg_small.png', 26)
     build_knob('gen_knob_bg_large.png', 40)
     build_track_buttons()
-    window_keys()
     build_transport()
     build_toolbar_icons()
     build_theme_file()

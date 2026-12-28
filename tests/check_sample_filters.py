@@ -559,6 +559,8 @@ def check_functional(code):
 def check_24k(code):
     p, h = start(code)
     work, fit = h.work, h.fit
+    # Lupa len() reports raw slots. Ask Lua for the actual visible prefix.
+    row_count = p.rt.eval("function() return #H.work.fileRows end")
 
     def step(dt=.06):
         p.set_state(mx=-200, my=-200, cap=0, ch=0)
@@ -586,12 +588,12 @@ def check_24k(code):
     import time
     t0 = time.perf_counter()
     assert work.setMetaBpmRange(work, "126-130")
-    assert wait(lambda: not work.searchBusy and len(work.fileRows) == 12000, 320)
+    assert wait(lambda: not work.searchBusy and row_count() == 12000, 320)
     cold = time.perf_counter() - t0
     reads1, dirs1 = int(h.fileReads), int(h.dirReads)
     builds = int(work.metaBuilds)
     assert builds == 24000, builds
-    assert len(work.fileRows) == 12000
+    assert row_count() == 12000
     assert reads1 > reads0 and dirs1 > dirs0
     tree = p.rt.eval("function(w) return tostring(w.tree) end")(work)
     max_step = 0.0
@@ -602,13 +604,13 @@ def check_24k(code):
         t = time.perf_counter()
         action()
         for _ in range(200):
-            if not work.searchBusy and len(work.fileRows) == expect:
+            if not work.searchBusy and row_count() == expect:
                 break
             s = time.perf_counter()
             step()
             max_step = max(max_step, time.perf_counter() - s)
         else:
-            raise AssertionError((label, len(work.fileRows), expect))
+            raise AssertionError((label, row_count(), expect))
         elapsed = time.perf_counter() - t
         assert int(h.fileReads) == reads1 and int(h.dirReads) == dirs1, (label, h.fileReads, h.dirReads)
         assert int(work.metaBuilds) == builds, (label, work.metaBuilds)
@@ -629,10 +631,18 @@ def check_24k(code):
     assert int(work.metaBuilds) == builds
 
     # Switching project tempo while NEAR is active only re-runs the cached tree.
+    p.rt.execute("""
+      local tempo=H.work.projectTempo
+      H.tempoReads=0
+      H.work.projectTempo=function(self)
+        H.tempoReads=H.tempoReads+1
+        return tempo(self)
+      end
+    """)
     work.setMetaNear(work, 2)
-    assert wait(lambda: not work.searchBusy and len(work.fileRows) == 12000)
+    assert wait(lambda: not work.searchBusy and row_count() == 12000)
     work.setMetaUnknown(work, False)
-    assert wait(lambda: not work.searchBusy and len(work.fileRows) == 4000)
+    assert wait(lambda: not work.searchBusy and row_count() == 4000)
     work.offsets[3] = 3
     step()
     assert work.offsets[3] == 3
@@ -640,16 +650,18 @@ def check_24k(code):
     t = time.perf_counter()
     for _ in range(120):
         step()
-        if not work.searchBusy and len(work.fileRows) == 2400:
+        if not work.searchBusy and row_count() == 2400:
             break
     else:
-        raise AssertionError(("tempo", len(work.fileRows)))
+        raise AssertionError(("tempo", row_count()))
     tempo_time = time.perf_counter() - t
     assert work.offsets[3] == 3, work.offsets[3]
     assert int(h.fileReads) == reads1 and int(h.dirReads) == dirs1
     assert int(work.metaBuilds) == builds
     assert p.rt.eval("function(w) return tostring(w.tree) end")(work) == tree
     assert tempo_time < 2.5
+    # The visible page polls tempo changes. Candidate rows share a snapshot.
+    assert 0 < h.tempoReads < 600, h.tempoReads
     assert "~139 2%" in [a[1] for a in work.rackText.values()]
     print(f"OK: 24k paths cold {cold:.2f}s, cached filter {warm:.3f}s, tempo {tempo_time:.3f}s, max frame {max_step:.3f}s")
 

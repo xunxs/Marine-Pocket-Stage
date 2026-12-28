@@ -1,5 +1,5 @@
--- MARINE 5.0.1 • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 5.0.1"
+-- MARINE 5.1.0-preview.4 • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 5.1.0-preview.4"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -87,7 +87,7 @@ local function install()
   local osname = r.GetOS()
   local mac = osname == "macOS-arm64" or osname:sub(1,3) == "OSX"
   if not ((platform == "Win64" and osname == "Win64") or (platform == "macOS" and mac)) then
-    error("请下载对应系统的 Native 安装包。当前包适用于 " .. platform, 0)
+    error("请下载对应系统的 主题安装包。当前包适用于 " .. platform, 0)
   end
   if r.GetPlayState() ~= 0 or r.GetExtState(ns, "deckRunning") == "1" then
     error("请先停止播放或录音，并退出掌机再运行 Install.lua。4.5 及以上版本若已隐藏，请先唤回，再按住 Shift 点击掌机画面右上角的 ×。", 0)
@@ -103,7 +103,7 @@ local function install()
     local path, size, crc = table.unpack(entry)
     local data = read(src .. path)
     if not data or #data ~= size or crc32(data) ~= crc then
-      error("安装包缺失或损坏，请完整解压 Native 包后重试。\n" .. path, 0)
+      error("安装包缺失或损坏，请完整解压 主题安装包后重试。\n" .. path, 0)
     end
     queue(path, data)
   end

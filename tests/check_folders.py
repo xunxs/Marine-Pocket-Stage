@@ -16,6 +16,18 @@ def check(folder, stem):
         assert "set tcp.recarm folderstate>0 w<72 [0] [26 4 20 20 0 0 0 0] ." in layout
         assert "set mcp.folder folderstate>0 [7 86 18 18 0 0 0 0] [0]" in layout
         assert "front tcp.foldercomp" in layout
+        # A later general rule can put the buttons back on top of the
+        # parent's expanded name field at 92–119 and 145–181 units.
+        for control, width in (("mute",182), ("solo",182), ("fx",120)):
+            rules = [s for s in layout if s.startswith(f"set tcp.{control} ")]
+            assert rules[-1] == f"set tcp.{control} folderstate>0 w<{width} [0] . .", rules
+        assert any(s.startswith("set tcp.custom.nameMist folderstate>0 ") and
+                   "w<120 [30 3 250" in s and "w<182 [30 3 222" in s for s in layout)
+        # Children keep a name when the final FX key disappears. With a
+        # 300-unit base, 36+238 leaves four units before the meter at 278.
+        assert any(s.startswith("set tcp.label w<92 [36 5 238 ") for s in layout)
+        assert any(s.startswith("set tcp.custom.nameMist !trackcolor_valid ") and
+                   "w<92 [30 3 248 " in s for s in layout)
         # REAPER reads this marker instead of mcp_fcomp_* when the user
         # hasn't enabled clickable folder icons in the mixer.
         path = stem + "/mcp_folder_on.png"

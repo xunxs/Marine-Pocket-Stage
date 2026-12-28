@@ -12,7 +12,7 @@ local audioExt={wav=true,wave=true,flac=true,aif=true,aiff=true,mp3=true,ogg=tru
                 opus=true,m4a=true,wv=true,caf=true,mp2=true,w64=true}
 
 local separators={}
-for c in (" \t\r\n_-./\\()[]{},;:!?@&|~=*+<>\"'`^$%"):gmatch(".") do separators[c]=true end
+for c in (" \t\r\n_-./\\()[]{},;:!?@&|~=*+<>\"'`^$%"):gmatch(".") do separators[c:byte()]=true end
 
 local function words(s)
   if type(s)~="string" then return "" end
@@ -29,24 +29,27 @@ sampleMetadata.kind=kind
 sampleMetadata.MIN_BPM,sampleMetadata.MAX_BPM=MIN_BPM,MAX_BPM
 sampleMetadata.MIN_BARS,sampleMetadata.MAX_BARS=MIN_BARS,MAX_BARS
 
-local function tokenize(s)
-  local out,i,n={},1,#s
+local function tokenize(s,out)
+  out=out or {}
+  local i,n,count=1,#s,0
   while i<=n do
-    local c=s:sub(i,i)
+    local c=s:byte(i)
     if separators[c] then i=i+1
     else
-      local j=i
+      local j=i+1
       while j<=n do
-        local cj=s:sub(j,j)
+        local cj=s:byte(j)
         if not separators[cj] then j=j+1
-        elseif cj=="." and j>i and j<n and s:sub(j-1,j-1):match("%d") and s:sub(j+1,j+1):match("%d") then
+        elseif cj==46 and j<n and s:sub(j-1,j-1):match("%d") and s:sub(j+1,j+1):match("%d") then
           j=j+1
         else break end
       end
-      out[#out+1]=s:sub(i,j-1)
+      count=count+1
+      out[count]=s:sub(i,j-1)
       i=j
     end
   end
+  for j=count+1,#out do out[j]=nil end
   return out
 end
 
@@ -103,11 +106,21 @@ local function pairKey(tok,nextTok)
   return tok.." "..nextTok,letter..acc,mode,letter..normAcc(acc)
 end
 
-local function explicit(result,scope,field,value,raw,valid,info)
+local function explicit(result,scope,field,value,raw,valid,root,mode,canonRoot)
+  -- The index needs only the accepted value per field. nil permits fallback
+  -- to a parent, false marks a same-scope conflict and blocks that fallback.
+  if not result then
+    if not valid then return end
+    if canonRoot then value=canonRoot..(mode=="minor" and "m" or "") end
+    local prev=scope[field]
+    if prev==nil then scope[field]=value
+    elseif prev~=value then scope[field]=false end
+    return
+  end
   local confidence="low"
   if valid then confidence=scope.label=="filename" and "high" or "medium" end
   local o={value=value,raw=raw,source=scope.label,kind="explicit",confidence=confidence}
-  if info then for k,v in pairs(info) do o[k]=v end end
+  if canonRoot then o.root,o.mode,o.canonical=root,mode,canonRoot..mode end
   scope[field][#scope[field]+1]=o
   result.candidates[field][#result.candidates[field]+1]=o
 end
@@ -165,19 +178,19 @@ local function extract(result,scope)
     if not done then
       local raw,root,mode,canonRoot=singleKey(tok)
       if raw then
-        explicit(result,scope,"key",raw,raw,true,{root=root,mode=mode,canonical=canonRoot..mode})
+        explicit(result,scope,"key",raw,raw,true,root,mode,canonRoot)
         done=true
       elseif nextTok then
         raw,root,mode,canonRoot=pairKey(tok,nextTok)
         if raw then
-          explicit(result,scope,"key",raw,raw,true,{root=root,mode=mode,canonical=canonRoot..mode})
+          explicit(result,scope,"key",raw,raw,true,root,mode,canonRoot)
           step,done=2,true
         end
       end
     end
 
     -- Any remaining number is only a low-confidence BPM candidate.
-    if not done and isNumber(tok) then
+    if result and not done and isNumber(tok) then
       local value=tonumber(tok)
       if value>=MIN_BPM and value<=MAX_BPM then bare(result,scope,value,tok) end
     end
@@ -280,6 +293,47 @@ local function parse(name,dir)
     if k then result.kind=k;break end
   end
   return result
+end
+
+-- Sorted neighbours can be in different folders. A build owns one small
+-- set of inherited tags per folder and shares the scratch token buffer.
+function sampleMetadata.indexParser()
+  local scope,previous={tokens={}},{}
+  local function read(text)
+    scope.bpm,scope.key,scope.bars=nil,nil,nil
+    tokenize(text,scope.tokens)
+    extract(nil,scope)
+  end
+  return function(name,rel,out,cache)
+    cache=cache or previous
+    if cache.rel~=rel then
+      cache.bpm,cache.key,cache.bars=nil,nil,nil
+      for _,part in ipairs(splitPath(rel)) do
+        read(part)
+        if scope.bpm~=nil then cache.bpm=scope.bpm end
+        if scope.key~=nil then cache.key=scope.key end
+        if scope.bars~=nil then cache.bars=scope.bars end
+      end
+      cache.rel=rel
+    end
+    read(stripAudioExt(name))
+    local bpm,key,bars=scope.bpm,scope.key,scope.bars
+    if bpm==nil then bpm=cache.bpm end
+    if key==nil then key=cache.key end
+    if bars==nil then bars=cache.bars end
+    -- TSV v1 carries the source and confidence of the first resolved field.
+    local source
+    if bpm then source=scope.bpm and 1 or 2
+    elseif key then source=scope.key and 1 or 2
+    elseif bars then source=scope.bars and 1 or 2
+    else return nil end
+    -- The index builder immediately copies all five scalars into columns.
+    -- Other callers can omit the buffer to retain independent results.
+    out=out or {}
+    out.bpm,out.key,out.bars=bpm or nil,key or nil,bars or nil
+    out.conf,out.src=source,source
+    return out
+  end
 end
 
 sampleMetadata.parse=parse

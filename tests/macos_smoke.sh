@@ -2,11 +2,18 @@
 # Run only on a disposable hosted Mac. All files live under RUNNER_TEMP.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS && -d "$RUNNER_TEMP" ]]
+test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+python3 build_release.py --verify --out build/candidate
+shopt -s nullglob
+packages=(build/candidate/*_Theme_macOS.zip)
+[[ ${#packages[@]} == 1 ]]
+package=${packages[0]##*/}
 probe="$PWD/tests/macos_probe.lua"
 sandbox=$(mktemp -d "$RUNNER_TEMP/Marine.XXXXXX")
 mkdir -p "$sandbox/音乐 & Stage"
-ditto -x -k build/MARINE_5.0.1_Theme_macOS.zip "$sandbox/音乐 & Stage"
-cd "$sandbox/音乐 & Stage/MARINE_5.0.1_Theme_macOS"
+ditto -x -k "${packages[0]}" "$sandbox/音乐 & Stage"
+clang++ -std=c++17 -fobjc-arc -framework Cocoa -framework QuartzCore tests/canvas_mac.mm -o "$sandbox/test-canvas"
+cd -P "$sandbox/音乐 & Stage/${package%.zip}"
 shasum -a 256 -c SHA256SUMS.txt
 test ! -e Profile/LangPack
 test ! -e Profile/reaper-kb.ini
@@ -18,6 +25,7 @@ done
 dylib=Profile/UserPlugins/reaper_marine_canvas.dylib
 lipo "$dylib" -verify_arch arm64 x86_64
 codesign --verify --strict --all-architectures "$dylib"
+"$sandbox/test-canvas" "$PWD/$dylib" "$PWD/Profile"
 for f in Start.command Launch.sh; do test -x "$f"; bash -n "$f"; done
 # Validate argument boundaries and fresh/reused configs with a harmless stand-in.
 fake="$sandbox/Test App.app"
@@ -38,10 +46,16 @@ echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $sandbox
 hdiutil attach -readonly -nobrowse -mountpoint "$sandbox/vol" "$sandbox/reaper.dmg" <<< 'Y'
 ditto "$sandbox/vol/REAPER.app" "$sandbox/REAPER.app"
 hdiutil detach "$sandbox/vol"
+export MARINE_PROBE_PROFILE="$PWD/Profile"
+export MARINE_PROBE_ARCH="$(uname -m)"
 # The probe runs only in this test copy, after the deck has displayed a frame.
 python3 - "$probe" <<'PY'
 from pathlib import Path
-import sys
+import math, struct, sys, wave
+with wave.open("Profile/test-tone.wav", "wb") as tone:
+    tone.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+    tone.writeframes(b"".join(struct.pack("<h", round(3276.7 * math.sin(math.tau * 440 * i / 48000)))
+                              for i in range(48000)))
 p=Path('Profile/Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua')
 s=p.read_text()
 key='        work:dispatch()'
@@ -52,34 +66,35 @@ with Path('Profile/Scripts/__startup.lua').open('a') as f:
 PY
 ./Start.command "$sandbox/REAPER.app" > "$sandbox/host.log" 2>&1 &
 host=$!
+stop_host() {
+  local cmd
+  cmd=$(ps -ww -p "$host" -o command= 2>/dev/null || true)
+  if [[ "$cmd" == *"$sandbox/REAPER.app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]]; then
+    kill -TERM "$host" 2>/dev/null || true
+    for _ in {1..5}; do kill -0 "$host" 2>/dev/null || break; sleep 1; done
+    if [[ "$(ps -ww -p "$host" -o command= 2>/dev/null || true)" == "$cmd" ]]; then
+      kill -KILL "$host" 2>/dev/null || true
+    fi
+    wait "$host" || true
+  fi
+}
+trap stop_host EXIT
 for i in {1..90}; do
-  if [[ -f Profile/probe.log ]] && grep -q '^PASS' Profile/probe.log; then
-    cat Profile/probe.log
-    exit 0
+  if [[ -s Profile/probe.log ]]; then
+    if grep -q '^FAIL ' Profile/probe.log; then break; fi
+    if grep -Fxq 'PASS native REAPER / six tabs' Profile/probe.log; then
+      cat Profile/probe.log
+      kill -0 "$host"
+      exit 0
+    fi
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 15 || "$i" == 33 || "$i" == 55 || "$i" == 78 ]]; then
+  if [[ "$i" == 20 || "$i" == 60 ]]; then
     echo "Waiting for REAPER UI ($i seconds)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
-    ls -1 Profile
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true
-    # A fresh Intel VM may ask to install ReWire even with mixer support off.
-    # Only in this disposable test desktop, decline that optional install.
-    if sample "$host" 1 -file "$sandbox/startup.txt" ; then
-      if [[ ! -f Profile/boot.log && "$(uname -m)" == x86_64 ]] &&
-         grep -q 'doRewireDeviceInstall' "$sandbox/startup.txt" &&
-         grep -q 'AuthorizationCopyRights' "$sandbox/startup.txt"; then
-        echo 'Declining optional ReWire installation on the Intel test desktop.'
-        # Never press Return or grant rights. Recheck the targeted wait before
-        # each retry. Some runners activate the authentication dialog late.
-        if [[ "$i" == 33 ]]; then
-          osascript -e 'tell application "System Events" to keystroke "." using command down' || echo 'Command-period unavailable.'
-        else
-          osascript -e 'tell application "System Events" to key code 53' || echo 'Escape unavailable.'
-        fi
-      else
-        awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
-      fi
+    if sample "$host" 1 -file "$sandbox/startup.txt"; then
+      awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
     fi
   fi
   sleep 1

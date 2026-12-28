@@ -55,7 +55,7 @@ function H.clearPending() H.snapBefore=nil end
 function H.fresh()
   H.version=H.version+1
   H.undo,H.undolog,H.undoStack,H.snapBefore=0,{},{},nil
-  H.log,H.fail={},{}
+  H.log,H.fail,H.sendAttempts={},{},0
   H.ps,H.globalAuto,H.response,H.menu=0,-1,0,nil
   H.ext={A={},B={}}
   H.nextId=1
@@ -140,6 +140,17 @@ function r.GetTrackNumSends(tr,cat)
   if cat==1 then return #(tr.hw or {}) end
   return 0
 end
+local envelopeId=0
+function r.GetSetEnvelopeInfo_String(env,k,_,set)
+  assert(k=="GUID" and not set)
+  return true,env.guid
+end
+function r.CountEnvelopePoints(env) assert(env.guid);return 0 end
+function r.CountAutomationItems(env) assert(env.guid);return 0 end
+function r.GetEnvelopeStateChunk(env)
+  assert(env.guid)
+  return true,"<AUXVOLENV\nACT 0 -1\nARM 0\n>\n"
+end
 function r.GetTrackSendInfo_Value(tr,cat,idx,key)
   assertTrack(tr,"GetTrackSendInfo_Value")
   local s,src=resolveSend(tr,cat,idx)
@@ -163,6 +174,12 @@ function r.GetTrackSendInfo_Value(tr,cat,idx,key)
   elseif key=="I_DSTCHAN" then return s.dstchan or 0
   elseif key=="I_MIDIFLAGS" then return s.midi or 0
   elseif key=="I_SLOT_HINT" then return s.slot==nil and -1 or s.slot
+  elseif key=="P_ENV:<VOLENV" or key=="P_ENV:<PANENV" then
+    if not s[key] then
+      envelopeId=envelopeId+1
+      s[key]={guid=string.format("{00000000-0000-0000-0000-%012d}",envelopeId)}
+    end
+    return s[key]
   elseif key:match("^P_ENV") then return nil
   end
   error("unexpected send attribute "..tostring(key).." cat "..tostring(cat))
@@ -199,6 +216,7 @@ function r.SetTrackSendInfo_Value(tr,cat,idx,key,value)
   return true
 end
 function r.CreateTrackSend(src,dest)
+  H.sendAttempts=H.sendAttempts+1 -- include rejected calls and unlogged no-ops
   assertTrack(src,"CreateTrackSend");assertTrack(dest,"CreateTrackSend")
   assert(src~=dest,"CreateTrackSend same track")
   if H.fail.createSend=="fail" then
@@ -209,8 +227,11 @@ function r.CreateTrackSend(src,dest)
   mark()
   local s={dest=dest,vol=1,pan=0,panlaw=1,mute=0,phase=0,mono=0,mode=0,
     automode=-1,srcchan=0,dstchan=0,midi=0,slot=-1}
+  if H.customDefaults then s.vol,s.pan,s.mode,s.midi=.7,-.25,3,31 end
   src.sends[#src.sends+1]=s
   H.log[#H.log+1]={op="createSend",src=src.id,dest=dest.id,idx=#src.sends-1}
+  if H.fail.createSend=="badIndex" then return -1 end
+  if H.fail.createSend=="neighborIndex" then return 0 end
   return #src.sends-1
 end
 function r.RemoveTrackSend(tr,cat,idx)
@@ -238,6 +259,7 @@ function r.InsertTrackAtIndex(idx,wantDefaults)
   mark()
   local id="N"..H.nextId;H.nextId=H.nextId+1
   local t=newTrack(id,"Track "..(idx+1))
+  if H.fail.output then t.B_MAINSEND=0 end
   table.insert(H.tr,idx+1,t)
   renumber()
   H.log[#H.log+1]={op="insertTrack",idx=idx,id=id}
@@ -247,6 +269,7 @@ function r.InsertTrackInProject(_,idx,flags)
 end
 function r.DeleteTrack(t)
   assertTrack(t,"DeleteTrack")
+  if H.fail.delete then return end
   local idx
   for i,v in ipairs(H.tr) do if v==t then idx=i;break end end
   assert(idx,"DeleteTrack unknown track")
@@ -295,7 +318,7 @@ function r.SetMediaTrackInfo_Value(t,k,v)
       H.log[#H.log+1]={op="setChannelRejected",id=t.id,v=v}
       return false
     end
-    if H.fail.chanNoop then
+    if H.fail.chanNoop or H.fail.restore and v==2 then
       H.log[#H.log+1]={op="setChannelNoop",id=t.id,v=v}
       return true
     end
@@ -304,6 +327,7 @@ function r.SetMediaTrackInfo_Value(t,k,v)
     return true
   elseif k=="B_MAINSEND" then
     assert(v==0 or v==1,"B_MAINSEND must be 0 or 1")
+    if H.fail.output then return true end
     mark();t.B_MAINSEND=v
     H.log[#H.log+1]={op="setMainSend",id=t.id,v=v}
     return true
@@ -357,7 +381,10 @@ function r.GetSet_LoopTimeRange2() return 0,0 end
 function r.GetSetRepeatEx() return 0 end
 function r.GetCursorPosition() return H.pos end
 function r.SetEditCurPos() end
-function r.TrackFX_GetCount() return 0 end
+function r.TrackFX_GetCount(t) return t.fx or 0 end
+function r.TrackFX_GetRecCount(t) return t.recfx or 0 end
+function r.CountTrackMediaItems(t) return t.items or 0 end
+function r.CountTrackEnvelopes(t) return t.env or 0 end
 function r.Track_GetPeakInfo() return 0 end
 function r.GetMasterTrack() return {master=true} end
 function r.GetUserInputs() return true,H.text end
@@ -428,6 +455,51 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert s.open
     step()
 
+    # Simple drag/drop uses the same identity checks but keeps REAPER's defaults.
+    def drag_send(block=None):
+        before = (h.version, h.undo, h.sendAttempts, len(h.log))
+        p.rt.execute("""
+            local w=H.work
+            w:beginDrop("SEND",H.tr[1],nil,"Kick")
+            w.down,w.right,w.cargo.moved,w.dropRow=true,false,true,H.tr[2]
+            w:dropFrame()
+            assert(w.cargo.shownDest==H.tr[2] and w.cargo.shownTrack=="T2")
+        """)
+        assert work.cargo.shownBlock == block
+        assert (h.version, h.undo, h.sendAttempts, len(h.log)) == before
+        work.down = False
+        work.dropFrame(work)
+        assert work.cargo is None
+
+    fresh()
+    h.customDefaults = True
+    drag_send()
+    ordinary = h.tr[1].sends[1]
+    assert work.msg == "SEND OK" and h.undo == h.sendAttempts == 1
+    assert ordinary.dest.id == "T2" and ordinary.srcchan == ordinary.dstchan == 0
+    assert (ordinary.vol, ordinary.pan, ordinary.mode, ordinary.midi) == (.7, -.25, 3, 31)
+    assert len(h.log) == 1 and h.log[1].op == "createSend" and h.log[1].idx == 0
+    drag_send("SEND EXISTS")
+    assert h.sendAttempts == 1
+    assert work.msg == "SEND EXISTS" and h.undo == 1 and len(h.tr[1].sends) == 1
+    p.rt.execute("assert(H.undoLast())")
+    assert len(h.tr[1].sends) == 0
+    h.customDefaults = False
+    for failure in ("fail", "noop", "badIndex"):
+        fresh()
+        h.fail.createSend = failure
+        drag_send()
+        changed = failure == "badIndex"
+        assert work.msg == ("CHECK SEND / UNDO" if changed else "SEND FAILED")
+        assert h.sendAttempts == 1 and h.undo == len(h.tr[1].sends) == int(changed)
+        if work.singlePage:
+            assert work.dropResult.title == work.msg and work.dropResult.good is not True
+        if changed:
+            assert h.undolog[h.undo] == "MARINE - Incomplete send"
+            p.rt.execute("assert(H.undoLast())")
+            assert len(h.tr[1].sends) == 0
+    fresh()
+
     # Layout constants mirrored from pages/routing.lua and rack.lua.
     cx = min(370, max(250, math.floor(W * .265)))
     cw = W - 4 - cx - 6
@@ -465,7 +537,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     txt = blob()
     for want in ("PREVIEW", "SIDECHAIN", "SOURCE", "TARGET", "KICK", "BASS",
                  "SIDECHAIN 3/4", "MAIN 1/2 KEEP", "+1 SEND", "TARGET CH 2 -> 4",
-                 "AUX / KEY INPUT TO 3/4", "READY"):
+                 "TARGET FX RACK / RIGHT-CLICK FX NAME / CHECK TRACK CH 3/4", "READY"):
         assert want in txt, (want, txt)
     # Preview only: no API mutation, no track, channel, send or undo.
     assert h.undo == u and len(h.tr) == trn and len(h.log) == 0
@@ -477,6 +549,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     inf = info(s.plan)
     assert inf.dstPair == "5/6" and inf.requiredChannels == 6 and inf.addChannels == 4
     assert "TARGET CH 2 -> 6" in blob()
+    assert "CHECK TRACK CH 5/6" in blob()
     assert len(h.log) == 0 and h.undo == u
     click(*row_xy(2), response=1)
     assert s.plan.dstChan == 2 and info(s.plan).dstPair == "3/4"
@@ -520,7 +593,8 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     fresh()
     click(sidechain_x, btn_y)
     click(*confirm_xy)
-    assert s.plan is None and work.msg == "SIDECHAIN CREATED  3/4"
+    assert s.plan is None and work.msg == "SEND > TR 02 CH 3/4 / FX RACK / RIGHT-CLICK FX NAME"
+    assert work.target(work).id == "T1"
     t1, t2 = h.tr[1], h.tr[2]
     assert len(t1.sends) == 1 and t2.I_NCHAN == 4 and len(h.tr) == 4
     snd = t1.sends[1]
@@ -563,10 +637,41 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     u = h.undo
     click(sidechain_x, btn_y)
     assert check(s.plan) == "SIDECHAIN EXISTS"
-    assert "BLOCKED: SIDECHAIN EXISTS" in blob()
+    assert "BLOCKED: SEND EXISTS  1/2 > 3/4" in blob()
+    assert "No changes" in blob() and "+1 SEND" not in blob()
     click(*confirm_xy)
-    assert work.msg == "SIDECHAIN EXISTS" and s.plan is not None
+    assert work.msg == "SEND EXISTS  1/2 > 3/4" and s.plan is not None
     assert len(h.tr[1].sends) == 1 and h.undo == u
+    # Offset-level duplicate protection is intentionally stricter than
+    # exact equality. Do not describe a conflicting mapping as a stereo send.
+    old = h.tr[1].sends[1]
+    log_count = len(h.log)
+    for src, dst, text in ((-1, 2, "NO AUDIO"), (1024, 1026, "1 > 3"), (2048, 2, "1-4 > 3-6")):
+        old.srcchan, old.dstchan = src, dst
+        h.version += 1
+        work.rackNext = None
+        step()
+        assert check(s.plan) == "SIDECHAIN EXISTS"
+        assert "BLOCKED: SEND CONFLICT  " + text in blob()
+        assert "Check existing send" in blob() and "SEND EXISTS" not in blob()
+        click(*confirm_xy)
+        assert work.msg == "SEND CONFLICT  " + text and s.plan is not None
+        assert h.undo == u and len(h.log) == log_count
+    # A second source may feed the same pair. Warn only for real overlap,
+    # including a single channel or the tail of a wider receive.
+    click(*row_xy(0), response=3)
+    assert s.plan.srcId == "T3" and s.plan.dstId == "T2"
+    for src, dst, shared in ((0, 2, True), (1024, 1027, True), (2048, 0, True),
+                             (-1, 2, False), (0, 0, False), (0, 4, False)):
+        old.srcchan, old.dstchan = src, dst
+        h.version += 1
+        work.rackNext = None
+        step()
+        assert check(s.plan) is None and "BLOCKED" not in blob()
+        assert ("SHARED INPUT 3/4 / SENDS MIX" in blob()) == shared
+        assert "TARGET FX RACK / RIGHT-CLICK FX NAME / CHECK TRACK CH 3/4" in blob()
+        assert h.undo == u and len(h.log) == log_count
+    old.srcchan, old.dstchan = 0, 2
     step(sidechain_x, btn_y, 0, ch=27)
     assert s.plan is None
     # Ordinary 1/2 send to the same destination is a different route.
@@ -584,7 +689,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     click(*row_xy(2), response=2)
     assert s.plan.dstChan == 4
     click(*confirm_xy)
-    assert work.msg == "SIDECHAIN CREATED  5/6"
+    assert work.msg == "SEND > TR 02 CH 5/6 / FX RACK / RIGHT-CLICK FX NAME"
     assert len(h.tr[1].sends) == 3 and h.tr[2].I_NCHAN == 6
     assert h.tr[1].sends[3].dstchan == 4
     # 5/6 duplicate rejected.
@@ -598,6 +703,23 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert h.tr[2].I_NCHAN == 4 and len(h.tr[1].sends) == 2
     p.rt.execute("H.p=H.work:newRoutePlan('send',H.tr[1],H.tr[1]);H.e=H.work:routePlanCheck(H.p)")
     assert h.e == "SAME TRACK"
+
+    # The shared-input warning is advisory. Switching pairs clears it,
+    # confirming writes only the new send and undo preserves the old one.
+    fresh()
+    p.rt.execute("H.tr[2].I_NCHAN=4; H.addSend(3,2,{dstchan=2})")
+    click(sidechain_x, btn_y)
+    assert "SHARED INPUT 3/4" in blob()
+    click(*row_xy(2), response=2)
+    assert "SHARED INPUT" not in blob() and "READY" in blob()
+    click(*row_xy(2), response=1)
+    assert "SHARED INPUT 3/4" in blob()
+    click(*confirm_xy)
+    assert s.plan is None and h.undo == 1
+    assert h.tr[1].sends[1].dstchan == h.tr[3].sends[1].dstchan == 2
+    p.rt.execute("H.undoLast()")
+    step()
+    assert len(h.tr[1].sends) == 0 and h.tr[3].sends[1].dstchan == 2
 
     # ---- C. FX return track: new track, cancel, undo, existing bus ----
     fresh()
@@ -661,8 +783,9 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert inf.newTrack is False and inf.dstName == "BUS A"
     assert inf.addTracks == 0 and inf.addSends == 1 and inf.addChannels == 0
     assert "EXISTING RETURN OR BUS" in blob()
+    assert "SEND TO FX RETURN" in blob() and "CREATE FX RETURN" not in blob()
     click(*confirm_xy)
-    assert work.msg == "FX RETURN CREATED" and len(h.tr) == 4
+    assert work.msg == "SEND > TR 03 CH 1/2" and len(h.tr) == 4
     t1, t3 = h.tr[1], h.tr[3]
     assert len(t1.sends) == 1 and t1.sends[1].dest.id == "T3"
     assert t1.sends[1].dstchan == 0 and t1.sends[1].srcchan == 0 and t1.sends[1].mode == 0
@@ -730,6 +853,126 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     assert check(s.plan) is None
     click(*cancel_xy)
 
+    # A redraw may reorder or replace sends to the same track. The new row
+    # can only stay highlighted while the same physical edge is present.
+    for case in ("unchanged", "moved", "removed", "replaced", "later"):
+        fresh()
+        h.afterRoute = case
+        p.rt.execute("""
+            local r,t=reaper,H.tr[1]
+            H.tr[2].I_NCHAN=4
+            assert(r.CreateTrackSend(t,H.tr[2])==0)
+            H.neighbor=t.sends[1]
+            H.neighbor.vol,H.neighbor.pan=.375,.25
+            H.replaceEdge=function()
+              local copy={}
+              for k,v in pairs(t.sends[2]) do
+                if not k:find("^P_ENV") then copy[k]=v end
+              end
+              t.sends[2]=copy
+              H.version=H.version+1
+            end
+            local arrange=r.UpdateArrange
+            H.created=nil
+            r.UpdateArrange=function()
+              if #t.sends==2 then
+                r.UpdateArrange=arrange
+                H.created=t.sends[2]
+                if H.afterRoute=="moved" then t.sends[1],t.sends[2]=t.sends[2],t.sends[1]
+                elseif H.afterRoute=="replaced" then H.replaceEdge()
+                elseif H.afterRoute=="removed" then t.sends[2]=nil end
+              end
+              return arrange()
+            end
+        """)
+        step()
+        click(sidechain_x, btn_y)
+        click(*confirm_xy)
+        step()
+        assert h.created.dstchan == 2 and s.plan is None and h.undo == 1
+        assert (h.neighbor.vol, h.neighbor.pan, h.neighbor.dstchan) == (.375, .25, 0)
+        if case in ("unchanged", "moved", "later"):
+            assert s.recent and s.recent.idx == (0 if case == "moved" else 1)
+            h.lit = s.recent.idx
+            assert p.rt.eval("H.tr[1].sends[H.lit+1]==H.created")
+            if case == "later":
+                p.rt.execute("H.replaceEdge()")
+                step()
+                assert s.recent is None
+        else:
+            assert s.recent is None and work.msg == "CHECK SEND / UNDO"
+
+    # The target can vanish in a redraw. Keep the preview's channel change
+    # and do not ask the host for a deleted handle's GUID.
+    fresh()
+    p.rt.execute("""
+        local r,w=reaper,H.work
+        local dst=H.tr[2]
+        local refresh,id=r.UpdateArrange,r.GetTrackGUID
+        function r.UpdateArrange()
+          r.DeleteTrack(dst)
+          r.GetTrackGUID=function(t)
+            assert(t~=dst,"read after target removal")
+            return id(t)
+          end
+        end
+        local res=w:confirmRoutePlan(w:newRoutePlan("sidechain",H.tr[1],dst))
+        r.UpdateArrange,r.GetTrackGUID=refresh,id
+        assert(res and res.index==nil and res.addChannels==2 and H.undo==1)
+    """)
+
+    # Recording and automation can start inside a host setter. An external
+    # return path may roll back our edge, but must survive that rollback.
+    p.rt.execute("""
+        local r,w=reaper,H.work
+        local track,send=r.SetMediaTrackInfo_Value,r.SetTrackSendInfo_Value
+        for _,stage in ipairs({"I_NCHAN","I_DSTCHAN"}) do
+          for _,evt in ipairs({"read","record","source","destination","feedback"}) do
+            H.fresh();w.lock=nil
+            local a,b=H.tr[1],H.tr[2]
+            local mapping=stage=="I_DSTCHAN"
+            if mapping then b.I_NCHAN=4 end
+            local plan=w:newRoutePlan("sidechain",a,b)
+            local at
+            local function interrupt(key)
+              if at or key~=stage then return end
+              if evt=="record" then H.ps=5
+              elseif evt=="source" then a.I_AUTOMODE=3
+              elseif evt=="destination" then b.I_AUTOMODE=4
+              elseif evt=="read" then a.I_AUTOMODE,H.globalAuto=3,1
+              else H.addSend(2,1,{vol=.375,pan=.25}) end
+              at=#H.log
+            end
+            function r.SetMediaTrackInfo_Value(t,k,v)
+              local ok=track(t,k,v);interrupt(k);return ok
+            end
+            function r.SetTrackSendInfo_Value(t,c,i,k,v)
+              local ok=send(t,c,i,k,v);interrupt(k);return ok
+            end
+            local res,why=w:confirmRoutePlan(plan)
+            r.SetMediaTrackInfo_Value,r.SetTrackSendInfo_Value=track,send
+            assert(at)
+            if evt=="read" then
+              assert(res and H.undo==1 and #a.sends==1 and a.sends[1].dstchan==2)
+            else
+              assert(not res and why)
+              for i=at+1,#H.log do
+                local op=H.log[i].op
+                assert(evt=="feedback" and (op=="removeSend" or op=="setChannel"),op)
+              end
+              if evt=="feedback" then
+                local back=b.sends[1]
+                assert(#b.sends==1 and back.dest==a and back.vol==.375 and back.pan==.25)
+                assert(#a.sends==0 and H.undo==0 and b.I_NCHAN==(mapping and 4 or 2))
+              else
+                assert(H.undo==1 and #a.sends==(mapping and 1 or 0) and b.I_NCHAN==4)
+                assert(why=="SEND CLEANUP INCOMPLETE")
+              end
+            end
+          end
+        end
+    """)
+
     # ---- E. Failure rollback: no half-created tracks/channels/sends ----
     fresh()
     u = h.undo
@@ -767,7 +1010,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     p.rt.execute("H.log={}")
     open_sidechain()
     click(*confirm_xy)
-    assert s.plan is None and work.msg == "SIDECHAIN CREATED  3/4"
+    assert s.plan is None and work.msg == "SEND > TR 02 CH 3/4 / FX RACK / RIGHT-CLICK FX NAME"
     assert h.tr[2].I_NCHAN == 4 and len(h.tr[1].sends) == 1 and h.undo == u + 1
     p.rt.execute("H.undoLast()")
     step()
@@ -796,6 +1039,21 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     step(sidechain_x, btn_y, 0, ch=27)
     assert len(h.tr[1].sends) == 0 and h.tr[2].I_NCHAN == 2
 
+    # If the host leaves a widened bus or an orphan return, preserve an
+    # undo point. A cleanup attempt by itself is not proof of restoration.
+    for side, failure in ((True, "H.fail.setSend='I_DSTCHAN';H.fail.restore=true"),
+                          (False, "H.fail.name=true;H.fail.delete=true")):
+        fresh()
+        p.rt.execute(failure)
+        click(sidechain_x if side else return_x, btn_y)
+        click(*confirm_xy)
+        assert work.msg == "SEND CLEANUP INCOMPLETE" and h.undo == 1
+        assert not len(h.tr[1].sends)
+        assert h.tr[2].I_NCHAN == (4 if side else 2) and len(h.tr) == (4 if side else 5)
+        p.rt.execute("H.undoLast()")
+        step(sidechain_x, btn_y, 0, ch=27)
+        assert h.tr[2].I_NCHAN == 2 and len(h.tr) == 4
+
     # New FX return track failures remove the created track and send.
     fresh()
 
@@ -820,6 +1078,7 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
         step()
 
     expect_return_fail("insert", "'noop'", "TRACK CREATE FAILED", ["insertNoop"])
+    expect_return_fail("output", "true", "RETURN OUTPUT FAILED", ["insertTrack", "deleteTrack"])
     expect_return_fail("name", "true", "TRACK NAME FAILED", ["insertTrack", "setNameRejected", "deleteTrack"])
     expect_return_fail("createSend", "'fail'", "SEND FAILED",
                        ["insertTrack", "createSendRejected", "deleteTrack"])
@@ -832,6 +1091,42 @@ function gfx.init(...) init(...);gfx.ext_retina={ratio} end
     p.rt.execute("H.undoLast()")
     step()
     assert len(h.tr) == 4 and len(h.tr[1].sends) == 0
+
+    # Failure can coincide with a hand edit or an unrelated new connection.
+    # Remove our route only. The new track or channels are now in use.
+    p.rt.execute("""
+        local r,w=reaper,H.work
+        local set=r.SetTrackSendInfo_Value
+        for _,event in ipairs({"rename","gain","receive","fx","input","output"}) do
+          H.fresh();w.lock=nil;H.fail.setSend="I_DSTCHAN"
+          local a,b=H.tr[1],H.tr[2]
+          local side=event=="input" or event=="output"
+          local plan=side and w:newRoutePlan("sidechain",a,b)
+            or w:newRoutePlan("return",a,nil,{newTrack=true})
+          local edited,edge
+          function r.SetTrackSendInfo_Value(t,c,i,k,v)
+            if k=="I_DSTCHAN" then
+              edited=side and b or H.tr[5]
+              if event=="rename" then edited.name="manual"
+              elseif event=="gain" then edited.D_VOL=.37
+              elseif event=="fx" then edited.fx=1
+              elseif event=="receive" then edge=H.addSend(2,5,{vol=.37})
+              elseif event=="input" then edge=H.addSend(3,2,{vol=.37,dstchan=2})
+              else edge=H.addSend(2,3,{vol=.37,srcchan=2}) end
+            end
+            return set(t,c,i,k,v)
+          end
+          local ok,err=w:confirmRoutePlan(plan)
+          r.SetTrackSendInfo_Value=set
+          assert(not ok and err=="SEND CLEANUP INCOMPLETE" and H.undo==1)
+          assert(#a.sends==0 and edited and edited==H.tr[side and 2 or 5])
+          if side then assert(b.I_NCHAN==4) end
+          if edge then assert(edge.vol==.37 and H.tr[event=="input" and 3 or 2].sends[1]==edge)
+          elseif event=="rename" then assert(edited.name=="manual")
+          elseif event=="gain" then assert(edited.D_VOL==.37)
+          else assert(edited.fx==1) end
+        end
+    """)
 
     # ---- F. Recording and automation-write guards ----
     fresh()

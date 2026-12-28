@@ -377,6 +377,10 @@ def exercise(script):
     refresh()
     assert monitor_name() == "Pulse_A.wav", monitor_name()
     assert work.compare.candidate.name == "LongTail_B.wav"
+    # Rejected files cannot become the hidden +KEEP / drag selection.
+    assert work.sample.name == work.sampleRow.name == work.compare.candidate.name
+    lua("H.work:keepSampleInBasket(1)")
+    assert work.pageStates.BASKET.slots[1].path == work.compare.candidate.path
     button("CANCEL")
 
     # Offline source cannot start IN MIX.

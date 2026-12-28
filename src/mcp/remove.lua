@@ -72,7 +72,7 @@ local function planRemoval(spec)
     unique(id)
     o=target(id:match("^(t_%x+_%x+)_fx_%x+$"))
     local n=resolveFx(o.t,id)
-    check(n.parent.idx==-1 and not n.kids and n.kind=="fx" and safe(n.name),"PROTECTED_FX")
+    check(n.parent.idx==-1 and not n.kids and n.kind=="fx" and safe(n.sampleTitle or n.name),"PROTECTED_FX")
     stamp(o)
     row={op="fx.delete",fx_ref=id,name=n.name,track_ref=o.id}
     detail="插件 "..encode(n.name).." 及其自动化 · "..caption(o)

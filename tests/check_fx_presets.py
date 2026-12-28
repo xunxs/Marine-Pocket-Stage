@@ -810,6 +810,12 @@ def run():
         h.ps = 4
         settle(1)
         u0, adds0 = h.undos, len(h.adds)
+        step(*point(width - 4 - 7 - 65 + 32, row0))
+        assert work.hover == "RECORDING"
+        step(*point(cx + 55, row0))
+        assert work.hover == "RECORDING"
+        click(cx + 55, row0)
+        assert work.msg == "RECORDING"
         click(width - 4 - 7 - 65 + 32, row0)
         assert h.undos == u0 and len(h.adds) == adds0
         h.ps = 0

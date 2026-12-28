@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """SOFT PASTEL 3-TIER LUMINANCE palette — MARINE // POCKET STAGE (v3.1).
 Clear visual depth hierarchy (NO more "white on white"):
-  Tier 1 (Shell / Toolbar / Dock / Tracklist): #E4DAE9 (misty lavender-gray)
+  Tier 1 (Shell / Toolbar / Dock / Tracklist): #D9E1F4 (blue mist)
   Tier 2 (TCP / MCP cards):                    #F8F2F5 (soft pearl cream)
   Tier 3 (Arrange alternating lanes):          #EFE9F2 / #E7DFEE
 """
@@ -27,7 +27,7 @@ def light_colors():
     PLUM      = (118, 96, 128)   # #766080 muted mauve
     RASPBERRY = (162, 68, 106)   # #A2446A warm berry accent
 
-    BORDER_LAV  = (194, 178, 210) # #C2B2D2 crisp soft frame against #E4DAE9 shell
+    BORDER_LAV  = (194, 178, 210) # #C2B2D2
     BORDER_ROSE = (212, 172, 192) # #D4ACC0 soft dusty rose border
     HAIRLINE    = (216, 204, 224) # #D8CCE0
 
@@ -38,7 +38,7 @@ def light_colors():
     PINK_D  = (222, 128, 156)  # #DE809C
 
     # Tiered neutral / pastel surfaces (THE KEY 3-TIER LADDER!)
-    SHELL     = (228, 218, 233)  # #E4DAE9 Tier 1: outer chrome, toolbar, docker, tracklist
+    SHELL     = (217, 225, 244)  # #D9E1F4
     SHELL_D   = (214, 202, 222)  # #D6CADE recessed scrollbar / inactive dock tab
     CARD      = (248, 242, 245)  # #F8F2F5 Tier 2: pearl-cream TCP / MCP card surface
     CARD_L    = (253, 250, 252)  # #FDFAFC bright control / edit field
@@ -67,18 +67,18 @@ def light_colors():
     RED      = (224, 96, 132)
 
     if __package__:
-        from .mixer import meter_colors
+        from .mixer import meter_colors, slot_colors
         from .piano import piano_colors
     else:
-        from mixer import meter_colors
+        from mixer import meter_colors, slot_colors
         from piano import piano_colors
 
     c = {
-        # ---------------- Tier 1: top level chrome & toolbars (#E4DAE9)
-        'col_main_bg': SHELL, 'col_main_bg2': SHELL, 'col_main_text': INK, 'col_main_text2': INDIGO,
+        # ---------------- Tier 1: top level chrome & toolbars
+        'col_main_bg': SHELL, 'col_main_bg2': SHELL, 'col_main_text': INK, 'col_main_text2': (67,78,129),
         'col_main_textshadow': WHITE, 'col_main_3dhl': WHITE, 'col_main_3dsh': BORDER_LAV,
         'col_main_editbk': CARD_L, 'col_main_resize2': BORDER_LAV, 'col_transport_editbk': CARD_L,
-        'col_toolbar_bg': SHELL, 'col_toolbar_text': INK, 'col_toolbar_text_on': RASPBERRY,
+        'col_toolbar_bg': (222,230,248), 'col_toolbar_text': INK, 'col_toolbar_text_on': RASPBERRY,
         'col_toolbar_frame': BORDER_LAV, 'col_buttonbg': CARD_L,
         'col_trans_bg': SHELL, 'col_trans_fg': INK,
         'ts_lane_bg': (251, 201, 220), 'ts_lane_text': (110, 50, 78),
@@ -87,8 +87,8 @@ def light_colors():
         'toolbararmed_color': PINK, 'autogroup': WHITE, 'activetake_tag': TEAL, 'guideline_color': INDIGO_L,
 
         # ---------------- dockers (recessed Tier 1 so cards pop!)
-        'docker_bg': SHELL, 'docker_selface': CARD, 'docker_shadow': BORDER_LAV,
-        'docker_text': PLUM, 'docker_text_sel': INK, 'docker_unselface': SHELL_D,
+        'docker_bg': (215,224,246), 'docker_selface': (249,252,255), 'docker_shadow': (163,172,210),
+        'docker_text': (69,75,122), 'docker_text_sel': (40,47,104), 'docker_unselface': (202,213,238),
         'col_tracklistbg': SHELL, 'col_mixerbg': SHELL,
         'tcp_list_scrollbar': (204, 190, 218), 'tcp_list_scrollbar_mouseover': PINK,
         'mcp_list_scrollbar': (204, 190, 218), 'mcp_list_scrollbar_mouseover': PINK,
@@ -164,9 +164,7 @@ def light_colors():
         'explorer_grid': HAIRLINE, 'explorer_pitchtext': INK,
         'col_explorer_sel': WHITE, 'col_explorer_seledge': INDIGO_L,
         'io_text': PLUM, 'io_3dhl': WHITE, 'io_3dsh': BORDER_LAV,
-        'mcp_fx_normal': INDIGO, 'mcp_fx_bypassed': YELLOW_D, 'mcp_fx_offlined': RED,
-        'mcp_fxparm_normal': INDIGO, 'mcp_fxparm_bypassed': YELLOW_D, 'mcp_fxparm_offlined': RED,
-        'mcp_sends_normal': PLUM, 'mcp_sends_levels': INDIGO, 'mcp_sends_muted': RED, 'mcp_send_midihw': TEAL,
+        **slot_colors(False),
         'linkedlane_fill': YELLOW_L, 'linkedlane_outline': YELLOW_D, 'linkedlane_unsynced': INDIGO_L,
         'marquee_fill': MIST, 'marquee_outline': INDIGO_L, 'marqueezoom_fill': PINK_LL, 'marqueezoom_outline': PINK_D,
         'mouseitem_color': PINK, 'pinned_track_gap': SHELL_D, 'pinned_track_gap_unreachable': RED,

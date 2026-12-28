@@ -135,7 +135,7 @@ function r.MarineDeck_Compare(file,token,op)
     if H.restoreFail then return -1 end
     H.trial=nil;H.trim=nil;H.restored=H.restored+1;return 0
   end
-  if op==2 then return H.trial and token==H.seq and token or -1 end
+  if op==2 then H.beats=(H.beats or 0)+1;return H.trial and token==H.seq and token or -1 end
   if op==1 then
     if H.compareFail then return -1 end
     if token~=0 and (not H.trial or token~=H.seq) then return -1 end
@@ -159,6 +159,7 @@ function r.MarineDeck_CompareLevel(path,startMs,windowMs)
 end
 function r.MarineDeck_CompareTrim(token,centi)
   H.trimCalls[#H.trimCalls+1]={token=token,centi=centi}
+  if H.badTrim then return H.badTrim end
   if not H.trial or token~=H.seq then return -32768 end
   if centi<-4800 then centi=-4800 elseif centi>1200 then centi=1200 end
   H.trim=centi
@@ -315,6 +316,183 @@ def exercise(script):
     step()
     step()
 
+    # The selected item ends at 1 s. Only B's *unplayed* tail is silent.
+    # Read power from the requested interval instead of returning a preset dB.
+    sample_view()
+    lua("""
+      H.item.D_LENGTH=1
+      H.files[H.item.file].dur=5
+      local b=H.work.fileRows[2]
+      H.files[b.path].dur=5
+      H.savedLevel=reaper.MarineDeck_CompareLevel
+      function reaper.MarineDeck_CompareLevel(path,at,ms)
+        H.savedLevel(path,at,ms)
+        local voiced=path==b.path and math.min(ms,math.max(0,1000-at)) or ms
+        if voiced==0 then return -32767 end
+        return math.floor(-1800+1000*math.log(voiced/ms,10)+.5)
+      end
+      H.work:selectSample(b)
+      H.work:startMix()
+      H.work:auditionMix(b)
+    """)
+    assert h.trim == 0 and match_val("gainDb") == 0, (h.trim, match_val("usedMs"))
+    assert val("H.levelLog[1].window==1000 and H.levelLog[2].window==1000")
+    assert match_val("windowMs") == 1000
+    # Resizing the item does not implicitly resize the active REAPER loop.
+    lua("H.item.D_LENGTH=4; H.version=H.version+1; H.work:checkMix()")
+    assert (h.a, h.b, h.repeatOn) == (10, 11, 1)
+    assert (match_val("windowMs"), h.trim, h.levelCalls) == (1000, 0, 2)
+    refresh()
+    assert "RMS 1S PRE-FX / GATE -70" in all_text()
+    assert "MATCHED 0.0 DB / NO WRITE" in all_text()
+    # A loop-only edit can leave the project revision unchanged. Measure
+    # from the new start, including the case where the item itself moves.
+    lua("H.a=10.5; H.b=11.5; H.work:checkMix()")
+    assert (match_val("startMs"), match_val("candidateStartMs"), h.trim) == (500, 500, 301)
+    lua("H.item.D_POSITION=10.25; H.version=H.version+1; H.work:checkMix()")
+    assert (match_val("startMs"), match_val("candidateStartMs"), h.trim) == (250, 250, 125)
+    lua("H.a=16; H.b=17; H.work:checkMix()")
+    assert match_val("state") == "NO WINDOW" and h.trim == 0
+    lua("H.repeatOn=0; H.work:checkMix()")
+    assert (match_val("windowMs"), h.trim) == (4000, 602)
+    lua("H.work:cancelMix(); H.item.D_POSITION=10")
+    assert (h.a, h.b, h.repeatOn, h.item.D_LENGTH) == (16, 17, 0, 4)
+    for rate, ms, caption in ((.75, 1333, "1.333S"), (2, 500, "500MS")):
+        lua(f"""
+          H.item.D_PLAYRATE={rate}; H.item.D_LENGTH=1/{rate}
+          H.work:startMix(); H.work:auditionMix(H.work.sample)
+          H.item.D_LENGTH=4/{rate}; H.version=H.version+1; H.work:checkMix()
+        """)
+        refresh()
+        assert match_val("usedMs") == match_val("windowMs") == ms
+        assert f"RMS {caption} PRE-FX / GATE -70" in all_text(), all_text()
+        assert "MATCHED 0.0 DB / NO WRITE" in all_text() and h.trim == 0
+        lua("H.work:cancelMix()")
+    lua("H.item.D_PLAYRATE=1")
+    print("[C1 resize] fixed loop, changed loop, moved item, no overlap, repeat off and user edits")
+    # Same KEEP badge, different item geometry. A real 5 s audition must
+    # still show the original five-second legend and use the full interval.
+    lua("H.work:cancelMix(); H.item.D_LENGTH=5; H.work:startMix(); H.work:auditionMix(H.work.sample)")
+    refresh()
+    assert h.trim == 699 and match_val("usedMs") == 5000
+    assert match_val("algorithm") == "RMS" and match_val("windowMs") == 5000
+    txt = all_text()
+    assert "RMS 5S PRE-FX / GATE -70" in txt, txt
+    lua("H.item.D_LENGTH=1; H.version=H.version+1; H.work:checkMix()")
+    assert h.trim == 0 and match_val("usedMs") == 1000
+    assert val("H.levelLog[#H.levelLog].window") == 1000
+    lua("H.item.D_PLAYRATE=2; H.version=H.version+1; H.work:checkMix()")
+    assert h.trim == 301 and match_val("usedMs") == 1000
+    assert val("H.levelLog[#H.levelLog].window") == 2000
+    reads, trims = h.levelCalls, len(h.trimCalls)
+    lua("for i=1,100 do H.version=H.version+1; H.work:checkMix() end")
+    assert (h.levelCalls, len(h.trimCalls)) == (reads, trims)
+    # The millisecond API must never round an end past the selected audio.
+    lua("H.item.D_LENGTH=.5004; H.version=H.version+1; H.work:checkMix()")
+    assert h.trim == 0 and h.levelCalls == reads  # same 1000 ms source window
+    lua("H.item.D_LENGTH=.00025; H.version=H.version+1; H.work:checkMix()")
+    assert h.trim == 0 and match_val("state") == "NO WINDOW"
+    assert match_val("windowMs") == 0 and match_val("originalDb") is None
+    # Bound both project time and per-source decode work. A looping item
+    # uses only the first shared pass, even when the item lasts many cycles.
+    lua("""
+      H.work:cancelMix()
+      H.files[H.item.file].dur=20
+      H.files[H.work.fileRows[2].path].dur=20
+      H.item.D_LENGTH=12; H.item.D_PLAYRATE=.5
+      H.work:stopSample(true); H.work:selectSample(H.work.fileRows[2])
+      H.work:startMix()
+    """)
+    assert match_val("usedMs") == 5000 and val("H.levelArgs.window") == 2500
+    lua("H.item.D_PLAYRATE=2; H.version=H.version+1; H.work:checkMix()")
+    assert match_val("usedMs") == 2500 and val("H.levelArgs.window") == 5000
+    lua("H.item.D_STARTOFFS=19.5; H.item.B_LOOPSRC=1; H.version=H.version+1; H.work:checkMix()")
+    assert match_val("usedMs") == 250 and val("H.levelArgs.window") == 500
+    lua("""
+      H.work:cancelMix()
+      reaper.MarineDeck_CompareLevel=H.savedLevel
+      H.files[H.item.file].dur=2
+      H.files[H.work.fileRows[2].path].dur=2
+    """)
+    print("[C1] 1 s excludes silent tail / 5 s retains +6.99 dB / length, rate, cache, caps and loop")
+
+    # Repeating the source and repeating a project range are independent.
+    # A new project range can address exactly the same source samples.
+    sample_view()
+    lua("""
+      local b=H.work.fileRows[2]
+      H.files[H.item.file].dur=3
+      H.files[b.path].dur=3; H.files[b.path].level=-12.04
+      H.item.D_LENGTH=7; H.item.B_LOOPSRC=1
+      H.work:selectSample(b); H.work:startMix(); H.work:auditionMix(b)
+    """)
+    for a in (10.4, 13.4):
+        lua(f"H.a={a}; H.b=H.a+1; H.work:checkMix()")
+        assert (match_val("startMs"), match_val("candidateStartMs"), match_val("windowMs")) == (400, 400, 1000)
+        assert h.trim == 602 and h.levelCalls == 4
+        refresh()
+        assert "RMS 1S PRE-FX / GATE -70" in all_text() and "MATCHED +6.0 DB / NO WRITE" in all_text()
+    lua("H.item.B_LOOPSRC=0; H.version=H.version+1; H.work:checkMix()")
+    assert match_val("state") == "NO WINDOW" and h.trim == 0 and h.levelCalls == 4
+    lua("H.item.B_LOOPSRC=1; H.version=H.version+1; H.work:checkMix()")
+    assert h.trim == 602 and h.levelCalls == 4
+    lua("H.a=15.6; H.b=16.4; H.work:checkMix()")
+    assert (match_val("startMs"), match_val("windowMs"), h.levelCalls) == (2600, 400, 6)
+    lua("H.a=16; H.b=16.8; H.work:checkMix()")
+    assert (match_val("startMs"), match_val("windowMs")) == (0, 800)
+    lua("H.a=17; H.b=18; H.work:checkMix()")
+    assert match_val("state") == "NO WINDOW" and h.trim == 0
+    # Isolate the quantized Trial mapping. REAPER wraps B at duration/mult
+    # before the native source adds delta, not at a shifted file boundary.
+    lua("""
+      local m=H.work.compare
+      H.a=13.4; H.b=14.4
+      m.plan={ok=true,rateQ=125000,delta=0}
+      H.work:matchRefresh(m)
+    """)
+    assert (match_val("startMs"), match_val("candidateStartMs"), match_val("windowMs")) == (400, 1250, 1000)
+    assert val("H.levelArgs.window") == 1250
+    lua("""
+      H.a=15.8; H.b=16.8
+      H.work.compare.plan={ok=true,rateQ=100000,delta=.4}
+      H.work:matchRefresh(H.work.compare)
+    """)
+    assert (match_val("startMs"), match_val("candidateStartMs"), match_val("windowMs")) == (0, 400, 800)
+    lua("H.work.compare.plan.delta=-.4; H.work:matchRefresh(H.work.compare)")
+    assert (match_val("startMs"), match_val("candidateStartMs"), match_val("windowMs")) == (2800, 2400, 200)
+    lua("H.a=16.1; H.work:matchRefresh(H.work.compare)")
+    assert (match_val("startMs"), match_val("candidateStartMs"), match_val("windowMs")) == (400, 0, 400)
+    lua("""
+      H.work:cancelMix()
+      H.files[H.item.file].dur=2
+      local b=H.files[H.work.fileRows[2].path]
+      b.dur=2; b.level=-18.0206
+    """)
+    print("[C1 cycles] same source phase reused, source repeat toggled, edge clipped, empty overlap cleared")
+
+    sample_view()
+    lua("""
+      local w=H.work
+      local b=w.fileRows[2]
+      H.files[b.path].level=-70
+      w:selectSample(b); w:startMix(); w:auditionMix(b)
+    """)
+    assert h.trim == 0 and match_val("state") == "B SILENT"
+    lua("""
+      H.files[H.work.sample.path].level=-69.99
+      H.work:cancelMix(); H.work:startMix(); H.work:auditionMix(H.work.sample)
+    """)
+    assert h.trim == 1200 and match_val("state") == "BOOST LIMITED"
+    lua("""
+      H.files[H.work.sample.path].level=-18.0206
+      H.levelFailPaths={[H.work.sample.path]=true}
+      H.item.D_LENGTH=.2; H.version=H.version+1; H.work:checkMix()
+    """)
+    assert h.trim == 0 and match_val("state") == "MEASURE FAILED"
+    assert match_val("candidateDb") is None and match_val("gainDb") is None
+    lua("H.work:cancelMix()")
+    print("[C1] -70 dB gate and failed remeasurement clear the live trim")
+
     # ------------------------------------------------------------------ 1
     # Same source 12 dB apart: B louder -> attenuate the candidate by 12 dB.
     # A (-6.02 dBFS) stays untouched; B (+5.98 dBFS) is trimmed to -6.02.
@@ -324,7 +502,7 @@ def exercise(script):
     assert abs(match_val("gainDb") - (-12.0)) < .05, match_val("gainDb")
     assert match_val("state") == "MATCHED" and match_val("limited") is False
     assert match_val("appliedDb") == 0 and h.trim is None  # A is sounding
-    assert match_val("algorithm") == "RMS" and match_val("windowMs") == 5000
+    assert match_val("algorithm") == "RMS" and match_val("windowMs") == 2000
     assert match_val("usedMs") == 2000 and match_val("startMs") == 0
     assert match_val("gateDb") == -70 and match_val("cutDb") == -48 and match_val("boostDb") == 12
     assert match_val("measured") == "pre-fx" and match_val("outputStage") == "post-fx"
@@ -350,7 +528,7 @@ def exercise(script):
     assert val('H.item.D_VOL or 0') == 0 and val('H.item.takeName') == "Take label"
     txt = all_text()
     assert "MATCH" in txt and "IN MIX" in txt and "-12.0 DB" in txt, txt
-    assert "RMS 5S PRE-FX / GATE -70" in txt, txt
+    assert "RMS 2S PRE-FX / GATE -70" in txt, txt
     assert "MATCHED -12.0 DB / NO WRITE" in txt, txt
     assert any("SRC A -6.0 B 6.0 DB" == s for s in txt), txt
     assert any(s.startswith("OUT ") and s.endswith("POST-FX") for s in txt), txt
@@ -446,6 +624,8 @@ def exercise(script):
     # a 5 ms start offset), never the 5 s cap.
     start(9, original=PULSE_G, offset=0)  # PulseQuiet_H (-12 dB) vs Pulse_G
     assert match_val("usedMs") == 20 and match_val("startMs") == 0
+    assert match_val("windowMs") == 20
+    assert "RMS 20MS PRE-FX / GATE -70" in all_text(), all_text()
     assert val("H.levelArgs.start") == 0 and val("H.levelArgs.window") == 20
     assert match_val("gainDb") == 12.0 and match_val("state") == "MATCHED"
     play_b()
@@ -457,6 +637,7 @@ def exercise(script):
 
     start(9, original=PULSE_G, offset=0.005)
     assert match_val("startMs") == 5 and match_val("usedMs") == 15, (match_val("startMs"), match_val("usedMs"))
+    assert "RMS 15MS PRE-FX / GATE -70" in all_text()
     assert val("H.levelArgs.start") == 5 and val("H.levelArgs.window") == 15
     play_b()
     assert val("H.trim") == 1200
@@ -538,6 +719,49 @@ def exercise(script):
     assert match_val("on") is True and val("H.trim") == -1200
     print("[MATCH switch]   off -> trim 0 / state OFF / preference 0; on -> trim -12.0 dB again")
     button("CANCEL")
+
+    # An unsafe level mismatch must never leave B sounding with a badge
+    # claiming the intended trim. Retry B once the API accepts the level.
+    start(3)
+    for bad in (-32768, 0):
+        h.badTrim = bad
+        button("B")
+        assert not h.trial and not h.work.compare.token
+        assert match_val("state") == "TRIM FAILED" and match_val("appliedDb") == 0
+        assert "FAIL" in all_text() and "-12.0 DB" not in all_text()
+        assert h.work.msg == "TRIM FAILED" and not h.writes
+    h.badTrim = None
+    play_b()
+    assert match_val("state") == "MATCHED" and h.trim == -1200
+    button("MATCH")
+    lua("H.work:auditionMix(H.work.fileRows[2])")
+    refresh()
+    assert match_val("state") == "OFF" and h.trim == 0
+    assert match_val("usedMs") == match_val("windowMs") == 0
+    assert not any(s.startswith("SRC A ") and " B 6.0 " in s for s in all_text())
+    button("CANCEL")
+
+    # A paused Trial can be remapped without a project revision. A failed
+    # trim must stop this operation, including a failed return to A.
+    start(3)
+    play_b()
+    lua("""
+      local w=H.work
+      H.ps=2;H.badTrim=0;H.a=10.5
+      assert(w:checkMix()==false and w.msg=="TRIM FAILED" and not H.trial)
+      assert(w.compare.match.startMs==500 and w.compare.match.appliedDb==0)
+      H.badTrim=nil
+      w:auditionMix(w.fileRows[3])
+      assert(H.trial and H.trim==-1200)
+      H.restoreFail=true;H.badTrim=0;H.item.D_LENGTH=1;H.version=H.version+1
+      assert(w:checkMix()==false and w.msg=="CHECK AUDIO SOURCE")
+      assert(w.compare.restorePending and w.compare.match.state=="TRIM FAILED")
+      local beats=H.beats
+      H.restoreFail=nil;H.badTrim=nil
+      assert(w:checkMix()==false and not w.compare and not H.trial and H.beats==beats)
+      assert(H.writes==0 and H.a==10.5)
+    """)
+    print("[C1 trim]        paused loop edit, rejected trim and restore, retry without heartbeat")
 
     # ------------------------------------------------------------------ 8
     # A/B switch, candidate change, offline, recording, heartbeat loss,

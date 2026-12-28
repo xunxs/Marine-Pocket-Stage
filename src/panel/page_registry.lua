@@ -63,15 +63,19 @@ function work:pageKey(ch,x,y)
     self:stepSampleDir(ch==30064 and -1 or 1)
     return true
   end
-  if fit.rackH>0 and self.rackWidth==fit.rackW and self.rackHeight==fit.rackH and y>=260 and y<260+fit.rackH then
+  if fit.rackH>0 and self.rackWidth==fit.rackW and self.rackHeight==fit.rackH then
     -- Children (e.g. Basket) get first refusal, then their parent page.
     for i=#ui.keys,1,-1 do
       local entry=ui.keys[i]
       local p=entry.page
-      if x>=entry.x and x<entry.x+entry.w and p.key(self,self:pageState(p.id),ch,x,y) then return true end
+      local over=y>=260 and y<260+fit.rackH and x>=entry.x and x<entry.x+entry.w
+      -- A full-page chain owns its selection regardless of pointer position.
+      -- Compact columns stay pointer-scoped. Hidden pages have no entry.
+      if (over or p.id=="CHAIN" and self.pageStates.CHAIN.full) and
+         p.key(self,self:pageState(p.id),ch,x,y) then return true end
     end
   end
-  if fit.focused then return false end
+  if fit.focused or fit.noMeter then return false end
   local p=ui.byId[self.page]
   return p and p.key and p.key(self,self:pageState(p.id),ch,x,y) or false
 end
@@ -91,7 +95,7 @@ function work:paint(st,tr,master,muted)
     end
     local active=self.page==p.id
     local title=more and not active and "MORE" or p.title
-    local k=self:key(bx,172,bw,18,title,active and "rose" or "normal",more and "MORE PAGES" or p.hint)
+    local k=self:key(bx,172,bw,18,title,active and "rose" or "tab",more and "MORE PAGES" or p.hint)
     if p.id=="VU" and (clipL or clipR) then rect(bx+bw-8,175,4,4,CORAL) end
     if k==1 then
       if more then
@@ -103,5 +107,6 @@ function work:paint(st,tr,master,muted)
     end
   end
   if self.scope.open and self.page~="VU" then self.scope:close() end
+  glass:readout(x-3,191,w+6,57,self.page=="VU")
   ui.draw(self,self.page,{x=x,w=w,st=st,tr=tr,master=master,muted=muted})
 end

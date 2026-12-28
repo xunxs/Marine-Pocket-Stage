@@ -1,46 +1,17 @@
 # 接手 MARINE // Pocket Stage
 
-5.0.1 正式版对应标签 `v5.0.1`。[操作图解](docs/guide.md) · [构建和验证](docs/build.md)
+[项目首页](README.md) · [版本与交付](docs/versions.md) · [构建与测试](docs/build.md) · [历史验收记录](TODO.md)
 
-Windows 独立扩展 MARINE MCP 1.1.0 与主题同页发布。见[安装与权限](docs/mcp.md)、[接口与回归记录](docs/mcp-lab.md)、[开发方向](docs/mcp-architecture.md)及[打包](docs/build.md#构建-marine-mcp)。基础主题不依赖 MCP。
+## 找准本次输入
 
-先看 [TODO](TODO.md) 的验收记录。复制下面一段给接手的模型，把首行的任务编号换成待处理的一项。
+已交付的每套文件由同目录 `BUILD.json` 记录。先核对 `source.commit` 对应的完整提交、`source.tree` 和目标平台。收到未交付的开发任务时，以交接指定的提交为准，先用 `git status -sb`、`git worktree list` 和 `git show -s --format="%H %T" HEAD` 看清现状。保留已有改动，并行修改时从已确认的提交创建独立工作树。
 
-```text
-只处理 TODO.md 的 <任务编号>，完成后停在该任务。
-仓库 https://github.com/xunxs/Marine-Pocket-Stage.git
-主分支 main，4.9 开发版源码基线 6709b1f86ab2e60d050b92c38d6724fb7ce62076。基线用于核对历史，开发从包含 TODO 的最新 main 开始。
+## 改动和验证
 
-没有工作副本就克隆上面的仓库。先用 git remote -v 和 git status -sb 核对现状，再 git fetch origin。已有对应任务分支就接着做，新任务从 origin/main 建 work/<小写编号> 分支。并行工作用独立 worktree，保留所有已有改动。
-读 TODO.md 开头的通用约定，用 rg -A 3 '^### 任务编号 ' TODO.md 提取本卡（替换任务编号），核对前置任务。只查相关源码和测试。先复现或补测试，再实现和验证。保留日夜风格、既有快捷键和可撤销行为。只在隔离副本中测工程。
-完成后勾选本卡，只暂存本任务文件及对应差异，做一次本地提交，标题以任务编号开头。不要自行推送、合并、发版或改日常安装。
-用中文简报分支、提交哈希、改动、已跑测试、未验证项和下一步。验收有缺口就保留未勾选状态。无需复述整份规划。
-```
+- 保留掌机日夜两套视觉、点击与拖动保护、撤销和恢复。改动前先复现，验证时只用隔离的 REAPER 和合成测试数据。
+- MCP 用真实工程对象表达操作意图，让调用者自行选择对象、参数和组合顺序。把单位换算、对象定位、预览、授权、回读与失败处理留给工具。接口变动要同时测试标准输入输出和宿主行为。
+- 交接时写清所用提交、修改范围、已验证平台和缺口。区分模拟、实机与实际交付包。只在授权范围内合并、发布、安装。
 
-## 快速取卡
+## 准备下一版
 
-在仓库根目录执行。第二行只输出指定任务。若已有本地仓库，先确认 `origin` 指向上面的项目。
-
-```powershell
-$id = 'S01'
-rg -A 3 "^### $id " TODO.md
-```
-
-## 多人同时工作
-
-首次执行可从主仓库创建独立目录。以下命令以 S01 为例，已有任务分支时先用 `git worktree list` 找到原目录。
-
-```powershell
-git fetch origin
-if ($LASTEXITCODE -ne 0) { throw '未能更新远端引用' }
-git merge-base --is-ancestor 6709b1f origin/main
-if ($LASTEXITCODE -ne 0) { throw '请核对 4.9 基线' }
-git worktree add -b work/s01 ../Marine-s01 origin/main
-if ($LASTEXITCODE -ne 0) { throw '请检查已有分支和工作目录' }
-Set-Location ../Marine-s01
-git status -sb
-```
-
-核对历史时，`git merge-base` 退出码为 0 表示包含基线。若不包含，先检查远端、浅克隆深度和分支。交接时传递任务分支与实际提交哈希。跨机器接力需先将该分支推到双方可访问的远端，或传递提交补丁。
-
-[查看任务清单](TODO.md) · [构建与测试](docs/build.md) · [掌机使用指南](docs/guide.md)
+从 [release_versions.py](release_versions.py) 更新产品和服务编号，用 `--sync` 同步，再核对说明。先提交源码，再从该提交的干净检出构建和验包。新交付使用新编号。只有通过对应范围验收的包才能进入分发目录。历史任务中的安装命令、分支和验证结论只对应当时的输入。

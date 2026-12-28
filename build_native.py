@@ -3,8 +3,9 @@ import io
 from zipfile import ZipFile
 from zlib import crc32
 
-from build_panel import ROOT, SCRIPT, build
-from release_zip import (ART, BASE, STARTUP, VERSION, archive, digest, mixer_files,
+from build_guide import guide_html, plain_text
+from build_panel import ROOT, SCRIPT, assemble
+from release_zip import (ART, BASE, STARTUP, digest, mixer_files,
                          MAC_CANVAS, mac_canvas, windows_modules)
 
 ART_SHA = "6570dadbcf0695b8c35340e704434869219208453de45d3974171f11bed4267f"
@@ -22,7 +23,7 @@ def installer(payload, platform):
             .replace("--@START@", hook).encode())
 
 
-def contents(platform):
+def contents(platform, *, stamp=None):
     source = (ROOT / "src/theme/assets/pocket-art.zip").read_bytes()
     if digest(source) != ART_SHA:
         raise ValueError("Unexpected Pocket Stage source artwork")
@@ -33,7 +34,9 @@ def contents(platform):
         raise ValueError("Incomplete or unexpected artwork")
     files[ART+"arrange/MidnightStage.png"] = (ROOT/"src/theme/assets/arrange/MidnightStage.png").read_bytes()
     files.update(mixer_files())
-    files[BASE + SCRIPT] = build().encode()
+    files[BASE + SCRIPT] = assemble().encode()
+    if stamp is not None:
+        files[BASE + "MARINE_BUILD.json"] = stamp
     files[BASE + "MARINE_Toggle.lua"] = (ROOT/"src/native/MARINE_Toggle.lua").read_bytes()
     if platform == "Win64":
         launch = ROOT / "src/launcher"
@@ -57,8 +60,6 @@ def contents(platform):
     for name, doc in (("README.txt", "native"), ("Guide.txt", "guide"), ("Upgrade.txt", "upgrade"),
                       ("Portable.txt", "windows" if platform == "Win64" else "macos")):
         files[name] = (ROOT/"docs"/(doc+".md")).read_text("utf8").encode("utf-8-sig")
+    files["Guide.html"] = guide_html()
+    files["Guide.txt"] = plain_text(files["Guide.txt"])
     return files
-
-
-def package(platform, out):
-    return archive(contents(platform), VERSION+"Theme_"+platform, out)

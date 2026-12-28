@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 import hashlib
-import sys
+import json
 from lupa.lua54 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +65,13 @@ def test(pack, osname):
         files = snapshot(source/"Profile")
         assert files.pop("reaper-extstate.ini")
         assert files.pop(STARTUP)
+        manifest = json.loads((pack.parent / "BUILD.json").read_bytes())
+        stamp = json.loads(files["Scripts/MarineVSTAGE/MARINE_BUILD.json"])
+        platform = "Win64" if osname == "Win64" else "macOS"
+        version = manifest["packages"]["Theme_" + platform]["versions"]["Pocket Stage"]
+        assert stamp == dict(component="Pocket Stage", version=version, platform=platform,
+                             source=manifest["source"], revision=manifest["revision"])
+        assert f'_{stamp["revision"]}_' in pack.stem
         assert files[NIGHT] == (ROOT/"themes"/Path(NIGHT).name).read_bytes()
         assert PANEL in files and len([k for k in files if "/marine_loop/" in k]) == 24
         assert not any(k.startswith("LangPack/") or k.endswith((".ini", ".exe", "__startup.lua")) for k in files)
@@ -116,6 +123,9 @@ def test(pack, osname):
 
 
 if __name__ == "__main__":
-    base=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"build"
-    for osname in ("Win64","macOS-arm64","OSX64"):
-        test(base/("MARINE_5.0.1_Theme_"+("Win64" if osname=="Win64" else "macOS")+".zip"),osname)
+    from check_distribution import checked_archives
+    paths = checked_archives(ROOT / "build")
+    test(paths["Theme_Win64"], "Win64")
+    if "Theme_macOS" in paths:
+        for osname in ("macOS-arm64", "OSX64"):
+            test(paths["Theme_macOS"], osname)

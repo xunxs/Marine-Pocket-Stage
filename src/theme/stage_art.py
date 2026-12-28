@@ -4,6 +4,20 @@ import pxfont
 
 ART = Path(__file__).resolve().parent / 'assets'
 WINGS = ART / 'arrange' / 'wings.jpg'
+
+
+def card_portrait(width, height, night=False):
+    """Use the two matching close-ups only in the existing native card slots."""
+    from PIL import Image
+    name = 'Marine_Night.png' if night else 'Marine_Day.png'
+    with Image.open(ART / 'marine_cards' / name) as source:
+        # Show the expression on the 2:1 strip, keep the halo on the master.
+        span = source.width * height / width
+        top = source.height * (0.275 if width == 2*height else 0.015)
+        return source.convert('RGB').resize((width, height), Image.Resampling.LANCZOS,
+                                            box=(0, top, source.width, top + span))
+
+
 WHITE = '#fffdfb'
 ROSE = '#f579a0'
 INK = '#655395'

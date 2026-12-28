@@ -1,17 +1,17 @@
 """Check both MCP layouts against the current source, with no live profile."""
-import argparse
 from pathlib import Path
+import json
 import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from release_zip import VERSION, digest
-from build_mcp import FULL, BASE, EXTENSION, HERE, MCP, PREFIX, SCRIPT, assemble, assembled_actions, windows_text
+from build_mcp import FULL, BASE, EXTENSION, HERE, MCP, MCP_VERSION, PREFIX, SCRIPT, assemble, assembled_actions, windows_text
 
 
-def check(out, kind):
-    name = (PREFIX if kind=="AddOn" else VERSION) + kind + "_Win64"
-    path = out / (name + ".zip")
+def check(path, kind):
+    name = path.stem
+    assert name.startswith(PREFIX if kind=="AddOn" else VERSION) and name.endswith("_" + kind + "_Win64")
     assert path.with_suffix(".sha256").read_text().split() == [digest(path.read_bytes()), path.name]
     with zipfile.ZipFile(path) as z:
         assert z.testzip() is None
@@ -22,6 +22,12 @@ def check(out, kind):
     sums = files.pop("SHA256SUMS.txt").decode().splitlines()
     assert sums == [digest(files[k]) + "  " + k for k in sorted(files)]
     assert files[EXTENSION].startswith(b"MZ") and b"MARINE_MCP_AUTO" in files[EXTENSION]
+    manifest = json.loads((path.parent / "BUILD.json").read_bytes())
+    stamp = json.loads(files[MCP + "MARINE_BUILD.json"])
+    assert stamp == dict(component="MARINE MCP", version=MCP_VERSION, platform="Win64",
+                         source=manifest["source"], revision=manifest["revision"])
+    assert f'_{stamp["revision"]}_' in name
+    assert f'Server("marine", version="{MCP_VERSION}"'.encode() in files[MCP + "server.py"]
     assert b"Benchmark timer" not in files[EXTENSION]
     assert files[BASE + SCRIPT] == assemble().encode()
     for k, v in assembled_actions().items():
@@ -36,7 +42,8 @@ def check(out, kind):
     if kind == "AddOn":
         names = {"Read.lua", "Render.lua", "server.py", "setup_client.py", "bridge.py", "probe.py",
                  "requirements.txt", "Setup_MCP.cmd", "Check_MCP.cmd"}
-        assert set(files) == {EXTENSION, BASE + SCRIPT, "MCP.txt"} | {MCP + n for n in names}
+        assert set(files) == {EXTENSION, BASE + SCRIPT, "MCP.txt", MCP + "MARINE_BUILD.json",
+                              "LICENSE", "NOTICE.md"} | {MCP + n for n in names}
     else:
         assert {"Profile.ini", "Start.cmd", "Setup_MCP.cmd", "Check_MCP.cmd", "Guide.html",
                 "Profile/Scripts/__startup.lua", "Profile/UserPlugins/reaper_marine_deck.dll"} <= files.keys()
@@ -46,27 +53,27 @@ def check(out, kind):
         assert files["AGENTS.md"] == (FULL / "connect.md").read_text("utf8").encode()
         assert files["Setup_MCP.cmd"] == windows_text((FULL / "Setup_MCP.cmd").read_bytes())
         assert files["从这里开始.txt"] == windows_text((FULL / "start.txt").read_text("utf8").encode("utf-8-sig"))
+    for notice in ("LICENSE", "NOTICE.md"):
+        assert files[notice] == (HERE.parents[1] / notice).read_bytes()
     print(name, len(files), "payloads and checksums verified")
     return files
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("folder", type=Path)
-    folder = parser.parse_args().folder
-    addon = check(folder, "AddOn")
-    full = check(folder, "Full")
+    from check_distribution import checked_archives
+    paths = checked_archives()
+    addon = check(paths["AddOn_Win64"], "AddOn")
+    full = check(paths["Full_Win64"], "Full")
     assert all(full[k] == data for k, data in addon.items())
     assert "Install.lua" not in full
-    theme = VERSION + "Theme_Win64"
-    with zipfile.ZipFile(folder / (theme + ".zip")) as z:
+    theme = paths["Theme_Win64"]
+    with zipfile.ZipFile(theme) as z:
         for k in z.namelist():
             name = k.split("/", 1)[1]
             if name.startswith("Profile/") or name in {"Guide.html", "Start.cmd", "Profile.ini"}:
                 assert full[name] == z.read(k), name
-    names = [PREFIX+"AddOn_Win64", VERSION+"Full_Win64", theme, VERSION+"Theme_macOS"]
-    assert (folder/"SHA256SUMS.txt").read_text().splitlines() == [
-        digest((folder/(k+".zip")).read_bytes())+"  "+k+".zip" for k in sorted(names)]
+    assert (theme.parent/"SHA256SUMS.txt").read_text().splitlines() == [
+        digest(path.read_bytes())+"  "+path.name for path in sorted(paths.values(), key=lambda p: p.name)]
     for doc in ("build.md", "mcp.md"):
         text = (HERE.parents[1] / "docs" / doc).read_text("utf8")
         for kind in ("AddOn", "Full"):

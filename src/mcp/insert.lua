@@ -1,7 +1,7 @@
 -- Approved additions only. No arbitrary plug-in names, absolute paths or RPP chunks.
 local stock={ReaEQ=true,ReaComp=true,ReaLimit=true,ReaDelay=true,
              ReaVerbate=true,ReaSynth=true,ReaGate=true}
-local function clipSpace(o,start,finish,ignore)
+local function clipSpace(o,start,finish,ignore,liveOnly)
   check(start>=0 and finish>start and finish<=86400,"INVALID_ITEM_BOUNDS")
   local function free(pos,len)
     check(pos+len<=start+1e-8 or pos>=finish-1e-8,"ITEM_OVERLAP")
@@ -12,6 +12,7 @@ local function clipSpace(o,start,finish,ignore)
       if it~=ignore then free(r.GetMediaItemInfo_Value(it,"D_POSITION"),r.GetMediaItemInfo_Value(it,"D_LENGTH")) end
     end
   end
+  if liveOnly then return end
   o.clips=o.clips or {}
   for _,bounds in ipairs(o.clips) do free(bounds[1],bounds[2]) end
   o.clips[#o.clips+1]={start,finish-start}
@@ -89,13 +90,14 @@ local function indexMidiPools()
   end
 end
 local function checkMidiSource(it,take)
-  check(r.GetMediaSourceFileName(r.GetMediaItemTake_Source(take),"")=="" and
+  check(r.TakeIsMIDI(take) and r.GetMediaSourceFileName(r.GetMediaItemTake_Source(take),"")=="" and
     r.GetMediaItemTakeInfo_Value(take,"D_STARTOFFS")==0 and
     r.GetMediaItemTakeInfo_Value(take,"D_PLAYRATE")==1,"UNSUPPORTED_MIDI_SOURCE")
   if not pools then indexMidiPools() end
   local pool=pools[it]
   check(pool,"UNSUPPORTED_MIDI_SOURCE")
   check(owners[pool]==it,"SHARED_MIDI_SOURCE")
+  return pool
 end
 local ccCount=0
 local function midiOptions(body,step,item,len)
@@ -158,12 +160,67 @@ local function midiOptions(body,step,item,len)
   end
   return rest,detail
 end
+-- Keep live values as well as the serialized version. A later setter must
+-- not adopt a user's change to either a pending field or a retained one.
+local audioEdit={satisfied={}}
+function audioEdit.facts(it,take)
+  local facts={}
+  for _,key in ipairs({"D_POSITION","D_LENGTH","D_VOL","B_MUTE","D_SNAPOFFSET","B_LOOPSRC",
+      "D_FADEINLEN","D_FADEOUTLEN","D_FADEINLEN_AUTO","D_FADEOUTLEN_AUTO",
+      "C_FADEINSHAPE","C_FADEOUTSHAPE","D_FADEINDIR","D_FADEOUTDIR"}) do
+    facts[key]=r.GetMediaItemInfo_Value(it,key)
+  end
+  for _,key in ipairs({"D_STARTOFFS","D_PLAYRATE","B_PPITCH","D_PITCH","I_PITCHMODE","I_CHANMODE","D_PAN","D_VOL"}) do
+    facts["take."..key]=r.GetMediaItemTakeInfo_Value(take,key)
+  end
+  local ok,name=r.GetSetMediaItemTakeInfo_String(take,"P_NAME","",false)
+  check(ok,"ITEM_UNAVAILABLE")
+  facts.name=name
+  return facts
+end
+function audioEdit.source(step)
+  local src=step.audio.source
+  check(src,"SOURCE_UNAVAILABLE")
+  check(r.GetMediaSourceType(src,"")=="WAVE","UNSUPPORTED_AUDIO_SOURCE")
+  local path=r.GetMediaSourceFileName(src,"")
+  local wav,why=sampler.mediaSource(path)
+  check(wav,why)
+  local info=wav.public
+  local len,qn=r.GetMediaSourceLength(src)
+  check(not qn and len*1000==step.before.source_length_ms and math.abs(len-info.frames/info.sample_rate_hz)<1e-10
+    and r.GetMediaSourceSampleRate(src)==info.sample_rate_hz and r.GetMediaSourceNumChannels(src)==info.channels,
+    "SOURCE_CHANGED")
+  return wav.token..info.sha256
+end
+function audioEdit.plan(step,item,field,offset,rate,fadeIn,fadeOut)
+  local before=step.before
+  check(not before.looped and before.stretch_markers==0 and
+    before.auto_fade_in_ms==0 and before.auto_fade_out_ms==0,"UNSUPPORTED_AUDIO_SOURCE")
+  step.audio.proof=audioEdit.source(step)
+  depend(step.audio.proof)
+  depend(string.pack("dddd",before.source_offset_ms,before.play_rate,before.fade_in_ms,before.fade_out_ms))
+  local function option(bits,key,host,label,unit,isTake)
+    if bits=="-" then return before[key] end
+    local value=unpackValue(bits)
+    item[key]=value
+    field(host,unit=="ms" and value/1000 or value,label..string.format("%.15g",value)..unit,isTake)
+    return value
+  end
+  local length=item.length_ms or before.length_ms
+  offset=option(offset,"source_offset_ms","D_STARTOFFS","源起点 ","ms",true)
+  rate=option(rate,"play_rate","D_PLAYRATE",before.preserve_pitch and "保调速率 " or "不保调速率 ","×",true)
+  fadeIn=option(fadeIn,"fade_in_ms","D_FADEINLEN","淡入 ","ms")
+  fadeOut=option(fadeOut,"fade_out_ms","D_FADEOUTLEN","淡出 ","ms")
+  check(offset>=0 and rate>=.01 and rate<=100 and offset+length*rate<=before.source_length_ms+1e-7,
+    "INVALID_SOURCE_BOUNDS")
+  check(fadeIn>=0 and fadeOut>=0 and fadeIn+fadeOut<=length+1e-7,"INVALID_FADE_BOUNDS")
+end
 local function planEdit(spec)
   local kind,id,version,data=spec:match("^([eE]),([%w_]+),(%x+),(.+)$")
   check(kind and not seen[id],"DUPLICATE_OPERATION")
   seen[id]=true
   local it=findItem(id)
-  local before=itemInfo(it)
+  local before,chunkSize,controls=itemInfo(it)
   check(before.item_version==version,"ITEM_CHANGED")
   check(not before.locked and r.CountTakes(it)==1 and r.GetMediaItemInfo_Value(it,"I_GROUPID")==0,
         "PROTECTED_ITEM")
@@ -172,11 +229,34 @@ local function planEdit(spec)
   local step={dst=o,it=it,take=take,before=before,fields={}}
   local item={item_ref=id,before=before}
   depend(version)
-  local summary=caption(o).." / "..encode(before.name).." · "..string.format("%.3f ms",before.start_ms)
-  if kind=="E" then
+  local track,title=caption(o),encode(before.name,id)
+  -- A strong left-to-right unit separates both labels and anchors the
+  -- timestamp even when both names read right-to-left and contain digits.
+  local summary=eventBatch and track..string.format(" · ms=%.3f / ",before.start_ms)..title
+    or track.." / "..title..string.format(" · %.3f ms",before.start_ms)
+  local event,snapshot,edits=data:match("^(%a+),(m%x+),(%x+)$")
+  local insert
+  if not event then
+    event,snapshot,insert,edits=data:match("^(bend),(m%x+),pb,(%x+),([%x%-]+)$")
+    if edits=="-" then edits="" end
+  end
+  if kind=="e" and snapshot then
+    if event=="bend" then
+      check(#snapshot==17 and #edits%38==0 and not edits:find("-",1,true)
+        and (not insert or #insert%24==0),"INVALID_BEND")
+      ccCount=ccCount+#edits//38+(insert and #insert//24 or 0)
+      check(ccCount<=4096,"CC_BATCH_TOO_LARGE")
+      item.op="item.edit_pitch_bend"
+    else
+      check(event=="notes" and #snapshot==17 and #edits%36==0,"INVALID_NOTE")
+      noteCount=noteCount+#edits//36
+      check(noteCount<=8192,"MIDI_BATCH_TOO_LARGE")
+      item.op="item.edit_notes"
+    end
+    check(before.kind=="midi" and not before.looped,"UNSUPPORTED_MIDI_SOURCE")
+  elseif kind=="E" then
     check(data:match("^%x+$") and before.kind=="midi" and not before.looped and before.note_count<=8192,
           "UNSUPPORTED_MIDI_SOURCE")
-    checkMidiSource(it,take)
     step.qn=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
     step.notes=parseNotes(data,before.length_ticks)
     depend(step.qn);depend(before.length_ticks)
@@ -184,14 +264,19 @@ local function planEdit(spec)
     summary=summary..string.format(" · 替换全部音符 %d → %d，通道 1，保留 CC",before.note_count,#step.notes)
   else
     local options
+    local basic,offset,rate,fadeIn,fadeOut=data:match("^(.-),audio,([%x%-]+),([%x%-]+),([%x%-]+),([%x%-]+)$")
+    if basic then
+      check(before.kind=="audio" and not basic:find(",cc,",1,true),"UNSUPPORTED_AUDIO_SOURCE")
+      data=basic
+    end
     data,options=midiOptions(data,step,item,before.length_ticks)
     summary=summary..options
     local pos,len,mute,level,name=data:match("^([%d%-]+),([%d%-]+),([01%-]),([%x%-]+),([%x%-]+)$")
     check(pos,"BAD_QUERY")
-    local function field(key,value,label)
-      local old=r.GetMediaItemInfo_Value(it,key)
+    local function field(key,value,label,isTake)
+      local old=isTake and r.GetMediaItemTakeInfo_Value(take,key) or r.GetMediaItemInfo_Value(it,key)
       if math.abs(old-value)>1e-10 then
-        step.fields[#step.fields+1]={key=key,old=old,value=value}
+        step.fields[#step.fields+1]={key=key,old=old,value=value,isTake=isTake}
         summary=summary.." · "..label
       end
     end
@@ -220,7 +305,65 @@ local function planEdit(spec)
       check(safe(before.name) and before.name~="[hidden]","BAD_NAME")
       if item.name~=before.name then step.name=item.name;summary=summary.." · 改名 "..encode(item.name) end
     end
+    if before.kind=="audio" then
+      local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+      check(ok and guid~="","ITEM_UNAVAILABLE")
+      step.audio={guid=guid,source=r.GetMediaItemTake_Source(take),facts=audioEdit.facts(it,take)}
+      depend(guid)
+    end
+    if basic then
+      if not item.start_ms then
+        clipSpace(o,before.start_ms/1000,(before.start_ms+before.length_ms)/1000,it)
+      end
+      step.audio.start=(item.start_ms or before.start_ms)/1000
+      step.audio.finish=step.audio.start+(item.length_ms or before.length_ms)/1000
+      audioEdit.plan(step,item,field,offset,rate,fadeIn,fadeOut)
+      if #step.fields==0 and not step.name then
+        step.post,step.operation=version,result.operation_index
+        audioEdit.satisfied[#audioEdit.satisfied+1]=step
+      end
+    end
     if #step.fields==0 and not step.name and not step.cc and not step.pitch then skipped[#skipped+1]=result.operation_index;return end
+  end
+  if edits or step.notes or step.cc then
+    step.pool=checkMidiSource(it,take)
+    local raw,stamp,guid,origin,limit=noteIO.capture(take,before,event=="bend")
+    depend(stamp)
+    step.takeGuid=guid
+    local expected
+    if edits then
+      if event=="bend" then
+        check(stamp==snapshot,"STALE_BEND")
+        expected,step.counts,step.briefEvent=noteIO.editBends(before,raw,edits,insert,origin,limit,chunkSize,controls)
+      else
+        check(stamp==snapshot,"STALE_NOTE")
+        expected,step.counts,step.briefEvent=noteIO.edits(take,before,raw,edits)
+      end
+      if raw==expected then skipped[#skipped+1]=result.operation_index;return end
+      for k,v in pairs(step.counts) do item[k]=v end
+      if event=="bend" then
+        summary=summary..string.format(" · 弯音修改 %d",item.bends_updated)
+        if insert then summary=summary..string.format("，插入 %d",item.bends_inserted) end
+      else
+        item.note_count=before.note_count+item.notes_inserted-item.notes_removed
+        step.noteCount=item.note_count
+        summary=summary..string.format(" · 音符修改 %d，插入 %d，移除 %d",
+          item.notes_updated,item.notes_inserted,item.notes_removed)
+      end
+      summary=summary.." · "..item.event_summary
+    elseif step.cc then
+      local start=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
+      expected=noteIO.controllers(take,start,raw,step.cc)
+    end
+    -- No event buffers in a proposal, a receipt or a later request.
+    if op=="commit" then step.raw,step.expected=raw,expected end
+  elseif before.kind=="midi" then
+    -- Take-local settings do not require permission to rewrite events.
+    -- Keep their identity guard even when all supplied CCs were unchanged.
+    local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+    check(ok and guid~="","MIDI_UNAVAILABLE")
+    step.takeGuid=guid
+    depend(guid)
   end
   add("edit",item,summary,step)
 end
@@ -229,6 +372,8 @@ local function planInsert(spec)
   check(kind,"BAD_QUERY")
   local o=target(id)
   if kind=="x" then
+    local token,spec=body:match("^(v_%x+),sample,(.+)$")
+    body=token or body
     local entry
     if not stock[body] then
       check(body:match("^v_%x+$"),"UNSUPPORTED_FX")
@@ -245,10 +390,15 @@ local function planInsert(spec)
     end
     result.unchanged[2]=nil
     local name=entry and entry.row.name or body
-    local token=entry and body
-    add("append_fx",{op="fx.add",track_ref=id,plugin=name,plugin_ref=token,position=o.fxCount+1},
-        "追加 "..encode(name).." 至 "..caption(o),
-        {dst=o,plugin=name,entry=entry,index=o.fxCount})
+    local item={op="fx.add",track_ref=id,plugin=name,plugin_ref=entry and body,position=o.fxCount+1}
+    local step={dst=o,plugin=name,entry=entry,index=o.fxCount}
+    local detail="追加 "..encode(name).." 至 "..caption(o)
+    if spec then
+      local text
+      step.sample,item.sample,text=sampler.plan(nil,nil,entry,spec,decode,depend)
+      detail=detail.." / "..text
+    end
+    add("append_fx",item,detail,step)
     o.fxCount=o.fxCount+1
     return
   end
@@ -267,15 +417,27 @@ local function planInsert(spec)
     local options
     body,options=midiOptions(body,step,item,tonumber(body:match("^%d+,(%d+),")) or 0)
     local tick,len,hex,data=body:match("^(%d+),(%d+),(%x+),(%x+)$")
+    local insert
+    if not tick then tick,len,insert,hex,data=body:match("^(%d+),(%d+),pb,(%x+),(%x+),(%x+)$") end
     tick,len=tonumber(tick),tonumber(len)
     check(tick and tick<=100000000 and len>0 and len<=100000000,"INVALID_MIDI")
     step.name=decode(hex)
     step.qn=tick/960
+    step.lengthTicks=len
     step.start=r.TimeMap2_QNToTime(proj,step.qn)
     step.length=r.TimeMap2_QNToTime(proj,(tick+len)/960)-step.start
     step.notes=parseNotes(data,len)
     item.op,item.name,item.note_count="item.insert_midi",step.name,#step.notes
     detail=string.format("插入 MIDI %s · %d 音符",encode(step.name),#step.notes)..options
+    if insert then
+      step.bends=noteIO.bendPoints(insert,len)
+      ccCount=ccCount+#step.bends
+      check(ccCount<=4096,"CC_BATCH_TOO_LARGE")
+      item.bends_inserted=#step.bends
+      item.event_summary,step.briefEvent=noteIO.initialBends(item,spec,step.bends)
+      step.counts={bends_inserted=item.bends_inserted,event_summary=item.event_summary}
+      detail=detail..string.format(" · 插入弯音 %d · %s",item.bends_inserted,item.event_summary)
+    end
   end
   clipSpace(o,step.start,step.start+step.length)
   item.start_seconds,item.length_seconds=step.start,step.length

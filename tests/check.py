@@ -427,7 +427,10 @@ function r.AddMediaItemToTrack(t) H.drops=(H.drops or 0)+1;H.item={track=t.IP_TR
 function r.AddTakeToMediaItem(it) return it end
 function r.SetMediaItemTake_Source(it,s) it.file=s;return true end
 function r.SetMediaItemInfo_Value(it,k,v) it[k]=v end
-function r.GetSetMediaItemTakeInfo_String(it,k,v) it[k]=v end
+function r.GetSetMediaItemTakeInfo_String(it,k,v,set)
+  if set then it[k]=v end
+  return true,it[k] or ""
+end
 function r.UpdateItemInProject() end
 function r.UpdateArrange() end
 function r.TrackFX_GetEnabled(t,i) return i~=3 end
@@ -520,8 +523,9 @@ end
         assert work.sampleTools and rack_sizes()["MEDIA"]>=12
         assert sizes["Find samples..."]==17 and sizes["Kick1.wav"]==18
         if fit.rackH>=298:
-            # The same word (e.g. KICK) can also be a non-button metadata tag.
-            keys={a[1] for a in work.rackText.values() if a[10]=="pad"}
+            # Look in the filter bank, not at metadata tags or the page tabs.
+            keys={a[1] for a in work.rackText.values()
+                  if a[10]=="tab" and a[2]<work.sampleLeft and a[3]>295}
             assert {cat[1] for cat in work.soundCategories.values()} <= keys
         origin=work.sampleLeft
         sample_key("A+")

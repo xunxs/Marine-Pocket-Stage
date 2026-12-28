@@ -18,12 +18,18 @@ local function pref(k,v)
 end
 local guid,name=work.readModel.guid,work.readModel.name
 function work:notice(s)
+  self.dropResult=nil
   self.msg=s
   self.untilTime=r.time_precise()+1.8
 end
 function work:hint(base,tempo,now)
   local t=self.hover
   self.hover=nil
+  if self.fxRack.pendingSolo and self.fxRack.pendingSolo.s.project==self.proj then return "SOLO PENDING" end
+  -- The current drop strip supersedes the previous slot/FX confirmation.
+  local grip=self.activeRack and self.activeRack.drag
+  if self.singlePage and (self.cargo and self.cargo.moved or grip and grip.id and grip.moved or
+      self.dropResult and now<self.dropResult.expires) then return end
   if self.msg and now<self.untilTime then return self.msg end
   if self.picker then return "PICK AN ACTION..." end
   if self.preview and tempo then return "APPLY / RIGHT CANCEL" end
@@ -46,28 +52,61 @@ function work:bar(i)
   return t
 end
 function work:range()
-  if not r.GetSet_LoopTimeRange2 then return 0,0,0 end
+  if not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx then return 0,0,0 end
   local a,b=r.GetSet_LoopTimeRange2(0,false,true,0,0,false)
   return a,b,r.GetSetRepeatEx(0,-1)
 end
-function work:setRange(a,b,on,label)
+-- Half-open loop boundaries. Only label whole bars when both endpoints
+-- match the tempo map. A cut partway into a bar is a duration instead.
+function work:barSpan(a,b)
+  if b<=a then return end
+  local i,j=self:measure(a),self:measure(b)
+  if j<=i then return end
+  local x,y=self:bar(i),self:bar(j)
+  if x and y and abs(x-a)<1e-6 and abs(y-b)<1e-6 then return i,j end
+end
+local function matches(a,b,x,y)
+  return abs(a-x)<1e-7 and abs(b-y)<1e-7
+end
+function work:setRange(a,b,on,label,temporary)
   if not a or not b or a<0 or b<a or b==a and b~=0 then return self:notice("NO RANGE") end
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if not self:same() or not r.GetSet_LoopTimeRange2 or not r.GetSetRepeatEx then return end
   local x,y,repeatOn=self:range()
-  if abs(x-a)<1e-7 and abs(y-b)<1e-7 and repeatOn==on then return end
-  if r.Undo_BeginBlock2 then r.Undo_BeginBlock2(0) end
-  put("loop.prev",string.format("%.15g %.15g %d",x,y,repeatOn))
-  r.GetSet_LoopTimeRange2(0,true,true,a,b,false)
-  if repeatOn~=on then r.GetSetRepeatEx(0,on) end
-  if r.Undo_EndBlock2 then r.Undo_EndBlock2(0,"MARINE - "..label,-1) end
-  -- Any loop change other than the temporary section loop itself abandons
-  -- that temporary state immediately, even before the next refresh.
   local t=self.loopTemp
-  if t then
-    local nx,ny,non=self:range()
-    if abs(nx-t.a)>1e-7 or abs(ny-t.b)>1e-7 or non~=1 then self.loopTemp=nil end
+  if matches(x,y,a,b) and repeatOn==on then
+    if not temporary and t and matches(t.a,t.b,x,y) and repeatOn==1 then
+      put("loop.prev",string.format("%.15g %.15g %d",t.origA,t.origB,t.origOn))
+      self.loopTemp=nil
+      self:notice(label)
+    end
+    return true
   end
+  if r.Undo_BeginBlock2 then r.Undo_BeginBlock2(0) end
+  r.GetSet_LoopTimeRange2(0,true,true,a,b,false)
+  local nx,ny,non=self:range()
+  if matches(nx,ny,a,b) and non~=on then
+    r.GetSetRepeatEx(0,on)
+    nx,ny,non=self:range()
+  end
+  local ok=matches(nx,ny,a,b) and non==on
+  local changed=ok
+  if not ok then
+    if not matches(nx,ny,x,y) then r.GetSet_LoopTimeRange2(0,true,true,x,y,false) end
+    if non~=repeatOn then r.GetSetRepeatEx(0,repeatOn) end
+    nx,ny,non=self:range()
+    changed=not matches(nx,ny,x,y) or non~=repeatOn
+  elseif not temporary then
+    -- SEG/ORIG has its own return address. Auditioning a section must
+    -- never replace the previous manual range stored for BACK.
+    if t and matches(t.a,t.b,x,y) and repeatOn==1 then x,y,repeatOn=t.origA,t.origB,t.origOn end
+    put("loop.prev",string.format("%.15g %.15g %d",x,y,repeatOn))
+    self.loopTemp=nil
+  end
+  if r.Undo_EndBlock2 then r.Undo_EndBlock2(0,"MARINE - "..(ok and label or "Check loop"),changed and -1 or 0) end
+  if not ok then return self:notice(changed and "CHECK LOOP / UNDO" or "LOOP UNCHANGED") end
   self:notice(label)
+  return true
 end
 function work:loop(cmd,st)
   if cmd=="SEG" then return self:loopSection(nil,st) end
@@ -94,8 +133,8 @@ function work:loop(cmd,st)
   end
   if b<=a then return self:notice("SET A LOOP FIRST") end
   local sign=cmd=="PREV" and -1 or 1
-  local f,l=self:measure(a),self:measure(b)
-  if l>f and abs(a-self:bar(f))<1e-6 and abs(b-self:bar(l))<1e-6 then
+  local f,l=self:barSpan(a,b)
+  if f then
     local j=max(0,f+sign*(l-f))
     return self:setRange(self:bar(j),self:bar(j+l-f),1,"MOVE LOOP")
   end
@@ -123,18 +162,25 @@ function work:pin(tr)
   local id=not self.lock and guid(tr) or ""
   put("lock",id)
   self.lock=id~="" and id or nil
+  -- The project rescan is throttled. A newly pinned Rack still owns its
+  -- track in this frame, even if the cache contained only favourites.
+  if self.lock then self.tracks[self.lock]=tr end
   self:notice(self.lock and "TRACK PINNED" or "FOLLOW SELECTION")
 end
 function work:trackLabel(tr) return name(tr) end
 function work:favorite(i,edit)
   local tr=self:lookup(self.pins[i])
   local current=r.GetSelectedTrack(0,0)
+  if not self.lock then current=self:target() end
   if edit or not tr then
+    local original=current and guid(current)
     if not current and not self.pins[i] then return self:notice("SELECT A TRACK") end
     local ans=self:menu({"收藏所选轨道  "..name(current),"清空此槽"})
     if ans==1 and not current then return self:notice("SELECT A TRACK") end
     if ans~=1 and ans~=2 then return end
-    local id=ans==1 and guid(current) or ""
+    if ans==1 and (not self:validTrack(current) or guid(current)~=original) then return self:notice("TRACK CHANGED") end
+    if get("fav."..i)~=(self.pins[i] or "") then return self:notice("FAVORITE CHANGED") end
+    local id=ans==1 and original or ""
     put("fav."..i,id)
     self.pins[i]=id~="" and id or nil
     self:notice(id=="" and "SLOT CLEARED" or "FAVORITE SAVED")
@@ -318,16 +364,22 @@ function work:sectionGo(dir,st)
   local pos=st and st.pos or (r.GetCursorPosition and r.GetCursorPosition() or 0)
   local v=self:sectionNeighbor(dir,pos)
   if not v then return self:notice(dir<0 and "NO PREV SECTION" or "NO NEXT SECTION") end
-  seek_to(v.a)
-  self:notice("SECTION "..self:sectionOrd(v).."/"..#self.regions)
+  self:gotoSection(v,st)
+end
+-- A menu can outlive its region. Resolve against live markers before
+-- moving the transport or replacing a range, including a renamed row.
+function work:liveRegion(region)
+  self:scanMap()
+  local v,ord=self:findRegion(region)
+  if v and (region.label==nil or v.label==region.label) then return v,ord end
 end
 function work:gotoSection(region,st)
   if not self:same() then return end
   if (st and st.recing) or (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
-  local v,ord=self:findRegion(region)
-  if not v then self:scanMap();v,ord=self:findRegion(region) end
+  local v,ord=self:liveRegion(region)
   if not v then return self:notice("SECTION CHANGED") end
   seek_to(v.a)
+  self:pageState("MARK").rpage=floor((ord-1)/2)
   self:notice("SECTION "..ord.."/"..#self.regions)
 end
 -- Temporary section loop keeps the user's own range and repeat state. Pressing
@@ -347,6 +399,7 @@ end
 function work:restoreSectionLoop(quiet)
   local t=self.loopTemp
   if not t then if not quiet then self:notice("NO ORIGINAL LOOP") end;return end
+  if quiet and t.failed then return end
   if not self:same() or t.proj~=self.proj then
     self.loopTemp=nil
     if not quiet then self:notice("NO ORIGINAL LOOP") end
@@ -360,12 +413,14 @@ function work:restoreSectionLoop(quiet)
     return
   end
   local oa,ob,oo=t.origA,t.origB,t.origOn
-  self.loopTemp=nil
   if abs(t.a-oa)<1e-7 and abs(t.b-ob)<1e-7 and oo==1 then
     self:notice("RESTORE LOOP")
-  else
-    self:setRange(oa,ob,oo,"RESTORE LOOP")
+  elseif not self:setRange(oa,ob,oo,"RESTORE LOOP",true) then
+    t.failed=true
+    self:notice("CHECK LOOP")
+    return
   end
+  self.loopTemp=nil
 end
 -- A project switch still restores the old project's own range when that
 -- project is valid and untouched; the newly active project is never written.
@@ -390,12 +445,12 @@ function work:loopSection(region,st)
   self:checkSectionLoop()
   local v=region
   if v then
-    local found=self:findRegion(v)
-    if not found then self:scanMap();found=self:findRegion(v) end
+    local found=self:liveRegion(v)
     if not found then return self:notice("SECTION CHANGED") end
     v=found
   else
     local pos=st and st.pos or (r.GetCursorPosition and r.GetCursorPosition() or 0)
+    self:scanMap()
     v=self:currentSection(pos)
   end
   if not v then
@@ -411,8 +466,9 @@ function work:loopSection(region,st)
   if t then oa,ob,oo=t.origA,t.origB,t.origOn else oa,ob,oo=self:range() end
   local x,y,on=self:range()
   local already=abs(x-v.a)<1e-7 and abs(y-v.b)<1e-7 and on==1
+  if already then self:notice("SECTION LOOP")
+  elseif not self:setRange(v.a,v.b,1,"SECTION LOOP",true) then return end
   self.loopTemp={proj=self.proj,num=v.num,a=v.a,b=v.b,origA=oa,origB=ob,origOn=oo}
-  if already then self:notice("SECTION LOOP") else self:setRange(v.a,v.b,1,"SECTION LOOP") end
 end
 
 -- Main-section actions are chosen explicitly on this machine. No action IDs are read from RPP files.
@@ -455,7 +511,8 @@ function work:user(i,edit)
     if op==2 then
       local ok,s=r.GetUserInputs("MARINE  /  USER "..i,1,"按键名称",slot.label)
       if ok and s~="" then self:saveSlot(i,slot.key,s) end
-    elseif op==3 then self:saveSlot(i,"","")
+      return
+    elseif op==3 then return self:saveSlot(i,"","")
     elseif op~=1 then return
     else id=nil end
   elseif not id and slot.key~="" then return self:notice("ACTION MISSING") end
@@ -473,15 +530,36 @@ end
 -- Temporary dry audition only changes the track chain's on/off switch.
 -- It never enables individual bypassed or offline plugins.
 function work:dry(tr)
-  if not tr or (r.GetPlayState()&4)~=0 or get_tr_num(tr,"I_FXEN",0)~=1 then return end
-  self.dryState={proj=self.proj,tr=tr,id=guid(tr),start=r.time_precise()}
+  if self.dryState or (GFX.mouse_cap&3)~=1 then return end
+  if not self:same() or not self:validTrack(tr) or self:target()~=tr then return end
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if get_tr_num(tr,"I_FXEN",0)~=1 then return self:notice("CHAIN BYPASSED") end
+  local d={proj=self.proj,tr=tr,id=guid(tr),start=r.time_precise(),focus=GFX.getchar(65537)&6}
   set_tr_num(tr,"I_FXEN",0)
+  if get_tr_num(tr,"I_FXEN",1)~=0 then return self:notice("CHECK FX CHAIN") end
+  self.dryState=d
 end
 function work:wet()
   local d=self.dryState
   self.dryState=nil
-  if d and (not r.ValidatePtr2 or r.ValidatePtr2(d.proj,d.tr,"MediaTrack*")) and guid(d.tr)==d.id then
+  if d and (not r.ValidatePtr2 or r.ValidatePtr2(d.proj,d.tr,"MediaTrack*")) and guid(d.tr)==d.id and
+      get_tr_num(d.tr,"I_FXEN",1)==0 then
     set_tr_num(d.tr,"I_FXEN",1)
+    if get_tr_num(d.tr,"I_FXEN",1)==0 and guid(d.tr)==d.id then
+      set_tr_num(d.tr,"I_FXEN",1)
+    end
+    if get_tr_num(d.tr,"I_FXEN",0)~=1 then self:notice("CHECK FX CHAIN");return false end
+  end
+  return true
+end
+function work:dryTick(ch,now)
+  local d=self.dryState
+  local x,y=GFX.mouse_x,GFX.mouse_y
+  if ch~=0 or (GFX.mouse_cap&3)~=1 or now-d.start>=8 or self.page~="FX" or
+     x<0 or x>=GFX.w or y<0 or y>=GFX.h or GFX.getchar(65537)&d.focus~=d.focus or
+     not self:same() or (r.GetPlayState()&4)~=0 or not self:validTrack(d.tr) or
+     self:target()~=d.tr or guid(d.tr)~=d.id or get_tr_num(d.tr,"I_FXEN",1)~=0 then
+    self:wet()
   end
 end
 function work:fxStar(label)
@@ -499,6 +577,7 @@ function work:fxMenu(tr)
   for _,v in ipairs(self.fxStars) do labels[#labels+1]="取消收藏  "..v end
   local idx=self:menu(labels)
   if idx<1 then return end
+  if not self:validTrack(tr) or self:target()~=tr then return self:notice("TRACK CHANGED") end
   if idx==1 then return r.TrackFX_Show(tr,0,1) end
   if idx>#self.fxStars+1 then return self:fxStar(self.fxStars[idx-1-#self.fxStars]) end
   self:insertFromLibrary(tr,self.fxStars[idx-1])
@@ -605,7 +684,7 @@ function work:fxMove(tr,srcIdx,dest)
   if srcIdx==dest then return false,"NO CHANGE" end
   local id=self:fxGUID(tr,srcIdx)
   r.TrackFX_CopyToTrack(tr,srcIdx,tr,dest,true)
-  if id and not self:fxFind(tr,id) then return false,"MOVE FAILED" end
+  if id and self:fxFind(tr,id)~=dest then return false,"MOVE FAILED" end
   return true
 end
 -- Copy keeps the source instance untouched, including its parameters.
@@ -618,26 +697,27 @@ function work:fxCopy(srcTr,srcIdx,dstTr)
   return true
 end
 function work:fx(tr,i,op,guid)
-  if not tr or not r.TrackFX_GetCount then return end
+  if not self:same() or not self:validTrack(tr) or not r.TrackFX_GetCount then return end
   local count=r.TrackFX_GetCount(tr)
-  if op=="star" then
-    if type(i)~="number" or i<0 or i>=count then return end
-    local _,label=r.TrackFX_GetFXName(tr,i,"")
-    return self:fxStar(label)
-  end
   local idx=i
   if type(guid)=="string" and guid~="" and r.TrackFX_GetFXGUID then
     idx=self:fxFind(tr,guid)
     if not idx then return self:notice("FX CHANGED") end
   end
   if type(idx)~="number" or idx<0 or idx>=count then return self:notice("FX CHANGED") end
+  if op=="star" then
+    local _,label=r.TrackFX_GetFXName(tr,idx,"")
+    return self:fxStar(label)
+  end
   if r.TrackFX_GetOffline and r.TrackFX_GetOffline(tr,idx) then return self:notice("FX OFFLINE") end
   if op=="bypass" then
-    if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+    local why=self:routeWriteBlocked(tr)
+    if why then return self:notice(why) end
     local on=not r.TrackFX_GetEnabled(tr,idx)
-    r.TrackFX_SetEnabled(tr,idx,on)
+    if not self.writeModel.fxEnabled(tr,idx,on) then return self:notice("CHECK FX BYPASS") end
     fxUndo("Toggle FX")
     self:notice(on and "FX ON" or "FX BYPASS")
+    return true
   else
     local floating=r.TrackFX_GetFloatingWindow and r.TrackFX_GetFloatingWindow(tr,idx)
     r.TrackFX_Show(tr,idx,floating and 2 or 3)
@@ -646,6 +726,7 @@ end
 function work:same()
   return not r.EnumProjects or self.proj==r.EnumProjects(-1,"")
 end
+
 function work:sync(now,compact)
   local proj=r.EnumProjects and r.EnumProjects(-1,"") or 0
   local changed=self.proj~=proj
@@ -655,11 +736,11 @@ function work:sync(now,compact)
     for fx in pref("fx"):gmatch("[^\t]+") do self.fxStars[#self.fxStars+1]=fx end
     for i=1,8 do self.slots[i]={key=pref("user."..i),label=pref("label."..i)} end
   end
-  if self.dryState and (changed or (GFX.mouse_cap&1)==0 or self.page~="FX" or not compact or
-     (r.GetPlayState()&4)~=0 or now-self.dryState.start>8 or self:target()~=self.dryState.tr) then self:wet() end
+  if self.dryState and (changed or not compact or fit.focused or fit.noMeter) then self:wet() end
   if changed then
     -- Leaving a project with a temporary section loop restores that project's
     -- own range (when still open); the newly active project is never written.
+    self:interruptMix()
     if self.loopTemp then self:restoreProjectLoop(self.loopTemp) end
     self.loopTemp=nil
     self:cancelMix()
@@ -667,8 +748,8 @@ function work:sync(now,compact)
     self:stopPicker();self:clearTempo()
     self:resetNavigator()
     self.proj=proj;self.mapHit=nil
-    self:cancelTap();self.msg=nil;self.hover=nil;self.pending=nil
-    drag_mode=nil;fit.drag=nil;last_click_id=nil
+    self:cancelTap();self.msg=nil;self.hover=nil;self.pending=nil;self.undoPreview=nil
+    drag_mode=nil;fit.drag=nil
     clipL,clipR,pkL,pkR,vuL,vuR=false,false,-99,-99,-99,-99
     if self.sampleIndexProjectChanged then self:sampleIndexProjectChanged() end
   end
@@ -708,16 +789,19 @@ function work:sync(now,compact)
   -- stops; an active comparison owns its own temporary loop.
   if not changed and self.compareLoop then self:compareLoopTick() end
   local target=self:target()
+  if self.mixDrag then self:mixTick(target) end
   if self.routingDrag and self.routingTick then self:routingTick(target) end
   if self.lastTarget~=target or changed then
-    if drag_mode=="vol" or drag_mode=="pan" then drag_mode=nil;fit.drag=nil end
-    last_click_id=nil;self.lastTarget=target
+    self:flushMixTap();self.lastTarget=target
     self:pageState("FX").page=0
   end
   if changed or (compact and self.page~="VU") then self.scope:close() end
 end
 canvas.cleanup=function(exiting)
-  if work.activeRack then work.fxRack.unlisten(work.activeRack) end
+  work:interruptMix()
+  if work.listenDrag then work:cancelListenDrag() end
+  if work.activeRack then work.fxRack.interrupt(work.activeRack) end
+  if exiting and work.fxRack.pendingSolo then work.fxRack.resumeSolo(r.time_precise()) end
   if work.loopTemp then
     if work:same() and (r.GetPlayState()&4)==0 then work:restoreSectionLoop(true) end
     work.loopTemp=nil

@@ -16,7 +16,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "mcp"))
 
-from audio_agent import OpenAICompatibleAudioClient, run_listen_adjust
+from audio_agent import Feedback, OpenAICompatibleAudioClient, run_listen_adjust
 from check_mcp import compile_host, host
 from check_mcp_writes import decide, reviewed_client
 
@@ -41,8 +41,10 @@ class FeedbackHandler(BaseHTTPRequestHandler):
             metadata = {"frames": wav.getnframes(), "peak": peak}
         FeedbackHandler.calls.append({"context": context, "audio": metadata})
         values = [-1.0] if context["round"] == 0 else [-2.0]
+        final = context["remaining_rounds"] == 0
         body = json.dumps({"choices": [{"message": {"content": json.dumps({
-            "decision": "continue", "values": values, "confidence": .9,
+            "decision": "select" if final else "continue", "select_round": 2 if final else None,
+            "values": values, "confidence": .9,
             "reason": "the rendered candidate still has room for a bounded gain change"
         })}}]}).encode("utf-8")
         self.send_response(200)
@@ -77,7 +79,8 @@ def run(reaper: Path, dll: Path, scan_cache: Path | None):
                         render = {"position": position, "start_ms": 0, "duration_ms": 1000,
                                   "recipient": "mcp_client"}
                         if position != "master":
-                            render["track_ref"] = kick
+                            # Measure the bus after its FX when varying the upstream kick fader.
+                            render["track_ref"] = rows[0]["track_ref"] if position == "post_fx" else kick
                         plan = await call(
                             "changes_preview", project_ref=project,
                             operations=[{"op": "track.set_gain", "track_ref": kick,
@@ -91,12 +94,40 @@ def run(reaper: Path, dll: Path, scan_cache: Path | None):
                         decide(proc)
                         result = await run_listen_adjust(
                             call, task, client, ranges=[[-6, 3]],
-                            context={"position": position, "track_ref": kick},
+                            context={"position": position, "track_ref": render.get("track_ref")},
                             max_rounds=2, wait_seconds=90,
                         )
                         assert result["state"] == "compared"
                         assert result["selected_round"] == 2
                         print(position, "selected round", result["selected_round"])
+
+                    # Exhaust the budget without selecting, even though the user
+                    # allowed committing an explicitly chosen round.
+                    heard = []
+
+                    class More:
+                        def analyze(self, wav, context):
+                            heard.append(context["round"])
+                            return Feedback("continue", (-1.,))
+
+                    async def cancel_aware(name, **kwargs):
+                        error = "CLIENT_STOPPED" if kwargs.get("stop") else None
+                        return await call(name, error, **kwargs)
+
+                    before = qa("state")
+                    plan = await call("changes_preview", project_ref=project, operations=[
+                        dict(op="track.set_gain", track_ref=kick, delta_db_range=[-6, 3])],
+                        scope=dict(max_rounds=1, duration_seconds=90, delivery="apply_selected",
+                                   render=dict(position="master", start_ms=0, duration_ms=500,
+                                               recipient="mcp_client")))
+                    task = dict(plan_id=plan["plan_id"], idempotency_key="agent_cap")
+                    await call("changes_apply", **task)
+                    decide(proc)
+                    stopped = await run_listen_adjust(cancel_aware, task, More(), ranges=[[-6, 3]], max_rounds=1)
+                    assert heard == [0, 1] and stopped["state"] == "cancelled" and stopped["selected_round"] is None
+                    assert stopped["result"]["writes_performed"] == 0 and qa("state") == before
+                    await call("audio_listen", "AUDIO_NOT_AUTHORIZED", **task, round=1)
+                    print("No automatic write at the cap under apply_selected, audio permission ended OK")
 
             asyncio.run(exercise())
             qa("save")
@@ -107,7 +138,7 @@ def run(reaper: Path, dll: Path, scan_cache: Path | None):
         thread.join(timeout=2)
     calls = FeedbackHandler.calls
     assert [item["context"]["position"] for item in calls] == [
-        "post_fx", "post_fx", "post_fader", "post_fader", "master", "master"
+        position for position in ("post_fx", "post_fader", "master") for _ in range(3)
     ]
     assert all(item["audio"]["frames"] == 48000 and item["audio"]["peak"] > 0 for item in calls)
     print("real REAPER track, bus and master WAV -> audio agent -> two bounded candidates OK")

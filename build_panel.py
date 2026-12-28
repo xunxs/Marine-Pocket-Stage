@@ -24,6 +24,7 @@ def assemble():
         ("LIBRARIES", "libraries.lua"),
         ("LIBRARY", "library.lua"),
         ("TRANSFER", "transfer.lua"),
+        ("TRACK_MIX", "track_mix.lua"),
         ("SAMPLES", "samples.lua"),
         ("COMPARE", "compare.lua"),
         ("PROJECT_MEDIA", "project_media.lua"),
@@ -41,6 +42,8 @@ def assemble():
         ("TRACK_ACTIVITY", "track_activity.lua"),
         ("GLOBAL_SEARCH", "global_search.lua"),
         ("DOCK", "dock.lua"),
+        ("FX_INPUTS", "fx_inputs.lua"),
+        ("POCKET", "pocket.lua"),
         ("TEMPO", "tempo.lua"),
     ):
         slot = "--@@" + tag + "@@"
@@ -59,6 +62,8 @@ def assemble():
     for file in ("engine.lua", "controls.lua", "links.lua", "design.lua", "presets.lua", "view.lua"):
         code = (rack / file).read_text(encoding="utf-8").rstrip()
         parts.append(f"-- fx_rack/{file}\n;(function()\n{code}\nend)()")
+    if src.count("--@@FX_RACK@@") != 1:
+        raise ValueError("Expected one insertion point for FX rack")
     src = src.replace("--@@FX_RACK@@", "\n".join(parts))
     # Give each page its own Lua local scope. Only ship the assembled action.
     anchor = "--@@PAGE_MODULES@@"

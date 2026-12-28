@@ -15,6 +15,7 @@ import re
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 from lupa import lua54
@@ -531,6 +532,255 @@ def lua_to_py(value):
     return value
 
 
+def check_streaming(rt):
+    # A single directory can contain more files than the entire fixture used
+    # by a small test. Charge time per entry, even for rejected extensions.
+    rt.execute(r"""
+    local t,calls,added=0,0,false
+    local function read(path,sub,i)
+      t=t+.0001
+      calls=calls+1
+      if path=="X:/Drums/" then
+        if not sub and i==0 then return "Rim.wav" end
+      else
+        assert(path=="X:/")
+        if sub then
+          if i<300 then return ".hidden"..i end
+          if i==300 then return "PEAKS" end
+          if i==301 then return "Drums" end
+        else
+          if i<500 then return "notes"..i..".txt" end
+          if i<1800 then return "Kick_"..(1800-i)..".wav" end
+          if added and i==1800 then return "Snare.wav" end
+        end
+      end
+    end
+    local idx=MOD.new("X:/",{read=read,clock=function() return t end})
+    local function pump(method)
+      for n=1,5000 do
+        local before=calls
+        local status=method(idx,t,1)
+        assert(calls-before<=64,"unbounded directory read")
+        if status~="scanning" and status~="verifying" then return status end
+      end
+      error("cursor did not finish")
+    end
+    idx:start()
+    assert(pump(idx.step)=="done" and idx.n==1302 and idx.listed==2)
+    assert(idx:row(1).path=="X:/Drums/" and idx:row(2).name=="Kick_1.wav")
+    assert(idx:row(1301).name=="Kick_1300.wav" and idx:row(1302).category=="SNARE")
+    local snapshot=idx.rows
+    assert(idx:verify())
+    assert(pump(idx.stepVerify)=="clean")
+    added=true
+    assert(idx:verify() and idx:stepVerify(t,1)=="verifying")
+    idx:cancel()
+    assert(idx:stepVerify(t,1)=="idle" and idx.rows==snapshot)
+    assert(idx:verify() and pump(idx.stepVerify)=="stale")
+    assert(idx.staleInfo.added==1 and idx.staleInfo.removed==0)
+    idx:refresh()
+    assert(idx:step(t,1)=="scanning")
+    idx:cancel()
+    assert(idx.rows==snapshot and idx:row(2).name=="Kick_1.wav")
+    idx:refresh()
+    assert(pump(idx.step)=="done" and idx.n==1303 and idx.lastDiff.reused==1301)
+    idx:start({maxRows=8})
+    assert(pump(idx.step)=="limited" and idx.n==8 and idx.limitReason=="rows")
+
+    -- A directory can change between two host calls. An offset shift may
+    -- repeat a name. It cannot stand in for an entry we never saw.
+    local mode="files"
+    idx=MOD.new("X:/",{clock=function() return t end,read=function(path,sub,i)
+      t=t+.002
+      if path~="X:/" then return end
+      if (mode=="dir" or mode=="both") and sub and i==0 then return "A.wav" end
+      if not sub then
+        if i==0 then return mode=="dir" and "B.wav" or "A.wav" end
+        if i==1 and mode~="dir" then return mode=="repeat" and "A.wav" or "B.wav" end
+      end
+    end})
+    idx:start()
+    assert(pump(idx.step)=="done" and idx.n==2)
+    for _,case in ipairs({"repeat","dir"}) do
+      mode=case
+      assert(idx:verify() and pump(idx.stepVerify)=="stale",case)
+      assert(idx.staleInfo.added==1 and idx.staleInfo.removed==1)
+      mode="files"
+      assert(idx:verify() and pump(idx.stepVerify)=="clean")
+    end
+    snapshot=idx.rows
+    mode="repeat"
+    idx:refresh()
+    assert(pump(idx.step)=="done" and idx.stale and idx.rows==snapshot)
+    assert(idx:row(2).name=="B.wav" and not idx.lastDiff)
+    idx.rows=nil
+    idx:start()
+    assert(pump(idx.step)=="done" and idx.stale and idx.n==1)
+    local ok,why=idx:saveStart("discarded-index.tsv")
+    assert(not ok and why=="stale")
+    mode="files"
+    idx:refresh()
+    assert(pump(idx.step)=="done" and not idx.stale and idx.n==2)
+
+    -- Reading a directory, then a file of the same name before the next
+    -- page finishes, also invalidates the refresh. Never publish both.
+    mode="dir"
+    idx:start()
+    assert(pump(idx.step)=="done" and idx.n==2 and idx:row(1).dir)
+    mode="both"
+    snapshot=idx.rows
+    idx:refresh()
+    assert(pump(idx.step)=="done" and idx.stale and idx.rows==snapshot)
+
+    -- Copying a common kit name is an addition. Only a vanished source
+    -- can consume one newly discovered destination as a move.
+    local kit={["Drums/"]=true,["Kicks/"]=true}
+    idx=MOD.new("X:/",{clock=function() return t end,read=function(path,sub,i)
+      t=t+.002
+      if path=="X:/" then
+        if sub then return ({"Drums","FX","Kicks","Other"})[i+1] end
+      elseif not sub and i==0 and kit[path:sub(4)] then return "01.wav" end
+    end})
+    idx:start()
+    assert(pump(idx.step)=="done" and idx.files==2)
+    kit["FX/"]=true
+    idx:refresh()
+    assert(pump(idx.step)=="done" and idx.lastDiff.added==1 and idx.lastDiff.moved==0)
+    kit["Other/"],kit["Drums/"]=true,nil
+    idx:refresh()
+    assert(pump(idx.step)=="done" and idx.lastDiff.added==0 and idx.lastDiff.moved==1)
+    assert(idx.files==3 and idx.lastDiff.reused==2 and idx.lastDiff.removed==0)
+
+    -- A slow first call, a full page, and a different cursor visiting the
+    -- same path must not cause a skipped file, duplicate reads or a stale EOF.
+    local offset,opened=0,0
+    local host={time_precise=function() return t end}
+    function host.EnumerateFiles(path,i)
+      assert(path=="X:/" and i==offset)
+      offset=offset+1
+      if i==0 then opened=opened+1;t=t+.055 end
+      if i<131077 then return "Kick_"..i end
+    end
+    function host.EnumerateSubdirectories(path,i)
+      assert(path=="Y:/")
+      if i==0 then return "Samples" end
+    end
+    local listed
+    local reader=MOD.reaperReader(host,function(path) listed=path end)
+    local cursor,other={},{}
+    local function one(c,path,sub,i)
+      return reader(path,sub,i,c,t+.003)
+    end
+    local name,wait=one(cursor,"X:/",false,0)
+    assert(not name and wait and offset==1)
+    assert(one(other,"Y:/",true,0)=="Samples" and not one(other,"Y:/",true,1))
+    local pos,pauses=0,0
+    while true do
+      local before=offset
+      listed=nil
+      name,wait=one(cursor,"X:/",false,pos)
+      assert((listed=="X:/")==(offset>before),"cached page claimed the host reader")
+      assert(offset-before<=4096)
+      if wait then
+        assert(not name)
+        pauses=pauses+1
+        assert(pauses<100)
+      elseif name then
+        assert(name=="Kick_"..pos)
+        pos=pos+1
+      else break end
+    end
+    assert(opened==1 and pos==131077 and pauses>=32 and not cursor.page)
+    """)
+
+
+def check_refresh_order(rt):
+    # A small edit should merge into the old order exactly as a fresh scan
+    # would, even with repeated names and ties in their natural sort keys.
+    rt.execute(r"""
+    local disk,calls={},0
+    local function fixture(revision)
+      disk={["Q:/"]={{"Root.wav"},{}}}
+      for i=1,28 do
+        local folder="Pack"..i
+        local names={"01.wav","1.wav","HAT.wav","hat.wav","深夜_2.wav"}
+        table.insert(disk["Q:/"][2],folder)
+        for j=100,1,-1 do
+          if (j+revision*i)%5~=0 then
+            names[#names+1]=((j+i*revision)%3==0 and "Kick" or "Bass")..j..".wav"
+          end
+        end
+        disk["Q:/"..folder.."/"]={names,{}}
+      end
+    end
+    local function engine()
+      return MOD.new("Q:/",{
+        list=function(d) return table.unpack(disk[d]) end,
+        metadata=function(name,dir,rel,cache)
+          assert(dir=="Q:/"..rel and (cache.dir==nil or cache.dir==dir))
+          cache.dir=dir
+          calls=calls+1
+          return {bpm=100+#name,key=rel,bars=#rel,conf=2,src=1}
+        end})
+    end
+    local function drain(idx)
+      for i=1,5000 do
+        local status=idx:step(nil,0)
+        if status=="done" or status=="limited" then return end
+        assert(status=="scanning")
+      end
+      error("refresh never settled")
+    end
+    fixture(0)
+    local target=engine():start()
+    drain(target)
+    -- New recordings can precede, split or follow the old run. Include
+    -- equal names in other folders and ties on the natural sort key.
+    local names=disk["Q:/"][1]
+    local natural=MOD.natural
+    for _,extra in ipairs({{"zzz.wav"},{"_First.wav","01.wav","HAT.wav","Hat.wav","Kick12.wav","深夜_3.wav"}}) do
+      local sorts=0
+      MOD.natural=function(name) sorts=sorts+1;return natural(name) end
+      for _,name in ipairs(extra) do names[#names+1]=name end
+      local count=target.files
+      target:refresh()
+      drain(target)
+      MOD.natural=natural
+      assert(target.lastDiff.reused==count and target.lastDiff.added==#extra)
+      assert(sorts<200,"rebuilt natural keys for unchanged files: "..sorts)
+      local expected=engine():start()
+      drain(expected)
+      assert(expected.n==target.n)
+      for field,column in pairs(expected.rows) do
+        for i=1,expected.n do assert(column[i]==target.rows[field][i],field.." "..i) end
+      end
+    end
+    fixture(0)
+    target=engine():start()
+    drain(target)
+    for _,revision in ipairs({0,1,2,3,3,7,8,4}) do
+      fixture(revision)
+      local limit=revision==7 and {maxRows=1070} or nil
+      local rows=target.rows
+      local generation=target.generation
+      local before=calls
+      target:refresh(limit)
+      drain(target)
+      assert(target.generation==generation+1 and target.stale==false)
+      assert(calls-before==target.files-target.lastDiff.reused)
+      if calls==before and not limit then assert(target.rows==rows) end
+      local expected=engine():start(limit)
+      drain(expected)
+      assert(expected.n==target.n and expected.limited==target.limited)
+      for field,column in pairs(expected.rows) do
+        for i=1,expected.n do
+          assert(column[i]==target.rows[field][i],revision.." "..field.." "..i)
+        end
+      end
+    end
+    """)
+
+
 class Bench:
     def __init__(self):
         self.lines = []
@@ -629,6 +879,8 @@ def main():
     assert rt.eval("MOD.kind(MOD.words('Bass_Loop'))") == "LOOP"
     assert rt.eval("MOD.natural('Kick2') < MOD.natural('Kick10')")
     assert rt.eval("MOD.natural('a 9') < MOD.natural('a 10')")
+    check_streaming(rt)
+    check_refresh_order(rt)
 
     bench.log("[section] small tree: scan state machine, ignore rules, limits")
     H.buildTree(3, 8, True)
@@ -1098,6 +1350,29 @@ def main():
         assert ok
         raw = cache.read_bytes()
 
+        # The writer includes the newline, the reader appends it to the CRC.
+        # Verify v1 with an independent implementation and every byte tail.
+        payload, trailer = raw.split(b"\nrows\n", 1)[1].rsplit(b"end\t", 1)
+        assert int(trailer.split(b"\t")[1], 16) == zlib.crc32(payload)
+        assert {len(line) % 4 for line in payload.splitlines()} == set(range(4))
+
+        # The one-directory cache must switch correctly at both ends of a
+        # run, including repeated relative names and Windows separators.
+        win = "D:\\采样\\"
+        tree = rt.table_from({
+            win: {"files": ["0.wav", "zz.wav"], "dirs": ["A", "深夜"]},
+            win + "A\\": {"files": ["a.wav", "b.wav", "z.wav"], "dirs": []},
+            win + "深夜\\": {"files": ["a.wav", "c.wav", "d.wav"], "dirs": []},
+        }, recursive=True)
+        windows = H.newIndexAt(win, tree, False)
+        drive(windows)
+        wpath = (Path(td) / "windows.tsv").as_posix()
+        assert H.save(windows, wpath)[0]
+        reread = H.newIndexAt(win, tree, False)
+        assert H.load(reread, wpath)[0]
+        assert dump_all(reread) == dump_all(windows)
+        assert stats(reread)["files"] == 8
+
         def try_load(name, data):
             p = Path(td) / name
             p.write_bytes(data)
@@ -1107,6 +1382,14 @@ def main():
             return err, target
 
         lines = raw.split(b"\n")
+        # The row checksum does not cover the directory prefix in the header.
+        # A wrong count here silently skips files in constrained searches.
+        header = next(l for l in lines if l.startswith(b"counts\t"))
+        n, d, f = (int(k.split(b"=")[1]) for k in header.split(b"\t")[1:])
+        for dc, fc in ((d+1, f), (d+1, f-1), (d-1, f+1)):
+            updated = b"counts\trows=%d\tdirs=%d\tfiles=%d" % (n, dc, fc)
+            err, _ = try_load("count.tsv", raw.replace(header, updated, 1))
+            assert err == "count", err
         row_i = next(i for i, l in enumerate(lines) if l.startswith(b"F\t"))
         bad = bytearray(raw)
         idx_byte = raw.index(lines[row_i]) + len(lines[row_i]) // 2
@@ -1318,6 +1601,43 @@ def main():
     qz2 = H.query(idx150, lf({"text": "qqqzzz more"}))
     assert H.field(qz2, "complete") is True and H.field(qz2, "hits") == 0 and H.field(qz2, "reused") is True
     assert len(H.qpage(qz2, 0, 10)) == 0
+
+    bench.log("[section] multi-word paste, typing and reordered queries")
+    # Omitting any word admits at least one wrong file. A cold paste must
+    # agree with a query narrowed from a prior search or typed one word at a time.
+    clean, wet = "Bass_Loop_128_Clean.wav", "Bass_Loop_128_Wet.wav"
+    names = [wet, "Bass_Shot_128_Clean.wav", "Bass_Loop_112_Clean.wav",
+             "Snare_Loop_128_Clean.wav", clean]
+    tree = rt.table_from({
+        ROOT_PATH: {"files": names, "dirs": ["Vocal_Loop", "Kick_One_Shot"]},
+        ROOT_PATH + "Vocal_Loop/": {"files": ["Take.wav"], "dirs": []},
+        ROOT_PATH + "Kick_One_Shot/": {"files": ["Take.wav"], "dirs": []},
+    }, recursive=True)
+    idx_words = H.newIndexAt(ROOT_PATH, tree, False)
+    assert drive(idx_words, 5.0)["status"] == "done"
+    # Identical names share text processing, but never inherit each
+    # other's folder classification or searchable path.
+    takes, _ = rows_of(idx_words, "take")
+    assert [(r["rel"], r["category"], r["kind"]) for r in takes] == [
+        ("Kick_One_Shot/", "KICK", "SHOT"), ("Vocal_Loop/", "VOCAL", "LOOP")]
+    assert paths_of(idx_words, "vocal loop take") == [ROOT_PATH + "Vocal_Loop/Take.wav"]
+    for text, expected in (("bass loop 128", [clean, wet]), ("bass loop 128 clean", [clean])):
+        tokens = text.split()
+        H.clearSnapshots(idx_words)
+        cold, info = rows_of(idx_words, text)
+        assert not info["reused"] and [row["name"] for row in cold] == expected
+        reverse = " ".join(reversed(tokens)).upper()
+        same, info = rows_of(idx_words, reverse + " BASS")
+        assert info["exact"] and not info["scanned"] and same == cold
+        H.clearSnapshots(idx_words)
+        _, base = query(idx_words, "bass")
+        narrowed, info = rows_of(idx_words, reverse)
+        assert info["reused"] and info["scanned"] == base["hits"] and narrowed == cold
+        H.clearSnapshots(idx_words)
+        for length in range(1, len(tokens)+1):
+            typed, info = rows_of(idx_words, " ".join(tokens[:length]))
+            assert info["reused"] == (length > 1)
+        assert typed == cold
 
     bench.log("[section] all checks passed")
     return 0

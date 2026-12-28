@@ -3,6 +3,7 @@ import argparse
 from contextlib import asynccontextmanager
 import asyncio
 from pathlib import Path
+import runpy
 import sys
 import time
 
@@ -107,6 +108,15 @@ async def exercise(profile, qa, proc, *, expire=False):
         await plan([create, send("local_bus"), send(kick,"local_bus")], "FEEDBACK_BLOCKED")
         await plan([rename,dict(op="track.delete",track_ref=orch)], "SEPARATE_DELETE_BATCH")
         await plan([dict(rename,name="x\ny")], "BAD_NAME")
+        long = "海"*85
+        assert (await plan([dict(rename, name=long+"a")]))["writes_performed"] == 0
+        invalid = await plan([create, dict(rename, name=long+"浪")], "INVALID_ARGUMENTS")
+        assert invalid["path"] == ["operations",1,"name"] and invalid["utf8_bytes"] == 258
+        assert invalid["max_utf8_bytes"] == 256 and invalid["writes_performed"] == 0
+        too_big = await plan([dict(rename, name=long)]*30, "BATCH_TOO_LARGE")
+        assert too_big["request_bytes"] > too_big["max_request_bytes"] == 16384
+        assert too_big["writes_performed"] == 0 and too_big["next_step"] and qa("state") == before
+        print("UTF-8 text and encoded batch limits, zero writes OK")
         p = await plan(ops)
         other = await plan([rename])
         assert len(p["changes"]) == 6 and not review(proc.pid)
@@ -149,9 +159,16 @@ async def exercise(profile, qa, proc, *, expire=False):
         assert p["expires_in_seconds"]==600 and p["review_seconds"]==120
         qa("select")
         qa("zoom")
+        panel = runpy.run_path(str(ROOT / "build_panel.py"))["assemble"]()
+        (profile / "Scripts/strip_qa.lua").write_text(panel, "utf8")
+        initial = qa("strip read")
+        idle = "strip -1,0,0,500"
         qa("mark")
         assert (await apply(p,"one"))["state"] == "awaiting_confirmation"
-        qa("level")
+        # x, left button, wheel, elapsed ms. Approve before the wheel timer fires.
+        adjusted = qa("strip 740,0,-120,50 740,0,-120,50 740,0,-120,50")
+        assert abs(float(adjusted.split()[0])-10**(-1.5/20)) < 1e-10
+        assert qa("state").split("|")[2] == "Fixture routing edit"
         decide(proc)
         done = await status("one")
         assert done["state"] == "applied" and done["writes_performed"] == 4 and done["write_steps"] == 6, done
@@ -180,10 +197,55 @@ async def exercise(profile, qa, proc, *, expire=False):
                    and not s["midi_enabled"] and s["mode_id"]==0 and not s["muted"] for s in sends)
         assert await apply(p,"one")==done
         assert not review(proc.pid)
+        assert qa(idle) == adjusted  # no late deck point above the batch
         qa("undoBatch")
         assert qa("facts")==facts, qa("facts")
+        assert qa("strip read") == adjusted
+        assert qa("strip undo") == initial
+        assert qa("state").split("|")[2] == "Fixture routing edit"
         assert await apply(p,"one")==done and not review(proc.pid)
         print("Create, rename, two 3/4 sends, real GUIDs, 6 verified changes, one undo, retry after undo OK")
+
+        for field, x, drag in [
+            ("volume", 725, "strip 740,1,0,50 750,1,0,500 760,1,0,50 760,0,0,50"),
+            ("pan", 832, "strip 845,1,0,50 850,1,0,500 860,1,0,50 860,0,0,50"),
+        ]:
+            reset = f"strip {x},1,0,50 {x},0,0,50 {x},1,0,50 {x},0,0,50"
+            assert qa(reset) == qa(idle) == initial  # reset at default is a no-op
+            assert qa("state").split("|")[2] == "Fixture routing edit"
+            moved = qa(drag)
+            assert moved != initial and qa(idle) == moved
+            assert qa("state").split("|")[2] == "MARINE - Track " + field
+            for gesture, expected in [("drag", moved), ("reset", initial)]:
+                if gesture == "reset":
+                    assert qa(reset) == initial
+                key = field + gesture
+                assert (await apply(await plan([send(orch)]), key))["state"] == "awaiting_confirmation"
+                decide(proc)
+                assert (await status(key))["state"] == "applied"
+                assert qa(idle) == expected
+                qa("undoBatch")
+                assert qa("facts") == facts and qa("strip read") == expected
+            assert qa("strip undo") == moved
+            assert qa("strip undo") == initial
+            assert qa("state").split("|")[2] == "Fixture routing edit"
+        # A quiet wheel burst ends on its own. A batch during a held drag
+        # must close the gesture and suppress the next held frame.
+        panned = qa("strip 850,0,-120,50 850,0,-120,50 850,0,-120,50")
+        assert float(panned.split()[1]) == -.15 and qa(idle) == panned
+        assert qa("state").split("|")[2] == "MARINE - Track pan"
+        assert qa("strip undo") == initial
+        held = qa("strip 740,1,0,50 750,1,0,50")
+        assert held != initial and qa("state").split("|")[2] == "Fixture routing edit"
+        assert (await apply(await plan([send(orch)]), "held"))["state"] == "awaiting_confirmation"
+        decide(proc)
+        assert (await status("held"))["state"] == "applied"
+        assert qa("strip 765,1,0,50 765,0,0,50") == qa(idle) == held
+        qa("undoBatch")
+        assert qa("facts") == facts and qa("strip read") == held
+        assert qa("strip undo") == initial
+        assert qa("state").split("|")[2] == "Fixture routing edit"
+        print("Deck wheel during review, held drags, double resets and no-op resets isolated from MCP OK")
 
         # Inject only into this disposable Action after a preview, then restore it.
         action = profile / "Scripts/MarineMCP/Read.lua"

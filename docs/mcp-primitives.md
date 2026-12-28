@@ -1,16 +1,16 @@
-# MARINE MCP 1.1.0 · 操作与限制
+# MARINE MCP 1.2.0-preview.4 · 操作与限制
 
-请配套使用 1.1.0 的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
+请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
 ## 默认回执和详情
 
-同为 1.1.0 时，可调用 `marine_project_get({"full":true})` 检查 `features`。首次保存对应 `project.save_first`，可写档位对应 `fx.writable_enum`。所有工具都支持可选的 `"full":true`，只改变返回字段。旧客户端依赖原回执时在请求顶层传入，不放进单项操作。列表的筛选和分页仍生效。
+连接后可调用 `marine_project_get({"full":true})` 检查 `features`。首次保存对应 `project.save_first`，可写档位对应 `fx.writable_enum`。所有工具都支持可选的 `"full":true`，只改变返回字段。旧客户端依赖原回执时在请求顶层传入，不放进单项操作。列表的筛选和分页仍生效。
 
 - `marine_tracks_list` 默认或 `fields:[]` 只列轨号和名称。按 `name_contains` 搜索自动附带 `track_ref`，同名时按需加 `parent_name`。批量操作传 `"fields":["track_ref","gain_db"]` 等所需字段。需要全部属性时用 `full:true` 并省略 `fields`。不要用轨号代替引用。
 - 精确查一对声道时，`marine_routing_get` 返回连接结论和匹配的发送。检查父轨、主发送和其他路由时用 `full:true`。
 - 预览保留变更、非空警告和跳过项。较大的纯建轨批次默认返回 `changes_count` 与 `operation_counts`，文字清单按需读取。短写入会直接返回最终状态，较长写入仍按状态查询。写入成功从精简 `verified` 取新引用，并查看 `verified_count` 与 `operation_counts`。用原请求键调用 `marine_changes_status` 并传 `full:true` 查看完整回执，包括 `local_refs`。不要为查详情重提写入。错误保留原信息。
 
-同一批里有两个同名旋钮时，按 `verified[].parameter.param_ref` 区分它们。包络回执保留 `target`、`active` 和区间内的 `point_count`，逐点结果可从完整回执读取。片段编辑保留起点、长度、静音与移调读数，速度图写入返回新的 `tempo_version`。
+同一批里有两个同名旋钮时，按 `verified[].parameter.param_ref` 区分它们。包络回执保留 `target`、`active` 和区间内的 `point_count`，完整回执通常带逐点结果。密集长段或回包接近上限时，按 `curve` 和同一目标的分页读回核对。片段编辑保留起点、长度、静音与移调读数，速度图写入返回新的 `tempo_version`。
 
 ## 工程状态与分页
 
@@ -28,16 +28,24 @@
 
 路由查询省略 `limit` 和 `cursor` 时不分页。分页时指定一条轨道和单个方向，去掉目标筛选。使用 `track_refs` 读取 FX 树时不接受分页参数。
 
-遇到过期引用时，先看错误回执里的 `state` 和 `next_step`。例如预览因 `ITEM_CHANGED` 被拒绝，用 `marine_timeline_get` 的 `view=items` 找到原 `item_ref`，核对变化后再决定是否用新的 `item_version` 重新预览。找不到原对象或有多个候选时停下核实。若写入状态为 `partial` 或 `unknown`，先核对回执和工程现场，不要重放原请求。
+遇到过期引用时，先看错误回执里的 `state` 和 `next_step`。若预览因 `ITEM_CHANGED` 被拒绝且没有写入，可用 `marine_timeline_get` 的 `view=items` 重新查找片段。若要编辑事件，直接用原 `project_ref` 和 `item_ref` 重读 `view=notes` 加 `note_refs=true` 或 `view=pitch_bend`，去掉旧游标。分别取新 `item_version`、`note_snapshot` 或 `bend_snapshot`，编辑已有事件还需同一新快照的 `note_ref` 或 `bend_ref`。核对位置、通道和原值后再决定是否预览。找不到原对象或有多个候选时停下核实。若提交结果未明，先用原请求键查状态。若为 `partial` 或 `unknown`，先核对回执和工程现场，不要重放原请求。
 
 预览被拒绝且 `writes_performed=0` 时，可以按以下方式修正批次。
 
 - `ITEM_OVERLAP`　用 `marine_timeline_get` 的 `view=items` 查看目标轨已有片段，再检查同一批尚未写入的片段。按操作使用的毫秒或 tick 核对区间。若符合原编辑意图，可让后一片段从前一片段结束处开始，再重新预览。
 - `DUPLICATE_OPERATION`　检查同批里是否对同一目标重复操作或提出了互斥的修改。例如同一参数写了两次，或既调轨道音量又写该轨音量包络。确认意图后再整理批次并预览。两个值冲突时不要自行选用最后一个。
 
-## 第一轮调用前
+## 统一提交，按需了解
 
-调用 `marine_project_get({})`，核对工程和授权。普通批次最多 32 个操作，纯改名最多 80 个。桥接请求按编码后字节计，普通 16 KiB，含 MIDI 的大请求 256 KiB，响应上限 512 KiB。超过时按完整操作拆批。每批分别校验并产生自己的撤销点。
+新生成的 JSON 和 TOML 在末尾的 `--profile` 和路径之前带 `--on-demand`。客户端条目中加上这个参数并重新加载，预览工具会列出全部操作名，省略详细参数。移除它并重新加载即可恢复完整目录。两种连接共用同一预览、校验与授权。
+
+知道格式和当前引用就能直接预览混合计划。提交时仍按当前权限处理，ASK 需要用户在 REAPER 确认。需要参数时，可在任何一次读工程时调用 `marine_project_get({"definitions":["track.rename","scope"]})`。返回的 `definitions` 按名称给出能独立校验的 JSON Schema。可单查 `scope`、任意几项或一次列全。列表非空，名称不能重复。省略列表只读工程，`full` 单独控制工程详情。查询不改变后续可用的操作或权限。
+
+预览错误的 `path` 从 0 计数，`operation_index` 从 1 计数。明确拒绝时看 `reason` 和 `next_step`。若预览丢答，计划是否登记未知，此时还没有执行键。执行结果不明时只按原键查状态。
+
+普通批次最多 32 个操作，纯改名最多 80 个。桥接请求按编码后字节计，普通 16 KiB，含 MIDI 或显式密集包络点列的请求最多 256 KiB，响应上限 512 KiB。超过时按完整操作拆批。每批分别校验，成功且有实际写入的普通工程编辑按批撤销。
+
+写入、替换或清空包络仍用 `envelope.write` 和 `envelope.clear`。默认窗内旧、新点各最多 256 个。宿主在 `marine_project_get(full=true)` 列出 `envelope.dense` 时，按需在操作内加入 `"dense": true`，旧、新点各最多 4096 个，窗口、绝对毫秒和各点形状照常指定。密集点列可使用额外请求空间，同批其他内容仍按原规则计。每次预览、复核和完成各有独立的回包限额。[数值、确认和逐点核对](mcp-lab.md)。
 
 `marine_changes_preview` 返回的计划可在 600 秒内首次提交。申请提交后，ASK 确认窗口另计 120 秒。获准的试调任务沿用 `duration_seconds` 的 5 至 600 秒时限。延长预览时间不会跳过提交前的目标校验。遇到 `PLAN_CHANGED` 或 `PLAN_EXPIRED`，重新读取、预览和提交。ASK 每批只确认一次。AUTO 沿用用户在本次工程绑定上的授权。
 
@@ -54,9 +62,31 @@
 | 某轨推子改动后的声音 | `post_fader` 和 `track_ref` |
 | 整体混音与母带处理 | `master`，省略 `track_ref`。Master FX 不开放写入 |
 
-`track.set_gain` 的 `delta_db` 是加到当前推子位置的增量，不是绝对值。需要达到目标值时使用“目标值减当前值”。它与同轨 `post_fx` 放在一个试调任务中会收到 `POST_FX_EXCLUDES_FADER`。要测上游推子对下游总线的影响，可以选择下游总线。默认只回传指标。只有明确授权 `recipient="mcp_client"` 才能调用 `marine_audio_listen` 领取短片段。
+`track.set_gain` 指定 `track_ref`，再从以下三个字段中选一个。以初始推子 −4 dB 为例。
 
-渲染状态带有 `retry_after_ms` 时，至少等待该时间再查询 `marine_changes_status`。输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。连续参数的 `value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
+| 需要的变化 | 字段 | 结果 |
+| --- | --- | --- |
+| 设到 −6 dB | `"target_db":-6` | 到 −6 dB，实际下降 2 dB。初值改变后重新预览，仍以 −6 dB 为目标。 |
+| 降低 3 dB | `"delta_db":-3` | 到 −7 dB。 |
+| 试调 −3 至 +2 dB | `"delta_db_range":[-3,2]` | 需 `scope`，每轮相对原初值。固定目标和固定增量均不占试调槽。 |
+
+单次变动限 −12 至 +6 dB。目标 0 dB 是线性增益 1。静音开关保持原样。线性 0 没有有限的 dB 基准，不能用本操作恢复。初值与结果的线性增益都须大于 1.05×10⁻¹³ 且不超过 4。下界用于防止已实测的撤销、重做和重开丢零，极低正值仍可能因工程保存精度出现偏差。边界按实际推子读数判断，勿拿两位小数的 `gain_db` 代算。已满足时跳过写入，确认前发生手调须重新预览。
+
+固定目标若已精确达到，或当前推子恰好等于目标的保存值且相对误差不超过 1e−7，就跳过该项，同批改名等操作继续执行。例如 −6 dB 保存重开后，线性读数为 0.50118723362727，再设 −6 dB 无须写入。零增量也会跳过。
+
+如果两个不同的现场值在保存时会合并，变化无法独立撤销，工具会在移动推子前返回 `GAIN_BELOW_RESOLUTION`。这包括从 0 dB 请求无法分辨的非零目标、非零增量及范围试调的具体提案。移动后若无法确认独立撤销记录，回执为 `unknown`。请用原键查证并核对工程，勿自动重试。
+
+同批先 `track.create`，可用其 `local_ref` 作为推子的 `track_ref`，指定固定目标或固定增量。预览列出允许的初值区间，`initial_min_exclusive` 表示下界是否排除。创建后立即核对真实初值和变化能否独立撤销，无法执行时停止并尝试恢复，按原键检查尚未恢复的步骤。试调新轨时，先读取已创建的真实引用。预览中的 `post_fader_sends` 统计本批完成后该轨的推子后音频发送，包括兼有 MIDI 的音频发送。已满足或只调已有发送量不会增加条数。关闭原轨直达输出仍须另列 `routing.set_main_send`。
+
+新轨的可选颜色为六位十六进制 `color_rgb`。省略时保留宿主实际给出的颜色。指定时核对写入前后的读数，批末和故障回收前再核对颜色与声像、独奏、录音预备等轨道状态。若副本仍归本批、承载轨已被改色，可能只回收副本并保留轨道。请核实 `remaining_steps` 和现场。
+
+同轨推子与 `post_fx` 放在一个试调任务中会收到 `POST_FX_EXCLUDES_FADER`。要测上游推子对下游总线的影响，可以选择下游总线。默认只回传指标。只有明确授权 `recipient="mcp_client"` 才能调用 `marine_audio_listen` 领取短片段。
+
+用原键查询 `marine_changes_status` 默认立即读一次。可加 `"wait_ms":5000`（整数 0 至 10000，0 同省略）。首次读到 `awaiting_confirmation`、`running` 或 `rendering` 时，在预算内等一次状态、阶段或轮号变化。正预算回复的 `status_elapsed_ms` 只计服务端本次查询和等待。按 `retry_after_ms` 至少等足再查，预算不够下一次查询会提前返回。宿主忙或失联时结果仍可能未知，请用原键核对 `plan_id` 并回读现场，勿重提写入。
+
+只听一次可用空操作、`max_rounds:0` 和 `compare_only`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可复取基线和最新完成轮，按 `paired_round` 与 `monitor_gain_db` 核对配对。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
+
+输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。连续参数的 `value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
 
 `max_rounds` 是上限。每轮比较 `audio.candidate` 与 `audio.baseline`，达到用户的目标即可 `select_round` 结束，不必跑满。比如目标为 RMS 增加 3 dB，第一轮测得差值已在容差内即可选第 1 轮。`compare_only` 保留原工程，`apply_selected` 才提交选中结果，`select_round=0` 保留基线。峰值和 RMS 不能代表听感。
 
@@ -94,6 +124,18 @@
 
 `routing.set_main_send` 控制 `B_MAINSEND`。普通轨直达 Master，文件夹内子轨直达父轨。关闭它可能造成静音，先确认替代路径能出声。`routing.add_send` 的 `position` 默认 `post_fader_post_pan`，也接受 `pre_fx`、`post_fx`。默认 `send_midi=false`，传 `true` 时开启 MIDI。源轨必须已有对应声道，目标要扩声道时显式传 `allow_channel_expansion=true`。相同映射与现状不符时报 `SEND_CONFLICT`，需要先核对。完成后回读 `main_send` 和发送列表。
 
+当 `features` 含 `routing.set_send` 时，可原地调整一条已有发送的绝对电平。下例只改 1/2 → 3/4 的发送量，保留静音、声像、相位、发送位置、MIDI、其他发送与主送。
+
+```json
+{"op":"routing.set_send","source_ref":"<源轨>","destination_ref":"<目标轨>","source_channels":[1,2],"destination_channels":[3,4],"gain_db":-6}
+```
+
+两轨均须为现有轨道，两个通道对都从奇数开始。必填 `gain_db` 取 −60 至 0，0 dB 表示单位增益。原来增益为零的发送可恢复电平，已静音的发送仍静音。请通过 `marine_routing_get` 核对两端。两端的起始通道和双声道宽度都须匹配且只匹配一条发送。单声道、多声道或纯 MIDI 邻件不计入匹配数。发送索引不能充当标识。录音、自动化写入或已有音量包络控制会阻止编辑，休眠包络有点时也受保护。可与其他映射或轨道推子组合，同一映射每批只指定一次。无需扩声道。
+
+撤销重做或重开后，若电平已是目标的实际存储值，`SEND_AT_STORED_PRECISION` 表示该项按宿主精度满足，跳过写入。其余无法独立撤销的微调在写前报 `SEND_BELOW_RESOLUTION`。单精度回读或缺少原生历史证明时采用的单精度匹配会标记 `SEND_SINGLE_PRECISION`。请勿按显示的小数位数推断能否调整。
+
+确认前会重新检查映射、现场身份和实际电平。撤销、重做或重开工程可能刷新现场身份。旧计划失效时重新读取和预览。缺少这项能力时，不能用删除重建代替。若写入结果未知，先按原键查询并核对两端。部分恢复时检查 `remaining_steps`，保留已被接手的发送及它仍需的声道。
+
 预览按操作顺序判断反馈。例如要从文件夹父轨发送给子轨，先关闭子轨直达父轨的输出，再添加发送。顺序颠倒会在第一步触发 `FEEDBACK_BLOCKED`。如果执行失败且无法唯一确认新增的发送，MARINE 会保留现场并报告 `partial`。此时检查 `remaining_steps`，再用 `marine_routing_get` 核对主发送和具体声道。
 
 ### 清理试搭内容
@@ -116,11 +158,25 @@
 
 `project.save_copy` 只保存副本。把 1 至 8 条 `media.synthesize` 放进同一批，每条的 `stem` 必须互异，忽略大小写。一次确认后由同一后台实例生成。成功后用下一批 `item.insert_audio` 放置到轨道。`project.render` 和 `project.save_copy` 仍各自单独提交。输出不覆盖已有文件，也不进入工程撤销栈。若返回 `OUTPUT_PARTIAL`，按 `files_created` 核对已发布的前几项。
 
+要在同一遍处理里导出多份 WAV，请在单个 `project.render` 中使用 `targets` 数组。整组共用 `start_ms` 和 `duration_ms`，省略时从零点到工程末端。每个目标都填唯一短名 `stem` 和明确的 `position`。选择 1 至 8 条不同的 `track_ref`，全部取 `post_fader`（推子后）或全部取 `post_fx`（效果后、推子前）。仅推子后可再加一个不带轨道引用的 `master`，包含未选中的可听轨和主控处理。推子前与主控同取时宿主会改变实际取点，预览会拒绝。不会自动拆批或改路由，也不保证各文件相加能还原主控。
+
+每件为 48 kHz 双声道浮点 WAV，不额外预热或追加尾音。每件至少 20 ms，时长乘件数不超过 1800000 ms。短名忽略大小写，不覆盖旧文件。原单文件请求仍在操作顶层指定 `stem`，不与 `targets` 同用。
+
+按 `files` 中的文件名、轨道引用、取点和 `state` 核对实得。核验通过后每件有绝对起始帧 `start_frame`、帧数 `frames` 和 `audio` 电平。部分交付返回 `OUTPUT_PARTIAL`、`cause` 和 `files_created`。已交付件保留，`path_at_close` 只表示结束时观察到的路径身份和大小，不能证明内容未改。`cleanup_pending` 为真时查看是否有临时文件 `residual`，勿按同名自行删除。工程写入为零也可能已有文件。仍在同一绑定时用原键查状态，勿另起任务重试整组。
+
+当 `marine_project_get(full=true)` 的 `features` 包含 `render.streamed_preflight` 时，`post_fx`、`post_fader`、`master` 试听和 `project.render` 共用整工程预检。即使只听单轨的 20 ms，也会检查主控、全部普通轨、嵌套 FX 和活动音源，并核对工程快照。无须分批拼接计划。查询和试调中需要索引的 FX 链仍与完整路由行共用 `limits.routes_or_fx`（512 项）。单独试听不消耗这项索引额度。同遍多文件还会检查整个工程的发送，计入这项共享额度。
+
+MARINE 在同一份计划中记录整条 FX 链开关、轨道反相、直达父轨或主控的输出开关，以及每个常规轨道 FX 的身份、启用状态、父容器、槽位、串并联方式和输入输出引脚的声道映射。扫描包括主控。扫完 FX 和活动音源后，再次核对轨道开关、实例身份、可用状态、容器内的槽位、串并联和引脚映射。已获批的非默认映射和关闭直达输出均可保留。临时副本首次核对时，即使插件顺序未变，移出旁路容器、关闭整条链、把串联改为并联或改变直达开关、引脚映射都会触发 `PLAN_CHANGED`。修改 Wet 后，保存候选前和重开后还会核对信号路径，路径不符时返回 `COPY_RELOAD_CHANGED`，停止该轮渲染。
+
+两遍检查都按宿主报告的输入、输出数量逐引脚读取 1–128 声道的映射。双入双出且逐路直通时无需额外记录。其余情况在内部凭据中记录引脚数量与偏离逐路直通的映射，仍受下述整帧上限约束。检查不推断插件内部如何处理声音。
+
+预检失败时按需看 `details`。当 `phase=render_preflight` 时，`track_number=0` 表示主控，`fx_checked` 和 `fx_rechecked` 分别为已通过首遍检查和末次复核的节点数。字段按失败位置提供。`RENDER_SCAN_TIMEOUT` 表示 FX、音源扫描及复核达到 `limits.render_scan_ms`（300 ms），在轨末及每 64 项检查，单次插件调用无法中断。原始轨道状态块合计受 `limits.render_snapshot_bytes`（8 MiB）约束。内部凭据、确认文案和 JSON 合计受 `limits.response_bytes`（512 KiB）约束。`RESULT_TOO_LARGE` 的 `details.resource` 区分索引、凭据或完整响应。缩短窗口不会减少这些开销。工程变化或超限后不返回部分计划，先核对状态再预览。
+
 渲染预检遇到 `SOURCE_UNAVAILABLE` 时，先用返回的 `track_ref` 调 `marine_timeline_get(view="items")`，按 `item_ref` 和 `start_ms` 找到片段并核对音源。优先恢复媒体链接，保留剪辑和包络。连续参数接受 `+3 dB` 和 `-1 dBTP`，单位需匹配插件显示，dB 与 dBTP 分开核对。
 
 工程使用 MIX+ 输出级时，离线试调和 `project.render` 的临时副本会带上掌机配套的 Rack Output。若收到 `RACK_OUTPUT_UNAVAILABLE`，检查掌机与 MCP 是否配套，并核对 REAPER 资源目录下的 `Effects/MarinePocketStage/RackOutput_v1.jsfx`。文件缺失或内容不同都会停止本次操作，用户文件保持原样。
 
-`project.render` 回执的 `audio.sample_peak_dbfs` 为采样峰值，`audio.rms_dbfs` 为双声道所有样本的均方根，静音值为 `null`。当 `audio.over_0_dbfs=true` 时，`warnings` 含 `SAMPLE_PEAK_OVER_0_DBFS`。浮点 WAV 仍然导出，不自动限幅或归一化。交付前可调整总线再复测。这两个读数不测真峰值或 LUFS。
+`project.render` 单文件回执或多文件各项的 `audio.sample_peak_dbfs` 为采样峰值，`audio.rms_dbfs` 为双声道所有样本的均方根，静音值为 `null`。当 `audio.over_0_dbfs=true` 时，`warnings` 含 `SAMPLE_PEAK_OVER_0_DBFS`。浮点 WAV 仍然导出，不自动限幅或归一化。交付前可调整总线再复测。这两个读数不测真峰值或 LUFS。
 
 ### 解析回执
 
@@ -132,7 +188,7 @@
 
 1. Full 目录首次运行 `Setup_MCP.cmd`。用同目录的 `Start.cmd` 打开独立工作区，在掌机为目标工程选择 READ。没有掌机时，在 REAPER 动作列表选择 MARINE MCP 的只读绑定动作。
 2. 支持 stdio 的客户端只需导入生成的 `client.json` 中的 `mcpServers.marine`。使用 [Codex 的 TOML 配置](https://developers.openai.com/codex/mcp/) 时可合并 `client.toml` 的服务条目。保留其他条目。已有同名服务指向别处时，请使用不同名称。移动工作区后重新运行设置并更新客户端路径。
-3. 重新加载 MCP，调用 `marine_project_get({})`。核对当前工程的速度、拍号、轨道数、`saved`、`dirty` 和 `permissions`。需要详情时加 `"full":true` 读取 `features` 和 `limits`，按本次绑定判断可用能力。权限仍以当前会话的工具列表为准。
+3. 重新加载 MCP，用 `marine_project_get` 核对当前工程的速度、拍号、轨道数、`saved`、`dirty` 和 `permissions`。可同时按需取定义。加 `"full":true` 可读取 `features` 和 `limits`。最终授权由当前工程绑定和宿主核定。
 4. 未绑定、绑定已变更或宿主忙时先看 `error` 和 `next_step`。`Check_MCP.cmd` 可验证本地通道。换工程或改绑后请重新连接、获取引用。无需写入任何东西来测试连通性。
 
 ### 当前 agent 没有预注册工具
@@ -174,6 +230,62 @@ asyncio.run(main())
 
 支持 VST 和 VST3。保留原有内置插件短名，`plugin` 与 `plugin_ref` 二选一。拒绝路径、失效引用和标记为 `ambiguous` 的条目。找不到新装音源时，检查当前实例的 VST 目录并在 REAPER 中重新扫描。只加载信任的插件。插件可能弹出授权窗口或加载采样，工程撤销不能撤回插件自己的外部行为。读回会核对实际插件身份和在线状态。
 
+同一批可将 `fx.add` 与同轨容器内已有实例的旁通、参数或采样编辑组合。用 `fx_ref` 指定已有实例，追加时由宿主按父容器和槽位核对目标。批次中途失败时，若新增实例的参数、引脚等已被接手，或无法确认能安全删除，补偿会保留该实例。请按原键核对剩余步骤及实际效果链。
+
+## 当前下拉项和工程内音色
+
+单实例查询 `marine_fx_list` 的 `fx_ref` 页显示 `preset`。索引从 0 起，`count` 为当前项数。名称带路径或不可安全显示时只返回可见事实。`modified="unknown"` 表示下拉项不能证明未手调。加 `state=true` 可单独读取已核实原厂实例的 `state_ref`、ReaEQ 按绝对频段顺序的 `eq_bands` 或不可取证原因。参数分页不变。工具不试切预设，不枚举菜单内容。
+
+- `fx.set_preset` 传 `fx_ref` 和 `preset_index`，在当前原厂 ReaEQ 直接选择指定下拉位置。目标是该位置，宿主不提供无副作用的目标内容预读。提交前若菜单内容可能已换，请核实当前列表。重选同一项可能恢复部分手调，也可能保留已关闭的频段。只有实际观察到参数值、绑定或频段变化才确认执行，`PRESET_UNVERIFIED` 表示效果未证实。更换布局后须重新取参数引用。
+- `fx.copy` 传 `source_fx_ref`、`track_ref` 和从 1 起的 `position`，按本批次序插入一台独立原生副本。支持本工程原厂 ReaSynth 和 ReaEQ 当前状态，可用本批新轨的 `local_ref`。来源不移动，原位置以后的 FX 顺延。只复制默认立体声引脚映射，避免在目标轨引入无意的路由。未开放替换、文件或状态块导入，不复制外部资源未知的插件和采样器。
+- 两项均支持可选 `if_state`，使用本次绑定同一实例的 `state_ref` 检查读后变化。省略时以预览时的实际状态为准。只处理已启用、在线、无参数自动化或调制的顶层实例，限串行普通链。同一实例的状态选择或复制来源不能同时被本批其他步骤修改。不同实例可组合。
+- 检查实例、参数标识和数值、原厂频段、引脚和旁通等公开读数。按原键查 `verified` 的 `preset`、`state_ref` 和 `state_evidence`，与当前查询分开核实。`bindings_changed` 统计按槽不同的绑定，`values_changed` 只比较同槽同身份的参数。`bands_changed` 统计频段类型或开关变化。没有确认插件私有状态、声音或重开结果。失败时核对 `remaining_steps`、`fx_remaining` 和实际链，接手或归属未明的实例可能保留。不要重放未知写入。
+- 读取上述状态、确认批次结果和回收副本时，按正反两个顺序核对同一实例。普通新增的 ReaEQ、ReaSynth 取得完整公开读数时同样复核。发现不一致即停止确认，补偿时保留无法确认仍归本批所有的实例。宿主没有原子的条件删除或条件写入，最后一次读取某项后到操作生效前的改动仍可能无法识别。
+
+## 自带采样器的 WAV 和键区
+
+用 `marine_fx_list` 的 `installed` 查找当前实例的 ReaSamplOmatic5000，按返回的 `plugin_ref` 追加。已有实例在 `fx_ref` 明细页检查 `sampler`。仅对已验证的原厂组件提供文件槽 `slots`、`slots_complete`、模式、包含两端的 MIDI 范围、`file_writable` 和 `keys_writable`。查看相应的 `*_blocked_reason` 及槽内的 `error`。文件名、SHA-256、字节、声道、采样率与帧数描述当前绑定下实际找到的文件。槽位说明插件引用。两者都无法单独证明缓存、重新打开或触发的声音，返回 `trigger_verified:false`、`reopen_verified:false`。
+
+下面的决定可单独预览或组合。可向同一轨道追加多台同名实例，每条 `fx.add` 独立指定初始化值。省略整个 `sample` 可只建实例，只传 `file` 保留并核对默认 0 至 127。可省略文件只设键区。已有的两个同名实例按实际 `fx_ref` 区分。
+
+```json
+[
+  {"op":"fx.add","track_ref":"<track_ref>","plugin_ref":"<plugin_ref>","sample":{"file":"鼓组/Kit A/底鼓 01.wav","key_start":36,"key_end":36}},
+  {"op":"fx.set_sample","fx_ref":"<fx_ref_A>","file":"鼓组/Kit B/底鼓 01.wav"},
+  {"op":"fx.set_sample","fx_ref":"<fx_ref_B>","key_end":49}
+]
+```
+
+已有实例的 `file`、`key_start` 和 `key_end` 至少指定一项。未指定的值保持原样，范围为 0 至 127 的整数，起点不能高于终点。同一实例的采样修改合成一项，不与该实例的键区参数或其包络写入冲突。键区要求可回读、无自动化或映射控制。只支持已核实的单槽换样，多槽和列表不完整的实例只读。已有空实例能独立改键，禁止装样。REAPER 7.86 撤销后可能仍播已清空的样本。如需另一台，明确用 `fx.add` 创建并初始化。
+
+`file` 默认相对当前已保存的 RPP 旁的 `Media` 目录。原有 `Kick.wav` 仍指向 `Media/Kick.wav`，`Kit/Hit.wav` 始终指向 `Media/Kit/Hit.wav`。输入可用 `/` 或 `\`，返回统一用 `/`。保留各段的拼写、大小写和内部空格，不会去掉开头的 `Media/`、搜索同名文件或搬移素材。
+
+**工程内另一处采样目录。** 在 Windows 掌机 MCP 菜单中由用户明确选择并允许后，`marine_project_get.sample_root` 给出工程相对目录 `folder` 和此次选择的 `root_ref`。仅当 `folder` 为 `Kit` 时，下例指向工程旁的 `Kit/Hit.wav`。在 `fx.add.sample` 内也可把同一引用与 `file` 一起传入。只改键区时省略二者。
+
+```json
+{"op":"fx.set_sample","fx_ref":"<当前 fx_ref>","root_ref":"<本次 sample_root.root_ref>","file":"Hit.wav"}
+```
+
+每次绑定最多共享一处，工程根、工程外及 `Media` 目录树不可选。所选目录自身的相对路径最多 256 个 UTF-8 字节，各段沿用下列字符规则。重选同一路径也会产生新引用。停止、切换、断开、重开或检测到工程文件或目录对象被替换时旧许可失效。保存时若宿主替换了工程文件，也需重新选择。收到 `SAMPLE_ROOT_UNAVAILABLE` 时核对当前许可，重新预览。无许可时不能核验或恢复该目录的槽位。两根共用同一动作的限额。
+
+- 最多 8 级子目录，含分隔符和小写 `.wav` 后缀共不超过 256 个 UTF-8 字节。每段目录名和文件主体各 1 至 80 个字符，允许 ASCII 字母、数字、`_ - + # ( ) [ ]`、内部普通空格和汉字（U+3400–4DBF、U+4E00–9FFF）。不接受绝对路径、空段、点段、设备名、首尾空格或额外的点。`item.insert_audio` 与输出文件名规则保持不变。
+- Windows 宿主逐段核验并在当次动作中持有目录和文件句柄。链接、重定向、外部来源和无法确认身份的对象均拒绝。预览、确认前和实际提交时分别检查目录链、文件身份及全文件 SHA-256。即使两个文件内容相同，也不能互代。宿主发现采样资源错误时，可按从 1 开始的 `operation_index` 和含从 0 开始的数组下标的 `path` 定位。若指向 `fx_ref`，先检查现有实例及槽位。接口参数校验失败时可能只返回 `path`。
+- 支持单声道或双声道 RIFF PCM 16/24/32 位及 32 位浮点。单件最多 16 MiB 和 1024 个 RIFF 块，每次宿主动作最多检查 128 个未命中资源、累计 32 MiB。新检查累计预算 300 毫秒，分段间检测，重复引用已核实资源时复用当次句柄。资源超限时由调用方选择分批，每批独立预览和确认。
+
+确认前可核对单项 `sample.before` 和 `sample.after`，确认窗会列出对应目录和文件。提交后按原键查 `verified`，以 `fx_ref`、`sample.file`、`sample.sha256` 和两端键值核对。额外目录还要核对 `sample.folder` 与 `sample.root_ref`。部分失败时看 `remaining_steps` 及 `sample_remaining`，重新查询当前引用。
+
+**工程迁移。** Windows REAPER 7.86 重开工程时可能沿用旧根，或改用 `Media` 直属的同名文件，连实际声音也会变。重新绑定后，按新的 `fx_ref` 读取 `sampler`。在已知同一工程的副本中，用上次回执的 `sample.instance_guid` 与当前 `sampler.instance_guid` 核对实例，再比对键区、完整相对路径和摘要。GUID 只供对照，不能作为写入引用。旧版回执可能没有实例 GUID。这时旧摘要仍可核对目标文件内容，无法单独证明是哪一台采样器。遇到歧义或缺少历史依据时，工具不会猜测或自动重连。
+
+没有自定义别名时，MCP 将原厂采样器显示为 `ReaSamplOmatic5000`。宿主自动生成的标题可能带有文件名，长中文还可能被截断。请以核验过的槽位为准。宿主中的标题不会被改写。
+
+如果路径只差大小写且实际指向同一文件对象，现有槽位可以保留原拼写。预览中的目标路径使用请求拼写，已执行的步骤按实际槽位回读。文件已匹配时不会强制重新装载，磁盘内容和插件正在播放的缓存可能不同。
+
+需要指定原文件时，可在 `fx.set_sample` 或 `fx.add.sample` 的 `file` 旁传 `if_sha256`，值为原 `sample.sha256` 的 64 位小写十六进制文本。它校验**指定路径的目标文件**，省略时按预览所见绑定。即使当前槽位已指向该路径，内容不符也会以 `SAMPLE_HASH_MISMATCH` 拒绝整批。缺件不搜索替代文件。旧槽仍指向工程外时无法安全回退，禁止写入。若宿主在打开工程时先弹出缺件窗口，须先在宿主处理并重新核对。
+
+```json
+{"op":"fx.set_sample","fx_ref":"<当前 fx_ref>","file":"KitB/Kick.wav","if_sha256":"<原 sample.sha256>"}
+```
+
 ## 速度和拍号
 
 调用 `marine_timeline_get`，传 `project_ref` 和 `view: "tempo"`。读取 `initial`、`tempo` 和 `tempo_version`。返回的 `tick` 从工程起点开始，四分音符为 960 tick，`start_ms` 以毫秒计。停止播放后，单独预览这一项。
@@ -189,6 +301,99 @@ asyncio.run(main())
 ```
 
 每批最多 256 点，按整数 tick 严格递增。BPM 取 20 到 400。拍号需成对传入，省略时沿用原拍号。同位置更新，其他点保留。空图首次在非零位置写入时，预览会显示起点。新增点为阶梯变化，暂不在渐变段中间插点。宿主按工程时基调整已有素材，变速后请重新查询片段位置。若收到 `TEMPO_CHANGED`，重新读取和预览。
+
+## 编辑已有音频片段
+
+普通 `marine_timeline_get` 列表已含 `item_ref` 和 `item_version`。需要复核源起点、长度、速率、保调和淡变时再传 `full=true`。在同一条 `item.edit` 中按需选择 `source_offset_ms`（源内绝对毫秒）、`play_rate`（每工程秒消耗的源秒数）、`fade_in_ms` 和 `fade_out_ms`（工程毫秒）。未指定的值、保调和淡变形状保持原样。源起点加片长乘速率不得越过源尾，两端淡变之和不得超过片长。
+
+这四项只适用于已保存工程 `Media` 内经核验的 WAV。要求单 take、不重叠、不循环、没有伸缩标记和自动淡变。采样器的额外目录许可不适用于片段编辑。其他片段和轨道操作可同批处理，混合批次最多 32 项。详见[片段编辑范围](mcp-lab.md)。
+
+## 批量核对已有 MIDI
+
+在 `marine_timeline_get` 传 `project_ref`、`view="midi_digest"` 和 1–1024 个不重复的 `item_refs`。已有引用可直接查。每页默认 64、最多 128 个片段。宿主能力为 `midi.digest`。只读和可写均可用。
+
+- `total` 只数本次指定的引用。`offset` 从 0 起，`midi_digest` 数组按请求顺序逐项给出 `digest` 或未核成的 `reason`。`page_checked` 为本页实核数，`remaining` 为尚未翻到的引用数。保持原顺序和范围，用 `next_cursor` 续页。连续读完且各页实核之和等于 `total` 才核完所选范围。工程修订改变后从首页重查。
+- 在同一绑定中按 `item_ref` 和活动 `take_guid` 对齐，比较同一 `scope` 的摘要。另看 `start_ms`、`length_ms`、片段 `muted` 和 `looped`。移动片段、速度图、播放速率和移调不直接计入摘要。多 take 只读活动源，共享源按引用分别核验，循环不展开。源相同不能证明播放结果相同。变化处可再取 `notes`、`cc` 和 `pitch_bend`。编辑仍须原有版本和事件引用。
+- 默认覆盖整个活动源，包括片段边界外的记录。成对传整数 `start_ppq` 和 `end_ppq` 可限定原始源 PPQ 半开区间。开音和关音各按自己的位置入窗，窗外关音的改动无法由窗内开音证明。`records` 含空消息、结束记录和详情视图未展示的消息。`note_ons`、`cc`、`bends` 分别数三字节的非零力度开音、控制器号小于 120 的 CC 和弯音。
+- `fnv1a64-ppq-v1` 按 `MIDI_GetAllEvts` 原顺序累加所有时间差。对入窗记录依次拼接小端有符号 64 位绝对 PPQ、完整标志字节（含事件选择、静音和形状）、小端无符号 32 位消息长度及原消息字节。初值 `cbf29ce484222325`，每字节先异或再乘十六进制 `100000001b3`，保留低 64 位，输出 16 位小写十六进制。摘要有碰撞可能，只用于变化核对。
+- 缩小窗口仍需读取整个源。每页累计处理最多 4 MiB 原始事件，单源超限报 `MIDI_SOURCE_TOO_LARGE`。累计超限或检查时已用满 300 毫秒的行报 `MIDI_PAGE_BUDGET`，可减少每页片段数重试。单次宿主读取无法中途打断。无活动 take、非 MIDI、缺失或歧义的行不计入实核数。
+
+## MIDI 原始位置与弯音
+
+`marine_project_get` 详情的 `midi.ppq_window` 表示可筛选音符与弯音，`midi.edit_pitch_bend` 表示支持已有弯音点改值，`midi.insert_pitch_bend` 表示可在已有片段或新建时插入弯音。旧宿主缺少相应能力时请保留原请求，不可去掉弯音或改成整段替换。只读连接可以读取与预览，不能提交。
+
+用 `marine_timeline_get` 读取 `view: "pitch_bend"` 和 `item_ref`。弯音及带筛选的 `view: "notes"` 都会返回片段起点的工程四分音符位置 `item.start_qn`、起点对应的源位置 `item.ppq_origin` 和一个工程四分音符的源刻度差 `item.ppq_per_qn`。后两者来自当前 take 的映射，含偏移和速率。读到非整数时应保留精度。
+
+- 两个视图都可选通道 `channel`（1–16），也可成对指定整数 `start_ppq` 和 `end_ppq`。窗口包含起点，不包含终点。按原始弯音位置或音符起点筛选，音符时长保持完整。原始 PPQ 取自 take，可与片段起点不同。无匹配时数组为空。换窗口、通道或引用模式后重新分页。
+- 显示位置 `tick` 以每四分音符 960 tick 计。音符和弯音分别将事件与片段起点的工程位置取整再相减。普通 CC 沿用相对位置取整，两种显示可能相差 1 tick。定位以实际源位置为准。
+- `pitch_bend` 每点含 `ppq`、`channel`、`value14`、`flags`、`selected`、`muted`、`shape`（标志高四位）。可识别的 Bézier 附属记录另给 `tension`。值域 0–16383，中心为 8192。接收端实际范围、音高和听感未知，改变一个点可能影响后续或窗口外的声音。
+
+要将读到的一个已有点改为 16383，可在 `marine_changes_preview` 的 `operations` 中使用下列操作。
+
+```json
+{
+  "op": "item.edit_pitch_bend",
+  "item_ref": "<item.item_ref>",
+  "item_version": "<item.item_version>",
+  "bend_snapshot": "<item.bend_snapshot>",
+  "edits": [{"bend_ref": "<目标点的 bend_ref>", "value14": 16383}]
+}
+```
+
+同一片段一批只用一个操作。每个引用只用一次，取自同片段同快照，可以跨页。看见 `ambiguous: true` 的点没有可用引用。相同位置的多点可整批互换值。已有点只改值，保留原次序、标志与附属记录。
+
+要在已有片段插点，即使 `pitch_bend` 读回为空，也用该页的片段引用、版本和 `bend_snapshot`。在上述操作的 `edits` 中传入下列条目，可与已有点改值混用。
+
+```json
+[
+  {"insert":true,"ppq":7,"channel":2,"value14":8193,"shape":"linear"},
+  {"insert":true,"ppq":120,"channel":2,"value14":8192,"shape":"hold"}
+]
+```
+
+在新建片段的 `item.insert_midi` 中保留必需的 `notes`，按需同时给出 `cc`、`transpose_semitones` 和 `pitch_bend`。例如只给一个初始点可加 `"pitch_bend":[{"tick":0,"channel":2,"value14":8193,"shape":"hold"}]`。
+
+- 已有片段用可见范围内的非负整数源 `ppq`，不含终点。新片段用相对片段起点的整数 `tick`，每四分音符 960 tick，须小于 `length_ticks`。创建后按新 take 的实际分辨率核对源刻度，须能精确表达，且在源末端之前。非整数落点报 `MIDI_RESOLUTION`，以回执核对创建步骤的恢复情况。
+- 新点明确指定通道、14 位值及形状。`hold` 为保持，`linear` 为线性，读回的 `shape` 分别为 0、1。新点不选中、不静音，无张力，不自动追加回中。示例第二个点是调用者选择的回中。
+- 按源时刻排列，同刻保留原控制消息及紧随的曲线记录，再按请求顺序放新点，随后是原音符端点。新建时同刻普通 CC 在弯音之前，关音在开音之前。既有同刻控制消息排在音符之后而无法按此规则插入时，拒绝改写该处。写入只重编必要的时间差，保留未指定事件的绝对位置和相对顺序。
+- 同刻同通道的多个弯音按最终结果检查。新增或改值目标的源位置、通道、标志、数值和曲线记录完全相同，无法唯一识别时拒绝。原生撤销或重开可能重排原消息或降低曲线精度。若引用或版本过期，请重读，已无法分辨的点不能任选一个。
+
+沿用下方音符编辑的源限制。弯音改值、新增、初始点与普通 CC 每批合计至多 4096 点，含 MIDI 的编码请求上限为 256 KiB。更多点由调用者决定如何分批，重新核实片段版本和快照，成功写入的编辑按批撤销。弯音和局部音符的确认文字与预览中的 `event_summary` 给出片段引用末八位、目标示例和整组内容的比对码，跨时刻时另给位置范围。新建时还没有片段引用，显示轨道引用末八位，按轨道、起点和片段名核对。
+
+读取和写入的限制分别计算。
+
+- 每页默认 64 行，可选 1–128。`total` 是筛选后的总数，沿用同一视图、片段、筛选和引用模式，用 `next_cursor` 续页。每页弯音都读取并扫描完整源事件流，缩小窗口只减少返回量。音符无筛选时只枚举当页，有筛选时枚举整源音符。带引用的音符或带筛选的普通音符分页还会读取完整事件流。
+- 弯音读取和编辑按整源的弯音消息数检查，含窗外及其他通道，不计附属记录。`view=cc` 按宿主 `MIDI_CountEvts` 返回的全部控制类事件数检查，含弯音，再只列普通 CC 0–119。两者各自超过 100,000 时返回 `MIDI_UNAVAILABLE`。新增弯音也会检查写后数量，避免使原本可读的控制器页面跨过上限。
+- 返回片段信息要求 `GetItemStateChunk` 成功且完整片段状态块不超过 4 MiB（4,194,304 字节，移除选择行之前），否则返回 `ITEM_UNAVAILABLE`。新增弯音会计入事件、形状记录和下一条消息时间差的长度变化。原始 MIDI 流的字节数不能代替状态块长度。
+
+事件编辑的确认文字将片段起点放在轨名和片段名之间。例如 `#8 "钢琴" · ms=173.625 / "右手"` 表示第 8 轨的片段“右手”从工程 173.625 毫秒处开始。起点前的 `ms=` 使混排文字中的数字和单位保持相邻。原片段名中的 U+0000–001F、U+007F–009F、U+2028–202E 和 U+2066–2069 以转义形式显示，包括方向覆盖和隔离符。U+061C、U+200E 和 U+200F 保留。显示转义不改变原名。
+
+长批次超出确认窗口容量时，先用等价的短转义显示名称中的引号和反斜杠。若仍超限，过长的原片段名可标注省略并附完整引用。仅在节省字节时用更短的引用形式。容器内的 FX 可省略上级名称，保留每层编号、目标名和拟改值。
+
+确认窗口或预览总容量不足时，原片段名也可能以片段引用或变更序号代替。无引号的 `@3` 对应 `changes` 第 3 项，前面可附片段引用末八位。按这一项的 `item_ref` 和 `before.name` 核对完整引用与原名。
+
+只读预览超出 512 KiB 时可使用短行，`event_summary` 仅含短比对码。`C` 表示通道，`P` 表示音高，`V` 表示力度，`D` 表示以源 PPQ 计的时长，`M` 和 `S` 分别表示静音和选中。箭头后只列改动，1 为开，0 为关。遇到“见请求”时按对应行的 `item_ref` 和原请求核对新值。正式确认仍显示完整的目标示例。
+
+提交后按 `plan_id`、原请求键、`bends_updated`（改值）、`bends_inserted`（新增）与实际事件核对。提交与状态回执在 512 KiB 边界可能省去重复的 `event_summary`，保留原有字段与核实结果。部分失败时检查 `remaining_steps` 和原片段，未证实归属的事件不自动覆盖。
+
+## MIDI 音符局部编辑
+
+确认 `marine_project_get` 详情包含 `midi.edit_notes`。用 `marine_timeline_get` 读取 `view: "notes"`、`item_ref` 和 `note_refs: true`，从返回的 `item` 复制片段引用、版本和 `note_snapshot`。例如，只将目标力度改为 70，可给 `marine_changes_preview` 的 `operations` 传一项。
+
+```json
+{
+  "op": "item.edit_notes",
+  "item_ref": "<item.item_ref>",
+  "item_version": "<item.item_version>",
+  "note_snapshot": "<item.note_snapshot>",
+  "edits": [{"note_ref": "<目标音符的 note_ref>", "velocity": 70}]
+}
+```
+
+- 同一片段每批仅一个操作。所有 `edits` 引用同一份修改前快照，每个已有目标只出现一次。可混用修改、插入和移除。跨页沿用同一读取模式，引用过期时重新核实目标。出现 `ambiguous: true` 的重叠或重复音没有可写引用。
+- 修改仅传要改变的字段。可选 `tick`、`duration`、`pitch`、`velocity`、`channel`（1–16）、`selected` 和 `muted`。移除用 `{"note_ref":"<目标引用>","remove":true}`。插入用 `{"insert":true,"tick":480,"duration":120,"pitch":62,"velocity":64}`，默认通道 1，未选中且不静音。
+- 起点和时长按每四分音符 960 tick 表示，起点相对片段。时间必须能在源分辨率下精确表达，时长为正且终点不越界。同通道同音高允许首尾相接。读取到的 `start_ppq` 和 `end_ppq` 可分辨投影到相同 tick 的音符。省略起点或时长会保留该属性的原始精度。
+- 仅支持未保护的单 take 内嵌 MIDI，不可共享、循环、偏移或变速。批内音符和局部编辑合计至多 8192 条，还受编码请求 256 KiB 限制。仅需改变少数音符时不要提交全段。`item.replace_midi` 按通道 1 重建整组音符，不保留原音符通道、选择、静音及释放力度。
 
 ## MIDI 控制器和片段移调
 
@@ -206,10 +411,15 @@ asyncio.run(main())
 - CC 从片段起点算，单位同为 960 tick / 四分音符，位置须在片段内。通道 1 到 16，默认 1。控制器 0 到 119，数值 0 到 127。每批最多 4096 个事件。
 - 同一 tick、通道和控制器定位一个事件。已有事件改值时保留原曲线，新增事件使用阶梯形状。编辑时用 `value: null` 删除该位置的事件。遇到重复或无法精确定位的事件会拒绝写入。暂不修改共享池、循环、外部、偏移或变速 MIDI 源。移动或裁短片段与编辑 CC 分批处理。
 - 移调使用当前 MIDI take 的绝对播放偏移，单位为整数半音，设为 0 可复原。原始音符不改写。`item.replace_midi` 仍只替换音符，保留控制器。
+- `item.insert_midi` 要求新建的 take 尚未命名，且只含原生结束事件。短片段的源可以长于可见片段。整组写入保留源末端，音符终点与可见片段等长且在源末端半个 PPQ 刻度以内时，以源末端为准。局部编辑未指定时间时保留原始端点。
+- 新建时核对片段和 take 的音量、声像、静音、播放移调、通道模式、吸附偏移以及手动和自动淡变长度。首次读取前无法区分宿主偏好与手调。正常创建保留合法偏好，失败时保留带非中性初值或写入期间被接手的片段。收到 `partial` 后按 `remaining_steps` 核对现场，避免重复插入。
+- 编辑已有 MIDI 片段时，即使没有传入 CC 或传入的 CC 已满足，改名、音量、静音、位置和长度也要在写入、批末和回退时核对。组合编辑遇到其他人改动尚未写入的字段，会停止后续写入并保留接手结果。
 
 ## 写入与验证
 
-在掌机切至 ASK 并重连。按一次用户意图组织批次，先 `marine_changes_preview`，再用返回的 `plan_id` 和唯一的 `idempotency_key` 调用 `marine_changes_apply`。保持会话，遇到 `awaiting_confirmation` 或 `running` 用原键查询 `marine_changes_status`。不要换键重发。成功后查 `verified`，每批可在 REAPER 一次撤销。若发生 `partial` 或 `unknown`，先检查实际工程状态。
+在掌机切至 ASK 并重连。按一次用户意图组织批次，先 `marine_changes_preview`，再用返回的 `plan_id` 和唯一的 `idempotency_key` 调用 `marine_changes_apply`。保持会话，遇到 `awaiting_confirmation` 或 `running` 用原键查询 `marine_changes_status`。成功后查 `verified`。出现 `partial` 或 `unknown` 时，仍用原键查状态，核对回执中的 `restored_steps`、`remaining_steps` 等已知信息和工程现场，不要换键重提。
+
+普通工程编辑明确成功且有实际写入时，可在 REAPER 一次撤销本批编辑。拒绝确认不会写入工程。写入后如需补偿，即使工程内容已恢复，仍可能留下空撤销项并替换普通重做入口。不要用全局撤销或重放请求代替核对。
 
 [模型测试](../tests/check_mcp_model.py) 无需安装插件，覆盖 Serum 2 的目录与实例标识差异、同文件不同组件、路径错误及离线拒绝。[实机测试](../tests/check_mcp_primitives.py) 使用独立的临时配置和 ReaSynth。默认检测标准目录下的 Serum 2 VST3 包，存在时额外执行音源加载、回读和撤销。其他音源可指定 `--vst-dir` 和 `--instrument`。另见[客户端握手](../tests/check_mcp_connect.py)和 [REAPER ReaScript API](https://www.reaper.fm/sdk/reascript/reascripthelp.html)。
 

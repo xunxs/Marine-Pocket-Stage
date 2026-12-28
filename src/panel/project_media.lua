@@ -287,6 +287,9 @@ end
 local function fsOf(self)
   return self.mediaFSBackend or defaultFS()
 end
+local function projectVersion()
+  return r.GetProjectStateChangeCount and r.GetProjectStateChangeCount(0)
+end
 local function digestOf(self,fs,path)
   if fs.digest then return fs.digest(path) end
   return sampleDigest(fs,path)
@@ -444,8 +447,6 @@ local function altName(fs,dir,base,taken)
       return name,p
     end
   end
-  local name=stem.." (999)"..ext
-  return name,join(dir,name)
 end
 local function listNames(dir)
   if not (r.EnumerateFiles and r.EnumerateSubdirectories) then return nil,nil end
@@ -531,8 +532,8 @@ local function verifyCandidate(self,fs,entry,cand)
   local fp=entry.fp
   if fp and cd then
     local same=digestEq(fp,cd)
-    if same==true then return "READY","CONTENT OK" end
-    if same==false then return "CONFLICT","CONTENT DIFFERS" end
+    if same==true then return "READY","CONTENT OK",cd end
+    if same==false then return "CONFLICT","CONTENT DIFFERS",cd end
     return "READY","SIZE MATCH",cd
   end
   if entry.length and entry.length>0 and r.PCM_Source_CreateFromFile then
@@ -544,9 +545,9 @@ local function verifyCandidate(self,fs,entry,cand)
       if type(cl)=="number" and not beats and cl>0 then
         if abs(cl-entry.length)>1e-3 then
           return "CONFLICT","LENGTH DIFFERS "..string.format("%.2f",cl).."S / "..
-            string.format("%.2f",entry.length).."S"
+            string.format("%.2f",entry.length).."S",cd
         end
-        if entry.channels and cc and cc~=entry.channels then return "CONFLICT","CHANNELS DIFFER" end
+        if entry.channels and cc and cc~=entry.channels then return "CONFLICT","CHANNELS DIFFER",cd end
         return "READY","LENGTH MATCH",cd
       end
     end
@@ -593,6 +594,7 @@ local function targetDirFor(self,opts)
   if pd~="" then return join(pd,"Media") end
 end
 local function askConflict(self,opts,base,alt,existing,canReplace)
+  if not alt then return "skip" end
   local mode=opts.onConflict
   if type(mode)=="function" then
     local pick=mode(base,alt,existing)
@@ -610,7 +612,7 @@ local function askConflict(self,opts,base,alt,existing,canReplace)
   if pick==1 then return "rename" end
   if pick==2 then return "skip" end
   if pick==3 and canReplace then
-    local ok=self:menu({"确认替换同名文件 / REPLACE "..base.."（原文件会另存后替换）","取消 / CANCEL"})
+    local ok=self:menu({"确认替换同名文件 / REPLACE "..base.."（原文件将被覆盖，磁盘操作不可撤销）","取消 / CANCEL"})
     if ok==1 then return "replace" end
     return "skip"
   end
@@ -689,6 +691,7 @@ function work:collectMediaStart(opts)
   if not self:same() then return self:notice("PROJECT CHANGED") end
   local fs=fsOf(self)
   self.relink=nil  -- a collect changes sources; an older preview is stale
+  local version=projectVersion()
   local scan=self:mediaScan()
   if #scan.rows==0 then
     self:notice("NO PROJECT MEDIA")
@@ -713,6 +716,9 @@ function work:collectMediaStart(opts)
       if not self:same() then return self:notice("PROJECT CHANGED") end
       target=targetDirFor(self,opts)
       if not target then return self:notice("PROJECT NOT SAVED") end
+      -- Save As can move the project and update existing source paths.
+      version=projectVersion()
+      scan=self:mediaScan()
     elseif pick=="stage" or pick==2 then
       target=trimPath(opts.stageDir or self:mediaStageRoot())
       staged=true
@@ -723,8 +729,16 @@ function work:collectMediaStart(opts)
   report.target,report.staged=target,staged
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
 
-  -- Plan first: digest reads only, no writes and no prompts left behind.
+  -- Already referenced names are unavailable even when a file is offline.
+  -- Filling its empty path would also change what those other takes play.
   local plan,taken={},{}
+  local function reserve(path)
+    if path and inside(target,path) then taken[pathKey(path)]={dest=path,reserved=true} end
+  end
+  for _,row in ipairs(scan.rows) do reserve(row.path) end
+  if self.projectValue then
+    for i=1,6 do reserve(self:projectValue("basket."..i)) end
+  end
   local cancelled=false
   for _,row in ipairs(scan.rows) do
     if inside(target,row.path) then
@@ -740,7 +754,11 @@ function work:collectMediaStart(opts)
       local digest=digestOf(self,fs,row.path)
       local action,status,renamed="copy","COPY",false
       local planned=taken[pathKey(dest)]
+      local previous
       if planned then
+        if planned.reserved and not planned.digest and fs.isfile(planned.dest) then
+          planned.digest=digestOf(self,fs,planned.dest)
+        end
         if digestEq(planned.digest,digest)==true then
           action,dest,status="reuse",planned.dest,"REUSED"
         else
@@ -758,19 +776,16 @@ function work:collectMediaStart(opts)
       elseif not cancelled then
         local existing=(fs.isfile(dest) or fs.isdir(dest)) and dest or nil
         if existing then
-          local same=false
-          if fs.isfile(existing) then
-            local cd=digestOf(self,fs,existing)
-            same=digestEq(cd,digest)==true
-          end
-          if same then
+          if fs.isfile(existing) then previous=digestOf(self,fs,existing) end
+          if digestEq(previous,digest)==true then
             action,status="reuse","REUSED"
           else
             local alt,altPath=altName(fs,target,base,taken)
-            local pick=askConflict(self,opts,base,alt,existing,true)
+            local canReplace=previous~=nil and digest~=nil
+            local pick=askConflict(self,opts,base,alt,existing,canReplace)
             if pick=="rename" then
               dest=altPath;status="RENAMED";renamed=true
-            elseif pick=="replace" then
+            elseif pick=="replace" and canReplace then
               action,status="replace","REPLACE"
             elseif pick=="skip" then
               action,status="skip","SKIP"
@@ -783,7 +798,7 @@ function work:collectMediaStart(opts)
       if cancelled then break end
       if action~="skip" then
         local entry={src=row.path,name=baseName(dest),dest=dest,action=action,status=status,
-          renamed=renamed,digest=digest,row=row}
+          renamed=renamed,digest=digest,previous=previous,row=row}
         plan[#plan+1]=entry
         if not taken[pathKey(dest)] then taken[pathKey(dest)]=entry end
       else
@@ -804,6 +819,23 @@ function work:collectMediaStart(opts)
     return report
   end
 
+  if opts.confirm then
+    local nt,overwrites=0,0
+    for _,p in ipairs(plan) do
+      nt=nt+#p.row.takes
+      if p.action=="replace" then overwrites=overwrites+1 end
+    end
+    local warning=overwrites>0 and ("，覆盖 "..overwrites.." 个文件不可撤销") or ""
+    local pick=self:menu({"确认收集并更新工程引用 / COLLECT  "..nt.." TAKES"..warning.."  →  "..target,
+      "取消 / CANCEL"})
+    if pick~=1 then return self:notice("COLLECT CANCELLED") end
+  end
+  -- Menus can be open for a long time. Never start a write after a switch,
+  -- a Save As to another destination, an edit or the start of recording.
+  if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if not self:same() or version~=projectVersion() or targetDirFor(self,opts)~=(not staged and target or nil) then
+    return self:notice("PROJECT CHANGED")
+  end
   -- The destination must exist and be writable before anything is linked.
   if not fs.isdir(target) then
     local ok,e=fs.mkdir(target)
@@ -838,6 +870,16 @@ function work:collectMediaStart(opts)
     report.errors[#report.errors+1]=p.name..": "..tostring(msg)
     report.rows[#report.rows+1]={path=p.src,dest=p.dest,name=p.name,status=status,error=msg}
   end
+  local function copyMatches(p,tmp)
+    if not p.digest then return true end
+    p.destDigest=digestOf(self,fs,tmp)
+    if not p.destDigest then return false end
+    local same=digestEq(p.destDigest,p.digest)
+    if same~=nil then return same end
+    -- Non-ASCII paths on Windows can switch fingerprint formats. In that
+    -- case compare the source to its own original digest after copying.
+    return digestEq(digestOf(self,fs,p.src),p.digest)==true
+  end
   for _,p in ipairs(plan) do
     if p.action=="copy" then
       local tmp=uniquePath(fs,target,".marine-tmp-",p.name)
@@ -847,6 +889,9 @@ function work:collectMediaStart(opts)
       elseif fs.isfile(p.dest) or fs.isdir(p.dest) then
         pcall(fs.remove,tmp)
         failEntry(p,"CONFLICT","TARGET EXISTS")
+      elseif not copyMatches(p,tmp) then
+        pcall(fs.remove,tmp)
+        failEntry(p,"CONFLICT","FILE CHANGED")
       else
         local moved,me=fs.rename(tmp,p.dest)
         if not moved or not fs.isfile(p.dest) then
@@ -861,15 +906,24 @@ function work:collectMediaStart(opts)
         end
       end
     elseif p.action=="reuse" then
-      p.status="REUSED"
-      report.reused=report.reused+1
-      committed[#committed+1]=p
-      report.rows[#report.rows+1]={path=p.src,dest=p.dest,name=p.name,status="REUSED"}
+      -- The earlier planned copy of an identical source could have failed.
+      if not fs.isfile(p.dest) or digestEq(digestOf(self,fs,p.dest),p.digest)~=true then
+        failEntry(p,"CONFLICT","TARGET CHANGED")
+      else
+        p.status="REUSED"
+        report.reused=report.reused+1
+        committed[#committed+1]=p
+        report.rows[#report.rows+1]={path=p.src,dest=p.dest,name=p.name,status="REUSED"}
+      end
     elseif p.action=="replace" then
       local tmp=uniquePath(fs,target,".marine-new-",p.name)
       local ok,e=copyFile(self,p.src,tmp)
       if not ok then
         failEntry(p,"FAILED",e or "COPY FAILED")
+      elseif not fs.isfile(p.dest) or digestEq(digestOf(self,fs,p.dest),p.previous)~=true or
+          not copyMatches(p,tmp) then
+        pcall(fs.remove,tmp)
+        failEntry(p,"CONFLICT","FILE CHANGED")
       else
         local bak=uniquePath(fs,target,".marine-old-",p.name)
         local moved,me=fs.rename(p.dest,bak)
@@ -933,7 +987,7 @@ function work:collectMediaStart(opts)
   end
   for _,p in ipairs(committed) do
     if p.status=="COPIED" or p.status=="REPLACED" or p.status=="REUSED" then
-      local d=p.digest or digestOf(self,fs,p.dest)
+      local d=p.destDigest or p.digest or digestOf(self,fs,p.dest)
       if d then self:mediaRememberFingerprint(p.dest,d) end
     end
   end
@@ -977,7 +1031,8 @@ local function setCandidate(self,fs,entry,cand,method,note)
     return
   end
   if note then entry.note=note else entry.note=nil end
-  local st,why=verifyCandidate(self,fs,entry,cand)
+  local st,why,digest=verifyCandidate(self,fs,entry,cand)
+  entry.previewDigest=digest
   entry.status=st
   entry.action=st=="READY" and "apply" or "skip"
   if why then entry.note=entry.note and (entry.note.." / "..why) or why end
@@ -995,6 +1050,8 @@ end
 function work:relinkStart(opts)
   opts=opts or {}
   if not self:same() then return self:notice("PROJECT CHANGED") end
+  self.relink=nil
+  local version=projectVersion()
   local fs=fsOf(self)
   local scan=self:mediaScan()
   -- Basket candidates are persisted in the project too. Include the ones that
@@ -1048,8 +1105,7 @@ function work:relinkStart(opts)
   else
     oldRoot=commonRoot(offlinePaths)
   end
-  local plan={proj=self.proj,newRoot=newRoot,oldRoot=oldRoot,rows={},version=self.index,
-    replaceConflicts=false}
+  local plan={proj=self.proj,newRoot=newRoot,oldRoot=oldRoot,rows={},version=version}
 
   -- One preview row: locate by root, unique name, fingerprint or manual path,
   -- then verify identity before it may be written.
@@ -1179,14 +1235,19 @@ function work:relinkApply(plan,opts)
   plan=plan or self.relink
   if not plan or plan.proj~=self.proj or not self:same() then return self:notice("NO RELINK PREVIEW") end
   if plan.done then return self:notice("RELINK ALREADY APPLIED") end
+  if plan~=self.relink then return self:notice("NO RELINK PREVIEW") end
   if (r.GetPlayState()&4)~=0 then return self:notice("RECORDING") end
+  if plan.version~=projectVersion() then
+    self.relink=nil
+    return self:notice("PROJECT CHANGED")
+  end
   if self.compare then self:cancelMix() end
   local fs=fsOf(self)
   local report={applied=0,takes=0,skipped=0,conflicts=0,failed=0,errors={},rows={}}
   local txn,applied={},{}
   for _,e in ipairs(plan.rows) do
-    local want=e.action=="apply"
-    if not want and opts.replaceConflicts and e.status=="CONFLICT" and e.new then want=true end
+    local approved=opts.replaceConflicts and e.status=="CONFLICT" and e.new
+    local want=e.action=="apply" or approved
     if not want then
       report.skipped=report.skipped+1
       if e.status=="CONFLICT" then report.conflicts=report.conflicts+1 end
@@ -1198,13 +1259,18 @@ function work:relinkApply(plan,opts)
       report.rows[#report.rows+1]={old=e.old,new=e.new,status="MISSING",name=e.name}
     else
       -- Re-check content right before writing; the plan may be stale.
-      local st=verifyCandidate(self,fs,e,e.new)
+      local st,_,digest=verifyCandidate(self,fs,e,e.new)
       if st=="MISSING" then
         e.lastResult="MISSING"
         report.failed=report.failed+1
         report.errors[#report.errors+1]=e.name..": TARGET MISSING"
-      elseif st=="CONFLICT" and not opts.replaceConflicts then
-        e.status="CONFLICT"
+      elseif fs.isfile(e.old) or (e.previewDigest and e.previewDigest~=digest) then
+        -- A confirmation names only the files in the original preview.
+        e.status,e.action,e.lastResult="CHANGED","skip","FILE CHANGED"
+        report.failed=report.failed+1
+        report.errors[#report.errors+1]=e.name..": FILE CHANGED"
+      elseif st=="CONFLICT" and not approved then
+        e.status,e.action="CONFLICT","skip"
         e.lastResult="SKIP CONFLICT"
         report.conflicts=report.conflicts+1
         report.skipped=report.skipped+1
@@ -1284,14 +1350,17 @@ end
 
 function work:relinkConfirmReplace(plan)
   plan=plan or self.relink
-  if not plan or plan.proj~=self.proj or not self:same() then return self:notice("NO RELINK PREVIEW") end
-  local n=0
+  if not plan or plan~=self.relink or plan.proj~=self.proj or not self:same() then return self:notice("NO RELINK PREVIEW") end
+  local n,ready=0,0
   for _,e in ipairs(plan.rows) do
     if e.status=="CONFLICT" and e.new then n=n+1 end
+    if e.action=="apply" then ready=ready+1 end
   end
   if n==0 then return self:relinkApply(plan) end
-  local pick=self:menu({"确认替换 "..n.." 个同名异内容项 / REPLACE CONFLICTS（只改工程引用，不改文件）","取消 / CANCEL"})
+  local extra=ready>0 and ("，同时应用 "..ready.." 个就绪项") or ""
+  local pick=self:menu({"确认替换 "..n.." 个同名异内容项"..extra.." / REPLACE CONFLICTS（只改工程引用，不改文件）","取消 / CANCEL"})
   if pick~=1 then
+    if self.relink==plan then self.relink=nil end
     self:notice("RELINK UNCHANGED")
     return nil
   end
@@ -1307,7 +1376,7 @@ end
 
 function work:relinkPreviewMenu(plan)
   plan=plan or self.relink
-  if not plan or plan.proj~=self.proj or not self:same() then return self:notice("NO RELINK PREVIEW") end
+  if not plan or plan~=self.relink or plan.proj~=self.proj or not self:same() then return self:notice("NO RELINK PREVIEW") end
   local ready,conflicts=0,0
   for _,e in ipairs(plan.rows) do
     if e.status=="READY" or e.status=="RELINKED" then ready=ready+1 end
@@ -1322,7 +1391,10 @@ function work:relinkPreviewMenu(plan)
   end
   choices[#choices+1]="CANCEL  /  取消预览（不改工程）"
   local pick=self:menu(choices)
-  if not pick or pick==0 then return self:notice("RELINK UNCHANGED") end
+  if not pick or pick==0 then
+    if self.relink==plan then self.relink=nil end
+    return self:notice("RELINK UNCHANGED")
+  end
   if pick<=rowCount then
     self:relinkLocate(plan.rows[pick])
     if not self:same() or self.relink~=plan then return end
@@ -1333,7 +1405,7 @@ function work:relinkPreviewMenu(plan)
   elseif conflicts>0 and pick==rowCount+2 then
     return self:relinkConfirmReplace(plan)
   end
-  self:notice("RELINK CANCELLED")
+  self:relinkCancel()
 end
 
 -- Entry from the PROJ button. Scanning is read-only; every 写入 asks again.
@@ -1342,12 +1414,12 @@ function work:projectMediaMenu()
   local scan=self:mediaScan()
   local offline=#scan.offline
   local pick=self:menu({
-    "收集到工程 Media（复制）/ COLLECT  "..scan.paths.." FILES / "..scan.takes.." TAKES",
+    "收集到工程 Media（复制并更新引用）/ COLLECT  "..scan.paths.." FILES / "..scan.takes.." TAKES",
     "检测离线 / CHECK OFFLINE  "..(offline>0 and (offline.." OFFLINE") or "ALL ONLINE"),
     "批量重定位预览… / RELINK OFFLINE MEDIA…",
     "取消 / CANCEL",
   })
-  if pick==1 then return self:collectMediaStart()
+  if pick==1 then return self:collectMediaStart({confirm=true})
   elseif pick==2 then
     local after=self:mediaScan()
     local n=#after.offline

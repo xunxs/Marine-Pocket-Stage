@@ -76,14 +76,8 @@ end
 -- Standalone file plans have no project undo action. Actual publication is
 -- exclusive, local and owned by the same reviewed host slot as offline A/B.
 local exporting
-local function filePlan(spec)
-  check(not scope and not proposing,"STANDALONE_OUTPUT_REQUIRED")
-  if #a~=first then
-    check(#a-first<8,"BAD_BATCH_SIZE")
-    for j=first,#a do check(a[j]:match("^y,tone,"),"STANDALONE_OUTPUT_REQUIRED") end
-  end
-  local kind,stem,rest=spec:match("^y,(%a+),([%w_%-]+)(.*)$")
-  check(kind and #stem<=64 and not (" CON PRN AUX NUL "):find(" "..stem:upper().." ",1,true)
+local function outputPath(kind,stem)
+  check(kind and stem:match("^[%w_%-]+$") and #stem<=64 and not (" CON PRN AUX NUL "):find(" "..stem:upper().." ",1,true)
     and not stem:upper():match("^COM%d$") and not stem:upper():match("^LPT%d$"),"INVALID_OUTPUT_NAME")
   local file=kind=="first" and stem.."/"..stem..".rpp" or kind=="save" and stem..".rpp" or "Media/"..stem..".wav"
   local key="output:"..file:lower()
@@ -99,9 +93,71 @@ local function filePlan(spec)
       check(path and path:match("^%a:[/\\]"),"SAVE_LOCATION_UNAVAILABLE")
       root=path.."/"
     else check(root,"SAVE_PROJECT_FIRST") end
-    check(not r.file_exists(root..file),"OUTPUT_EXISTS")
+    -- During a multi-file delivery the host owns the published prefix and
+    -- checks every remaining path exclusively. Still bind the saved project.
+    if kind~="stems" or op~="commit" then check(not r.file_exists(root..file),"OUTPUT_EXISTS") end
     exporting=path
   end
+  return file
+end
+local function renderLength(start,len,files)
+  if len==0 then len=math.ceil(r.GetProjectLength(proj)*1000-1e-6)-start end
+  check(start>=0 and start<=86400000 and len>=20 and len<=1800000//files and start+len<=86400000,"BAD_WINDOW")
+  return len
+end
+local function stemPlan(spec)
+  local start,len,rest=spec:match("^y,stems,(%d+),(%d+)(,.*)$")
+  check(rest,"BAD_RENDER_TARGET")
+  local targets,used,tracks,position=array(),{},0
+  while rest~="" do
+    local stem,mode,id,more=rest:match("^,([^,]*),([^,]*),([^,]*)(.*)$")
+    check(id and #targets<9,"BAD_RENDER_TARGET")
+    if mode=="master" then
+      check(id=="-","BAD_RENDER_TARGET")
+    else
+      check((mode=="post_fx" or mode=="post_fader") and id:match("^[%w_]+$"),"BAD_RENDER_TARGET")
+      check(not position or mode==position,"MIXED_RENDER_POSITIONS")
+      position=mode
+      tracks=tracks+1
+      check(tracks<=8,"BAD_RENDER_TARGET")
+    end
+    check(not used[id:lower()],"DUPLICATE_RENDER_TARGET")
+    used[id:lower()]=true
+    targets[#targets+1]={position=mode,track_ref=id~="-" and id or nil,file=stem}
+    rest=more
+  end
+  check(tracks>0,"BAD_RENDER_TARGET")
+  check(not used["-"] or position~="post_fx","POST_FX_WITH_MASTER")
+  start=tonumber(start)
+  len=renderLength(start,tonumber(len),#targets)
+  for _,point in ipairs(targets) do point.file=outputPath("stems",point.file) end
+  native={targets=targets,start_ms=start,duration_ms=len,end_ms=start+len,
+    sample_rate_hz=48000,channels=2,recipient="local",pre_roll_ms=0,tail_ms=0}
+  depend(spec);depend(len)
+  inspectRender(native)
+  local lines={string.format("同一遍渲染 · %d 至 %d ms · 48 kHz 双声道 · 不预热，不追加尾音",start,start+len)}
+  for _,point in ipairs(targets) do
+    local name="完整主控（含未选中的可听轨及主控 FX）"
+    if point.track_ref then
+      name=caption(objects[point.track_ref])..(point.position=="post_fx" and " FX 后、推子前" or " 推子后")
+    end
+    lines[#lines+1]=name.." → "..point.file
+  end
+  lines[#lines+1]="仅本地新文件，不覆盖。中途停止时保留已交付的文件。"
+  result.window=native
+  local row={op="project.render"}
+  for k,v in pairs(native) do row[k]=v end
+  add("file",row,table.concat(lines,"\n"),{})
+end
+local function filePlan(spec)
+  check(not scope and not proposing,"STANDALONE_OUTPUT_REQUIRED")
+  if #a~=first then
+    check(#a-first<8,"BAD_BATCH_SIZE")
+    for j=first,#a do check(a[j]:match("^y,tone,"),"STANDALONE_OUTPUT_REQUIRED") end
+  end
+  if spec:sub(1,8)=="y,stems," then return stemPlan(spec) end
+  local kind,stem,rest=spec:match("^y,(%a+),([%w_%-]+)(.*)$")
+  local file=outputPath(kind,stem)
   local row={file=file}
   local detail
   if kind=="first" then
@@ -126,8 +182,7 @@ local function filePlan(spec)
     start,len=tonumber(start),tonumber(len)
     check((mode=="master" and id=="-") or ((mode=="post_fx" or mode=="post_fader") and id~="-"),
           "BAD_RENDER_TARGET")
-    if len==0 then len=math.ceil(r.GetProjectLength(proj)*1000-1e-6)-start end
-    check(start>=0 and start+len<=86400000 and len>=20 and len<=1800000,"BAD_WINDOW")
+    len=renderLength(start,len,1)
     row.op,row.position,row.track_ref="project.render",mode,id~="-" and id or nil
     row.start_ms,row.end_ms,row.duration_ms=start,start+len,len
     native=row

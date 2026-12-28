@@ -7,10 +7,10 @@ ROOT=Path(__file__).resolve().parent
 REPO=ROOT.parents[1]
 sys.path.insert(0,str(REPO/'src/theme'))
 from light_colors import light_colors, selection_colors
-from stage_art import charm,txt,sprite,wings
-import pxfont,pan_dial,deck_button
+from stage_art import charm,txt,sprite,wings,card_portrait
+import pxfont,pan_dial,deck_button,build_theme,glass,strip_controls
 from src.theme import mixer, night_transport, piano
-from build_theme import guides,rgb_int,selected_item,knob_assets
+from build_theme import guides,rgb_int,theme_color,selected_item,knob_assets
 N='MarinePocketStage_Night'
 S='#141826'
 F='#1F2438'
@@ -56,13 +56,14 @@ def colors():
     layer('#91A8E7','col_env8 col_env15')
     layer('#EFF0FF','col_tr1_text col_tr2_text')
     layer('#413753','col_tr1_bgsel col_tr2_bgsel')
-    layer('#E6C896','mcp_fx_bypassed mcp_fxparm_bypassed')
-    layer('#F4F1FC','mcp_sends_normal')
-    layer('#7E91C5','mcp_sends_levels mcp_list_scrollbar')
+    layer('#414E7B','docker_selface')
+    layer('#CBD5F3','docker_text')
+    layer('#7E91C5','mcp_list_scrollbar')
+    c.update(mixer.slot_colors(True))
     return c
 def theme():
     a=['[REAPER]','ui_img='+N,'ui_img_path='+N,'','[color theme]']
-    a.extend(k+'='+str(rgb_int(v)-(2147483648 if k=='col_main_bg' else 0)) for k,v in colors().items())
+    a.extend(k+'='+str(theme_color(k,v)) for k,v in colors().items())
     a.extend(['timesel_drawmode=139264','itembg_drawmode=196608','col_gridlines1dm=142336','col_gridlines2dm=158720','col_gridlines3dm=167936'])
     return ('\n'.join(a)+'\n').encode()
 def color_field(panel):
@@ -135,15 +136,11 @@ def scene():
         assert picture.size==(1344,756)
         return picture.convert('RGB')
 def portrait_slot(im,x,y,w,h):
-    # The two native WALTER slots share the same camera width and facial anchor.
-    # Keep the full halo on the master, with the narrower strip centred on the eyes.
     d=ImageDraw.Draw(im)
     rr(d,x,y,w,h,6,'#CA83A8' if h<30 else '#9975A5')
     rr(d,x+1,y+1,w-2,h-2,5,'#352D4B')
     width,height=w-4,h-4
-    span=384*height/width
-    top=max(0,150-span/2)
-    tile=scene().resize((width,height),Image.Resampling.LANCZOS,box=(356,top,740,top+span))
+    tile=card_portrait(width,height,night=True)
     clip=Image.new('L',tile.size)
     rr(ImageDraw.Draw(clip),0,0,width,height,4,255)
     im.paste(tile,(x+2,y+2),clip)
@@ -185,11 +182,20 @@ def tint_card(name,w,h):
             if not mask.getpixel((x,y)):continue
             gloss=(edge-y)/edge*.048
             color=mix(tint,(127,179,221),gloss)
+            color=mix(color,(40,130,193),.15)
+            if 34<x+y*.72<77:
+                color=mix(color,(100,194,255),.075)
             if y==q:color=mix(color,(137,182,227),.33)
             # A narrow colour continuation below the name can carry the full
             # track hue without sacrificing the contrast behind the text.
             opacity=round(a*(1-.76*t)) if not master and y==edge-1 else a
             im.putpixel((x,y),(*color,opacity))
+    # Fade the cool tint to the unadorned floor before the stretch band.
+    floor=rgb('#2B3049' if sel else F)
+    span=30 if tcp else 70
+    for y in range(edge+1,edge+span):
+        tone=mix(floor,(86,111,197),.105*(1-(y-edge)/span))
+        d.line((4,y,w-6,y),tone)
     d.line((5,edge,min(w-7,end-1),edge),fill='#121A2C')
     if tcp:
         d.line((11,58,w-31,58),fill='#3D425E' if sel else '#303950')
@@ -266,22 +272,36 @@ def label_key(name,w,h):
         txt(d,text,x+(cell-pxfont.measure(text))//2,(h-7)//2,1,ink)
     return im
 
+@lru_cache(maxsize=1)
+def item_keys():
+    return strip_controls.item_buttons(True)
+
 def surface(path,ref):
     name=path.split('/')[-1]
     w,h=ref.size
-    if name=='mcp_volbg.png':
-        im=Image.new('RGBA',(w,h))
-        d=ImageDraw.Draw(im)
-        rr(d,w//2-3,2,6,h-4,3,'#48567E')
-        rr(d,w//2-2,3,4,h-6,2,'#7889B6')
-        return guides(im,2,2,10,10)
-    if name=='tcp_volbg.png':
-        # Align with the heart thumb, and stretch only the straight rail.
-        im=Image.new('RGBA',(w,h))
-        d=ImageDraw.Draw(im)
-        rr(d,2,h//2-3,w-4,6,3,'#56638C')
-        rr(d,3,h//2-2,w-6,4,2,'#8596C9')
-        return guides(im,10,10,2,2)
+    dpi=next((int(n) for n in path.split('/') if n in ('150','200')),100)
+    if name in build_theme.TOOLBAR:
+        return build_theme.toolbar_key(name,dpi,night=True)
+    if name in build_theme.TRACK_KEYS and 'Classic/' not in path:
+        return build_theme.track_key(name,night=True)
+    if name in ('tcp_volthumb.png','mcp_volthumb.png','mcp_master_volthumb.png'):
+        gold=name=='mcp_master_volthumb.png'
+        thumb=build_theme.thumb_image(round(w*100/dpi),round(h*100/dpi),
+            build_theme.YELLOW_S if gold else build_theme.PINK,
+            build_theme.BORDER_GOLD if gold else build_theme.BORDER_THUMB,
+            build_theme.WHITE,night=True)
+        return thumb.resize((w,h),Image.Resampling.NEAREST)
+    if name in ('tcp_volbg.png','mcp_volbg.png','tcp_panbg.png',
+                'gen_volbg_horz.png','gen_panbg_horz.png','gen_volbg_vert.png'):
+        vertical=name in ('mcp_volbg.png','gen_volbg_vert.png')
+        original=Image.new('RGBA',(round(w*100/dpi),round(h*100/dpi)))
+        glass.rail(original,vertical,night=True)
+        guides(original,*((2,2,10,10) if vertical else (10,10,2,2)))
+        return original.resize((w,h),Image.Resampling.NEAREST)
+    if name=='scrollbar.png':
+        return strip_controls.scrollbar(True)
+    if name.startswith('item_') and name in item_keys():
+        return item_keys()[name]
     if re.fullmatch(r'(track|mcp)_(mute_(on|off)|solo_(on|off)|fx_(norm|off|empty)|io|env)\.png',name):
         return label_key(name,w,h)
     if name.startswith(('tcp_bg','mcp_bg','mcp_mainbg')):
@@ -291,11 +311,10 @@ def surface(path,ref):
                 im.alpha_composite(badge.convert('RGBA').resize((27,20),Image.Resampling.LANCZOS),(84,6))
         return im
     if name.startswith('item_bg'):return item(name,w,h)
-    if name in ('tcp_idxbg_sel.png','mcp_master_vol_label.png'):
+    if name in ('tcp_idxbg.png','tcp_idxbg_sel.png','mcp_master_vol_label.png',
+                'tcp_vol_label.png','tcp_pan_label.png','mcp_vol_label.png'):
         im=Image.new('RGBA',(w,h))
-        d=ImageDraw.Draw(im)
-        rr(d,1,1,w-2,h-2,4,'#9F785A')
-        rr(d,2,2,w-4,h-4,3,'#443342')
+        glass.readout(im,night=True,gold=name in ('tcp_idxbg_sel.png','mcp_master_vol_label.png'))
         return guides(im,6,6,6,6)
     if name=='marine_focus.png':
         im=Image.new('RGBA',ref.size)
@@ -410,6 +429,14 @@ def bg(compact=True):
     return b.getvalue()
 
 
+def day_backgrounds(data):
+    # Upgrades older day archives too. Keep their actual RGB values and
+    # leave signed (already enabled) entries alone on a repeated build.
+    def enable(m):
+        rgb=int(m[2]).to_bytes(3,'little')
+        return m[1]+b'='+str(theme_color(m[1].decode('ascii'),rgb)).encode('ascii')
+    return re.sub(rb'(?m)^(col_main_bg|col_seltrack2)=(\d+)(?=\r?$)',enable,data)
+
 def day_shell(archive):
     # Keep the day workspace light even when the separate profile has native dark menus.
     s=io.BytesIO()
@@ -418,7 +445,7 @@ def day_shell(archive):
             if entry.filename.endswith(('/item_volknob.png','/item_volknob_hidpi.png')):continue
             data=z.read(entry)
             if entry.filename.endswith('.ReaperTheme'):
-                data=data.replace(b'col_main_bg=15325924',b'col_main_bg='+str(15325924-2147483648).encode())
+                data=day_backgrounds(data)
                 # Release builds start from the older day archive.
                 for key, color in selection_colors(False).items():
                     data=re.sub(rb'(?m)^'+key.encode()+rb'=-?\d+', f'{key}={rgb_int(color)}'.encode(), data)

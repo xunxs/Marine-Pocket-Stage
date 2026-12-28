@@ -1,6 +1,12 @@
 -- The offline worker reopens the frozen snapshot before each render. Compare
 -- live audio state, excluding selection, before accepting another decision.
-local function renderStamp(includeMarkers)
+local function renderStamp(includeMarkers,previous,guard)
+  local clock
+  if previous then
+    clock=(function()
+--@@STATE_CLOCK@@
+    end)()(previous,revision,fold)
+  end
   local n,d,bpm=r.TimeMap_GetTimeSigAtTime(proj,0)
   local hash,bytes=fold(5381,string.pack("iid",n,d,bpm)),0
   for i=0,r.CountTempoTimeSigMarkers(proj)-1 do
@@ -17,14 +23,23 @@ local function renderStamp(includeMarkers)
   end
   for i=-1,count-1 do
     local t=i<0 and r.GetMasterTrack(proj) or r.GetTrack(proj,i)
+    local started=clock and os.time()
     local ok,chunk=r.GetTrackStateChunk(t,"",false)
+    local finished=clock and os.time()
+    if guard then guard() end
     requireThat(ok and chunk~="","SNAPSHOT_UNAVAILABLE")
     bytes=bytes+#chunk
-    requireThat(bytes<=8*1024*1024,"SNAPSHOT_TOO_LARGE")
+    if bytes>8*1024*1024 then
+      error({error="SNAPSHOT_TOO_LARGE",details=guard and {phase="render_preflight",
+        resource="snapshot_bytes",track_number=i+1,observed=bytes,limit=8*1024*1024} or nil},0)
+    end
     chunk=chunk:gsub("\n%s*SEL [^\n]*",""):gsub("\n%s*LASTSEL [^\n]*","")
+    if clock then chunk=clock.map(i,chunk,started,finished) end
     hash=fold(fold(hash,chunk),string.format("%.17g",number(t,"D_VOL")))
   end
-  return string.format("%016x",hash)
+  local tag=string.format("%016x",hash)
+  if clock then return clock.result(tag) end
+  return tag
 end
 
 -- Resolve the actual media source inside the same Action as the track lookup.

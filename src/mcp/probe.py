@@ -18,7 +18,7 @@ from setup_client import HERE, PROFILE, PYTHON, launch
 
 
 @asynccontextmanager
-async def connect(profile=None):
+async def connect(profile=None, *, show_version=False):
     """Standard local MCP session for agents without native tool registration."""
     if profile is None:
         if HERE.name != "MarineMCP" or HERE.parent.name != "Scripts" or not PYTHON.is_file():
@@ -26,17 +26,23 @@ async def connect(profile=None):
         profile = PROFILE
     profile = Path(profile).resolve(strict=True)
     installed = profile == PROFILE and HERE.name == "MarineMCP"
-    entry = launch(profile, PYTHON if installed else sys.executable, HERE / "server.py")
+    server = HERE / "server.py"
+    entry = launch(profile, PYTHON if installed else sys.executable, server)
     if installed:
         path = HERE / "client.json"
         try:
             configured = json.loads(path.read_text("utf8"))["mcpServers"]["marine"]
         except (OSError, ValueError, KeyError, TypeError):
             configured = None
-        if configured != entry:
+        legacy = launch(profile, PYTHON, server, on_demand=False)
+        if configured == legacy:
+            entry = legacy
+        elif configured != entry:
             raise RuntimeError("Missing or stale client.json. Re-run Setup_MCP.cmd in this profile.")
     async with stdio_client(StdioServerParameters(**entry)) as streams, ClientSession(*streams) as client:
-        await client.initialize()
+        info = await client.initialize()
+        if show_version:
+            print("MARINE MCP", info.serverInfo.version, "· protocol", info.protocolVersion)
         yield client
 
 
@@ -124,7 +130,7 @@ async def mix_demo(client, project, kick, master=False):
 
 async def probe(profile, review=False, fx=False, mix=False, listen=False, inspect=False):
     review = review or fx or mix or listen
-    async with connect(profile) as client:
+    async with connect(profile, show_version=True) as client:
         print("MCP", [t.name for t in (await client.list_tools()).tools])
 
         async def call(name, expected_error=None, **arguments):
@@ -140,7 +146,7 @@ async def probe(profile, review=False, fx=False, mix=False, listen=False, inspec
             return data
 
         if inspect:
-            info = await call("project_get")
+            info = await call("project_get", full=True)
             if not info:
                 return 1
             page = await call("timeline_get", project_ref=info["project_ref"], view="items", limit=5)
@@ -159,7 +165,7 @@ async def probe(profile, review=False, fx=False, mix=False, listen=False, inspec
             return 1
         matches = [tr for tr in targets["tracks"] if tr["name"] == "Orchestra"]
         if len(matches) != 1 or "next_cursor" in targets:
-            print("演示需要唯一的 Orchestra 轨。请使用当前版本附带的 lab.rpp。")
+            print("演示需要唯一的 Orchestra 轨。请在隔离配置中使用开发测试工程 lab.rpp。")
             return 1
         kick = route["tracks"][0]
         if review:
@@ -185,7 +191,7 @@ async def probe(profile, review=False, fx=False, mix=False, listen=False, inspec
                     n.get("parent_fx_ref")==nodes[0]["fx_ref"] and tag in n.get("plugin_name","")
                     for tag,n in zip(("ReaComp","ReaEQ"),nodes[1:])
                 ):
-                    print("请使用阶段 4 附带的七轨 FX 样例。")
+                    print("此演示需要开发测试用的七轨 FX 样例。")
                     return 1
                 comp,eq = nodes[1:]
                 page = await call("fx_list", project_ref=project, fx_ref=comp["fx_ref"], limit=1)

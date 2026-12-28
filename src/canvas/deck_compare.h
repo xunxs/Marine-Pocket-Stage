@@ -21,6 +21,7 @@ static constexpr int TRIM_MAX=1200;  // +12 dB, candidate audition boost cap
 static constexpr int ALIGN_ERROR=-32768;
 static constexpr int ALIGN_RATE_MIN=12500;  // M03 affine map rate, x100000
 static constexpr int ALIGN_RATE_MAX=800000;
+static constexpr int ALIGN_SYNC=256; // opt in to final take pitch / source phase
 static void *(*current)(int,char *,int);
 static void *(*selected)(void *,int);
 static int (*count)(void *);
@@ -29,6 +30,8 @@ static int (*state)(void *);
 static bool (*valid)(void *,void *,const char *);
 static PCM_source *(*sourceOf)(void *);
 static bool (*setSource)(void *,PCM_source *);
+static double (*takeInfo)(void *,const char *);
+static double (*itemInfo)(void *,const char *);
 static void (*refresh)(void *);
 static int (*registration)(const char *,void *);
 
@@ -43,7 +46,7 @@ static int (*registration)(const char *,void *);
 struct Align {
     double delta=0.;
     double rate=1.;
-    bool preserve=true;
+    bool preserve=true, sync=false, loop=false;
     IReaperPitchShift *shifter=nullptr;
     double readTime=0., expectOut=0., formatRate=0.;
     int formatChannels=0;
@@ -89,7 +92,12 @@ public:
     double GetLength() override {
         double length=trial->GetLength();
         const Align *a=align.load(std::memory_order_acquire);
-        if (a && a->rate>0.) length/=a->rate;
+        if (a && a->rate>0.) {
+            length/=a->rate;
+            // REAPER stops a non-looping take at this source time, before
+            // applying our offset. A looping take needs the whole period.
+            if (a->sync && !a->loop) length-=a->delta;
+        }
         return length;
     }
     double GetLengthBeats() override { return trial->GetLengthBeats(); }
@@ -125,7 +133,7 @@ public:
         block->samples_out=length;
     }
     // Rate / pitch preserving audition. Mirrors PreviewSource's shifter loop
-    // without its level guard or looping: the take and track FX still own
+    // without its level guard: the take and track FX still own
     // gain, fades and routing.
     void shiftedSamples(Align *a,PCM_source_transfer_t *block) {
         if (!block) return;
@@ -138,7 +146,13 @@ public:
         const double rate=a->rate;
         const double length=duration/rate;
         if (!(sr>0.) || !(duration>0.) || !(length>0.)) return;
-        const double outTime=block->time_s+a->delta;
+        double outTime=block->time_s+a->delta;
+        // The host wraps its take time *before* alignment. For SYNC the
+        // aligned phase may straddle that boundary in either direction.
+        if (a->loop) {
+            outTime-=std::floor(outTime/length)*length;
+            if (outTime>=length-1e-9) outTime=0.;
+        }
         if (outTime<0. || outTime>=length-1e-9) return;
         if (sr!=a->formatRate || nch!=a->formatChannels) {
             a->shifter->set_srate(sr);
@@ -159,7 +173,10 @@ public:
             const int need=want-produced;
             int request=static_cast<int>(std::ceil(need*rate));
             if (request>16384) request=16384;
-            if (request<16) request=16;
+            // The stretch engine emits whole grains. A two-frame tail can
+            // require another full grain of input even at a small ratio.
+            // Keep the bounded feed loop and drain any surplus next block.
+            request=std::max(request,a->sync ? 512 : 16);
             ReaSample *buf=a->shifter->GetBuffer(request);
             if (!buf) break;
             int filled=0;
@@ -167,7 +184,10 @@ public:
             for (int pass=0; pass<32 && filled<request; ++pass) {
                 double t=a->readTime;
                 if (t<0.) t=0.;
-                if (t>=duration-0.5/sr) { eof=true; break; }
+                if (t>=duration-0.5/sr) {
+                    if (!a->loop) { eof=true; break; }
+                    a->readTime=t=0.;
+                }
                 const int chunk=request-filled;
                 PCM_source_transfer_t in=*block;
                 in.time_s=t;
@@ -179,7 +199,10 @@ public:
                 if (got<=0) { eof=true; break; }
                 filled+=got;
                 a->readTime+=got/sr;
-                if (got<chunk) { eof=true; break; }
+                if (got<chunk) {
+                    if (!a->loop) { eof=true; break; }
+                    a->readTime=0.;
+                }
             }
             a->shifter->BufferDone(filled);
             if (eof) a->shifter->FlushSamples();
@@ -189,14 +212,17 @@ public:
             if (filled==0 && got==0) break;
         }
         block->samples_out=produced;
-        if (produced>0) a->expectOut=outTime+produced/sr;
+        if (produced>0) {
+            a->expectOut=outTime+produced/sr;
+            if (a->loop) a->expectOut=std::fmod(a->expectOut,length);
+        }
     }
     void GetSamples(PCM_source_transfer_t *block) override {
         if (!block) return;
         Align *a=align.load(std::memory_order_acquire);
-        if (!a || (a->rate==1. && a->delta==0.)) trial->GetSamples(block);
-        else if (a->rate==1.) mappedSamples(a,block);
-        else shiftedSamples(a,block);
+        if (a && a->shifter) shiftedSamples(a,block);
+        else if (a && a->delta!=0.) mappedSamples(a,block);
+        else trial->GetSamples(block);
         const int centi=trim.load(std::memory_order_relaxed);
         if (!centi || !block->samples || block->samples_out<=0 || block->nch<=0) return;
         const double gain=std::pow(10.,centi/2000.);
@@ -340,6 +366,10 @@ static int trimSet(int token,int centiDb) {
 // source time and rate_x100000 scales it; preserve keeps pitch when the rate
 // changes. A non-unity rate is refused when the host has no pitch API.
 static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
+    // A read-only probe has no token, cannot change a Trial and returns
+    // ALIGN_ERROR on older builds. Values 0/1 keep their original meaning.
+    if (!token && !deltaUs && !rateQ && preserve==ALIGN_SYNC)
+        return takeInfo && itemInfo && createPitchShift ? 1 : ALIGN_ERROR;
     auto *s=live.load();
     if (!s || !token || token!=sequence) return ALIGN_ERROR;
     if (!same(s)) { restore(s); return ALIGN_ERROR; }
@@ -352,11 +382,27 @@ static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
     if (!a) return ALIGN_ERROR;
     a->delta=deltaUs/1e6;
     a->rate=unity ? 1. : rate;
-    a->preserve=preserve!=0;
-    if (!unity) {
+    a->sync=preserve==ALIGN_SYNC || preserve==ALIGN_SYNC+1;
+    a->preserve=a->sync ? preserve==ALIGN_SYNC+1 : preserve!=0;
+    double shift=a->preserve ? 1. : rate;
+    if (a->sync) {
+        if (!takeInfo || !itemInfo) { delete a; return ALIGN_ERROR; }
+        // REAPER still applies the old take's pitch after our PCM source.
+        // Divide that out here; APPLY uses zero semitones and the target
+        // rate, even when the Trial's relative rate is exactly one.
+        const double oldRate=takeInfo(s->take,"D_PLAYRATE");
+        const double pitch=takeInfo(s->take,"D_PITCH");
+        const bool oldPreserve=takeInfo(s->take,"B_PPITCH")!=0.;
+        const double outer=std::exp2(pitch/12.)*(oldPreserve ? 1. : oldRate);
+        shift=(a->preserve ? 1. : oldRate*rate)/outer;
+        if (!(oldRate>0.) || !(shift>0.) || !std::isfinite(shift)) { delete a; return ALIGN_ERROR; }
+        a->loop=itemInfo(s->item,"B_LOOPSRC")!=0.;
+    }
+    if (!unity || std::fabs(shift-1.)>1e-12) {
         a->shifter=createPitchShift ? createPitchShift(REAPER_PITCHSHIFT_API_VER) : nullptr;
         if (!a->shifter) { delete a; return ALIGN_ERROR; }
         configurePitch(a->shifter,a->rate,a->preserve);
+        if (a->sync) a->shifter->set_shift(shift);
     }
     try { s->aligns.push_back(a); }
     catch (...) { delete a; return ALIGN_ERROR; }
@@ -386,7 +432,7 @@ static void *invokeAlign(void **v,int n) {
 static char desc[]="int\0const char*,int,int\0file,token,operation\0Compare audio on a single selected item. 1 listen (initial token 0), 2 heartbeat, 0 restore. Returns token or -1 on error.";
 static char levelDesc[]="int\0const char*,int,int\0file,start_ms,window_ms\0Pre-FX source RMS in centi-dBFS for a fixed window from start_ms. -32768 error, -32767 silence.";
 static char trimDesc[]="int\0int,int\0token,centi_db\0Set temporary candidate-only audition trim (-4800..1200 centi-dB) on the current comparison, before track FX. Never saved. -32768 on error.";
-static char alignDesc[]="int\0int,int,int,int\0token,delta_us,rate_x100000,preserve\0Map the live comparison Trial: candidate time = (take source time + delta) * rate. Rate != 1 requires the host pitch-shift API; preserve keeps pitch. Never saved. 0 or -32768.";
+static char alignDesc[]="int\0int,int,int,int\0token,delta_us,rate_x100000,preserve\0Map the live comparison Trial: candidate time = (take source time + delta) * rate. Preserve 0/1 changes/keeps pitch. Add 256 for SYNC with zero take pitch (probe 0,0,0,256 returns 1 when supported). Never saved. 0 or -32768.";
 static void shutdown() {
     if (!registration) return;
     if (auto *s=live.load()) restore(s);
@@ -418,6 +464,8 @@ static void setup(int (*add)(const char *,void *),void *(*get)(const char *)) {
     MIX_FN(setSource,"SetMediaItemTake_Source");
     MIX_FN(refresh,"UpdateItemInProject");
 #undef MIX_FN
+    takeInfo=reinterpret_cast<decltype(takeInfo)>(get("GetMediaItemTakeInfo_Value"));
+    itemInfo=reinterpret_cast<decltype(itemInfo)>(get("GetMediaItemInfo_Value"));
     registration=add;
     if (!add("timer",(void *)watch) || !add("API_MarineDeck_Compare",(void *)compare) ||
         !add("APIvararg_MarineDeck_Compare",(void *)invoke) ||

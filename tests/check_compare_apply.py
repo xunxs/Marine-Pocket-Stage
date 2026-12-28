@@ -116,8 +116,9 @@ function r.Undo_BeginBlock2(p)
 end
 function r.Undo_EndBlock2(p,label,flag)
   assert(H.undoOpen);H.undoOpen=false
+  H.undoFlag=flag
   H.undoCount=H.undoCount+1;H.undoLabels[#H.undoLabels+1]=tostring(label or "")
-  if label and tostring(label):find("Replace") then H.undoAvail=H.undoSnap end
+  if flag==4 and label and tostring(label):find("Replace") then H.undoAvail=H.undoSnap end
   H.undoSnap=nil
 end
 function H.undo()
@@ -126,16 +127,45 @@ function H.undo()
   for k,v in pairs(H.undoAvail) do H.item[k]=v end
   H.undoAvail=nil;H.undoRuns=H.undoRuns+1
 end
+local function readFault(key)
+  if H.undoOpen and H.fault==key and not H.thrown then
+    H.thrown=true;error("APPLY mock "..key)
+  end
+end
 function r.GetMediaItemInfo_Value(it,k) return it[k] or 0 end
-function r.GetMediaItemTakeInfo_Value(it,k) return it[k] or 0 end
+function r.GetMediaItemTakeInfo_Value(it,k)
+  if k=="D_PLAYRATE" then
+    readFault("readRate")
+    if #H.takeWrites>1 then readFault("readAfterRate") end
+  end
+  return it[k] or 0
+end
 function r.SetMediaItemInfo_Value(it,k,v)
+  if H.fault==k or H.fault=="reverse" then return true end -- acknowledged but unchanged
+  if k=="D_LENGTH" and H.undoOpen and not H.lengthHit then
+    H.lengthHit=true
+    if H.fault=="permission" then H.tr[1].I_AUTOMODE=3;return false end
+    if H.fault=="external" or H.fault=="late" then
+      it.D_PITCH=5
+      if H.fault=="external" then return false end
+    end
+  end
   H.writes=H.writes+1;H.infoWrites[#H.infoWrites+1]={key=k,value=v};it[k]=v
+  readFault("throwAfterWrite")
+  return true
 end
 function r.SetMediaItemTakeInfo_Value(it,k,v)
+  if H.fault==k then return k~="D_PLAYRATE" end
   H.writes=H.writes+1;H.takeWrites[#H.takeWrites+1]={key=k,value=v};it[k]=v
+  return true
 end
-function r.GetSetMediaItemTakeInfo_String(it,k,v)
-  if v~="" then H.writes=H.writes+1;H.takeNameWrites[#H.takeNameWrites+1]=v;it.takeName=v end
+function r.GetSetMediaItemTakeInfo_String(it,k,v,set)
+  if not set then
+    if H.disposed and H.fault=="beforeName" then error("APPLY snapshot") end
+    readFault("readName")
+    if #H.takeNameWrites>0 then readFault("readAfterName") end
+  end
+  if set and H.fault~=k then H.writes=H.writes+1;H.takeNameWrites[#H.takeNameWrites+1]=v;it.takeName=v end
   return true,it.takeName or ""
 end
 function r.GetTakeName(t) return t.takeName or "Take" end
@@ -143,13 +173,20 @@ function r.CountSelectedMediaItems() return H.item and (H.selCount or 1) or 0 en
 function r.GetSelectedMediaItem(p,i) return H.item end
 function r.GetActiveTake(it) return it end
 function r.TakeIsMIDI() return false end
-function r.GetMediaItemTake_Source(it) return it.file end
+function r.GetMediaItemTake_Source(it)
+  readFault("readSource")
+  if H.sourceSets>0 then readFault("readAfterSource") end
+  if H.undoOpen and H.sourceSets>0 and H.fault=="unknown" then error("cannot establish source ownership") end
+  return it.file
+end
 function r.SetMediaItemTake_Source(it,s)
   H.sourceSets=H.sourceSets+1
-  if H.sourceFail then return false end
-  it.file=s;return true
+  if H.fault=="unchanged" then return true end
+  if H.sourceFail or H.fault=="reverse" and s=="C:/Lib/A.wav" then return false end
+  assert(not H.disposed or not H.disposed[s],"reattaching a destroyed source")
+  it.file=s;return H.fault~="falseAfterWrite"
 end
-function r.UpdateItemInProject() end
+function r.UpdateItemInProject() readFault("update") end
 function r.UpdateArrange() end
 function r.UpdateTimeline() end
 function r.GetTakeNumStretchMarkers(it) return it.stretch or 0 end
@@ -170,7 +207,14 @@ function r.PCM_Source_CreateFromFile(path)
   if H.offline[path] or not H.files[path] then return nil end
   return path
 end
-function r.PCM_Source_Destroy(src) H.freed=H.freed+1 end
+function r.PCM_Source_Destroy(src)
+  if H.disposed then
+    if src==H.item.file or H.disposed[src] then H.invalidDestroy=true end
+    assert(src~=H.item.file and not H.disposed[src],"destroying an attached or released source")
+    H.disposed[src]=true
+  end
+  H.freed=H.freed+1
+end
 function r.PCM_Source_GetPeaks(src,rate,at,ch,n,other,buf)
   assert(ch==2 and at==0)
   local f=H.files[src]
@@ -212,6 +256,12 @@ function r.MarineDeck_CompareAlign(token,deltaUs,rateQ,preserve)
   return 0
 end
 H.CompareAlign=r.MarineDeck_CompareAlign
+function H.enableSyncAlign()
+  function r.MarineDeck_CompareAlign(token,delta,rate,flags)
+    if token==0 and delta==0 and rate==0 and flags==256 then return 1 end
+    return H.CompareAlign(token,delta,rate,flags)
+  end
+end
 function r.MarineDeck_CompareLevel(path,startMs,windowMs)
   H.levelCalls=H.levelCalls+1
   H.levelLog[#H.levelLog+1]={path=path,start=startMs,window=windowMs}
@@ -603,6 +653,138 @@ def exercise(script):
     assert abs(val("H.item.D_LENGTH") - 2.0) < 1e-9 and val("H.item.D_VOL") == 0.5
     print("[SYNC 120>150]   x1.25 / 3.2 s; take D_PLAYRATE/B_PPITCH/D_PITCH + length; undo restores A")
 
+    # At a nonzero take offset the waveform spans the entire synced file
+    # while the strategy predicts only the length APPLY will actually write.
+    sample_view()
+    lua("H.item.D_STARTOFFS=0.25")
+    start_mix(2)
+    mode_click("KEEP")
+    mode_click("TRANS")
+    pl = val("H.work.compare.plan")
+    assert abs(pl["length"] - 3.0) < 1e-9 and pl["effective"] == pl["length"]
+    assert abs(pl["model"]["effectiveDuration"] - 3.2) < 1e-9
+    assert pl["badge"] == "SYNC 120>150 x1.25 3.00S", pl["badge"]
+    bar("B")
+    assert has("3.20 s") and has("SYNC 120>150 x1.25 3.00S / LOOP"), all_text()
+    bar("APPLY")
+    assert abs(val("H.item.D_LENGTH") - 3.0) < 1e-9
+    lua("H.undo(); H.item.D_STARTOFFS=0")
+
+    # Reject stale acknowledgements and partial writes. Track ownership only
+    # during APPLY (the preview mock also uses paths for independent PCM handles).
+    for fault in ("D_PLAYRATE", "D_LENGTH", "D_PITCH", "B_PPITCH", "D_STARTOFFS", "P_NAME",
+                  "unchanged", "rejected", "falseAfterWrite", "reverse", "trial",
+                  "readName", "readRate", "readSource", "readAfterName", "readAfterRate",
+                  "readAfterSource", "unknown", "update", "beforeName", "throwAfterWrite",
+                  "external", "late", "permission"):
+        sample_view()
+        h.fault = fault
+        lua("""
+          local w=H.work
+          H.item.takeName="A.wav";H.item.B_PPITCH=0;H.item.D_PITCH=2
+          H.before=H.copy(H.item)
+          H.enableSyncAlign() -- existing pitch needs the compensated Trial
+          w:selectSample(w.fileRows[2]);w:startMix()
+          local mode=H.fault=="D_STARTOFFS" and "transient" or "sync"
+          w:setCompareMode(mode)
+          w:auditionMix(w.fileRows[2])
+          assert(w.compare.token and w.compare.mode==mode and w.compare.plan.ok,w.msg)
+          if mode=="sync" then assert(H.preserve==257) end
+          H.disposed={};H.thrown=nil;H.invalidDestroy=nil;H.undoFlag=nil;H.lengthHit=nil
+          H.sourceFail=H.fault=="rejected";H.restoreFail=H.fault=="trial"
+          w:applyMix()
+        """)
+        assert not h.undoOpen and h.undoCount == (0 if fault in ("trial", "beforeName") else 1), fault
+        assert not h.invalidDestroy and not h.disposed[h.item.file], fault
+        assert len(list(h.disposed.keys())) == (0 if fault == "unknown" else 1), fault
+        if fault.startswith("read") or fault in ("update", "throwAfterWrite"):
+            assert h.thrown, fault
+        if fault == "readSource":
+            assert h.sourceSets == 0 and h.writes == 0
+        if fault == "readAfterSource":
+            assert h.sourceSets == 2 and h.writes == 0
+        h.disposed = h.fault = None
+        if fault in ("external", "late"):
+            assert h.lengthHit and h.item.D_PITCH == 5 and h.undoFlag == 4
+            assert "D_PITCH" in h.work.msg and "UNDO" in h.work.msg
+            assert dict(h.item.items()) == dict(h.before.items(), D_PITCH=5)
+            h.undo()
+        elif fault == "permission":
+            assert h.lengthHit and h.item.file == "C:/Lib/B.wav" and h.undoFlag == 4
+            assert h.sourceSets == 1 and h.item.D_LENGTH == h.before.D_LENGTH
+            assert h.item.D_PLAYRATE == 1.25 and h.item.D_PITCH == 0 and h.item.B_PPITCH == 1
+            assert "SOURCE" in h.work.msg and "UNDO" in h.work.msg
+            lua("H.tr[1].I_AUTOMODE=0")
+            h.undo()
+        elif fault in ("reverse", "unknown"):
+            assert "SOURCE" in h.work.msg
+            assert h.item.file == "C:/Lib/B.wav" and "UNDO" in h.work.msg and h.undoFlag == 4, h.work.msg
+            if fault == "unknown":
+                assert h.sourceSets == 1 and h.writes == 0
+            h.undo()
+        elif fault == "update":
+            assert h.item.file == "C:/Lib/B.wav" and h.undoFlag == 4 and h.work.msg == "SAMPLE REPLACED / CHECK VIEW"
+            h.undo()
+        elif fault == "beforeName":
+            assert h.work.msg == "CANNOT APPLY" and h.sourceSets == 0
+            lua("H.work:cancelMix()")
+        elif fault == "trial":
+            assert h.work.msg == "CHECK AUDIO SOURCE" and h.trial and h.sourceSets == 0
+            lua("H.restoreFail=nil;H.work:cancelMix()")
+        else:
+            assert h.work.msg == "REPLACE FAILED" and h.undoFlag == 0, (fault, h.work.msg)
+        assert h.undoAvail is None, fault
+        assert dict(h.item.items()) == dict(h.before.items()), (fault, dict(h.item.items()))
+        assert h.trial is None and h.work.compare is None, fault
+        no_volume_write()
+        expect_rng("A", 1.0, 3.0, 0)
+    print("[APPLY faults]   rejected/ignored source or fields restore A, never free a live source, undo on incomplete restore")
+
+    # A live mode change must not duplicate the trim or mask a rejected
+    # acknowledgement with the success message from a valid SYNC plan.
+    sample_view()
+    lua("""
+      local w=H.work
+      w:startMix();w:auditionMix(w.fileRows[2])
+      assert(H.trial and H.trim==-1200)
+      local trim,count=reaper.MarineDeck_CompareTrim,0
+      function reaper.MarineDeck_CompareTrim() count=count+1;return 0 end
+      w:setCompareMode("sync")
+      reaper.MarineDeck_CompareTrim=trim
+      assert(count==1 and not H.trial and not w.compare.token)
+      assert(w.msg=="TRIM FAILED" and w.compare.match.appliedDb==0)
+      w:auditionMix(w.fileRows[2])
+      assert(w.compare.mode=="sync" and H.trial and H.trim==-1200)
+      assert(H.undoCount==0 and H.writes==0)
+      w:cancelMix()
+    """)
+    expect_rng("A", 1.0, 3.0, 0)
+
+    # A take edit made as the Trial returns to A must not be overwritten by
+    # the earlier SYNC plan, even if the edit arrives after the initial check.
+    for increment in (0, 1):
+        sample_view()
+        h.editStamp = increment
+        lua("""
+          local w=H.work
+          H.enableSyncAlign()
+          w:startMix();w:setCompareMode("sync");w:auditionMix(w.fileRows[2])
+          assert(H.trial and H.preserve==257)
+          local compare=reaper.MarineDeck_Compare
+          function reaper.MarineDeck_Compare(file,token,op)
+            local result=compare(file,token,op)
+            if op==0 then H.item.D_PITCH=5;H.version=H.version+H.editStamp end
+            return result
+          end
+          w:applyMix()
+          reaper.MarineDeck_Compare=compare
+          assert(w.msg=="SYNC UPDATED / CHECK B" and not H.trial and not w.compare.token,w.msg)
+          assert(H.item.D_PITCH==5 and H.undoCount==0 and H.writes==0 and H.sourceSets==0)
+          w:cancelMix()
+        """)
+        expect_rng("A", 1.0, 3.0, 0)
+    print("[SYNC handoff]   trim rejection stops B, manual edit on return to A prevents stale APPLY")
+
     # Pitch preference off: same rate, B_PPITCH 0 (L04 VARISPEED compatibility).
     sample_view()
     lua("H.item.D_STARTOFFS=0; H.work.syncPitch=false")
@@ -666,6 +848,192 @@ def exercise(script):
     expect_rng("A", 1.0, 3.0, 0)
     lua("H.tempoAt=nil")
     print("[SYNC tempo]     static tempo map required; change during compare cancels and restores loop")
+
+    # ExtState edits do not increment the project revision. Exercise real
+    # metadata writes against the in-memory ExtState, including quick clear.
+    edge_errors = []
+    for scenario in ("tag", "clear", "unchanged", "immediate", "oldRate", "long", "range"):
+        sample_view()
+        lua('H.scenario="' + scenario + '"')
+        lua("""
+            local w,k=H.work,H.scenario
+            H.stopWrites,H.stopUndo,H.stopReply=nil,nil,nil
+            local row={path="C:/Lib/Loop_120BPM.wav",name="Loop_120BPM.wav"}
+            H.files[row.path]=H.copy(H.files["C:/Lib/B.wav"])
+            w.syncRate,w.syncPitch=1,true
+            H.item.D_STARTOFFS=0
+            H.enableSyncAlign()
+            if k=="clear" then w:metaSetFix(row.path,{bpm=100}) end
+            if k=="oldRate" then
+              H.item.D_STARTOFFS,H.item.B_PPITCH,H.item.D_LENGTH=.25,0,1.6
+              H.global.auditionMatch="0"
+            elseif k=="long" or k=="range" then
+              local off=k=="long" and 280 or 300
+              H.files[H.item.file].dur=320
+              H.files[row.path].dur=off+.5
+              H.item.D_STARTOFFS,H.item.D_PLAYRATE,H.item.D_LENGTH=off,2,2.5
+              H.bpm,w.syncRate=82,.5
+              w:metaSetFix(row.path,{bpm=160})
+            end
+            w:startMix()
+            w:auditionMix(row)
+            w:setCompareMode("sync")
+            assert(w:checkMix())
+            local m=w.compare
+            H.firstRate,H.calls,H.tagRev=H.rateQ,#H.alignCalls,H.version
+            if k=="tag" or k=="immediate" or k=="unchanged" then
+              H.text=k=="unchanged" and "120 C 4" or "100 C 2"
+              assert(w:editSampleMeta(row))
+            elseif k=="clear" then assert(w:clearSampleMeta(row.path))
+            elseif k=="oldRate" then
+              H.bpm,H.item.D_PLAYRATE,H.item.D_LENGTH=120,.8,2
+              H.version=H.version+1
+            end
+            if k~="immediate" then assert(w:checkMix()) end
+            local p=m.plan
+            H.prior,H.afterCalls,H.planRate,H.planLen,H.planMode=H.rateQ,#H.alignCalls,p.takeRate,p.length,m.mode
+            H.win=m.match.candidateStartMs
+            if k=="long" or k=="range" then
+              H.reason=w.msg
+              w:cancelMix()
+              H.files[H.item.file].dur=2
+            else
+              w:applyMix()
+              H.stopWrites,H.stopUndo,H.stopReply=H.sourceSets,H.undoCount,w.msg
+              if k=="immediate" and w.compare then
+                H.prior,H.planRate,H.planLen=H.rateQ,m.plan.takeRate,m.plan.length
+                w:applyMix()
+              end
+            end
+            w.syncRate=1
+        """)
+        print("[B2 edges]", scenario, "stamp", h.tagRev, h.version,
+              "sent", h.firstRate, h.prior, h.deltaUs, "calls", h.calls, h.afterCalls,
+              "display", h.planMode, h.planRate, h.planLen, "matchMs", h.win,
+              "first apply", h.stopWrites, h.stopUndo, h.stopReply, "reply", h.work.msg,
+              "item", h.item.D_PLAYRATE, h.item.D_LENGTH)
+        if scenario == "long":
+            q = h.prior/100000
+            start = (280+h.deltaUs/1e6)*q
+            end = (280.5-start)/(2*q)
+            print("[B2 phase]", start, end, "expected", 280, .5/.25625)
+            if (h.planMode != "sync" or abs(start-280) > 1/48000 or
+                    abs(end-.5/.25625) > .0001 or abs(h.win-280000) > 1):
+                edge_errors.append(scenario)
+        elif scenario == "range":
+            if h.planMode != "keep" or h.reason != "OFFSET RANGE" or h.undoCount or h.writes:
+                edge_errors.append(scenario)
+        else:
+            target = {"clear": 1.25, "unchanged": 1.25, "oldRate": 1}.get(scenario, 1.5)
+            length = (3.75 if scenario == "oldRate" else 4)/target
+            expected_calls = h.calls + (0 if scenario == "unchanged" else 1)
+            if (h.prior != (125000 if scenario == "oldRate" else round(target*100000)) or
+                    abs(h.planRate-target) > 1e-9 or abs(h.planLen-length) > 1e-9 or
+                    abs(h.item.D_PLAYRATE-target) > 1e-9 or abs(h.item.D_LENGTH-length) > 1e-9 or
+                    h.undoCount != 1 or h.work.msg != "SAMPLE REPLACED" or
+                    (scenario != "oldRate" and h.version != h.tagRev) or
+                    (scenario == "immediate" and (h.stopWrites or h.stopUndo or h.stopReply == "SAMPLE REPLACED")) or
+                    (scenario != "immediate" and h.afterCalls != expected_calls)):
+                edge_errors.append(scenario)
+    assert not edge_errors, edge_errors
+
+    # B2. Both original and post-offset candidate are half-open project intervals.
+    # Set a real B first: a rejected change must leave the previous mapping audible.
+    for marker, end, want in ((13.0, None, "sync"), (13.001, None, "sync"),
+                             (12.99995, None, "transient"), (10.5, 10.75, "transient")):
+        sample_view()
+        lua(f"""
+            H.item.D_STARTOFFS=.25
+            H.tempoAt=function(t)
+              if t>={marker} and t<{end or 1000} then return 100 end
+              return 150
+            end
+            H.markers={{{{0,150}},{{{marker},100}},{{{end or 1000},150}}}}
+            function reaper.CountTempoTimeSigMarkers() return #H.markers end
+            function reaper.GetTempoTimeSigMarker(_,i)
+              local p=H.markers[i+1]
+              return true,p[1],0,0,p[2],0,0,false
+            end
+            H.work:startMix()
+            H.work:setCompareMode("transient")
+            H.work:auditionMix(H.work.fileRows[2])
+            assert(H.work.compare.mode=="transient" and H.work.compare.token)
+            H.work:setCompareMode("sync")
+        """)
+        assert val("H.work.compare.mode") == want and val("H.work.compare.token")
+        if want == "sync":
+            assert val("H.work.compare.plan.badge") == "SYNC 120>150 x1.25 3.00S"
+            assert val("H.work.compare.plan.effective") == val("H.work.compare.plan.length") == 3
+        else:
+            assert val("H.work.msg") == "TEMPO CHANGE" and val("H.rateQ") == 100000
+        lua("H.work:cancelMix();H.markers={};H.tempoAt=nil")
+        assert val("H.undoCount") == val("H.writes") == 0
+    print("[B2 span]        interior / return / exact end / outside and retained TRANS")
+
+    # An apparently successful take setter can be a no-op. Observe the host,
+    # including ownership of both sources and preservation of a later edit.
+    for edit in (False, True):
+        sample_view()
+        lua("""
+            H.item.D_STARTOFFS=.25
+            H.work:startMix()
+            H.work:setCompareMode("sync")
+            H.work:auditionMix(H.work.fileRows[2])
+            assert(H.work.compare.token)
+            local put=reaper.SetMediaItemTakeInfo_Value
+            local free=reaper.PCM_Source_Destroy
+            function reaper.PCM_Source_Destroy(src)
+              assert(H.item.file~=src,"free while attached")
+              free(src)
+            end
+            function reaper.SetMediaItemTakeInfo_Value(t,k,v)
+              if k=="D_PLAYRATE" then
+                if %s then t.D_PITCH=5 end
+                return true
+              end
+              return put(t,k,v)
+            end
+            H.work:applyMix()
+            reaper.SetMediaItemTakeInfo_Value=put
+            reaper.PCM_Source_Destroy=free
+        """ % str(edit).lower())
+        assert val("H.work.msg") != "SAMPLE REPLACED" and val("H.trial") is None
+        assert val("H.item.file") == "C:/Lib/A.wav" and val("H.item.D_PLAYRATE") == 1
+        assert val("H.item.D_PITCH") == (5 if edit else 0)
+        if edit:
+            assert "PITCH" in h.work.msg and "UNDO" in h.work.msg and h.undoFlag == 4
+        else:
+            assert h.work.msg == "REPLACE FAILED" and h.undoFlag == 0
+        assert val("H.item.D_LENGTH") == 2 and val("H.item.D_STARTOFFS") == .25
+        assert val("H.undoRuns") == 0 and not val("H.undoOpen")
+        expect_rng("A", 1.0, 3.0, 0)
+    print("[B2 readback]    no-op after source swap detected, selective restoration, manual edit retained")
+
+    # Older Align supports the unshifted control above. A correction it cannot
+    # render must not silently change strategy. The optional new flag is
+    # requested again on real edits to the existing take, even at unity.
+    sample_view()
+    lua("""
+        H.item.D_PITCH=12; H.item.D_PLAYRATE=1.25
+        H.work:startMix();H.work:auditionMix(H.work.fileRows[2])
+        H.work:setCompareMode("sync")
+        assert(H.work.compare.mode=="keep" and H.work.msg=="UPDATE DECK")
+        assert(H.work.compare.token and H.trial=="C:/Lib/B.wav")
+        H.enableSyncAlign()
+        H.work:setCompareMode("sync")
+        assert(H.work.compare.mode=="sync" and H.preserve==257 and H.rateQ==100000)
+        local count=#H.alignCalls
+        H.item.D_PITCH=-12;H.version=H.version+1
+        assert(H.work:checkMix() and #H.alignCalls==count+1)
+        H.item.B_PPITCH=0;H.version=H.version+1
+        assert(H.work:checkMix() and #H.alignCalls==count+2)
+        H.item.B_LOOPSRC=1;H.version=H.version+1
+        assert(H.work:checkMix() and #H.alignCalls==count+3)
+        H.work:cancelMix()
+        assert(H.item.D_PITCH==-12 and H.item.B_PPITCH==0 and H.item.B_LOOPSRC==1)
+        assert(H.undoCount==0 and H.writes==0)
+    """)
+    print("[B2 legacy]      incompatible pitch refused, take edits remapped, no project writes")
 
     # ------------------------------------------------------------------ 5
     # Complex stretch markers: IN MIX refuses a stretched take; a take that

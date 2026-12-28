@@ -7,10 +7,271 @@ from lupa import LuaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/mcp"))
-from build_lab import assemble_action
+from build_lab import assembled_actions, _actions
 
-action = assemble_action()
+actions = assembled_actions()
+action = actions["Read.lua"]
+assert "MarineRead_Claim()" in action and "MarineRead_Claim()" not in actions["Render.lua"]
+begin, end, slot = "--@@PLANNER_BEGIN@@\n", "--@@PLANNER_END@@\n", "--@@PLANNER@@"
+source = "outer\n"+begin+"body\n"+end+"reply"
+assert _actions(source, slot) == {"Read.lua": "outer\nbody\nreply", "Render.lua": "body\n"}
+for damaged, template in [(end+begin+"reply", slot), (source+begin, slot), (source+end, slot),
+                          (source, slot*2), (source, ""), (source, slot+"--@@UNKNOWN@@")]:
+    try:
+        _actions(damaged, template)
+    except ValueError:
+        continue
+    raise AssertionError("Invalid planner assembly accepted")
 lua = LuaRuntime(unpack_returned_tuples=True)
+for name, body in actions.items():
+    lua.compile(body, name=name)
+# At the old response ceiling a repeated review description must leave room
+# for both the final plan identity and a 1–64 byte idempotency key.
+for state in ("applied", "partial"):
+    isolated = LuaRuntime(unpack_returned_tuples=True)
+    isolated.globals().state = state
+    isolated.execute("""
+reaper={set_action_options=function()end,defer=function()end,
+  MarineRead_Claim=function() return "session 0 commit" end,
+  MarineRead_Reply=function(text) actual=text end}
+""")
+    test = action.replace("local ok,data=pcall(read)", "local ok,data=true,{}")
+    isolated.execute(test.replace("local encoded,value=pcall(reply)", r"""
+local pts=array()
+for i=1,3658 do pts[i]={shape="bezier",time_ms=i+.125,tension=.375,value=.125} end
+local listed=array()
+listed[1],listed[2]={op="item.edit_notes",notes_updated=1},{op="envelope.write",after=pts}
+data.state=state
+data[state=="partial" and "attempted" or "changes"]=listed
+data.verified=array()
+data.verified[1],data.verified[2]={op="item.edit_notes",notes_updated=1},{points=pts}
+data.padding=""
+data.padding=string.rep("p",524288-#encode(data)-135)
+reference=encode(data)
+assert(#reference+135==524288)
+local detail="通道 1 PPQ 123 音高 61 力度 80 → 70"
+listed[1].event_summary,data.verified[1].event_summary=detail,detail
+assert(#encode(data)+135>524288)
+local encoded,value=pcall(reply)
+"""))
+    raw = isolated.globals().actual
+    # Lua may reorder keys after removal. Check every value and byte count.
+    assert json.loads(raw) == json.loads(isolated.globals().reference)
+    assert len(raw.encode()) == len(isolated.globals().reference.encode())
+    for n in range(1, 65):
+        suffix = ',"plan_id":"' + "p"*37 + '","idempotency_key":"' + "k"*n + '"'
+        assert len(raw.encode()) + len(suffix) == 524288-64+n
+
+# The old/new list boundary and every point field must remain unambiguous.
+spec = (ROOT / "src/mcp/changes.lua").read_text("utf8")
+depend = spec[spec.index("local function depend(value)"):spec.index("local function protect(t)")]
+points = spec[spec.index("  if eventBatch then depend(n) end"):spec.index('  local name=row.lane=="fx"')]
+assert depend and points
+lua.execute("""
+local function proof(old,after,ordinary)
+  local eventBatch=not ordinary
+  local dependencies,n={},#old
+""" + depend + points + """
+  return table.concat(dependencies)
+end
+local p={time_ms=1.0,value=1.0,tension=1.0,shape="linear"}
+local q={value=1.0,display="a:1"}
+local old,after={p},{q}
+local initial=proof(old,after)
+assert(proof(old,after,true)=="24:"..string.pack("ddd",1.,1.,1.).."6:linear8:"..string.pack("d",1.).."3:a:1")
+for _,field in ipairs({"time_ms","value","tension"}) do
+  p[field]=1.0+2^-52
+  assert(proof(old,after)~=initial)
+  p[field]=1.0
+end
+p.shape="square"
+assert(proof(old,after)~=initial)
+p.shape="linear"
+assert(proof({p,p},after)~=initial)
+q.value=1.0+2^-52
+assert(proof(old,after)~=initial)
+q.value,q.display=1.0,"a:2"
+assert(proof(old,after)~=initial)
+q.display="a:1"
+assert(proof(old,after)==initial)
+""")
+print("All key lengths fit the previous receipt ceiling. Point dependency bytes and list boundaries retained.")
+
+# Even with empty names a compact, read-only line plus its new field must
+# fit the old one. These examples include retained flags and high PPQ.
+events = (ROOT / "src/mcp/note_edits.lua").read_text("utf8")
+codec = action[action.index("local function encode(x)"):action.index("local function requireThat(")]
+lua.execute(codec + r'''
+local r={TimeMap2_timeToQN=function(_,s) return s end,
+         MIDI_GetPPQPosFromProjQN=function(_,qn) return qn*3840 end}
+local op,requireThat,fold="batch",assert,function() return 5381 end
+local io=(function()
+''' + events + r'''
+end)()
+local old='#1 "" / "" · 0.000 ms · 音符修改 1，插入 0，移除 0'
+assert(#encode(old)-2==82)
+local raw=string.pack("i4Bs4i4Bs4",115185001,3,string.char(159,125,126),4,3,string.char(143,125,27))
+local id=string.format("%012x",(115185001*256+15)*256+125)
+local item={item_ref="i_12345678",start_ms=0,length_ms=50000000}
+local function check(command,expected)
+  local _,counts,brief=io.edits({},item,raw,command)
+  local line,code=brief()
+  assert(counts.event_summary:find("片段") and counts.event_summary:sub(-8)==code)
+  assert(line:find(expected,1,true) and line:sub(-8)==code,line)
+  assert(#encode(line)+#(',"event_summary":'..encode(code))<=#encode(old))
+end
+check(id.."ffffffffffffffff".."ff7fff00","C16 PPQ115185001 P125 V126MS→V127")
+check(id.."ffffffffffffffff".."ffffff0c","→M0 S0")
+check(id..string.format("%08x%08x",25000000,3000000).."7f7f0f00","C16 PPQ115185001 P125 V126MS→见请求")
+check(id.."ffffffffffffffff".."ffffff20","移除 C16 PPQ115185001 P125 V126MS")
+local add=string.rep("0",12)..string.format("%08x%08x",25000000,3000000).."7f7f101f"
+check(add,"插入 C16 PPQ100000000 P127 V127MS")
+check(add..id.."ffffffffffffffff".."ffffff20","PPQ100000000–115185001 2项")
+''')
+print("Read-only event lines and codes fit the old minimum with all original change fields.")
+
+# In a full confirmation, shortening a nested FX heading must keep every
+# ancestor index, leaf name, control and direction. Never parse user text.
+controls = action[action.index("local function displayControl("):action.index("local function safe(")]
+heads = controls + spec[spec.index("local json,labels="):spec.index("local needsRack=")]
+fx = spec[spec.index("  local title=table.concat(path,"):spec.index('  local summary=caption(o).." / "..title')]
+lua.execute(codec + "local eventBatch,notes,changes=true,{},{}\n" + heads + r'''
+local o={row={number=4},display="甲"}
+local n={name='FX "新" \\u0022'}
+local path={'7 "'..string.rep("甲",85)..'"','5 "上级"','31 '..json(n.name)}
+local indices={7,5,31}
+local tail=" (ReaEQ)  启用 → 旁通"
+''' + fx + r'''
+local prefix=string.rep("X",63900)
+local function lineWith(suffix)
+  notes[1]=prefix..caption(o).." / "..title..suffix
+  return reviewText(true):sub(#prefix+1)
+end
+local line=lineWith(tail)
+assert(line=='#4 "甲" / 7/5/31 "FX \\"新\\" \\\\u0022"（省略上级容器名称）'..tail,line)
+assert(lineWith(" (ReaEQ) / Gain [0–1] 0.25 → 0.5"):find("Gain [0–1] 0.25 → 0.5",1,true))
+function check_heading(name,pad,eligible,item)
+  notes[1]=string.rep("X",pad)..string.format("%s",encode(name,item))
+  return reviewText(eligible):sub(pad+1),json(name)
+end
+-- A single note can push route, envelope and FX labels over 64,000.
+for _,op in ipairs({"send","envelope","parameter"}) do
+  notes[1]="PPQ 233–1401 力度 80 → 力度 71"
+  local quoted=string.rep('"',165)
+  for i=2,32 do
+    local left=caption({row={number=i},display="S"..i..quoted})
+    local right=encode("P"..quoted)
+    notes[i]=string.format("%s %s → %s",op,left,right)
+  end
+  notes[1]=notes[1]..string.rep(" ",64001-#reviewText(false))
+  assert(#reviewText(false)==64001 and #reviewText(true)<64000)
+  assert(reviewText(true):find("PPQ 233–1401 力度 80 → 力度 71",1,true))
+  assert(not reviewText(true):find("\0",1,true))
+  for i=2,32 do notes[i]=nil end
+end
+''')
+for label in ['引号"与\\及末尾"\\', r'\u00001\u0000 \u0022 \u005c %2',
+              '\0' + '1\0' + '"\\\r\n发送 #2 → 另一项', 'N' + '"\\'*100]:
+    ordinary, encoded = lua.globals().check_heading(label, 0, True)
+    assert ordinary == encoded and json.loads(ordinary) == label
+    boundary = 64000 - len(encoded.encode())
+    assert lua.globals().check_heading(label, boundary, True)[0] == encoded
+    assert lua.globals().check_heading(label, boundary+1, False)[0] == encoded
+    compact = lua.globals().check_heading(label, boundary+1, True)[0]
+    assert json.loads(compact) == label and len(compact.encode()) < len(encoded.encode())
+    assert len(compact.splitlines()) == 1 and '\0' not in compact
+print("Compact mixed confirmation preserves FX index paths, literal text, direction and values.")
+# Existing take labels can reach the review even when not eligible for rename.
+# Quoting must expose the controls without changing their original value.
+for ch in (*range(32), *range(127, 160), *range(0x2028, 0x202f), *range(0x2066, 0x206a)):
+    raw = "声部" + chr(ch) + "PPQ"
+    literal = "声部" + "\\u%04x" % ch + "PPQ"
+    for n in (0, 63999):
+        title = lua.globals().check_heading(raw, n, True, "i_7")[0]
+        escaped = lua.globals().check_heading(literal, n, True, "i_7")[0]
+        assert chr(ch) not in title and json.loads(title) == raw
+        assert title != escaped and json.loads(escaped) == literal
+for name in ("钢琴 ABC", "Violon à l’archet", "پروژه", "חליל", "弦"*63 + "\u202e" + "尾"*550):
+    title, original = lua.globals().check_heading(name, 0, True, "i_7")
+    if "\u202e" not in name:
+        assert title == original
+    else:
+        assert "\u202e" not in title and json.loads(title) == name
+        short = lua.globals().check_heading(name, 63500, True, "i_7")[0]
+        assert "\u202e" not in short and len(short.encode()) <= 500 and "i_7" in short
+        assert json.JSONDecoder().raw_decode(short)[0] == name[:64] + "…"
+print("Existing take controls remain distinct from literals in full and shortened reviews.")
+item = "t_" + "1"*12 + "_" + "2"*32 + "_i_" + "3"*32
+for size in (1, 42, 63, 64, 65, 256):
+    name = "\x7f"*size
+    title = lua.globals().check_heading(name, 0, True, item)[0]
+    assert json.loads(title) == name and "\x7f" not in title
+    pad = 64000 - len(title.encode())
+    assert lua.globals().check_heading(name, pad, True, item)[0] == title
+    over = lua.globals().check_heading(name, pad+1, True, item)[0]
+    if size == 1:
+        assert over == "@1"
+    elif size == 256:
+        assert json.JSONDecoder().raw_decode(over)[0] == name[:64]+"…" and item in over
+    else:
+        assert over == "…" + item[-8:] + "@1"
+    assert "\x7f" not in over
+print("Imported DEL titles fit without a partial code point, escape or falsely truncated prefix.")
+
+# Private review carries JSON plus a second title. Vary the clock, the
+# edit counter and the prepare-only field across the same boundary.
+reply = action[action.index("local function reply()"):action.index("local encoded,value=pcall(reply)")]
+lua.execute(codec + r'''
+local data,phase,proof,briefRead,briefTitles
+''' + reply + r'''
+local title=("\\u0085"):rep(125)
+local reserve=#"-1.7976931348623157e+308"+#("r"..math.mininteger)
+local common={revision="r0",sampled_at_host_seconds=1,preview_only=true,confirmation_text=title}
+local room=524288-#encode(common)-#title-2-reserve+3
+for _,offset in ipairs({-1,0,1,2}) do
+  proof=("a"):rep(room+offset)
+  for _,op in ipairs({"prepare","verify"}) do
+    phase=op
+    data={revision=op=="prepare" and "r0" or "r2000000000",preview_only=op=="prepare" or nil,
+      sampled_at_host_seconds=op=="prepare" and 1 or 12345.678901234,confirmation_text=title}
+    briefTitles=function() data.confirmation_text="@1" end
+    local result=reply()
+    assert(data.confirmation_text==(offset<=0 and title or "@1"))
+    assert(#result+#proof+2+#data.confirmation_text<=524288)
+  end
+end
+phase,proof="batch",nil
+data={confirmation_text=title,other=("A"):rep(524000)}
+local short=false
+briefRead=function() short=true end
+assert(#reply()<=524288 and short and data.confirmation_text=="@1")
+''')
+print("Read and private title fallback include both copies and stable sampling metadata budgets.")
+
+insert = (ROOT / "src/mcp/insert.lua").read_text("utf8")
+header = insert[insert.index("  depend(version)\n"):insert.index("  local event,snapshot,edits=")]
+lua.execute(codec + r'''
+local eventBatch,changes,notes=true,{},{}
+local function depend() end
+''' + heads + r'''
+function check_position(trackname,title,events)
+  eventBatch=events
+  local id="item"
+  local before={name=title,start_ms=173.625}
+  local o={row={number=8},display=trackname}
+''' + header + r'''
+  notes[1]=summary
+  return reviewText(true)
+end
+''')
+for track, take in [("42قسم", "البيانو 458.750"), ("פרט 27", "כינור"), ("Pad 1", "458.750 כינור"),
+                    ("乐器", "钢琴"), ("M%2", "ms=0.000 · @1")]:
+    regular = lua.globals().check_position(track, take, False)
+    event = lua.globals().check_position(track, take, True)
+    assert regular == f'#8 "{track}" / "{take}" · 173.625 ms'
+    assert event == f'#8 "{track}" · ms=173.625 / "{take}"'
+    assert len(event.encode()) == len(regular.encode())
+print("Event review places ms and the start between both names at the original byte cost.")
 # Exercise the production insertion check even on hosts without third-party plug-ins.
 execution = (ROOT / "src/mcp/execute.lua").read_text("utf8")
 lua.execute(r'''
@@ -405,6 +666,7 @@ assert env.valueReads == 10
 lua.execute("""
 local r=reaper
 function r.ValidatePtr2(proj,t) return true end
+function r.GetExtState() return "" end
 function r.Undo_BeginBlock2() end
 function r.Undo_EndBlock2() end
 function r.Undo_CanUndo2() return "" end
@@ -414,10 +676,32 @@ function r.UpdateArrange() end
 function r.GetTrackNumSends(t,cat)
   return (t==tracks[1] and cat==0 or t==tracks[2] and cat==-1) and #sends or 0
 end
+-- REAPER exposes dormant envelope identities at both ends. Keep them on
+-- the send table so a physical reorder and a replacement are distinct.
+local serial=0
+local function lanes(s)
+  s.P_SRCTRACK=tracks[1]
+  for _,key in ipairs({"P_ENV:<VOLENV","P_ENV:<PANENV"}) do
+    serial=serial+1
+    s[key]={id=string.format("{00000000-0000-0000-0000-%012d}",serial)}
+  end
+end
+lanes(send)
+function r.GetSetEnvelopeInfo_String(e,key,v,write)
+  assert(key=="GUID" and not write)
+  return true,e.id
+end
+function r.CountAutomationItems() return 0 end
+function r.CountEnvelopePoints() return 0 end
+function r.GetEnvelopeStateChunk() return true,[[<AUXVOLENV
+ACT 0 -1
+ARM 0
+>]] end
 function r.GetTrackSendInfo_Value(t,cat,i,k) return sends[i+1][k] or 0 end
 function r.SetTrackSendInfo_Value(t,cat,i,k,v) sends[i+1][k]=v;return true end
 function r.CreateTrackSend(src,dst)
   sends[#sends+1]={I_SRCCHAN=0,I_DSTCHAN=0,I_SENDMODE=0,B_MUTE=0,I_MIDIFLAGS=31,D_VOL=1,P_DESTTRACK=dst,owner="new"}
+  lanes(sends[#sends])
   return #sends-1
 end
 function r.RemoveTrackSend(t,cat,i)
@@ -482,7 +766,7 @@ function r.GetMediaItemTrack() return tracks[1] end
 function r.GetSetMediaItemInfo_String(it) return true,it.guid end
 function r.GetMediaItemInfo_Value(it,k) return ({D_LENGTH=1,D_POSITION=it.position,D_VOL=1})[k] or 0 end
 function r.GetMediaItemTakeInfo_Value(it,k) return k=="D_PLAYRATE" and 1 or 0 end
-function r.GetSetMediaItemTakeInfo_String(it) return true,"test" end
+function r.GetSetMediaItemTakeInfo_String(it,k) return true,k=="GUID" and it.guid or "test" end
 function r.GetActiveTake(it) return it end
 function r.GetTake(it) return it end
 function r.CountTakes() return 1 end
@@ -490,6 +774,8 @@ function r.TakeIsMIDI() return true end
 function r.GetMediaItemTake_Source(t) return t end
 function r.GetMediaSourceFileName() return "" end
 function r.MIDI_CountEvts(it) return true,0,0,0 end
+function r.MIDI_GetAllEvts(it) return true,string.pack("i4Bs4",1920,0,string.char(176,123,0)) end
+function r.MIDI_GetPPQPosFromProjQN(it,qn) return (qn-it.position*2)*960 end
 function r.TimeMap2_timeToQN(_,s) return s*2 end
 function r.GetItemStateChunk(it) chunks=chunks+1;return true,it.chunk end
 function generate(n)
@@ -541,3 +827,73 @@ function reaper.TakeIsMIDI(take) return take~="audio" end
 assert query("batch " + ops)["error"] == "SHARED_MIDI_SOURCE"
 lua.execute("clips[500].guid=clips[2].guid")
 assert query("batch " + ops)["error"] == "AMBIGUOUS_ITEM"
+
+# E6. A well-formed empty source has its own snapshot. Keep the host
+# controller count independent from the number of bend rows in the stream.
+lua.execute(r"""
+function reaper.MIDI_CountEvts(it) return true,0,cc_total,0 end
+function reaper.MIDI_GetAllEvts(it)
+  return true,string.pack("i4Bs4",10,0,string.char(176,11,70))..
+              string.pack("i4Bs4",1910,0,string.char(176,123,0))
+end
+function boundary(bytes,cc)
+  generate(1)
+  cc_total=cc
+  clips[1].chunk=clips[1].chunk..string.rep("x",bytes-#clips[1].chunk)
+end
+""")
+limit = 4*1024*1024
+# A linear bend at PPQ 7 adds 23 bytes, shortening delta "10" to "3".
+for chunk, controls, expected in ((limit-22, 99999, None), (limit-21, 99999, "ITEM_UNAVAILABLE"),
+                                  (limit-23, 100000, "MIDI_UNAVAILABLE"), (limit-23, 100001, None)):
+    env.boundary(chunk, controls)
+    item = query("timeline items - 0 1 -")["items"][0]
+    info = query("timeline pitch_bend "+item["item_ref"]+" 0 1 -")["item"]
+    prefix = f"batch e,{info['item_ref']},{info['item_version']},bend,{info['bend_snapshot']},pb,"
+    data = "000000000000000702012001"
+    plan = query(prefix + data + ",-")
+    assert plan["writes_performed"] == 0 and plan.get("error") == expected, plan
+    if not expected:
+        assert plan["changes"][0]["bends_inserted"] == 1 and plan["changes"][0]["bends_updated"] == 0
+for bad in (data[1:], data[:16]+"00"+data[18:], data[:16]+"11"+data[18:],
+            data[:18]+"02"+data[20:], data[:20]+"4000", "f"*16+data[16:]):
+    assert query(prefix + bad + ",-")["error"] == "INVALID_BEND"
+assert query(prefix + data*2 + ",-")["error"] == "DUPLICATE_BEND"
+assert query(prefix + data*4097 + ",-")["error"] == "CC_BATCH_TOO_LARGE"
+print("Pitch bend inserts: controller count, split delta, item size and malformed payloads OK")
+
+# Pure insertions only need existing identities at the requested source times.
+# Instrument the identity packer in this isolated Lua chunk, not the host.
+lua.execute(r'''
+local op,requireThat,fold="batch",assert,function() return 5381 end
+local pack,keys=string.pack,0
+local string=setmetatable({pack=function(fmt,...)
+  if fmt==">i8BBB" then keys=keys+1 end
+  return pack(fmt,...)
+end},{__index=string})
+local io=(function()
+''' + events + r'''
+end)()
+local function event(d,f,s) return pack("i4Bs4",d,f,s) end
+local msg,stop=string.char(225,1,64),string.char(176,123,0)
+local point,later="000000000000000702012001","000000000000040002012001"
+local function add(raw,points)
+  return io.editBends({item_ref="i_12345678"},raw,"",points,0,1920,1600000,0)
+end
+local first=event(7,0,msg)
+local rest=event(1,0,msg):rep(1024)..event(889,0,stop)
+local _,counts=add(first..rest,point..later)
+assert(counts.bends_inserted==2 and keys<=4,keys)
+local function denied(raw,request,expected)
+  local ok,err=pcall(add,raw,request)
+  assert(not ok and err:find(expected,1,true),err)
+end
+denied(event(7,16,msg)..rest,point,"AMBIGUOUS_BEND")
+denied(event(1024,16,msg)..event(896,0,stop),point..later,"AMBIGUOUS_BEND")
+-- Full-source limits and malformed CCBZ must still win outside the requested PPQ.
+denied(event(8,0,msg)..event(0,0,msg):rep(99999)..event(1912,0,stop),point,"MIDI_UNAVAILABLE")
+local bad=event(8,80,msg)..event(0,0,"\xff\x0fCCBZ \0")..event(1912,0,stop)
+denied(bad,point,"UNSUPPORTED_MIDI_SOURCE")
+denied(bad,point..point,"UNSUPPORTED_MIDI_SOURCE")
+''')
+print("Pure bend insertions bound identity work by requested positions and keep source checks OK")

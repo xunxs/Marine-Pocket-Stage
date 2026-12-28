@@ -302,4 +302,41 @@ with TemporaryDirectory() as tmp:
     assert r.get("bpm") is None and r["candidates"]["bpm"][0]["value"] == 125, r
 assert lua.globals().reaper is None and lua.globals().gfx is None and lua.globals().work is None
 
-print("OK: sample metadata BPM/key/bars tags, bare-number candidates, conflicts, Chinese paths, kind")
+# 16. The index resolves exactly the same tags as the detailed inspector.
+# Repeat directories and switch back to catch stale tokens, conflicts and roots.
+compact = module.indexParser()
+scratch = lua.table()
+folders = [
+    "", "Kit_135BPM_Am_4bars/", "140bpm/123bpm_128bpm/Drums/",
+    "140bpm/100bpm_Am_2bars/124bpm/F#min_Gm/", "中文素材\\F♯小调\\",
+    "135bpm_8bars/Fm/4000bpm_0bars/", "Cmaj/Bb_minor/4bars_2bars/",
+    "Kit_135BPM_Am_4bars/", "",
+]
+names = [
+    "Snare_120BPM_Loop.wav", "Kick_125.wav", "808.wav", "C.wav",
+    "Vox_Bpm123.5_F#m_4小节.flac", "120 bpm_120Bpm_2bars_2bars.wav",
+    "A♭ minor_Abmin_16bars.AIF", "Am_Em_2bars_8bars.wav", "Kick.wav",
+    "F#m_F♯minor.wav", "F#m_Gbm.wav", "Key_Db_minor_120.25_bpm.wav",
+    "199bpm_132bpm_Am_1bar.wav", "D大调_1小节.wav", "140bpm_16bars.wav",
+    "2bpm_999bpm_2048bars_Kick_123.wav", "am_62.wav", "E♭maj_BPM_125.wav",
+    "BPM_124.5", "123.45bpm.Fm.2bars.WAV", "键盘.104.5bpm.Mp3",
+    "Hat..Am.124bpm.", ".wav", "Drum.110bpm.4bars.unknown",
+]
+for rel in folders:
+    for name in names:
+        full = parse(name, rel)
+        root = (full["keyRoot"] or "").replace("♯", "#").replace("♭", "b")
+        key = root + ("m" if full["keyMode"] == "minor" else "") if root else None
+        field = next((k for k in ("bpm", "key", "bars") if full[k] is not None), None)
+        actual = plain(compact(name, rel))
+        assert plain(compact(name, rel, scratch)) == actual, (rel, name, actual)
+        if field is None:
+            assert actual is None, (rel, name, actual)
+            continue
+        expected = (full["bpm"], key, full["bars"],
+                    {"high": 1, "medium": 2}[full["confidence"][field]],
+                    {"filename": 1, "directory": 2}[full["source"][field]])
+        got = tuple(actual.get(k) for k in ("bpm", "key", "bars", "conf", "src"))
+        assert got == expected, (rel, name, expected, got)
+
+print("OK: sample metadata BPM/key/bars tags, bare numbers, conflicts, Chinese paths, compact index parity")

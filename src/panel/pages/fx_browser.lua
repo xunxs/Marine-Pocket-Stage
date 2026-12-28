@@ -4,7 +4,7 @@ local label=focus.label
 local function button(self,x,y,w,h,name,tip,style,off,sz)
   if name=="+ ADD" or name=="APPLY" then
     if style=="mint" and not off then return focus.button(self,x,y,w,h,name,tip,style,off,15) end
-    return focus.flat(self,x,y,w,h,name,tip,"switch",false,off,15)
+    return focus.flat(self,x,y,w,h,name,tip,"ghost",false,off,15)
   end
   return focus.flat(self,x,y,w,h,name,tip,y>=295 and name~="..." and "tab" or "ghost",
     style=="rose" or style=="gold",off,sz or 14)
@@ -90,7 +90,7 @@ local function hit(self,s,action,value,right)
         end
         local k=clamp(at+dir,1,n)
         s.selected=list[k].label
-        local rows=max(1,self.rackRows or 1)
+        local rows=max(1,s.visibleRows or self.rackRows or 1)
         s.offsets[2]=clamp(floor((k-1)/rows)*rows,0,max(0,n-rows))
         self.rackNext=nil
       end,
@@ -136,11 +136,10 @@ local function action(self,...)
   return true
 end
 
-local function sidebar(self,s,c)
+local function sidebar(self,s,c,carrying)
   local x,y,w,h=10,260,c.x-16,c.height-8
   focus.pane(x,y,w,h,true)
-  if self.cargo and self.cargo.kind=="ADD FX" and
-      (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
+  if carrying then
     focus.destinations(self,x+5,y+34,w-10,h-38,"ADD FX TO TRACK")
     return
   end
@@ -184,21 +183,17 @@ local function sidebar(self,s,c)
   local gap=space>=175 and 5 or 3
   local rowH=min(44,space//6)
   if space>=204 then
-    label(self,"CATEGORY",x+9,top-1,w-18,21,0,soft(),0)
-    spr("heart5",x+w//2-44,top+7,1,accent())
-    spr("heart5",x+w//2+39,top+7,1,accent())
-    local lineW=max(0,w//2-70)
-    rect(x+8,top+9,lineW,1,c.line)
-    rect(x+w-8-lineW,top+9,lineW,1,c.line)
+    focus.section(self,"CATEGORY",x+8,top,w-16)
     rowH=min(44,(space-22)//6)
     top=top+22
   end
+  focus.bank(x+6,top,w-9,2,6,rowH)
   for i,rule in ipairs(fxGroups.rules) do
     local a,b=cell(x+6,w-9,(i-1)%2+1,2)
     local v=rule[1]
     local by=top+((i-1)//2)*rowH
     local n=s.counts[v] or 0
-    local key=focus.flat(self,a,by,b,rowH-gap,v,v.."  /  "..n.." FX","pad",s.kind==v,false,14)
+    local key=focus.flat(self,a,by,b,rowH-gap,v,v.."  /  "..n.." FX","tab",s.kind==v,false,14)
     if key then return action(self,"kind",v) end
   end
 end
@@ -207,43 +202,86 @@ local pager=focus.rackPager
 local function chainKey(self,x)
   if focus.backKey(self,x,"CHAIN") then return self:leaveLibrary() end
 end
+-- In a side dock the filter bank becomes a row. TYPE and MY GROUPS
+-- still open the full menus, including groups beyond the first shortcuts.
+local function sourceRow(self,c)
+  local s,x,w=c.state,c.x+6,c.w-12
+  if c.short then w=w-132 end
+  local modes=c.short and w*45//100 or w//2
+  local chains=c.short and 60 or 77
+  for i,v in ipairs({"ALL","FAV","RECENT"}) do
+    local a,b=cell(x,modes,i,3)
+    if c.short then
+      local unit=modes*27//100
+      a,b=x+unit*(i-1),(i==3 and modes-2*unit or unit)-3
+    end
+    if button(self,a,295,b,25,v,"SHOW "..v,not s.view and not s.group and s.mode==v and "rose" or "light")==1 then
+      return action(self,"mode",v)
+    end
+  end
+  local name=s.group and s.names[s.group]
+  local x2=x+modes
+  local gw=w-modes-chains-3
+  if button(self,x2,295,gw,25,name and "" or "MY GROUPS  +","CHOOSE / NEW / RENAME / DELETE",name and "rose" or "light")==1 then
+    return action(self,"group")
+  end
+  if name then label(self,name,x2+4,295,gw-8,25,15,primary(),.5,true) end
+  if button(self,x2+gw+3,295,chains,25,"CHAINS","SAVED FX CHAIN PRESETS",s.view and "rose" or "light")==1 then
+    return action(self,"chains")
+  end
+end
+
 local function header(c,self)
-  local s=c.state
+  local s,side=c.state,c.portrait
   local x,w=c.x,c.w
-  rect(x+2,262,w-4,62,c.stripe)
+  rect(x+2,262,w-4,c.top-264,c.stripe)
   focus.marquee(x+2,w-4)
-  if chainKey(self,x) then return true end
-  local inset=fit.sideTabs and 6 or 95
-  local search=w-294-inset-focus.compactSpace
+  if chainKey(self,x) or side and sourceRow(self,c) then return true end
+  local inset=side and floor(focus.toolLeft()*(w+16)/fit.rackW) or 95
+  local pages=#s.results>c.rows
+  local search=w-(side and (pages and 76 or 8) or 294)-inset-focus.compactSpace
+  if c.short then search=search-74 end
   local k=focus.searchField(self,"fx_browser",s.query,"Find plug-ins...",x+inset,search,"SEARCH / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return action(self,"search",nil,k==2) end
     return action(self,"edit")
   end
-  local u=x+inset+search+5
-  if button(self,u,265,62,25,"RESET","CLEAR ALL FILTERS")==1 then return action(self,"clear") end
-  if button(self,u+66,265,77,25,"REFRESH","RELOAD REAPER FX INDEX","normal")==1 then return action(self,"refresh") end
+  local u=side and x+w-151 or x+inset+search+5
+  local y=side and 325 or 265
+  local reset,refresh=62,77
+  if c.short then
+    u,y,reset,refresh=x+w-129,295,53,66
+    rect(u-6,y+4,1,17,c.line)
+  end
+  local clean=s.query=="" and s.mode=="ALL" and not (s.format or s.maker or s.kind or s.group or s.selected)
+    and s.offsets[2]==0
+  if button(self,u,y,reset,25,"RESET","CLEAR ALL FILTERS",nil,clean)==1 then return action(self,"clear") end
+  if button(self,u+reset+4,y,refresh,25,"REFRESH","RELOAD REAPER FX INDEX","normal")==1 then return action(self,"refresh") end
+  local sizeX=c.short and x+inset+search+3 or side and x+w-186 or u+148
   for i=-1,1,2 do
-    local key=button(self,u+(i<0 and 148 or 185),265,33,25,i<0 and "A-" or "A+","FONT SIZE / RIGHT RESET","light")
+    local key=button(self,sizeX+(i<0 and 0 or 37),side and not c.short and 355 or 265,33,25,i<0 and "A-" or "A+","FONT SIZE / RIGHT RESET","light")
     if key then return action(self,"size",i,key==2) end
   end
-  if #s.results<=c.rows then pager(c,self,0,0) end
-  u=x+6
+  u,y=x+6,side and 325 or 295
   for _,field in ipairs({"format","maker"}) do
-    local bw=field=="format" and 88 or min(194,floor(w*.208))
+    local bw=field=="format" and 88 or (side and min(186,w-354) or min(194,floor(w*.208)))
+    if c.short then bw=field=="format" and 66 or clamp(w//5-19,65,128) end
     local val=s[field]
-    local key=focus.flat(self,u,295,bw,25,val and "" or field:upper(),"FILTER / RIGHT RESET","tab",val,false,14,"pick")
-    if val then label(self,val,u+6,295,bw-25,25,15,primary(),.5,true) end
+    local key=focus.flat(self,u,y,bw,25,val and "" or field:upper(),"FILTER / RIGHT RESET","tab",val,false,14,"pick")
+    if val then label(self,val,u+6,y,bw-25,25,15,primary(),.5,true) end
     if key then return action(self,field,nil,key==2) end
     u=u+bw+5
   end
-  local targetW=x+w-u-max(136,w//6)
+  if side then
+    local bw=c.short and clamp(w//7,58,88) or x+w-156-u
+    local k=focus.flat(self,u,y,bw,25,s.kind or "TYPE","CATEGORY / RIGHT RESET","tab",s.kind,false,14,"pick")
+    if k then return action(self,"types",nil,k==2) end
+    if c.short then u=u+bw+5 else u,y=x+6,355 end
+  end
+  local targetW=c.short and x+w-u-95 or side and w-199 or x+w-u-max(136,w//6)
   local tr=c.tr
-  local title=tr and (string.format("%02d   ",get_tr_num(tr,"IP_TRACKNUMBER",0))..self:trackLabel(tr)) or "Choose a track..."
-  local key=button(self,u,295,targetW,25,"","CHOOSE TARGET TRACK","light")
-  rect(u+6,300,4,15,tr and get_track_color_rgb(tr) or accent())
-  label(self,self.lock and "PIN" or "TO",u+17,295,35,25,0,soft())
-  label(self,title,u+53,295,targetW-60,25,16,primary(),0,true)
+  local title=tr and (string.format(c.short and "%02d " or "%02d   ",get_tr_num(tr,"IP_TRACKNUMBER",0))..self:trackLabel(tr)) or "Choose a track..."
+  local key=fxGroups.targetField(self,tr,u,y,targetW,25,title,c.short and 14 or 16,not c.short and "TO",true)
   if key then return action(self,"target") end
 end
 
@@ -254,13 +292,12 @@ local function presetHeader(c,self)
   local x,w=c.x,c.w
   rect(x+2,262,w-4,62,c.stripe)
   focus.marquee(x+2,w-4)
-  if chainKey(self,x) then return true end
-  local inset=fit.sideTabs and 8 or 96
-  label(self,"FX CHAIN PRESETS  /  "..#names,x+inset,265,w-180-inset-focus.compactSpace,25,17,primary(),0,true)
+  if chainKey(self,x) or c.portrait and sourceRow(self,c) then return true end
+  local inset=c.portrait and floor(focus.toolLeft()*(w+16)/fit.rackW) or 96
+  label(self,(c.portrait and "PRESETS  /  " or "FX CHAIN PRESETS  /  ")..#names,x+inset,265,w-180-inset-focus.compactSpace,25,17,primary(),0,true)
   if button(self,x+w-171-focus.compactSpace,265,96,25,"SAVE TARGET","SAVE TARGET TRACK CHAIN AS PRESET","normal")==1 then
     return action(self,"saveChain")
   end
-  if #names<=c.rows then pager(c,self,0,0) end
 end
 
 local function drawChains(self,s,c)
@@ -274,12 +311,19 @@ local function drawChains(self,s,c)
   if not c:begin(n) then return end
   local x,w=c.x,c.w
   if n==0 then
-    label(self,"No saved chains. Use SAVE in FX CHAIN or SAVE TARGET here.",x+8,c.top,w-16,c.available,17,soft(),.5)
+    if c.portrait then
+      local cy=c.top+c.available//2
+      label(self,"No saved chains",x+8,cy-23,w-16,23,17,primary(),.5,true)
+      label(self,"Use SAVE TARGET to save this chain",x+8,cy+1,w-16,21,15,soft(),.5)
+    else
+      label(self,"No saved chains. Use SAVE in FX CHAIN or SAVE TARGET here.",x+8,c.top,w-16,c.available,17,soft(),.5)
+    end
     return
   end
   local rh=c.rowH
   local targets=self:fxTargets()
-  local blocked=(r.GetPlayState()&4)~=0 or #targets==0
+  local blocked=(r.GetPlayState()&4)~=0 and "RECORDING" or
+    #targets==0 and (self.lock and "PIN TRACK MISSING" or "SELECT A TRACK")
   for i=c.at,c.finish do
     local idx=i+1
     local name=names[idx]
@@ -288,12 +332,10 @@ local function drawChains(self,s,c)
     local y=c.top+(i-c.at)*rh
     local cy=y+rh//2
     local edge=c.right-7
-    local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,"PREVIEW / APPLY CHAIN")
-    if active or hot then
-      rect(x+3,y,edge-x,rh-1,active and PINK or night.on and ICE or INDIGO,active and .32 or .14)
-      rect(x+3,y,3,rh-1,accent())
-    elseif (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
-    px(string.format("%02d",idx),x+8,cy,1,soft())
+    local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,blocked or "PREVIEW / APPLY CHAIN")
+    if (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
+    focus.rowTint(x+3,y,edge-x,rh-1,active,hot and not blocked)
+    label(self,string.format("%02d",idx),x+8,y,24,rh,14,soft(),0,true,"lcd")
     label(self,name,x+32,y,edge-x-32-150,rh,sz,primary(),0,active)
     label(self,string.format("%d FX",#list),edge-150,y,40,rh,max(14,sz-3),soft(),1)
     local bh=min(rh-5,26)
@@ -303,7 +345,10 @@ local function drawChains(self,s,c)
     if button(self,edge-65,cy-bh//2,65,bh,"APPLY","PREVIEW AND APPLY TO TARGET TRACKS",hot and "mint" or "normal",blocked)==1 then
       return action(self,"chainApply",idx)
     end
-    if hot and self.x<edge-100 and self.left then return action(self,"chainApply",idx) end
+    if hot and self.x<edge-100 and self.left then
+      if blocked then self:notice(blocked);return true end
+      return action(self,"chainApply",idx)
+    end
   end
 end
 
@@ -312,72 +357,104 @@ local function draw(self,s,c)
   local sz=focus.sizes[s.size]
   self.rackFontSize=sz
   fxGroups.results(self,s)
-  if sidebar(self,s,c) then return end
+  focus.listViewport(c)
+  if fxGroups.targetChanged(self,s,c) then return end
+  local d=self.cargo
+  local carrying=d and d.kind=="ADD FX" and d.moved
+  if c.portrait and carrying then
+    local split=(c.w+16)*2//5
+    c.x,c.w=split,c.w+8-split
+  end
+  if (not c.portrait or carrying) and sidebar(self,s,c,carrying) then return end
   if s.view=="CHAINS" then return drawChains(self,s,c) end
   -- Carrying a plug-in from the expanded library: the sidebar lists destination
   -- tracks (append on drop) while this area shows the target chain so a drop
   -- between rows inserts at an explicit real position.
-  if self.cargo and self.cargo.kind=="ADD FX" and
-     (self.cargo.moved or abs(self.x-self.cargo.x)+abs(self.y-self.cargo.y)>=6) then
-    local tr=self.dropRow or self:target()
+  if carrying then
+    -- Hovering an append destination must not silently replace the
+    -- chain just as the pointer crosses back to an insertion gap.
+    local tr=self:target()
     if tr then
-      local top=309
-      local available=c.height-(top-260)-10
-      local rows=max(1,min(48,floor(available/21)))
-      local rowH=min(32,floor(available/rows))
+      -- Align the two lists while carrying. The banner owns the top row.
+      local simple=self.singlePage or c.portrait
+      local top=simple and 294 or 309
+      local available=c.height-(top-260)-(simple and 12 or 10)
+      local rows=max(1,min(48,available//(simple and 26 or 21)))
+      local rowH=min(simple and 34 or 32,floor(available/rows))
       self:chainPane(c.x,c.w,top,available,rows,rowH,c.height,tr,true,"CHAIN")
     end
     return
   end
-  c.top,c.available=326,c.height-76
-  c.rows=clamp(c.available//(sz+13),1,60)
-  c.rowH=min(43,c.available//c.rows)
+  -- Short windows use three tool rows, with the target and count beside
+  -- the filters. Taller windows give the maker its own line under the name.
+  c.short=c.portrait and c.height<320
+  local stacked=c.portrait and not c.short and c.w<615
+  c.top=c.short and 354 or c.portrait and 385 or 326
+  c.available=c.height-(c.top-260)-10
+  c.rows=clamp(c.available//(sz+(c.short and 9 or stacked and 18 or 13)),1,60)
+  c.rowH=min(stacked and 50 or 43,c.available//c.rows)
+  if s.selected and s.visibleRows and c.rows<s.visibleRows then
+    local at=s.offsets[2]
+    for i=at+1,min(#s.results,at+s.visibleRows) do
+      if s.results[i].label==s.selected then s.offsets[2]=max(at,i-c.rows);break end
+    end
+  end
+  s.visibleRows=c.rows
   c.state,c.header,c.pager,c.expanded,c.offsets=s,header,pager,true,s.offsets
   local n=#s.results
   if not c:begin(n) then return end
   local x,w=c.x,c.w
-  local span=n>0 and ((c.at+1).."-"..(c.finish+1).." / "..n) or "0 / 0"
-  label(self,span,x+w-max(129,w//6-7),295,max(118,w//6-17),25,15,soft(),1,true)
   if n==0 then
-    local empty=s.mode=="RECENT" and #s.recent==0 and "Add a plug-in from Pocket Stage to see it here"
-      or s.mode=="FAV" and #self.fxStars==0 and "Click a star to save a favorite"
-      or s.emptyGroup and "Choose ALL, then use ... beside a plug-in to add it"
-      or "No matching plug-ins   /   Reset filters"
-    label(self,empty,x+8,c.top,w-16,c.available,17,soft(),.5)
+    local title,hint="No matching plug-ins","Clear the search or choose RESET"
+    if s.mode=="RECENT" and #s.recent==0 then
+      title,hint="No recent plug-ins","Add a plug-in from ALL to see it here"
+    elseif s.mode=="FAV" and #self.fxStars==0 then
+      title,hint="No favorites yet","Choose ALL and star a plug-in"
+    elseif s.emptyGroup then
+      title,hint="Empty group","In ALL, use ... beside a plug-in to add it"
+    end
+    local cy=c.top+c.available//2
+    if c.available>=52 then
+      label(self,title,x+8,cy-24,w-16,23,17,primary(),.5,true)
+      label(self,hint,x+8,cy+1,w-16,21,15,soft(),.5)
+    else label(self,hint,x+8,c.top,w-16,c.available,15,soft(),.5) end
     return
   end
+  local span=focus.listCount(c.at,c.rows,n,"FX")
+  if c.short then span=span:gsub(" / ","/") end
+  local countW=c.short and 85 or 104
+  label(self,span,x+w-countW-9,c.short and 325 or c.portrait and 355 or 295,countW,25,15,soft(),1,true,"lcd")
   local rh=c.rowH
   local blocked=not c.tr or (r.GetPlayState()&4)~=0
+  local edge=c.right-7
+  local addW,menuW=c.portrait and 74 or 65,c.portrait and 38 or 30
+  local menuX=edge-addW-menuW-5
+  local nameWidth=menuX-x-47
+  if c.short and nameWidth<305 and not s.variants then s.variants=fxGroups.variants(self,self.catalog) end
   for i=c.at,c.finish do
     local item=s.results[i+1]
     local active=s.selected==item.label
     local y=c.top+(i-c.at)*rh
     local cy=y+rh//2
-    local edge=c.right-7
-    local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh,item.label)
+    local hot=not self.cargo and not self.scrollGrab and self:hit(x+4,y,edge-x-4,rh)
+    if hot then self.hover="DRAG TO INSERT / RIGHT TO STAR / "..item.label end
     if active or hot then
-      rect(x+3,y,edge-x,rh-1,active and PINK or night.on and ICE or INDIGO,active and .32 or .14)
-      rect(x+3,y,3,rh-1,accent())
+      focus.rowTint(x+3,y,edge-x,rh-1,active,hot)
     elseif (i-c.at)%2==0 then rect(x+3,y,edge-x,rh-1,c.stripe) end
     local star=s.starred[item.label] or false
     local starHot=hot and self:hit(x+5,y,27,rh,"STAR / UNSTAR")
     local color=starHot and accent() or star and (night.on and YELLOW or C(185,109,28)) or soft()
     for _,run in ipairs(starRuns[star]) do rect(x+7+run[1],cy-5+run[2],run[3],1,color) end
-    local chip=item.inst and accent() or soft()
-    label(self,item.format,x+34,y,54,rh,14,chip,0,true,"lcd")
-    local kindW=w>=810 and 104 or 0
-    local addW,menuW=fit.sideTabs and 92 or 65,fit.sideTabs and 44 or 30
-    local menuX=edge-addW-menuW-5
-    local makerW=fit.sideTabs and w//6 or min(236,w//5)
-    local makerX=menuX-12-kindW-makerW
-    label(self,item.display,x+91,y,makerX-x-104,rh,sz,primary(),0,active)
-    label(self,item.maker=="OTHER" and "" or item.maker,makerX,y,makerW-8,rh,max(14,sz-3),soft())
-    if kindW>0 then label(self,item.kind,menuX-12-kindW,y,kindW-10,rh,0,chip,.5) end
+    fxGroups.row(self,item,x+35,y,nameWidth,rh,sz,primary(),active,stacked,w>=810 and item.kind,c.short,s.variants)
     local bh=min(rh-4,30)
     if button(self,menuX,cy-bh//2,menuW,bh,"...","ADD TO / REMOVE FROM GROUP","light")==1 then
       return action(self,"group",item)
     end
-    if button(self,edge-addW,cy-bh//2,addW,bh,"+ ADD","ADD TO TARGET TRACK",(hot or active) and "mint" or "normal",blocked,15)==1 then
+    -- Keyboard focus belongs to the name. Only raise the actual add key
+    -- under the pointer, never the neighbouring menu or favourite star.
+    local addHot=hot and self:hit(edge-addW,cy-bh//2,addW,bh)
+    if addHot and blocked then self.hover=c.tr and "RECORDING" or "SELECT A TRACK" end
+    if button(self,edge-addW,cy-bh//2,addW,bh,"+ ADD","ADD TO TARGET TRACK",addHot and "mint" or "normal",blocked,15)==1 then
       return action(self,"add",{track=c.tr,item=item})
     end
     if hot and self.x<menuX then

@@ -1,6 +1,7 @@
 """Verify the two shipped skins have a complete native envelope control set."""
 from io import BytesIO
 from pathlib import Path
+import re
 import sys
 from zipfile import ZipFile
 
@@ -11,11 +12,26 @@ sys.path.insert(0, str(ROOT))
 from src.theme import envelope_keys
 
 
+def check_readouts(layout):
+    # On single-row lanes the right-aligned unit must stop before the
+    # first key. An FX lane has two more keys than a volume lane.
+    rows = [line for line in layout.splitlines() if line.startswith("set envcp.value ?marineEnvRow ")]
+    assert len(rows) == 1
+    slots = re.findall(r"\[(\d+) 1 (\d+) 20 1 0 1 0\]", rows[0])
+    assert len(slots) == 2
+    for (x, width), key in zip(slots, ("mod", "bypass")):
+        button = re.search(rf"(?m)^set envcp\.{key} .*?\[(\d+) 1 20 20 1 0 1 0\]", layout)
+        assert button and int(width) >= 60
+        assert int(x) + int(width) <= int(button[1])-4
+    assert "set envcp.value.margin ?marineEnvRow [0 0 0 0 1] [0 0 0 0 0]" in layout
+
+
 def check(night):
     stem = "MarinePocketStage" + ("_Night" if night else "")
     with ZipFile(ROOT / "themes" / (stem + ".ReaperThemeZip")) as archive:
         names = archive.namelist()
         assert len(names) == len(set(names)) and not archive.testzip()
+        check_readouts(archive.read(stem+"/rtconfig.txt").decode("utf8"))
         required = {"envcp_" + name + ".png" for name in (
             "bg", "bgsel", "parammod", "parammod_on", "learn", "learn_on",
             "bypass_off", "bypass_on", "hide")}

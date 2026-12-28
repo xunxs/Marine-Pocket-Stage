@@ -112,13 +112,18 @@ def check_splitter(p, step, tap, shot):
     # Both pages and temporary overlays must get the correct coordinate map.
     step(key=ord("/"))
     assert work.pageStates.GLOBAL_SEARCH.open and not work.sampleStack
-    assert fit.parts[len(fit.parts)][3]==fit.rackW
+    # Search uses its own portrait map, not the previous sampler splitter.
+    viewport=fit.parts[len(fit.parts)]
+    assert viewport[3]==work.pageStates.GLOBAL_SEARCH.view.width==410
+    assert viewport[7]==380 and viewport[4]==work.pageStates.GLOBAL_SEARCH.view.height
     step(key=27)
     step(key=27)
     step()
     assert work.sampleStack==side
     tap("TRACKS")
-    assert work.finderOpen and fit.parts[len(fit.parts)][3]==fit.rackW
+    viewport=fit.parts[len(fit.parts)]
+    assert work.finderOpen and viewport[3]==440 and viewport[7]==380
+    assert not work.sampleStack and not work.sampleSplit
     tap("SAMPLES")
     assert work.sampleStack==side
     tap("Find samples...")
@@ -458,7 +463,8 @@ end
         step()
         centers=check_tabs()
         assert pos("ADD FX >")[1]==pos("+ NEW RACK")[1]<pos("RACK PRESETS")[1]
-        assert pos("RACK PRESETS")[1]<pos("SELECT")[1]
+        assert pos("RACK PRESETS")[1]<pos("01")[1]
+        assert pos("01")[0]<pos("ON")[0]<pos("ReaEQ")[0]
         if width==580: shot("portrait-chain")
         tap("ADD FX >")
         assert work.catalogOpen and check_tabs()==centers
@@ -489,6 +495,56 @@ end
     step()
     assert pos("< CHAIN")==side_back and check_tabs()==centers
     shot("portrait-rack")
+    for width, height in ((380,720), (580,1050)):
+        p.resize(width,height)
+        step()
+        assert pos("+ FX")[1] < pos("INSPECT")[1]
+        tap("MAP")
+        assert work.activeRack.mode=="map" and pos("TRACE")[1]<pos("OUTLINE")[1]
+        tap("MACRO")
+        assert work.activeRack.mode=="macro" and pos("TARGETS")[1]<pos("MACRO BANK")[1]
+        tap("MIX")
+        assert work.activeRack.mode=="mix" and h.undos==1
+        origin=pos("< CHAIN")
+        tap("+ FX")
+        assert work.activeRack.pick and pos("< RACK")==origin
+        esc()
+        tap("< RACK")
+        assert not work.activeRack.pick and h.undos==1
+
+    # Select a late insert, then shrink a tall mixer to three visible rows.
+    # A visible neighbour must not jump to the middle on every click.
+    p.rt.execute("""
+    H.nodes[10].container_count="7"
+    for i=2,7 do
+      H.nodes[10]["container_item."..(i-1)]=tostring(10+i)
+      H.nodes[10+i]={renamed_name="Insert "..i}
+    end
+    H.version=H.version+1
+    """)
+    step()
+    tap("6")
+    p.resize(380,720)
+    step()
+    assert work.activeRack.sel=="fx16" and pos("06")
+    offset=work.activeRack.scroll.mix
+    tap("5")
+    assert work.activeRack.sel=="fx15" and work.activeRack.scroll.mix==offset
+    tap("MAP")
+    # The portrait map puts the range and lane on either side of the strip.
+    def map_range(span):
+        x,y=pos(span)
+        assert any(a[1]=="Main" and fit.point(fit,a[2]+a[4]/2,a[3]+a[5]/2)[1]==y
+                   and fit.point(fit,a[2],a[3])[0]>x for a in work.rackText.values())
+    map_range("4-5 of 7")
+    tap("3")
+    map_range("3-4 of 7")
+    assert sum(a[1]=="Insert 3" for a in work.rackText.values())==2
+    tap("1")
+    tap("MIX")
+    assert pos("01") and pos("Cockos  /  VST") and h.undos==1
+    h.nodes[10].container_count="1"
+    h.version+=1
     p.resize(1580,790)
     step()
     tap("+ FX")
@@ -601,9 +657,26 @@ end
     step(*wave)
     step(*wave)
     assert not h.recShown and not h.detail
+    # A single long multibyte filename must wrap at codepoint boundaries.
+    label="试奏音色"*30+".wav"
+    work.notice(work,label)
+    for _ in range(7):
+        step(*find)
+    detail=work.hintDetail
+    assert detail and detail.s==label and len(detail.lines)>1
+    assert "".join(detail.lines.values())==label and detail.w<fit.ww
+    work.msg=None
+    step()
+    assert not work.hintDetail
     tap("FX RACK")
     assert work.activeRack.root=="fx3" and fit.focused
+    step(*pos("LISTEN"))
+    assert "PARALLEL" in work.hover and not work.activeRack.monitor
+    step(*pos("WET"))
+    assert "DRAG" in work.hover and "RIGHT" in work.hover
     tap("MAP")
+    step(*pos("ReaEQ"))
+    assert "DOUBLE" in work.hover and "RIGHT" in work.hover
     shot("map")
     click(*fit.point(fit,work.globalEntryBox.x+30,12))
     assert work.parkedRack and work.pageStates.GLOBAL_SEARCH.open
@@ -623,7 +696,8 @@ end
     p.resize(926,425)
     step()
     tap(">")
-    tap("[RACK] FX Rack")
+    pos("RACK")
+    tap("FX Rack")
     assert fit.navPart and work.activeRack
     short=pos("< CHAIN")
     shot("short")
@@ -667,7 +741,20 @@ end
     click(330,12)
     assert fit.focused and fit.rackH>=300
     tap("FX RACK")
-    tap("[RACK] FX Rack")
+    pos("RACK")
+    tap("FX Rack")
+    assert work.activeRack
+    work.pin(work,work.target(work))
+    h.sel=2
+    step()
+    assert work.activeRack and work.lock
+    work.pin(work,None)
+    step()
+    step()
+    assert not work.activeRack and not work.parkedRack and not work.lock
+    h.sel=1
+    step()
+    tap("FX Rack")
     assert work.activeRack
     tap("SAMPLES")
     assert work.parkedRack

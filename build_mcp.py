@@ -1,10 +1,11 @@
 """Build the extension once and overlay it on the same verified Windows profile."""
 
 from build_panel import ROOT, SCRIPT, assemble
-from release_zip import BASE, VERSION, archive
-from src.mcp.build_lab import HERE, assembled_actions, compile_host
+from release_zip import BASE
+from release_versions import MCP_VERSION
+from src.mcp.build_lab import HERE, assembled_actions
 
-PREFIX = "MARINE_MCP_1.1.0_"
+PREFIX = f"MARINE_MCP_{MCP_VERSION}_"
 FULL = ROOT / "src/mcp/full"
 MCP = "Profile/Scripts/MarineMCP/"
 EXTENSION = "Profile/UserPlugins/reaper_marine_read.dll"
@@ -14,8 +15,10 @@ def windows_text(data):
     return data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 
 
-def package(theme, out):
-    files = {BASE + SCRIPT: assemble().encode(), EXTENSION: compile_host().read_bytes()}
+def contents(theme, *, stamp=None):
+    files = {BASE + SCRIPT: assemble().encode(), EXTENSION: (ROOT/"build/reaper_marine_read.dll").read_bytes()}
+    if stamp is not None:
+        files[MCP + "MARINE_BUILD.json"] = stamp
     for name, lua in assembled_actions().items():
         assert "--@@" not in lua
         files[MCP + name] = lua.encode()
@@ -24,7 +27,7 @@ def package(theme, out):
         data = (HERE / name).read_bytes()
         files[MCP + name] = windows_text(data) if name.endswith(".cmd") else data
     files["MCP.txt"] = windows_text((ROOT / "docs/mcp.md").read_text("utf8").encode("utf-8-sig"))
-    archive(files, PREFIX + "AddOn_Win64", out, include_guide=False)
+    addon = files.copy()
 
     if files[BASE + SCRIPT] != theme[BASE + SCRIPT]:
         raise ValueError("MCP and theme panels differ")
@@ -36,4 +39,4 @@ def package(theme, out):
     intro = windows_text((FULL/"start.txt").read_text("utf8").encode("utf-8-sig"))
     files["从这里开始.txt"] = intro
     files["README.txt"] = intro
-    archive(files, VERSION+"Full_Win64", out, include_guide=False)
+    return addon, files
