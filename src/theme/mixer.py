@@ -6,9 +6,9 @@ import zipfile
 from PIL import Image, ImageDraw, ImageColor
 
 if __package__:
-    from . import envelope_keys, glass
+    from . import envelope_keys, glass, mixer_keys
 else:
-    import envelope_keys, glass
+    import envelope_keys, glass, mixer_keys
 
 
 def meter_palette(night):
@@ -235,6 +235,15 @@ def layout(raw, night=False):
         anchor = f"set {prefix}.size [{width} 320]"
         if text.count(anchor) != 1:
             raise ValueError(f"Unexpected {prefix} layout")
+        # Change the native hit boxes, not the label, pan or fader anchors.
+        # The rows leave four units above, between and below the buttons.
+        for action, (x, y) in mixer_keys.POSITIONS[prefix].items():
+            w, h = mixer_keys.size(action)
+            field = f"set {prefix}.{action} "
+            pattern = rf"(?m)^{re.escape(field)}\[\d+ \d+ \d+ \d+ 0 0 0 0\](?=\r?$)"
+            text, count = re.subn(pattern, f"{field}[{x} {y} {w} {h} 0 0 0 0]", text)
+            if count != 1:
+                raise ValueError(f"Unexpected {prefix}.{action} geometry")
         # h is the full mixer strip height in WALTER units. Keep 96+ for
         # the fader and 30 below it for readout. Give tall mixers more travel.
         rack = f"""
@@ -343,7 +352,8 @@ def elements(night):
 def apply(theme, night):
     out = io.BytesIO()
     meters = meter_images(night)
-    controls = {**dict(folder_buttons(night)), **dict(envelope_keys.assets(night))}
+    controls = {**dict(folder_buttons(night)), **dict(envelope_keys.assets(night)),
+                **dict(mixer_keys.assets(night))}
     with zipfile.ZipFile(io.BytesIO(theme)) as src, zipfile.ZipFile(out, "w") as dst:
         config, = (p for p in src.namelist() if p.endswith("/rtconfig.txt"))
         root = config.rsplit("/", 1)[0] + "/"
