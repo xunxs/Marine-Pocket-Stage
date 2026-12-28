@@ -25,6 +25,10 @@ Use the **Full root** or **AddOn’s installed `Scripts/MarineMCP`** for setup, 
 3. Merge `mcpServers.marine` from `client.json` or `[mcp_servers.marine]` from `client.toml` into your client settings. Keep existing entries. Rename the new one if needed. Verify Python, `server.py` and profile paths. Preserve `command` and separate `args`.
 4. Reload MCP in **your client**. Call `marine_project_get` with `{}`. Compare `name`, `tempo_bpm`, `time_signature` and `track_count` with REAPER. Zero tracks is valid. Expect `read_only` true and `permissions` equal to `["read"]`. Use `{"full":true}` for `features` and `limits`.
 
+## Check an audio reading
+
+In READ mode, `marine_audio_measure` measures media before track effects and the fader. Up to four tracks share a 300 ms read budget. Even when the call succeeds, check `valid`, `state` and `reason` for each entry in `audio.stems`. Retry only the affected tracks after a `READ_TIMEOUT`. A failed read tells you nothing about silence. `MIDI_BEFORE_INSTRUMENT` means the measurement point precedes the instrument. To hear the instrument or effects, request an authorized render with `scope.render`.
+
 ## Preview and review
 
 READ permits previews without executable plans. For edits choose **ASK**. Without the panel, repeat the binding action to disconnect, then run `MARINE MCP: Bind current project for reviewed changes / disconnect`. When switching between READ and write access, reconnect and refresh references.

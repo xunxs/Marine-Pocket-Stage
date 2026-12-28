@@ -6,6 +6,10 @@ on:
         description: "Run REAPER 7.86 on the test Macs. Check only if you accept the Cockos REAPER EULA for this test."
         type: boolean
         default: false
+      setup_rewire:
+        description: "Allow REAPER's official ReWire components on a fresh hosted macOS 26 Intel runner, using the system folder only if user setup fails."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -97,4 +101,6 @@ jobs:
         env:
           EXPECTED_ARCH: ${{ endsWith(matrix.os, '-intel') && 'x86_64' || 'arm64' }}
           TEST_REAPER: ${{ inputs.test_reaper }}
+          MAC_ENV: ${{ runner.environment }}
+          SETUP_REWIRE: ${{ matrix.os == 'macos-26-intel' && inputs.setup_rewire }}
         run: bash tests/macos_smoke.sh

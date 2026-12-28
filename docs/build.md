@@ -227,6 +227,8 @@ python3 build_release.py --platform macOS --out build/mac-candidate --verify
 
 手动运行 [四包构建与 Mac 测试](../.github/workflows/macos.yml) 时，Mac 先编译一份通用模块，Windows 用同一提交生成完整四包。各台 Mac 重新核对整套文件，再从同一个 Theme_macOS ZIP 检查 Cocoa 绘制、点击穿透、签名、启动参数与配置复用。可选的宿主测试需在分派时确认接受 REAPER 的许可协议。它只在临时副本中运行，记录空白工程、六页绘制、日夜切换和测试音的电平。工作流只生成测试产物，不会发布版本。
 
+宿主测试仅在 GitHub 提供的一次性 Mac 上运行。没有音频设备时，脚本可以拒绝打开本次 REAPER 的音频设置。默认仅尝试取消 Intel 上可选的 ReWire 安装。若 macOS 26 Intel 测试机没有可操作的对话框，可在分派时另行勾选 `setup_rewire`。此选项只在该机型的宿主测试中生效。测试先将已校验的官方镜像所带的两个 ReWire 组件复制到空的用户目录。若该实例启动时仍在请求安装，脚本才会退出该实例并用管理员权限将相同组件复制到空的系统目录，复核签名与内容后重试。已有目录不会被覆盖。组件和测试脚本均不进入分发包。
+
 ## 验证发行文件
 
 **先查修订。** 反馈问题时，请把 ZIP 文件名或解压顶层目录名中的 `R` 和后面 16 位字符一起发来，同时注明 Theme、Full 或 AddOn。应用版本、服务版本和构建号见[版本与来历](versions.md)。客户端在 `initialize` 协商 MCP 协议版本。

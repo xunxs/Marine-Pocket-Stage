@@ -1,7 +1,8 @@
 #!/bin/bash
-# Run only on a disposable hosted Mac. All files live under RUNNER_TEMP.
+# Run only on a disposable hosted Mac. The opt-in Intel setup is VM-only.
 set -euo pipefail
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == macOS && -d "$RUNNER_TEMP" ]]
+[[ "${GITHUB_ACTIONS:-}" == true && "${MAC_ENV:-}" == github-hosted &&
+   "${RUNNER_OS:-}" == macOS && -d "$RUNNER_TEMP" ]]
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 test "$(uname -m)" = "$EXPECTED_ARCH"
 echo "Testing $(sw_vers -productVersion) $(uname -m), commit $GITHUB_SHA"
@@ -10,7 +11,8 @@ shopt -s nullglob
 packages=(build/candidate/*_Theme_macOS.zip)
 [[ ${#packages[@]} == 1 ]]
 package=${packages[0]##*/}
-probe="$PWD/tests/macos_probe.lua"
+tests=$(cd -P -- "$(dirname -- "$0")" && pwd)
+probe="$tests/macos_probe.lua"
 sandbox=$(mktemp -d "$RUNNER_TEMP/Marine.XXXXXX")
 mkdir -p "$sandbox/音乐 & Stage"
 ditto -x -k "${packages[0]}" "$sandbox/音乐 & Stage"
@@ -45,9 +47,52 @@ echo 'PASS launcher reuse / isolated profile'
 if [[ "${TEST_REAPER:-false}" != true ]]; then exit 0; fi
 curl -fsSL --retry 3 -o "$sandbox/reaper.dmg" https://www.reaper.fm/files/7.x/reaper786_universal.dmg
 echo "259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866  $sandbox/reaper.dmg" | shasum -a 256 -c -
-hdiutil attach -readonly -nobrowse -mountpoint "$sandbox/vol" "$sandbox/reaper.dmg" <<< 'Y'
-ditto "$sandbox/vol/REAPER.app" "$sandbox/REAPER.app"
+hdiutil attach -readonly -nobrowse -mountpoint "$sandbox/vol" "$sandbox/reaper.dmg" <<< 'Y' > "$sandbox/attach.log"
+# Keep all support components outside the tested package.
+app="$sandbox/REAPER.app"
+test -f "$PWD/Profile/reaper.ini"
+ditto "$sandbox/vol/REAPER.app" "$app"
+codesign --verify --deep --strict --all-architectures "$app"
 hdiutil detach "$sandbox/vol"
+osacompile -o "$sandbox/audio.scpt" "$tests/macos_audio.applescript"
+if [[ "$(uname -m)" == x86_64 ]]; then
+  osacompile -o "$sandbox/decline-rewire.scpt" "$tests/macos_cancel_rewire.applescript"
+  osascript "$sandbox/decline-rewire.scpt" 0
+fi
+
+# A headless Intel 26 image can wait on an invisible ReWire authorization.
+# Only on explicit opt-in, try the signed user bundles first. Never overwrite.
+if [[ "${SETUP_REWIRE:-false}" == true ]]; then
+  [[ "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 &&
+     "$(sw_vers -productVersion)" == 26.* && "$HOME" == /Users/runner ]]
+  plugins="$app/Contents/Plugins"
+  for component in ReWire.bundle REAPERReWireDev.bundle; do
+    [[ -d "$plugins/$component" && ! -L "$plugins/$component" ]]
+    /usr/bin/codesign --verify --strict --all-architectures "$plugins/$component"
+  done
+  rw="Library/Application Support/Propellerhead Software/ReWire"
+  place_bundles() {
+    local component dest="$HOME/$rw"
+    local -a launch
+    launch=(/usr/bin/env)
+    if [[ "$1" == system ]]; then
+      dest="/$rw"
+      launch=(/usr/bin/sudo -n)
+    fi
+    if [[ -e "$dest" || -L "$dest" || -L "${dest%/*}" ]]; then
+      echo "Refusing to replace a ReWire installation"; exit 1
+    fi
+    "${launch[@]}" /bin/mkdir -p "${dest%/*}"
+    "${launch[@]}" /bin/mkdir "$dest"
+    for component in ReWire.bundle REAPERReWireDev.bundle; do
+      "${launch[@]}" /usr/bin/ditto "$plugins/$component" "$dest/$component"
+      /usr/bin/codesign --verify --strict --all-architectures "$dest/$component"
+      diff -rq "$plugins/$component" "$dest/$component"
+      echo "Verified official $component in fresh $1 folder"
+    done
+  }
+  place_bundles user
+fi
 export MARINE_PROBE_PROFILE="$PWD/Profile"
 export MARINE_PROBE_ARCH="$(uname -m)"
 # The probe runs only in this test copy, after the deck has displayed a frame.
@@ -66,12 +111,12 @@ p.write_text(s.replace(key,key+'\n'+Path(sys.argv[1]).read_text()))
 with Path('Profile/Scripts/__startup.lua').open('a') as f:
     f.write('\nlocal f=assert(io.open(reaper.GetResourcePath().."/boot.log","w")); f:write(reaper.GetOS()," ",reaper.GetLastColorThemeFile()," tracks ",reaper.CountTracks(0)); f:close()\n')
 PY
-./Start.command "$sandbox/REAPER.app" > "$sandbox/host.log" 2>&1 &
+./Start.command "$app" > "$sandbox/host.log" 2>&1 &
 host=$!
 stop_host() {
   local cmd
   cmd=$(ps -ww -p "$host" -o command= 2>/dev/null || true)
-  if [[ "$cmd" == *"$sandbox/REAPER.app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]]; then
+  if [[ "$cmd" == *"$app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]]; then
     kill -TERM "$host" 2>/dev/null || true
     for _ in {1..5}; do kill -0 "$host" 2>/dev/null || break; sleep 1; done
     if [[ "$(ps -ww -p "$host" -o command= 2>/dev/null || true)" == "$cmd" ]]; then
@@ -81,6 +126,7 @@ stop_host() {
   fi
 }
 trap stop_host EXIT
+used_system=0
 for i in {1..90}; do
   if [[ -s Profile/probe.log ]]; then
     if grep -q '^FAIL ' Profile/probe.log; then break; fi
@@ -91,45 +137,33 @@ for i in {1..90}; do
     fi
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 15 || "$i" == 40 || "$i" == 70 ]]; then
-    echo "Waiting for REAPER UI ($i seconds)"
+  if [[ "$i" == 8 || "$i" == 22 || "$i" == 48 ]]; then
+    echo "Waiting for REAPER UI (poll $i)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true
-    if sample "$host" 1 -file "$sandbox/startup.txt"; then
-      # A fresh Intel Mac may ask for permission to install ReWire. Only
-      # cancel a REAPER-labelled request while our own host waits on it.
-      if [[ "$MARINE_PROBE_ARCH" == x86_64 && ! -f Profile/boot.log &&
-            "$(ps -ww -p "$host" -o command=)" == *"$sandbox/REAPER.app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]] &&
+    if [[ ! -f Profile/boot.log &&
+          "$(ps -ww -p "$host" -o command=)" == *"$app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]] &&
+       sample "$host" 1 -file "$sandbox/startup.txt" && [[ ! -f Profile/boot.log ]]; then
+      if [[ "$MARINE_PROBE_ARCH" == x86_64 ]] &&
          grep -q 'doRewireDeviceInstall' "$sandbox/startup.txt" &&
          grep -q 'AuthorizationCopyRights' "$sandbox/startup.txt"; then
         echo "Waiting for the optional Intel ReWire dialog"
-        osascript <<'APPLESCRIPT' || echo "No accessible ReWire cancel button"
-with timeout of 5 seconds
-  tell application "System Events"
-    repeat with agent in {"SecurityAgent", "LocalAuthenticationRemoteService", "authorizationhost"}
-      if exists application process (contents of agent) then
-        tell application process (contents of agent)
-          repeat with dlg in windows
-            set namedHost to false
-            set cancelAction to missing value
-            repeat with control in (entire contents of dlg)
-              try
-                if role of control is "AXStaticText" and value of control contains "REAPER" then set namedHost to true
-                if role of control is "AXButton" and name of control is "Cancel" then set cancelAction to contents of control
-              end try
-            end repeat
-            if namedHost and cancelAction is not missing value then
-              click cancelAction
-              return "Declined the optional REAPER installation"
-            end if
-          end repeat
-        end tell
-      end if
-    end repeat
-  end tell
-end timeout
-return "No matching REAPER authorization dialog"
-APPLESCRIPT
+        if [[ "${SETUP_REWIRE:-false}" == true && "$used_system" == 0 ]]; then
+          echo "REAPER still requested ReWire installation after user setup"
+          stop_host
+          if kill -0 "$host" 2>/dev/null; then echo "Original host did not exit"; exit 1; fi
+          test ! -e Profile/boot.log
+          test ! -e Profile/probe.log
+          place_bundles system
+          used_system=1
+          ./Start.command "$app" >> "$sandbox/host.log" 2>&1 &
+          host=$!
+        else
+          # Decline only a new, unique dialog with this REAPER in front.
+          osascript "$sandbox/decline-rewire.scpt" "$host" || echo "No accessible ReWire cancel button"
+        fi
+      elif grep -q 'Init_Audio(' "$sandbox/startup.txt" && grep -q 'NSRunAlertPanel' "$sandbox/startup.txt"; then
+        osascript "$sandbox/audio.scpt" "$host" || echo "Could not identify a device prompt"
       else
         awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
       fi
