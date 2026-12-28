@@ -216,9 +216,17 @@ function r.PCM_Source_Destroy(src)
   H.freed=H.freed+1
 end
 function r.PCM_Source_GetPeaks(src,rate,at,ch,n,other,buf)
-  assert(ch==2 and at==0)
+  assert(ch==2 and (at==0 or rate==48000))
   local f=H.files[src]
   if not f or not f.wave or H.nowave[src] then return 0 end
+  if rate==48000 then
+    local frame=math.floor(at*rate+.5)
+    for i=0,n-1 do
+      local v=f.wave(1+math.floor((frame+i)*256/(rate*f.dur))) or 0
+      buf[i*2+1]=v;buf[i*2+2]=v;buf[n*2+i*2+1]=v;buf[n*2+i*2+2]=v
+    end
+    return n
+  end
   if n~=256 then return 0 end
   for i=0,n-1 do
     local v=f.wave(i+1) or 0
@@ -256,6 +264,12 @@ function r.MarineDeck_CompareAlign(token,deltaUs,rateQ,preserve)
   return 0
 end
 H.CompareAlign=r.MarineDeck_CompareAlign
+function H.enableTransAlign()
+  function r.MarineDeck_CompareAlign(token,delta,rate,flags)
+    if token==0 and delta==0 and rate==0 and flags==512 then return 1 end
+    return H.CompareAlign(token,delta,rate,flags)
+  end
+end
 function H.enableSyncAlign()
   function r.MarineDeck_CompareAlign(token,delta,rate,flags)
     if token==0 and delta==0 and rate==0 and flags==256 then return 1 end
@@ -534,18 +548,42 @@ def exercise(script):
     assert abs(val("H.item.D_POSITION") - 10.0) < 1e-9 and val("H.item.B_LOOPSRC") == 0
     print("[TRANSIENT]      A lead 0.25 s/B lead 1.0 s -> B offset 0.78 s; fades/gain preserved; undo restores A")
 
+    # Dispatch through the real strategy key. A plain wheel, a held drag
+    # and Shift+wheel over another button cannot touch the audition.
+    sample_view()
+    start_mix(2)
+    mode_click("KEEP")
+    bar("B")
+    _, x, y, width, height, _ = next(row for row in texts() if row[0] == "TRANS")
+    sx, sy = point(x + width / 2, y + height / 2)
+    for mx, cap, wheel, delta in ((sx, 0, 120, 750000), (sx - 100, 8, 120, 750000),
+                                  (sx, 8, 120, 751000), (sx, 8, -120, 750000)):
+        lua(f"gfx.mouse_wheel={wheel};H.work.rackNext=nil")
+        step(mx, sy, cap)
+        refresh()
+        assert h.deltaUs == delta and h.work.compare.mode == "transient"
+        assert h.writes == h.undoCount == 0 and h.item.D_STARTOFFS == .03
+    step(-200, -200, 9)
+    lua("gfx.mouse_wheel=120;H.work.rackNext=nil")
+    step(sx, sy, 9)
+    refresh()
+    assert h.deltaUs == 750000 and h.work.compare.mode == "transient"
+    bar("CANCEL")
+    print("[TRANS wheel]     Shift+wheel on strategy changes B by one project ms, no writes")
+
     # Candidate whose transient is earlier than the original anchor clamps
     # to offset 0 and clearly reports CLAMP; no negative source offset.
     sample_view()
     start_mix(2)
     mode_click("KEEP")
-    lua("H.work:auditionMix(H.work.fileRows[3])")  # Early.wav, transient at t=0
+    lua("H.enableTransAlign(); H.work:auditionMix(H.work.fileRows[3])")  # Early.wav, transient at t=0
     refresh()
     assert val("H.work.compare.candidate.path") == "C:/Lib/Early.wav"
     pl = val("H.work.compare.plan")
     assert pl["ok"] is True and pl["offset"] == 0 and pl["clamped"] is True
     assert any("TRANS O0.000 CLAMP / LOOP" == s for s in all_text()), all_text()
     assert val("H.deltaUs") == -30000 and val("H.trial") == "C:/Lib/Early.wav"
+    assert val("H.preserve") == 513
     bar("CANCEL")
     expect_rng("A", 1.0, 3.0, 0)
 
@@ -1177,10 +1215,11 @@ def exercise(script):
     print("[EXIT]          cleanup cancels comparison and restores user loop/repeat")
 
 
-with TemporaryDirectory() as tmp:
-    entry = "last_draw = reaper.time_precise()\nloop()"
-    script = Path(tmp) / build_panel.SCRIPT
-    script.write_text(build_panel.assemble().replace(entry, "_G.H.work,_G.H.fit=work,fit\n" + entry),
-                      encoding="utf-8")
-    exercise(script)
-    print("OK M03 compare strategies: KEEP / TRANSIENT / SYNC, loop restore, MATCH no-write, guards, undo")
+if __name__ == "__main__":
+    with TemporaryDirectory() as tmp:
+        entry = "last_draw = reaper.time_precise()\nloop()"
+        script = Path(tmp) / build_panel.SCRIPT
+        script.write_text(build_panel.assemble().replace(entry, "_G.H.work,_G.H.fit=work,fit\n" + entry),
+                          encoding="utf-8")
+        exercise(script)
+        print("OK M03 compare strategies: KEEP / TRANSIENT / SYNC, loop restore, MATCH no-write, guards, undo")

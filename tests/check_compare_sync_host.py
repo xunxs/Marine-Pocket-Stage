@@ -213,7 +213,14 @@ def check(result, pcm, cases):
         assert before==trial==undo and before[0]=="A.wav" and list(map(float,before[1:]))==old
         duration = len(pcm[name])/SR
         rate = 150/120 if mode=="sync" else rate0
-        first_b = .5 if mode=="transient" else offset
+        first_b = offset
+        if mode=="transient":
+            # The generated 660 and 440 Hz sines cross -40 dBFS on different
+            # frames. Derive both crossings from the actual integer WAV data.
+            a = next(i for i in range(round(offset*SR),round((offset+length*rate0)*SR))
+                     if abs(pcm["A"][i]) >= 327.68)
+            b = next(i for i, v in enumerate(pcm[name]) if abs(v) >= 327.68)
+            first_b = b/SR - (a/SR-offset)
         seconds = (duration-first_b)/rate if mode=="sync" else length
         pitch = 0 if mode=="sync" else old_pitch
         target = [first_b,rate,pitch,preserve,seconds]
@@ -230,6 +237,15 @@ def check(result, pcm, cases):
             common = min(length,(len(pcm["A"])/SR-offset)/rate0,(duration-first_b)/rate)
             wa = (round(offset*1000),round(common*rate0*1000))
             wb = (round(first_b*1000),round(common*rate*1000))
+            if mode=="transient":
+                # MATCH reads only whole milliseconds inside the microsecond
+                # Trial mapping. Recompute this independently of plan/APPLY.
+                live = offset + round((first_b-offset)*1e6)/1e6
+                common = min(length,(len(pcm["A"])/SR-offset)/rate0,(duration-live)/rate)
+                wa = (round(offset*1000),math.floor(common*rate0*1000))
+                start = math.ceil(live*1000)
+                wb = (start,math.floor((live+common*rate)*1000+1e-7)-start)
+                common = math.floor(common*1000)/1000
             ar,br = lab.rms(pcm["A"],wa),lab.rms(pcm[name],wb)
             want = max(-48,min(12,ar-br))
             a,b,g,actual,trim,window,calls = next(r[2:] for r in rows if r[:2]==["match",key])

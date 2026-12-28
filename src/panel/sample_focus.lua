@@ -1133,12 +1133,24 @@ local function compareBar(self,x,w,y)
   if text then label(self,text,u,y,meter-2,26,13,color,.5,true) end
   u=u+meter
   local name,tip,status,kind=self:compareModeInfo(m)
-  local k=key(w<560 and 62 or 88,name,tip,m.mode~="keep")
+  local strategy,bw=u,w<560 and 62 or 88
+  local k=key(bw,name,tip,m.mode~="keep")
   if k then self:cycleCompareMode(k==2 and -1 or 1);return true end
+  if m.mode=="transient" and not m.transientJob and self.shift and self.wheel~=0 and
+    not self.cargo and not self.scrollGrab and not self.mixCapture and not self.sampleSplit and
+    (GFX.mouse_cap&3)==0 and self:hit(strategy,y,bw,26) then
+    local step=self.wheel>0 and 1 or -1
+    self.wheel=0
+    self:nudgeTransient(step)
+    return true
+  end
   local sx,sy,sw=u,y,x+w-u-186
   if self.sampleStack then sx,sy,sw=x+268,y-32,w-276 end
   local apply,compact="REPLACE THIS TAKE ONLY"
-  if m.plan and m.plan.ok and m.plan.mode=="sync" then
+  if m.plan and m.plan.ok and m.plan.mode=="transient" then
+    apply="APPLY "..m.plan.badge
+    if sw<241 then self:hit(sx,sy,sw,26,status) end
+  elseif m.plan and m.plan.ok and m.plan.mode=="sync" then
     local length=string.format("%.2fS",m.plan.length)
     apply="APPLY ITEM "..length.." / "..m.plan.badge
     if sw<241 then
@@ -1148,7 +1160,7 @@ local function compareBar(self,x,w,y)
     end
   end
   label(self,status,sx,sy,sw,26,13,kind=="bad" and accent() or soft(),0,true,nil,compact)
-  if button(self,x+w-177,y,88,26,"APPLY",apply,"gold",not m.token,15)==1 then
+  if button(self,x+w-177,y,88,26,"APPLY",apply,"gold",not m.token or m.transientJob,15)==1 then
     self:applyMix();return true
   end
   if flat(self,x+w-86,y,80,26,"CANCEL","RESTORE ORIGINAL / ESC","ghost")==1 then self:cancelMix();return true end

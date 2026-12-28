@@ -37,6 +37,7 @@ do
       work:setCompareMode(mode)
       work:auditionMix({path=root..file,name=file})
     end)
+    finishTransient()
     local m=assert(work.compare)
     assert(m.token and m.mode==mode and m.plan.ok,work.msg)
     if mode=="transient" then assert(m.plan.offset~=.25) end
@@ -77,6 +78,7 @@ do
     end
     local completed,exception
     coroutine.yield(function() completed,exception=pcall(function() work:applyMix() end) end)
+    if completed then finishTransient() end
     reaper.SetMediaItemTake_Source=nil
     reaper.SetMediaItemTakeInfo_Value=nil
     reaper.SetMediaItemInfo_Value=nil

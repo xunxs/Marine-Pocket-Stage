@@ -39,7 +39,7 @@ do
       v("D_FADEINLEN"),v("D_FADEOUTLEN"),v("D_FADEINLEN_AUTO"),v("D_FADEOUTLEN_AUTO"),
       r.CountSelectedMediaItems(proj),r.CountTrackMediaItems(track),r.CountTrackMediaItems(neighbor),
       (r.GetTakeName(take):gsub(" ","_"))},"|")
-    local mutable=table.concat({leaf(src),get("D_STARTOFFS"),get("D_PLAYRATE"),get("D_PITCH"),
+    local mutable=table.concat({leaf(src),string.format("%.17g",get("D_STARTOFFS")),get("D_PLAYRATE"),get("D_PITCH"),
       get("B_PPITCH"),v("D_LENGTH")}," ")
     local loop=table.concat({a,b,on,x,y},"|")
     local undo=(r.Undo_CanUndo2(proj) or "-"):gsub(" ","_")
@@ -111,10 +111,11 @@ do
       work:setCompareMode(mode)
       work:auditionMix({path=root..file..".wav",name=file..".wav"})
     end)
+    finishTransient()
     local m=assert(work.compare,work.msg)
     assert(m.token and m.mode==mode and not m.match.on,tostring(work.msg))
     local p=m.plan
-    report("plan",key,p.mode,p.offset,p.takeRate,p.preserve,p.length,p.effective,p.rateQ,p.delta,
+    report("plan",key,p.mode,string.format("%.17g",p.offset),p.takeRate,p.preserve,p.length,p.effective,p.rateQ,p.delta,
       (p.badge:gsub(" ","_")))
     local f,s,l,u=fields(key,"trial")
     assert(f==before and s==state and prev==u,"trial edits")
@@ -136,6 +137,7 @@ do
       record(key,"match",len,true)
     end
     coroutine.yield(function() work:applyMix() end)
+    finishTransient()
     report("reply",key,(work.msg:gsub(" ","_")))
     assert(not work.compare and work.msg=="SAMPLE REPLACED",tostring(work.msg))
     local fa,sa,la,ua=fields(key,"after")

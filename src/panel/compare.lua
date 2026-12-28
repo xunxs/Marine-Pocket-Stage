@@ -8,12 +8,12 @@
 -- M03: APPLY follows one explicit replacement strategy:
 --   KEEP      keep the original take offset, rate, length and fades
 --   TRANSIENT align the candidate's first valid transient to the original's
---             (pre-fade 256-column peak envelope, -40 dBFS gate)
+--             (pre-fade source frames, -40 dBFS gate)
 --   SYNC      follow the project tempo with the shared L03/L04 sync model
 -- While a comparison is open the selected item span is looped temporarily;
 -- cancel/apply/page change/project switch/close restore the user's range and
 -- repeat state. Recording and automation-write modes protect every write.
-do
+;(function()
 local r=reaper
 local ns="MarinePocketStage4"
 local sampleSync=work.sampleSync
@@ -25,11 +25,12 @@ local MATCH_ERROR=-32768
 local MATCH_SILENT=-32767
 local TRANSIENT_AMP=10^(-40/20)
 local ALIGN_SYNC=256 -- CompareAlign opt-in, in addition to the PITCH bit
+local ALIGN_TRANS=512 -- map the shifted source boundary, keeping take pitch
 local MODES={"keep","transient","sync"}
 local MODE_LABEL={keep="KEEP",transient="TRANS",sync="SYNC"}
 local MODE_TIP={
   keep="REPLACE STRATEGY: KEEP ORIGINAL OFFSET / CLICK: NEXT",
-  transient="REPLACE STRATEGY: ALIGN FIRST TRANSIENT (-40 dBFS 256-COLUMN PEAKS) / CLICK: NEXT",
+  transient="FIRST FRAME AT -40 dBFS / SHIFT+WHEEL: B EARLIER OR LATER BY 1 MS / CLICK: NEXT",
   sync="REPLACE STRATEGY: SYNC TO PROJECT TEMPO (L03/L04 MODEL, PITCH OPTION) / CLICK: NEXT",
 }
 local function matchApi()
@@ -90,25 +91,125 @@ local function writeBlocked(self,m)
   if (r.GetPlayState()&4)~=0 then return "RECORDING" end
 end
 
--- First valid transient: the first of the declared 256-column mono peak
--- envelope above -40 dBFS (linear 0.01). The same 256-column peaks already
--- drawn as the waveform are used, so detection is deterministic, never
--- decodes more audio and needs no new host call. Item fade-in/out are not
--- baked into source peaks: both sides keep their item fades unchanged, so
--- aligning the source transient aligns what the fade then shapes.
-local function firstTransient(s)
-  local wave=s and s.wave
-  local duration=s and s.duration
-  if not wave or not duration or duration<=0 then return nil end
-  local n=#wave
-  if n<=0 then return nil end
-  for i=1,n do
-    local v=wave[i]
-    if type(v)=="number" and v>=TRANSIENT_AMP then
-      return (i-1)/n*duration,(i-1)/n,i,n
-    end
+-- The thumbnail never proves where a transient starts. Only an explicit
+-- TRANS request reads source frames. One cancellable scan belongs to the
+-- current comparison. No audio buffer, handle or result enters the library.
+local function closeScan(j)
+  if j and j.src then
+    local src=j.src
+    j.src=nil
+    r.PCM_Source_Destroy(src)
   end
-  return nil
+end
+local function stopScan(m)
+  closeScan(m.transientJob)
+  m.transientJob=nil
+end
+local function sameWindow(m,s,t)
+  return t and t.a==m.original and t.b==s and t.path==s.path and t.duration==s.duration and
+    t.offset==takeOffset(m.take) and t.rate==takeRate(m.take) and t.length==itemLength(m.item) and
+    t.loop==(r.GetMediaItemInfo_Value(m.item,"B_LOOPSRC")==1)
+end
+local function beginSpan(j,first,last,base)
+  j.pos=math.ceil(max(0,first)*j.rate-1e-7)
+  j.limit=math.ceil(min(j.dur,last)*j.rate-1e-7)
+  j.base=base
+end
+local function beginSource(j)
+  local t=j.result
+  local s=j.original and t.a or t.b
+  local src=j.src or r.PCM_Source_CreateFromFile(s.path)
+  if not src then error("SOURCE OFFLINE",0) end
+  j.src=src
+  local dur,beats=r.GetMediaSourceLength(src)
+  local rate,ch=r.GetMediaSourceSampleRate(src),r.GetMediaSourceNumChannels(src)
+  if beats or dur~=s.duration or not (dur>0 and dur<math.huge and rate>0 and rate<math.huge) then
+    error("CHECK AUDIO SOURCE",0)
+  end
+  if ch~=1 and ch~=2 then error("USE PLAIN MONO / STEREO",0) end
+  j.dur,j.rate,j.ch,j.remaining,j.sample=dur,rate,ch,4194304,s
+  if not j.original then beginSpan(j,0,dur,0)
+  elseif not t.loop then beginSpan(j,t.offset,t.offset+t.length*t.rate,0)
+  else
+    local phase=t.offset%dur
+    local finish=phase+min(dur,t.length*t.rate)
+    if finish>dur then j.wrap=finish-dur end
+    beginSpan(j,phase,finish,t.offset-phase)
+  end
+end
+local function readBlock(j)
+  if j.remaining<=0 then error("TRANS SCAN LIMIT",0) end
+  local ch,n=j.ch,min(8192,j.limit-j.pos,j.remaining)
+  local buf=r.new_array(2*n*ch)
+  local count=r.PCM_Source_GetPeaks(j.src,j.rate,j.pos/j.rate,ch,n,0,buf)&0xfffff
+  if count<=0 or count>n then error(j.sample.wave and "TRANS READ FAILED" or "NO WAVEFORM",0) end
+  -- REAPER can omit the final frame. A hit in the returned prefix is
+  -- still conclusive. Never count an unread suffix as silence.
+  for i=1,count*ch do
+    local hi,lo=abs(buf[i]),abs(buf[n*ch+i])
+    if not (hi<math.huge and lo<math.huge) then error("TRANS READ FAILED",0) end
+    if hi>=TRANSIENT_AMP or lo>=TRANSIENT_AMP then return j.base+(j.pos+(i-1)//ch)/j.rate end
+  end
+  if count~=n or (n==1 and j.pos+1>=j.dur*j.rate-1e-7) then error("TRANS READ INCOMPLETE",0) end
+  j.pos,j.remaining=j.pos+n,j.remaining-n
+end
+-- REAPER's array decoder runs on the main Lua state. Yield to the next
+-- panel tick between blocks instead of decoding a long file in one call.
+local function readSlice(j)
+  local deadline=r.time_precise()+.003
+  for i=1,8 do
+    if not j.pos then beginSource(j) end
+    local hit
+    if j.pos<j.limit then hit=readBlock(j) end
+    if hit or j.pos>=j.limit then
+      if not hit and j.wrap then
+        beginSpan(j,0,j.wrap,j.base+j.dur)
+        j.wrap=nil
+      elseif j.original then
+        j.result.timeA=hit
+        closeScan(j)
+        return true
+      else
+        if not hit then error("NO TRANSIENT",0) end
+        j.result.timeB=hit
+        -- APPLY verifies B on the handle that will be attached.
+        if j.heard then return true end
+        closeScan(j)
+        j.original,j.pos=true,nil
+      end
+    end
+    if r.time_precise()>=deadline then break end
+  end
+end
+local function scanStep(self,m)
+  local j=m.transientJob
+  if not j then return end
+  local reason=writeBlocked(self,m)
+  if reason or not sameWindow(m,j.s,j.result) or stretchCount(m.take)>0 or
+    (j.heard and m.plan~=j.heard) then
+    stopScan(m)
+    self:notice(reason or "ITEM CHANGED / CHECK B")
+    return
+  end
+  local ok,err=pcall(readSlice,j)
+  if ok and not err then return end
+  m.transientJob=nil
+  self.rackNext=nil
+  if not ok then
+    closeScan(j)
+    local msg=type(err)=="string" and err:match("^[A-Z /]+$") and err or "TRANS READ FAILED"
+    if j.row then self:originalMix(msg) else self:notice(msg) end
+    return
+  end
+  j.finish(j.result,j.src)
+end
+local function scanTransient(self,m,s,row,finish,source)
+  local t={a=m.original,b=s,path=s.path,duration=s.duration,offset=takeOffset(m.take),
+    rate=takeRate(m.take),length=itemLength(m.item),loop=r.GetMediaItemInfo_Value(m.item,"B_LOOPSRC")==1}
+  local j={result=t,s=s,row=row,finish=finish,src=source,heard=source and m.plan}
+  m.transientJob=j
+  self.rackNext=nil
+  scanStep(self,m)
 end
 do
 -- Observed post-FX track peak, for display only. Never fed into the trim.
@@ -181,8 +282,8 @@ function work:matchMeasure(m)
     -- REAPER wraps the take at Trial::GetLength() before Trial applies
     -- its alignment. Skip any leading padding, then rebase both sides
     -- at the same project instant and stop at the first discontinuity.
-    if p and p.alignSync then
-      -- The SYNC Trial wraps the aligned phase, so only the actual
+    if p and (p.alignSync or p.alignTrans) then
+      -- These Trials wrap the aligned phase, so only the actual
       -- candidate boundary (below) ends this common source pass.
       candOffset=sourcePhase(candOffset+first*candRate,cd)
     else
@@ -326,7 +427,7 @@ end
 
 -- M03 strategy plan. Returns {ok=true,...} or {ok=false,reason=...}.
 -- Nothing here writes the project or take.
-function work:comparePlan(m,cand,mode)
+function work:comparePlan(m,cand,mode,t,nudge)
   mode=mode or (m and m.mode) or "keep"
   if not m then return {ok=false,mode=mode,reason="NO ITEM"} end
   local take=m.take
@@ -345,27 +446,40 @@ function work:comparePlan(m,cand,mode)
   if cd<=O0 then return {ok=false,mode=mode,reason="SHORTER THAN OFFSET"} end
   if mode=="transient" then
     if not alignApi() then return {ok=false,mode=mode,reason="UPDATE DECK"} end
-    local original=m.original
-    if not original or not original.wave or not cand.wave then
-      return {ok=false,mode=mode,reason="NO WAVEFORM"}
+    if not t and m.plan then t=m.plan.analysis end
+    if not sameWindow(m,cand,t) then
+      return {ok=false,mode=mode,scan=true,pending=true,reason="TRANS UPDATED / CHECK B"}
     end
-    local tB=firstTransient(cand)
-    if not tB then return {ok=false,mode=mode,reason="NO TRANSIENT"} end
-    local tA=firstTransient(original)
-    local xA=0
-    -- Only a transient inside the original item's audible source span can
-    -- anchor the alignment; otherwise the item start is the anchor.
-    if tA and tA>=O0 and tA<O0+L*R0-1e-9 then xA=(tA-O0)/R0 end
-    local newOffset=tB-xA*R0
+    local tA,tB=t.timeA,t.timeB
+    local xA=tA and (tA-O0)/R0 or 0
+    local newOffset=tB-(tA and tA-O0 or 0)
     local clamped=false
     if newOffset<0 then newOffset=0;clamped=true end
+    nudge=nudge or (m.plan and m.plan.analysis==t and m.plan.nudgeMs) or 0
+    if nudge~=0 then
+      newOffset=newOffset+nudge*R0/1000
+      if newOffset<0 or newOffset>tB or tB-newOffset>=L*R0 then
+        return {ok=false,mode=mode,reason="TRANS OUTSIDE ITEM"}
+      end
+    end
     if newOffset>=cd-1e-9 then return {ok=false,mode=mode,reason="OFFSET BEYOND SOURCE"} end
-    if cd<=newOffset then return {ok=false,mode=mode,reason="SHORTER THAN OFFSET"} end
-    local badge=string.format("TRANS O%.3f",newOffset)
+    local delta=newOffset-O0
+    if abs(floor(delta*1e6+.5))>2000000000 then return {ok=false,mode=mode,reason="OFFSET RANGE"} end
+    local probe,flags=pcall(r.MarineDeck_CompareAlign,0,0,0,ALIGN_TRANS)
+    local alignTrans=probe and flags==1
+    -- The older Trial stops or wraps at B's unshifted boundary.
+    if not alignTrans and abs(delta)>1e-9 and (t.loop or delta<0) and
+      max(O0,newOffset)+L*R0>cd+1e-9 then
+      return {ok=false,mode=mode,reason="UPDATE DECK"}
+    end
+    local wholeMs=abs(newOffset-floor(newOffset*1000+.5)/1000)<1e-9
+    local badge=string.format(wholeMs and "TRANS O%.3f" or "TRANS O%.6f",newOffset)
     if clamped then badge=badge.." CLAMP" end
-    return {ok=true,mode="transient",offset=newOffset,delta=newOffset-O0,mult=1,
+    if nudge~=0 then badge=badge..string.format(" %+.0fMS",nudge) end
+    return {ok=true,mode="transient",offset=newOffset,delta=delta,mult=1,
       rateQ=100000,preserve=1,takeRate=R0,length=L,effective=cd,badge=badge,
       originalTransient=tA,candidateTransient=tB,anchor=xA,clamped=clamped,
+      analysis=t,nudgeMs=nudge,alignTrans=alignTrans,loopSource=t.loop,
       state="TRANSIENT ALIGNED"}
   elseif mode=="sync" then
     if not alignApi() then return {ok=false,mode=mode,reason="UPDATE DECK"} end
@@ -439,7 +553,7 @@ function work:alignTrial(m)
   if not r.MarineDeck_CompareAlign then return p.mode=="keep" end
   local delta=p.delta or 0
   local deltaUs=math.floor(delta*1e6+0.5)
-  local flags=(p.preserve or 1)+(p.alignSync and ALIGN_SYNC or 0)
+  local flags=(p.preserve or 1)+(p.alignSync and ALIGN_SYNC or p.alignTrans and ALIGN_TRANS or 0)
   local ok,ret=pcall(r.MarineDeck_CompareAlign,m.token,deltaUs,p.rateQ or 100000,flags)
   if not ok then return false end
   return ret==0 or ret==nil
@@ -458,6 +572,9 @@ function work:refreshPlan(m,reapply)
   return plan
 end
 function work:compareModeInfo(m)
+  if m and m.transientJob then
+    return "TRANS","READING SOURCE FRAMES / A: STOP","READING TRANS","dim","transient"
+  end
   local mode=(m and m.mode) or "keep"
   local label=MODE_LABEL[mode] or "KEEP"
   local tip=MODE_TIP[mode] or MODE_TIP.keep
@@ -472,12 +589,17 @@ function work:compareModeInfo(m)
   elseif m and m.loopBlocked then status=status.." / LOOP HELD" end
   return label,tip,status,kind,mode
 end
-function work:setCompareMode(mode)
+function work:setCompareMode(mode,t)
   local m=self.compare
   if not m then return end
+  if m.transientJob and mode=="transient" then return end
+  stopScan(m)
   if mode==m.mode then return end
   if mode~="keep" and not alignApi() then return self:notice("UPDATE DECK") end
-  local plan=self:comparePlan(m,m.candidate,mode)
+  local plan=self:comparePlan(m,m.candidate,mode,t)
+  if plan.scan and not t then
+    return scanTransient(self,m,m.candidate,nil,function(result) self:setCompareMode(mode,result) end)
+  end
   if not plan.ok and not plan.pending then
     return self:notice(plan.reason or "UNAVAILABLE")
   end
@@ -498,10 +620,29 @@ function work:cycleCompareMode(dir)
   local m=self.compare
   if not m then return end
   local i=1
-  for k,v in ipairs(MODES) do if v==(m.mode or "keep") then i=k end end
+  local mode=m.transientJob and "transient" or m.mode or "keep"
+  for k,v in ipairs(MODES) do if v==mode then i=k end end
   local step=dir and dir<0 and -1 or 1
   local try=((i-1+step)%#MODES)+1
   self:setCompareMode(MODES[try])
+end
+function work:nudgeTransient(step)
+  local m=self.compare
+  if not m or m.transientJob or m.mode~="transient" or not m.plan.ok or not self:checkMix() then return end
+  local blocked=writeBlocked(self,m)
+  if blocked then return self:notice(blocked) end
+  local old=m.plan
+  local plan=self:comparePlan(m,m.candidate,m.mode,old.analysis,(old.nudgeMs or 0)+step)
+  if not plan.ok then return self:notice(plan.reason) end
+  m.plan=plan
+  if m.token and not self:alignTrial(m) then
+    m.plan=old
+    if not self:alignTrial(m) then self:originalMix() end
+    return self:notice("CANNOT ALIGN")
+  end
+  if self:matchRefresh(m)==false then return end
+  self:notice(plan.badge)
+  self.rackNext=nil
 end
 
 -- Temporary loop around the compared item's span. The user's own range and
@@ -632,6 +773,7 @@ function work:startMix()
 end
 function work:originalMix(message)
   local m=self.compare
+  if m then stopScan(m) end
   if m and m.token then
     local ok,result=pcall(r.MarineDeck_Compare,"",m.token,0)
     if not ok or result~=0 then
@@ -658,7 +800,8 @@ local function mappingChanged(old,plan)
   return not old or not old.ok or old.mode~=plan.mode or
     abs(plan.delta-old.delta)>1e-9 or plan.rateQ~=old.rateQ or
     plan.preserve~=old.preserve or plan.pitch~=old.pitch or plan.oldRate~=old.oldRate or
-    plan.oldPreserve~=old.oldPreserve or plan.loopSource~=old.loopSource or plan.alignSync~=old.alignSync
+    plan.oldPreserve~=old.oldPreserve or plan.loopSource~=old.loopSource or plan.alignSync~=old.alignSync or
+    plan.alignTrans~=old.alignTrans
 end
 function work:checkMix()
   local m=self.compare
@@ -706,14 +849,26 @@ function work:checkMix()
       if (refresh or a~=mm.loopA or b~=mm.loopB) and self:matchRefresh(m)==false then return false end
     end
     self:matchOutput(m)
-    return true
+    if m.transientJob then scanStep(self,m) end
+    return self.compare==m
   end
   self:cancelMix("COMPARISON ENDED")
   return false
 end
-function work:auditionMix(row)
-  if not self:checkMix() then return end
+function work:auditionMix(row,t)
   local m=self.compare
+  if not m then return end
+  local job=m.transientJob
+  local mode=(t or job) and "transient" or m.mode
+  local function play(result) self:auditionMix(row,result) end
+  if job and not job.heard and self:sameSample(job.s,row) then
+    -- Pressing B while the strategy key is still reading the same file
+    -- adds the audition to that request. Never restart the decoder.
+    job.row,job.finish=row,play
+    return
+  end
+  stopScan(m)
+  if not self:checkMix() then return end
   -- Choosing the original source again returns to A; it is not a new B
   -- candidate and must not replace the last candidate identity.
   if row and row.path and self:sameSample(row,{path=m.path}) then
@@ -721,22 +876,30 @@ function work:auditionMix(row)
   end
   -- A rejected click must not silently redirect +KEEP or the selection
   -- away from the candidate that B can actually recall.
-  local s=self:readSample(row)
-  if not s then self:originalMix();return end
+  -- A refreshed library can supply a new row at the same path. Read its
+  -- current duration and waveform instead of reviving the old thumbnail.
+  local fresh=mode=="transient" and row~=m.candidate and row~=self.sampleRow and
+    self:sameSample(row,self.sample)
+  local s=t and t.b or self:readSample(row,fresh)
+  if not s then self:originalMix(fresh and "CANNOT OPEN AUDIO" or nil);return end
   if self:sameSample(s,{path=m.path}) then self:originalMix("ORIGINAL SAMPLE");return end
-  local plan=self:comparePlan(m,s,m.mode)
+  local plan=self:comparePlan(m,s,mode,t)
+  if not t and plan.scan then
+    return scanTransient(self,m,s,row,play)
+  end
   if not plan.ok then
     self:originalMix(plan.reason or "CANNOT ALIGN");return
   end
   local token=r.MarineDeck_Compare(s.path,m.token or 0,1)
   if token<=0 then self:originalMix("CANNOT COMPARE FILE");return end
-  local previous,previousPlan=m.candidate,m.plan
-  m.token,m.candidate,m.plan=token,s,plan
+  local previous,previousPlan,previousMode=m.candidate,m.plan,m.mode
+  m.token,m.candidate,m.plan,m.mode=token,s,plan,mode
   if not self:alignTrial(m) then
     self:originalMix(alignApi() and "ALIGN FAILED" or "UPDATE DECK")
-    m.candidate,m.plan=previous,previousPlan
+    m.candidate,m.plan,m.mode=previous,previousPlan,previousMode
     return
   end
+  if fresh then m.levels=nil end
   if self.sample~=s then
     self.sample,self.sampleRow=s,row
     self:rememberSample(s.path)
@@ -852,11 +1015,35 @@ local function replaceSource(self,m,plan,source,desc)
   return success,nil,refreshed
 end
 
-local function syncChanged(old,plan)
+local function planChanged(old,plan)
   return not plan.ok or mappingChanged(old,plan) or old.takeRate~=plan.takeRate or
     old.offset~=plan.offset or old.length~=plan.length
 end
+local function commitMix(self,m,source,plan)
+  local mode=m.mode
+  local updated=mode=="transient" and "TRANS UPDATED / CHECK B" or "SYNC UPDATED / CHECK B"
+  -- End the transient comparison before beginning an undo snapshot.
+  if not self:originalMix() then r.PCM_Source_Destroy(source);return end
+  -- Returning to A can expose changed take fields. Recheck the exact
+  -- mapping before snapshotting them, even without a project revision.
+  if mode~="keep" then m.planStamp=nil end
+  if not self:checkMix() then r.PCM_Source_Destroy(source);return end
+  if mode~="keep" and planChanged(plan,m.plan) then
+    r.PCM_Source_Destroy(source);return self:notice(m.plan.reason or updated)
+  end
+  local desc=mode=="transient" and "MARINE: Replace sample at transient" or
+    (mode=="sync" and "MARINE: Replace sample synced to tempo" or
+     "MARINE: Replace selected sample")
+  local ok,reason,refreshed=replaceSource(self,m,plan,source,desc)
+  if ok==nil then return self:notice(reason) end
+  self.compare,self.rackNext,self.compareLoop=nil,nil,nil
+  if ok then refreshed=pcall(self.refreshPeaks,self,m.item,m.take) and refreshed end
+  refreshed=pcall(r.UpdateArrange) and refreshed
+  if not ok then return self:notice(reason or "REPLACE FAILED") end
+  self:notice(refreshed and "SAMPLE REPLACED" or "SAMPLE REPLACED / CHECK VIEW")
+end
 function work:applyMix()
+  if self.compare and self.compare.transientJob then return self:notice("READING TRANS") end
   local heard=self.compare and self.compare.plan
   if not self:checkMix() or not self.compare.token then return end
   local m=self.compare
@@ -867,10 +1054,10 @@ function work:applyMix()
   if stretchCount(m.take)>0 then return self:notice("STRETCHED TAKE") end
   local plan=self:comparePlan(m,row,m.mode)
   if not plan.ok then return self:notice(plan.reason or "CANNOT APPLY") end
-  if m.mode=="sync" and syncChanged(heard,plan) then
+  if m.mode~="keep" and planChanged(heard,plan) then
     -- A change first observed on APPLY has not been auditioned yet.
     m.planStamp=nil
-    if self:checkMix() then self:notice("SYNC UPDATED / CHECK B") end
+    if self:checkMix() then self:notice(m.mode=="transient" and "TRANS UPDATED / CHECK B" or "SYNC UPDATED / CHECK B") end
     return
   end
   if not r.SetMediaItemTake_Source or not r.GetSetMediaItemTakeInfo_String or
@@ -884,26 +1071,18 @@ function work:applyMix()
     length<=plan.offset or length<=takeOffset(m.take) then
     r.PCM_Source_Destroy(source);return self:notice("CHECK SOURCE / OFFSET")
   end
-  local mode=m.mode
-  -- End the transient comparison before beginning an undo snapshot.
-  if not self:originalMix() then r.PCM_Source_Destroy(source);return end
-  -- Returning to A can expose changed take fields. Recheck the exact SYNC
-  -- mapping before snapshotting them, even without a project revision.
-  if mode=="sync" then m.planStamp=nil end
-  if not self:checkMix() then r.PCM_Source_Destroy(source);return end
-  if mode=="sync" and syncChanged(plan,m.plan) then
-    r.PCM_Source_Destroy(source);return self:notice(m.plan.reason or "SYNC UPDATED / CHECK B")
+  if m.mode=="transient" then
+    return scanTransient(self,m,row,nil,function(result,src)
+      if result.timeB~=plan.candidateTransient then
+        r.PCM_Source_Destroy(src)
+        m.plan={ok=false,pending=true,mode="transient",reason="TRANS UPDATED / CHECK B"}
+        self:originalMix(m.plan.reason)
+        return
+      end
+      commitMix(self,m,src,plan)
+    end,source)
   end
-  local desc=mode=="transient" and "MARINE: Replace sample at transient" or
-    (mode=="sync" and "MARINE: Replace sample synced to tempo" or
-     "MARINE: Replace selected sample")
-  local ok,reason,refreshed=replaceSource(self,m,plan,source,desc)
-  if ok==nil then return self:notice(reason) end
-  self.compare,self.rackNext,self.compareLoop=nil,nil,nil
-  if ok then refreshed=pcall(self.refreshPeaks,self,m.item,m.take) and refreshed end
-  refreshed=pcall(r.UpdateArrange) and refreshed
-  if not ok then return self:notice(reason or "REPLACE FAILED") end
-  self:notice(refreshed and "SAMPLE REPLACED" or "SAMPLE REPLACED / CHECK VIEW")
+  commitMix(self,m,source,plan)
 end
 
-end
+end)()

@@ -45,8 +45,8 @@ local function exercise(proj)
   assert(item and r.CountSelectedMediaItems(proj)==1,"selected item")
   local take=r.GetActiveTake(item)
   local src=r.GetMediaItemTake_Source(take)
-  -- The isolated profile starts with no .reapeaks. Build just the two
-  -- envelopes used by TRANSIENT, in the disposable fixture directory.
+  -- Exercise browsing with a warm thumbnail cache in this disposable
+  -- fixture. TRANS reads native-rate frames independently of these peaks.
   for _,file in ipairs({"A.wav","trans.wav"}) do
     local s=assert(r.PCM_Source_CreateFromFile(root..file))
     if r.PCM_Source_BuildPeaks(s,0)~=0 then
@@ -96,6 +96,14 @@ local function exercise(proj)
     end
     return peak
   end
+  local function finishTransient()
+    local deadline=r.time_precise()+10
+    while work.compare and work.compare.transientJob do
+      assert(r.time_precise()<deadline,"TRANS scan timed out")
+      coroutine.yield()
+      coroutine.yield(function() work:checkMix() end)
+    end
+  end
 @RESIZE@
   r.GetSet_LoopTimeRange2(proj,true,true,.25,.75,false)
   r.GetSetRepeatEx(proj,0)
@@ -120,6 +128,7 @@ local function exercise(proj)
     local aPeak=live and play(len)
     if mode~="keep" then work:setCompareMode(mode) end
     coroutine.yield(function() work:auditionMix({path=root..name..".wav",name=name..".wav"}) end)
+    finishTransient()
     assert(m.token and m.plan.mode==mode,key.." "..tostring(work.msg))
     report("geometry",key,r.GetProjectStateChangeCount(proj),a,b,on,rate,m.plan.takeRate,offset,m.plan.offset)
     local mm=m.match
