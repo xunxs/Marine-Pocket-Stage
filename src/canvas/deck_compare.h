@@ -22,6 +22,7 @@ static constexpr int ALIGN_ERROR=-32768;
 static constexpr int ALIGN_RATE_MIN=12500;  // M03 affine map rate, x100000
 static constexpr int ALIGN_RATE_MAX=800000;
 static constexpr int ALIGN_SYNC=256; // opt in to final take pitch / source phase
+static constexpr int ALIGN_TRANSIENT=512; // offset only, respect B_LOOPSRC
 static void *(*current)(int,char *,int);
 static void *(*selected)(void *,int);
 static int (*count)(void *);
@@ -46,7 +47,7 @@ static int (*registration)(const char *,void *);
 struct Align {
     double delta=0.;
     double rate=1.;
-    bool preserve=true, sync=false, loop=false;
+    bool preserve=true, sync=false, transient=false, loop=false;
     IReaperPitchShift *shifter=nullptr;
     double readTime=0., expectOut=0., formatRate=0.;
     int formatChannels=0;
@@ -96,7 +97,7 @@ public:
             length/=a->rate;
             // REAPER stops a non-looping take at this source time, before
             // applying our offset. A looping take needs the whole period.
-            if (a->sync && !a->loop) length-=a->delta;
+            if ((a->sync || a->transient) && !a->loop) length-=a->delta;
         }
         return length;
     }
@@ -110,27 +111,45 @@ public:
         const int length=block->length, nch=block->nch;
         const double sr=block->samplerate>0. ? block->samplerate : (trial->GetSampleRate()>0. ? trial->GetSampleRate() : 48000.);
         std::fill(block->samples,block->samples+static_cast<size_t>(length)*nch,0.);
-        double t=block->time_s+a->delta;
-        int skip=0;
-        if (t<0.) {
-            const double frames=std::ceil(-t*sr);
-            skip=frames>=length ? length : static_cast<int>(frames);
-            t+=skip/sr;
+        const double t=block->time_s+a->delta;
+        const bool wrap=a->transient && a->loop;
+        const double period=wrap ? trial->GetLength() : 0.;
+        // One rounding tolerance for both sides of a split. An exact frame
+        // offset passed as integer microseconds may land just before zero.
+        const double eps=a->transient ? 0.5001e-6 : 0.;
+        block->samples_out=length;
+        if (!std::isfinite(sr) || !std::isfinite(t) ||
+            (wrap && (!(period>0.) || !std::isfinite(period)))) return;
+        int pos=0;
+        if (!wrap && t < -eps) {
+            const double frames=std::ceil((-t-eps)*sr);
+            if (frames>=length) return;
+            pos=static_cast<int>(frames);
         }
-        if (skip<length) {
+        while (pos<length) {
+            double phase=t+pos/sr;
+            int count=length-pos;
+            if (wrap) {
+                // REAPER wraps before our offset. Split the buffer at the
+                // actual candidate seam, keeping phase on the source clock.
+                phase=std::fmod(phase,period);
+                if (phase<0.) phase+=period;
+                if (period-phase<=eps) phase=0.;
+                const double until=std::ceil((period-phase-eps)*sr);
+                if (until<count) count=std::max(1,static_cast<int>(until));
+            }
             PCM_source_transfer_t in=*block;
-            in.time_s=t;
-            in.length=length-skip;
-            in.samples=block->samples+static_cast<size_t>(skip)*nch;
+            in.time_s=std::max(0.,phase);
+            in.absolute_time_s+=pos/sr;
+            in.length=count;
+            in.samples=block->samples+static_cast<size_t>(pos)*nch;
             in.samples_out=0;
             trial->GetSamples(&in);
-            const int got=std::clamp(in.samples_out,0,length-skip);
-            if (got<length-skip) {
-                std::fill(block->samples+static_cast<size_t>(skip+got)*nch,
-                          block->samples+static_cast<size_t>(length)*nch,0.);
-            }
+            const int got=std::clamp(in.samples_out,0,count);
+            if (got<count) std::fill(in.samples+static_cast<size_t>(got)*nch,
+                                     in.samples+static_cast<size_t>(count)*nch,0.);
+            pos+=count;
         }
-        block->samples_out=length;
     }
     // Rate / pitch preserving audition. Mirrors PreviewSource's shifter loop
     // without its level guard: the take and track FX still own
@@ -370,6 +389,8 @@ static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
     // ALIGN_ERROR on older builds. Values 0/1 keep their original meaning.
     if (!token && !deltaUs && !rateQ && preserve==ALIGN_SYNC)
         return takeInfo && itemInfo && createPitchShift ? 1 : ALIGN_ERROR;
+    if (!token && !deltaUs && !rateQ && preserve==ALIGN_TRANSIENT)
+        return itemInfo ? 1 : ALIGN_ERROR;
     auto *s=live.load();
     if (!s || !token || token!=sequence) return ALIGN_ERROR;
     if (!same(s)) { restore(s); return ALIGN_ERROR; }
@@ -378,11 +399,18 @@ static int alignSet(int token,int deltaUs,int rateQ,int preserve) {
     rateQ=std::clamp(rateQ,ALIGN_RATE_MIN,ALIGN_RATE_MAX);
     const double rate=rateQ/100000.;
     const bool unity=std::fabs(rate-1.)<1e-12;
+    const bool transient=preserve==ALIGN_TRANSIENT || preserve==ALIGN_TRANSIENT+1;
+    if (transient && (!unity || !itemInfo)) return ALIGN_ERROR;
     Align *a=new(std::nothrow) Align();
     if (!a) return ALIGN_ERROR;
     a->delta=deltaUs/1e6;
     a->rate=unity ? 1. : rate;
     a->sync=preserve==ALIGN_SYNC || preserve==ALIGN_SYNC+1;
+    a->transient=transient;
+    if (transient) {
+        a->loop=itemInfo(s->item,"B_LOOPSRC")!=0.;
+        if (!a->loop && !(s->trial->GetLength()>a->delta)) { delete a; return ALIGN_ERROR; }
+    }
     a->preserve=a->sync ? preserve==ALIGN_SYNC+1 : preserve!=0;
     double shift=a->preserve ? 1. : rate;
     if (a->sync) {
@@ -432,7 +460,7 @@ static void *invokeAlign(void **v,int n) {
 static char desc[]="int\0const char*,int,int\0file,token,operation\0Compare audio on a single selected item. 1 listen (initial token 0), 2 heartbeat, 0 restore. Returns token or -1 on error.";
 static char levelDesc[]="int\0const char*,int,int\0file,start_ms,window_ms\0Pre-FX source RMS in centi-dBFS for a fixed window from start_ms. -32768 error, -32767 silence.";
 static char trimDesc[]="int\0int,int\0token,centi_db\0Set temporary candidate-only audition trim (-4800..1200 centi-dB) on the current comparison, before track FX. Never saved. -32768 on error.";
-static char alignDesc[]="int\0int,int,int,int\0token,delta_us,rate_x100000,preserve\0Map the live comparison Trial: candidate time = (take source time + delta) * rate. Preserve 0/1 changes/keeps pitch. Add 256 for SYNC with zero take pitch (probe 0,0,0,256 returns 1 when supported). Never saved. 0 or -32768.";
+static char alignDesc[]="int\0int,int,int,int\0token,delta_us,rate_x100000,preserve\0Map the live comparison Trial: candidate time = (take source time + delta) * rate. Preserve 0/1 changes/keeps pitch. Add 256 for SYNC with zero take pitch or 512 for TRANS at unity rate with source looping respected. Probe 0,0,0,256 or 0,0,0,512 returns 1 when supported. Never saved. 0 or -32768.";
 static void shutdown() {
     if (!registration) return;
     if (auto *s=live.load()) restore(s);

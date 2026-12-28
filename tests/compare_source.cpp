@@ -268,6 +268,66 @@ int main() {
     source->GetSamples(&mb);
     assert(mb.samples_out==4 && std::abs(blockBuf[0]-.5)<1e-9);
 
+    // TRANS must preview the same source phase as applying D_STARTOFFS.
+    // A two-second candidate is high for one second, then silent.
+    static bool loops=true;
+    mix::itemInfo=[](void *p,const char *k)->double {
+        assert(p==&item && std::strcmp(k,"B_LOOPSRC")==0);
+        return loops ? 1. : 0.;
+    };
+    auto checkFrames=[&](double t,double left,double right) {
+        mb.time_s=t; mb.samples_out=0;
+        std::fill_n(blockBuf,8,9.);
+        source->GetSamples(&mb);
+        assert(mb.samples_out==4);
+        for (int i=0;i<8;i++) assert(blockBuf[i]==(i<4 ? left : right));
+    };
+    assert(mix::alignSet(aligned,5000,100000,513)==0);
+    checkFrames(1.995-2./48000,0.,.5); // the seam falls within the block
+    assert(source->GetLength()==2.);
+    assert(mix::alignSet(aligned,-5000,100000,513)==0);
+    checkFrames(.005-2./48000,0.,.5);
+    checkFrames(0.,0.,0.);
+    // A one-frame delta can round either way in the microsecond API.
+    // Do not drop the first audible frame after a wrap in either case.
+    for (int r : {44100,48000,96000}) {
+        mb.samplerate=r;
+        int us=static_cast<int>(std::round(1e6/r));
+        assert(mix::alignSet(aligned,us,100000,513)==0);
+        checkFrames(2.-3./r,0.,.5);
+        assert(mix::alignSet(aligned,-us,100000,513)==0);
+        checkFrames(-1./r,0.,.5);
+    }
+    mb.samplerate=48000;
+    assert(mix::alignSet(0,0,0,512)==1);
+    assert(mix::alignSet(aligned,0,125000,513)==mix::ALIGN_ERROR);
+    loops=false;
+    assert(mix::alignSet(aligned,-5000,100000,513)==0);
+    assert(std::abs(source->GetLength()-2.005)<1e-10);
+    assert(mix::alignSet(aligned,5000,100000,513)==0);
+    assert(std::abs(source->GetLength()-1.995)<1e-10);
+    checkFrames(1.995-2./48000,0.,0.);
+    assert(mix::alignSet(aligned,2000000,100000,513)==mix::ALIGN_ERROR);
+    // An invalid request must not replace a live mapping.
+    assert(std::abs(source->GetLength()-1.995)<1e-10);
+    loops=true;
+    aligned=mix::compare("Pulse",aligned,1);
+    assert(aligned>0 && mix::alignSet(aligned,-2500,100000,513)==0);
+    std::vector<double> cycles(2*2500+2,9.);
+    mb.time_s=0.; mb.samples=cycles.data(); mb.length=2500;
+    source->GetSamples(&mb);
+    assert(mb.samples_out==2500 && cycles[5000]==9. && cycles[5001]==9.);
+    for (int i=0;i<2500;i++) {
+        const double value=(i+960-120)%960<240 ? 1. : 0.;
+        assert(cycles[2*i]==value && cycles[2*i+1]==value);
+    }
+    mb.length=4; mb.samples=blockBuf;
+    mix::itemInfo=nullptr;
+    assert(mix::alignSet(0,0,0,512)==mix::ALIGN_ERROR);
+    assert(mix::alignSet(aligned,0,100000,513)==mix::ALIGN_ERROR);
+    source->SaveState(nullptr); assert(saved=='A');
+    mb.time_s=0.;
+
     // SYNC: 1.25x tempo rate shortens reported length and maps output time.
     int synced=mix::compare("Loud",aligned,1);
     assert(synced>0 && synced!=aligned && alive==1);
