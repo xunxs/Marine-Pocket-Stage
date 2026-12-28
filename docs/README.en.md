@@ -11,6 +11,8 @@
 
 [Day · HOT DEBUT !!!](images/pocket/day.png) · [Night · MIDNIGHT](images/pocket/night.png)
 
+**Local readability preview** · Track names align left in both themes. Mixer titles use centered semibold text. The mixer and portrait panel have larger controls. Choose **Quiet - 静海** in REAPER's layout menu for simpler tracks and faders. Select the default layout to bring back the hearts. The downloads below are for the published release.
+
 ## Choose a package
 
 Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [release page](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.1.0) and choose a ZIP by its filename ending under **Assets**. Use REAPER 7 Universal on Mac.

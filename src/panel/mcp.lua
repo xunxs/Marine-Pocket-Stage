@@ -41,7 +41,9 @@ do
       if choice>1 then r.Main_OnCommand(({0,read,review,auto})[choice],0) end
     end
     function fit:mcp(x,mx,my,click,now)
-      local hot=mx>=x and mx<x+68 and my>=3 and my<24
+      local w=self.portrait and 74 or 68
+      x=x+68-w
+      local hot=mx>=x and mx<x+w and my>=3 and my<24
       if not self.mcpPoll or now>=self.mcpPoll or (hot and click) then
         self.mcpMode,self.mcpPoll=current(),now+.25
       end
@@ -50,10 +52,14 @@ do
       local accent=mode==4 and YELLOW_L or mode==2 and MINT or mode==3 and PINK or mode==5 and CORAL or LAV
       local fill=mode==4 and (hot and YELLOW_L or C(247,206,111)) or night.on and night.key or C(86,62,116)
       local edge=hot and WHITE or accent
-      rect(x+2,5,64,17,edge);rect(x,7,68,13,edge)
-      rect(x+2,6,64,15,fill);rect(x+1,7,66,13,fill)
-      spr(mode==4 and "heart" or "heart_o",x+5,10,1,mode==4 and RASPBERRY or accent)
-      px_c("MCP "..modes[mode],x+39,10,1,ink)
+      rect(x+2,5,w-4,17,edge);rect(x,7,w,13,edge)
+      rect(x+2,6,w-4,15,fill);rect(x+1,7,w-2,13,fill)
+      -- Always show the exact permission mode, even on a narrow dock.
+      local title="MCP "..modes[mode]
+      if not (self.portrait and self:letter(title,x+1,4,w-2,19,10,ink)) then
+        spr(mode==4 and "heart" or "heart_o",x+5,10,1,mode==4 and RASPBERRY or accent)
+        px_c(title,x+39,10,1,ink)
+      end
       if hot and click then
         local labels={"OFF    断开连接","READ   只读","ASK    逐批确认","AUTO   完全授权（仅本次打开的工程）"}
         if mode<=4 then labels[mode]="!"..labels[mode] end

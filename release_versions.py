@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 import re
 
-STAGE_VERSION = "5.1.0"
+STAGE_VERSION = "5.2.0-preview.1"
 MCP_VERSION = "1.2.0"
 ROOT = Path(__file__).resolve().parent
 

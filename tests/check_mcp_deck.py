@@ -99,7 +99,7 @@ if __name__ == "__main__":
         script = Path(tmp) / build_panel.SCRIPT
         entry = "last_draw = reaper.time_precise()\nloop()"
         script.write_text(build_panel.assemble().replace(entry, "_G.H.fit=fit\n"+entry), "utf8")
-        for shape in [None, (672, 410), (799, 400), (912, 480), (926, 260), (1894, 815)]:
+        for shape in [None, (340, 720), (380, 720), (672, 410), (799, 400), (912, 480), (926, 260), (1894, 815)]:
             exercise(script, shape)
         exercise(script, None, wheel=True)
         exercise(script, (926, 260), False)

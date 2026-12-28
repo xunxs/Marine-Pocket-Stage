@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.1.0)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.2.0-preview.1)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -130,6 +130,12 @@ function fit:arrange(ww,hh,dock,ratio)
     table.insert(self.parts,2,{519,0,407,28,0,h,w,h})
   end
   if self.pocket then self:pocketLayout(width,height) end
+  -- In portrait the second ribbon spans the window. Trim its unused source
+  -- margins equally for drawing and input, keeping the 3..23 hit rows.
+  if self.portrait and self.parts[1][3]==513 then
+    local ribbon=self.parts[2]
+    ribbon[2],ribbon[4]=2,23
+  end
   -- Keep the four page keys on the same native-width rail in a short dock
   -- and a portrait window. Only its depth changes, never the page hit map.
   local rack=self.parts[#self.parts]
@@ -602,7 +608,8 @@ function night:switch(x,mx,my,click)
     if not fit:letter("DAY",x+19,5,41,17,10,WHITE) then px("DAY",x+26,10,1,WHITE) end
   else
     circle_fill(x+12,13,4,YELLOW_L);circle_fill(x+14,11,3,c)
-    if not fit:letter("NIGHT",x+19,5,41,17,10,WHITE) then px("NIGHT",x+22,10,1,WHITE) end
+    local left=fit.portrait and 17 or 19
+    if not fit:letter("NIGHT",x+left,5,fit.portrait and 46 or 41,17,10,WHITE) then px("NIGHT",x+22,10,1,WHITE) end
   end
   if hot and click then self:toggle() end
 end
@@ -808,7 +815,7 @@ function canvas:control(now,x,mx,my,click,rclick)
   end
   rect(x,6,82,15,DEEP,hot and 0.74 or 0.56)
   rect(x+1,6,80,1,WHITE,0.65)
-  local tag=self.attached and ("BG 0"..self.art.." "..self.percent[self.level].."%") or "BG OFF"
+  local tag=self.attached and ((fit.portrait and "BG " or "BG 0")..self.art.." "..self.percent[self.level].."%") or "BG OFF"
   if not fit:letter(fit.thinBar and "BG" or tag,x+4,6,64,15,10,WHITE) then px(tag,x+7,10,1,WHITE) end
   rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
 end
@@ -919,7 +926,7 @@ if onMac then
         self:syncMac(now,true)
       end
       local label=self.macError and (self.macImageMissing and "BG FILE?" or "BG WAIT") or
-                  (self.pct==0 and "BG OFF" or (night.on and "BG " or "BG 0"..self.art.." ")..self.pct.."%")
+                  (self.pct==0 and "BG OFF" or (night.on and "BG " or (fit.portrait and "BG " or "BG 0")..self.art.." ")..self.pct.."%")
       rect(x,6,82,15,night.on and night.bg or DEEP,hot and .84 or .62)
       if not (fit.portrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+7,10,1,WHITE) end
       rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
@@ -952,7 +959,7 @@ if onMac then
     end
     rect(x,6,82,15,DEEP,hot and .74 or .56)
     rect(x+1,6,80,1,WHITE,.65)
-    local label="ART 0"..scene_idx.." / 04"
+    local label=fit.portrait and "ART "..scene_idx.."/4" or "ART 0"..scene_idx.." / 04"
     if not (fit.portrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+6,10,1,WHITE) end
     rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
   end
@@ -1496,7 +1503,7 @@ function fit:foldKey(cx,y,mx,my,click,down)
   local base=night.on and LCDBG or INDIGO
   local ink=lit and MINT or PINK_L
   for i=0,3 do
-    local w=44-i*7
+    local w=44-i*(self.portrait and 4 or 7)
     local ty=y+i*6
     rect(cx-w,ty,2*w,6,edge,hot and 1 or .79)
     rect(cx-w+1,ty,2*w-2,5,base,hot and .72 or .93)
@@ -1513,10 +1520,11 @@ function fit:foldKey(cx,y,mx,my,click,down)
     for i=0,4 do
       local dy=lit and 4-i or i
       rect(cx+d*i*2-1,cy-1+dy,3,3,ink)
-      rect(cx+d*i*2-1,cy+5+dy,3,2,ink,.84)
+      if not self.portrait then rect(cx+d*i*2-1,cy+5+dy,3,2,ink,.84) end
     end
   end
-  if not self.thinBar and not self:letter(lit and "BACK" or "TOOLS",cx-25,cy+9,50,11,9,hot and WHITE or ink) then
+  local labelW,labelH=self.portrait and 60 or 50,self.portrait and 17 or 11
+  if not self.thinBar and not self:letter(lit and "BACK" or "TOOLS",cx-labelW//2,cy+14-labelH//2,labelW,labelH,9,hot and WHITE or ink) then
     px_c(lit and "BACK" or "TOOLS",cx,cy+11,1,hot and WHITE or ink)
   end
   if hot then
@@ -1612,7 +1620,7 @@ local function draw_full(now, dt, key_ch)
   if not fit.singlePage or not (fit.mcp and canvas.wheelTheme) then
     px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
     if not fit.singlePage or not (fit.mcp or canvas.wheelTheme) then
-      px("V5.1.0", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+      px("V5.2P1", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
     end
   end
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
@@ -2208,7 +2216,7 @@ local function draw_compact(now, dt, key_ch)
       local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
       px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
       if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
-        px("V5.1.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+        px("V5.2P1", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
       end
     end
   end

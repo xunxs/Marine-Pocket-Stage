@@ -114,6 +114,18 @@ python -m pip install -r requirements-dev.txt
 & $py tests/check_fx_identity.py
 & $py tests/check_sample_controls.py
 python src/theme/build_theme.py
+& $py tests/check_theme_type.py build/theme
+& $py tests/check_quiet_layout.py build/theme
+& $py tests/check_mixer_readability.py build/theme
+& $py tests/check_portrait_readability.py
+```
+
+主题生成到 `build/theme`。核对日夜两份后，同步到 `themes/` 再检查实际打包输入。实机用短轨与展开轨混排，检查中英文轨名、静音与独奏的点击边界。分别切换全局和单面板的 **Quiet - 静海**，确认短轨文字没有压线，切回后原布局恢复。竖屏在有、无 MCP 的情况下都要检查顶栏。模拟缩放与实机结果分开记录。
+
+```powershell
+& $py tests/check_theme_type.py themes
+& $py tests/check_quiet_layout.py themes
+& $py tests/check_mixer_readability.py themes
 ```
 
 测试用 Lua 和模拟的 REAPER 接口运行实际面板逻辑，检查紧凑、宽屏和高停靠区的操作、跨页筛选与多选、乐器筛选、录音保护、采样目录展开、缓存过滤、字号与文件后缀、拖放取消、缩放后的点击位置及 Retina 坐标映射。实际音频、窗口停靠及原生绘制需要在 REAPER 中复核。

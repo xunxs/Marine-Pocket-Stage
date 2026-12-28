@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from check_pocket_top import HOST, PROBE, build_panel, gfx
+from check_mcp_deck import MOCK as MCP
 
 
 # Observe the actual 5x7 strokes. A queued label can still lose its last
@@ -12,6 +13,7 @@ from check_pocket_top import HOST, PROBE, build_panel, gfx
 CAPTURE = PROBE + """
 ;(function(H)
   H.night=night
+  H.canvas=canvas
   H.strip={prev=C_TR_PREV,next=C_TR_NEXT,R=C_TR_ARM,M=C_TR_MUTE,S=C_TR_SOLO,
            fx=C_TR_FX,tap=C_VSTAGE,pan=C_TR_PAN,vol=C_TR_VOL}
   H.caps={}
@@ -206,6 +208,40 @@ def exercise(script):
         print("OK", scale, "gutters, edge clicks, resize during volume drag")
 
 
+def ribbon(script):
+    # Full has a fifth tool on the second row. Validate the actual strokes
+    # after both wrapping and fractional scaling, including every access mode.
+    mock = MOCK + MCP + """
+function reaper.MarineCanvas_Set() return 1 end
+function reaper.MarineDeck_Wheel(mode) return mode end
+"""
+    with patch.object(gfx, "MOCK_LUA", gfx.MOCK_LUA + mock):
+        p = gfx.PanelPreview(str(script), scale=1, dock_size=(340, 720), auto_dock=False)
+    h = p.H
+    h.root = str(script.parent)
+    for width, scale in ((340, 1), (340, 1.25), (380, 1), (380, 1.5), (380, 1.75), (380, 2)):
+        p.rt.globals().gfx.ext_retina = scale
+        p.resize(round(width*scale), round(720*scale))
+        for mode, label in enumerate(("OFF", "READ", "ASK", "AUTO", "LOST"), 1):
+            h.mode = mode
+            dark = mode % 2
+            h.theme = "MarinePocketStage" + ("_Night" if dark else "") + ".ReaperThemeZip"
+            p.step(.35)
+            h.canvas.wheelMode = (mode-1) % 3
+            p.step(.32)
+            assert not h.err and h.fit.portrait and h.fit.mcpMode == mode
+            ink = {v[1]: tuple(v[i] for i in range(2, 6)) for v in h.ink.values()}
+            labels = ("MCP " + label, ("WHEEL", "PRECISE", "FLOW")[(mode-1) % 3],
+                      "DAY" if dark else "NIGHT", "BG 10%" if dark else "BG 1 28%", "DECK")
+            right = 0
+            for name in labels:
+                x, y, r, b = ink[name]
+                assert right < x < r <= p.win_w and b-y >= int(9*scale), (width, scale, name, ink)
+                right = r
+            assert ink["TOOLS"][3] - ink["TOOLS"][1] >= int(9*scale)
+    print("OK portrait ribbon, five MCP modes and WHEEL labels")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         script = Path(tmp) / build_panel.SCRIPT
@@ -214,3 +250,4 @@ if __name__ == "__main__":
         assert entry in code
         script.write_text(code.replace(entry, CAPTURE + entry), encoding="utf8")
         exercise(script)
+        ribbon(script)

@@ -38,10 +38,13 @@ do
     local edge=hot and night.berry or accent
     rect(x+2,5,64,17,edge);rect(x,7,68,13,edge)
     rect(x+2,6,64,15,fill);rect(x+1,7,66,13,fill)
-    rect(x+6,8,5,11,accent);rect(x+5,9,7,9,accent)
-    rect(x+6,10,5,7,fill);rect(x+8,10,1,3,WHITE)
+    local full=fit.portrait and mode==1
+    if not full then
+      rect(x+6,8,5,11,accent);rect(x+5,9,7,9,accent)
+      rect(x+6,10,5,7,fill);rect(x+8,10,1,3,WHITE)
+    end
     local text=fit.thinBar and ({"WHL","PRE","FLW"})[mode+1] or names[mode+1]
-    if not fit:letter(text,x+15,5,50,17,10,WHITE) then px_c(text,x+39,10,1,WHITE) end
+    if not fit:letter(text,x+(full and 2 or 15),5,full and 64 or 50,17,10,WHITE) then px_c(text,x+39,10,1,WHITE) end
     if hot and right then apply(self,0,true)
     elseif hot and click then
       local menu={table.unpack(labels)}
