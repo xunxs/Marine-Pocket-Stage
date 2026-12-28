@@ -35,6 +35,22 @@
 - `ITEM_OVERLAP`　用 `marine_timeline_get` 的 `view=items` 查看目标轨已有片段，再检查同一批尚未写入的片段。按操作使用的毫秒或 tick 核对区间。若符合原编辑意图，可让后一片段从前一片段结束处开始，再重新预览。
 - `DUPLICATE_OPERATION`　检查同批里是否对同一目标重复操作或提出了互斥的修改。例如同一参数写了两次，或既调轨道音量又写该轨音量包络。确认意图后再整理批次并预览。两个值冲突时不要自行选用最后一个。
 
+## 读取当前选择、光标和 FX
+
+`marine_project_get({"context":["selected_items","time_selection"]})` 可在 READ 下取得当前选中的片段和时间选区。按需组合下表中的任意几项，列表非空、名称不重复。可同时传 `definitions` 和 `full`。省略 `context` 时不附带这些数据，单独传 `full:true` 可从 `features` 的 `project.context` 判断是否支持。旧宿主可能返回 `PROJECT_CONTEXT_UNAVAILABLE`，不能据此认为没有选中对象。
+
+| 请求项 | 同名的 `context` 字段 |
+| --- | --- |
+| `time_selection`、`loop_range` | 各自的 `start_seconds`、`end_seconds`。`active` 表示区间长度大于零，不能据此判断循环播放开关。 |
+| `edit_cursor`、`play_cursor` | 各自的 `position_seconds` 和 `position_qn`（四分音符）。播放光标的 `state` 为 `playing`、`paused` 或 `stopped`。停止时只返回状态。录音另看工程的 `recording`。 |
+| `selected_tracks` | `rows` 最多 256 行，每行有 `track_ref` 和 `number`。普通轨从 1 起。主轨为 `"master"` 和 0，仅可用它查询主轨 FX 树。 |
+| `selected_items` | `rows` 最多 128 行，每行有 `track_ref` 和 `item_ref`。可用片段引用查 MIDI，或用轨道引用查 `marine_timeline_get` 的 `items` 页并按片段引用核对内容及 `item_version`。 |
+| `focused_fx`、`last_touched_param` | 分别查询当前焦点和最近触碰的参数。`state="ok"` 时有 `track_ref`、`fx_ref`，嵌套实例另有 `parent_fx_ref`。触参另有从 0 起的 `index`、当前 `value_normalized`。普通轨参数身份可核对时才有 `param_ref`。 |
+
+两个选择列表都报告 `total` 和 `truncated`。未选中时 `total=0`、`rows=[]`。截断时只返回前述上限内的对象，不能作为完整名单。两项 FX 读取只检查对应的链，在一次请求内共用 512 个节点的预算。宿主未报告对象时返回 `state="none"`，窗口仍开但已失焦为 `unfocused`，无法核实为 `unavailable`。`unsupported` 的 `kind` 区分 `take`、`input` 和 `monitoring`，不提供普通轨 FX 引用。
+
+这些读数反映请求当时的界面。`revision` 未变时，选择、光标和焦点仍可能变化。需要当前状态时重新查询。引用方便核对对象，不会把选中、聚焦或触碰变成写入授权。预览仍需显式指定目标，参数能否写入请查 `marine_fx_list`。
+
 ## 统一提交，按需了解
 
 新生成的 JSON 和 TOML 在末尾的 `--profile` 和路径之前带 `--on-demand`。客户端条目中加上这个参数并重新加载，预览工具会列出全部操作名，省略详细参数。移除它并重新加载即可恢复完整目录。两种连接共用同一预览、校验与授权。

@@ -29,6 +29,17 @@ Use the **Full root** or **AddOn’s installed `Scripts/MarineMCP`** for setup, 
 
 In READ mode, `marine_audio_measure` measures media before track effects and the fader. Each of up to four tracks has its own 300 ms read budget. Check `valid`, `state` and `reason` in `audio.stems` in request order. If `audio.partial` is true, `audio.failures` maps every failed track reference to its reason. Only the subset in `audio.retryable_track_refs` is eligible for retry. Empty windows and MIDI before the instrument are excluded from the error count. Only `silent` confirms all samples in this window were zero. To hear the instrument or effects, request an authorized [single listen](#listen-once) or a comparison with `scope.render`.
 
+## Read the current selection, cursors and FX
+
+With `project.context` in the full project reply’s `features`, try `marine_project_get({"context":["selected_items","time_selection"]})` in READ. Choose any nonempty subset below without duplicates. Combine it with `definitions` or `full` as needed. Only requested fields appear under `context`. A missing feature or `PROJECT_CONTEXT_UNAVAILABLE` means the selection is unknown.
+
+- `time_selection` and `loop_range` give independent `start_seconds` and `end_seconds`. An `active` range has positive length regardless of the repeat switch.
+- `edit_cursor` and `play_cursor` give `position_seconds` and `position_qn` (quarter notes). Playback reports `state` as `playing`, `paused` or `stopped`. A stopped play cursor has no position. Check the project’s `recording` separately.
+- `selected_tracks` and `selected_items` include `total`, `truncated` and `rows`. Zero selected gives an empty array. At most 256 tracks and 128 items are returned. Each row has `track_ref` plus a track `number` or an `item_ref`. Track numbers start at 1. The master uses `"master"` and 0 for read-only FX tree lookup. Match items by reference in `marine_timeline_get` for details and versions.
+- `focused_fx` and `last_touched_param` report separate observations. With `state="ok"`, read `track_ref`, `fx_ref` and, for nested FX, `parent_fx_ref`. The touched parameter includes zero-based `index`, current `value_normalized` and, for identifiable ordinary track parameters, `param_ref`. Check writability in `marine_fx_list`. The queried chains share its 512-node budget. Other states are `none` (no host result), `unfocused` (still open), `unavailable` and `unsupported` (kind `take`, `input` or `monitoring`).
+
+Refresh when current UI state matters, even at the same `revision`. Selection, focus and parameter touches grant no permissions. Edits still require explicit targets.
+
 ## Read several MIDI clips
 
 With the `midi.batch` feature, call `marine_timeline_get` with `project_ref`, 1–16 distinct `item_refs` and `view="notes"` or `"cc"`. Use `full=true` for source PPQ, project seconds/QN, and each event’s `channel`, `muted` and `selected` state. This works for single items too. Compact events omit false mute flags and notes can omit channel 1. A missing selection flag means unknown. Request `note_refs=true` for edit identities. Notes also support channel and PPQ filters. READ is sufficient.

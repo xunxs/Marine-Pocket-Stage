@@ -386,10 +386,14 @@ def tool(name, description, props, required=(), *, writes=False, **schema):
 PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "pattern": "^r[0-9]{1,12}$"}}
 PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
+CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
+           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param"]
 
 TOOLS = [
     tool("marine_project_get", "Check binding, permissions, transport, tempo, meter and length. saved means the project has a file path. "
          "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {
+             "context": {**array({"enum": CONTEXT}, len(CONTEXT)), "uniqueItems": True,
+                         "description": "Fresh project.context snapshot. Check truncated on selections. No implicit edit targets."},
              "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 2), "uniqueItems": True,
                              "description": "Any preview op names, 'listen' or 'scope'."}
          }),
@@ -1120,7 +1124,11 @@ def _request(bridge, name, args, full, deadline=None):
             if key not in ("scope", "listen") and key not in OPERATIONS:
                 return {"error": "INVALID_ARGUMENTS", "path": ["definitions", i],
                         "reason": "Use a listed preview op name, 'listen' or 'scope'."}
-        result = bridge.query("project")
+        context = args.get("context")
+        if "context" in args and (not isinstance(context, list) or not 1 <= len(context) <= len(CONTEXT)
+                                  or any(k not in CONTEXT for k in context) or len(set(context)) != len(context)):
+            return {"error": "INVALID_ARGUMENTS", "path": ["context"]}
+        result = bridge.query("project " + ",".join(context) if context else "project")
         if "error" in result:
             hint = {
                 "NOT_BOUND": "Open the matching REAPER profile, select the target project and choose MCP READ in Pocket Stage. Then retry marine_project_get.",
@@ -1134,6 +1142,13 @@ def _request(bridge, name, args, full, deadline=None):
             if hint:
                 result["next_step"] = hint
         else:
+            # Earlier dispatchers silently discard arguments to project.
+            if context:
+                if "project.context" not in result.get("features", ()):
+                    return {"error": "PROJECT_CONTEXT_UNAVAILABLE",
+                            "next_step": "Check project.context in full=true features. Use matching host and server builds."}
+                if not isinstance(result.get("context"), dict) or result["context"].keys() != set(context):
+                    return {"error": "INVALID_RESPONSE"}
             result.pop("host_ticks", None)
             if names:
                 result["definitions"] = {key: definition(key) for key in names}

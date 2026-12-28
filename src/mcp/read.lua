@@ -154,11 +154,14 @@ local function read()
       "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest","midi.note_channels","midi.project_time","midi.batch",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
+    if a[6]=="context" then result.features[#result.features+1]="project.context" end
     result.track_count=count
     result.playing=(state&1)~=0
     result.paused=(state&2)~=0
     result.recording=(state&4)~=0
-    result.position_seconds=result.playing and r.GetPlayPosition() or r.GetCursorPosition()
+    if result.playing then result.position_seconds=r.GetPlayPosition()
+    else result.position_seconds=r.GetCursorPosition() end
+    requireThat(type(result.position_seconds)=="number" and math.abs(result.position_seconds)<math.huge,"READ_UNAVAILABLE")
     local num,den,bpm=r.TimeMap_GetTimeSigAtTime(proj,result.position_seconds)
     result.time_signature={numerator=num,denominator=den}
     result.tempo_bpm=bpm
@@ -167,7 +170,7 @@ local function read()
     result.host_ticks=ticks
     result.read_only=a[4]~="reviewed"
     result.reaper_version=r.GetAppVersion()
-    return result
+    if not a[7] then return result end
   end
 
   local rows=array()
@@ -234,6 +237,9 @@ local function read()
 --@@FX@@
 --@@TEMPO@@
 --@@TIMELINE@@
+    if op=="project" then
+--@@CONTEXT@@
+    end
 --@@ENVELOPES@@
     if op=="preview" or op=="batch" or op=="prepare" or op=="verify" or op=="commit"
       or op=="begin" or op=="trial" or op=="choose" then

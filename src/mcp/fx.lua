@@ -63,6 +63,9 @@ end
 
 -- Per-Action FX lookup. Never cache a host index across requests.
 local trees,sampler={}
+local function fxPrefix(id)
+  return (id=="master" and "m_"..key:sub(1,12) or id).."_fx_"
+end
 local function fxTree(t,inspect,master)
   if trees[t] then
     if inspect then for _,node in ipairs(trees[t].order) do inspect(node,node.kids and #node.kids) end end
@@ -71,7 +74,7 @@ local function fxTree(t,inspect,master)
   local s={tr=t,byRef={}}
   reader.readFx(s,budget,inspect)
   budget=budget-#s.order
-  local prefix=(master and "m_"..key:sub(1,12) or ref(t)).."_fx_"
+  local prefix=fxPrefix(master and "master" or ref(t))
   for _,n in ipairs(s.order) do
     -- RS5k derives this title from the loaded filename and can even cut a
     -- UTF-8 character in half. Only the verified slot may report that name.
@@ -324,6 +327,10 @@ local function inspectSteps(t,n,k,row,readback)
   end
   row.writable_enum=true
 end
+local function paramRef(n,k,binding)
+  local h=fold(fold(fold(fold(5381,n.ref),n.ident),binding.key),binding.name)
+  return "k"..k.."_"..string.format("%016x",h)
+end
 local function parameter(t,n,k,readback)
   local binding=reader.fxBinding(t,n,k)
   local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
@@ -344,8 +351,7 @@ local function parameter(t,n,k,readback)
   if not binding then
     row.blocked_reason="PARAM_ID_UNAVAILABLE"
   else
-    local h=fold(fold(fold(fold(5381,n.ref),n.ident),binding.key),binding.name)
-    row.param_ref="k"..k.."_"..string.format("%016x",h)
+    row.param_ref=paramRef(n,k,binding)
     if k==r.TrackFX_GetParamFromIdent(t,n.idx,":bypass") then row.blocked_reason="USE_FX_BYPASS"
     elseif k==r.TrackFX_GetParamFromIdent(t,n.idx,":delta") or n.kind=="trim"
         or (n.kids and k~=r.TrackFX_GetParamFromIdent(t,n.idx,":wet")) then

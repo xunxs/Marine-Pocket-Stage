@@ -510,7 +510,12 @@ static std::string handle(const std::string &cmd,ULONG caller){
     auto verb=cmd.substr(0,pos);
     auto args=pos==std::string::npos ? std::string() : cmd.substr(pos+1);
     if(verb=="project"){
-        auto reply=invokeLua(std::string(reviewed ? "project reviewed" : "project read")+(audioReady ? " pcm" : ""));
+        // Only the host supplies permissions, audio availability and support for context.
+        if(args.find(' ')!=args.npos)return R"({"error":"BAD_QUERY"})";
+        std::string query=reviewed ? "project reviewed" : "project read";
+        query+=audioReady ? " pcm context" : " - context";
+        if(!args.empty())query+=" "+args;
+        auto reply=invokeLua(query);
         return autoApprove ? extend(reply,R"("auto_approve":true)") : reply;
     }
     // Single listens are collected by apply only. Ordinary rounds remain replayable.
