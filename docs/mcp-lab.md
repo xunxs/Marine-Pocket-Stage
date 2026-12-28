@@ -159,13 +159,13 @@
 - `project.initialize` 须单独预览。仅允许停止且没有轨道、标记、区域或速度变更的空工程。设置 `tempo_bpm`（20 到 400）、`numerator` 和 `denominator`（默认 4/4）。`region.add` 接收 `name`、`start_ms`、`end_ms` 和可选的 `color_rgb`，可批量标注结构。
 
 - `track.create` 可以传六位十六进制 `color_rgb`。配置 `parent_local_ref` 时，在同一个纯建轨批次中先建父轨，子树连续排列。宿主计算并闭合文件夹层级，回读实际父轨。不能借此重排工程原有轨道。
-- `item.insert_audio` 用 `start_ms` 定位。先将可信的单声道或立体声 WAV 放在已保存工程旁的 `Media` 目录中。文件名限 1 到 80 个英文字母、数字、下划线或短横线加 `.wav`。不接受路径。临写时核对文件位置、大小、格式、时长和首尾数据摘要。该检查无法发现只发生在大文件中段的等长替换。预览和执行期间请保持素材不变。
-- `item.insert_midi` 的 `start_tick` 从工程起点算，`notes[].tick` 从片段起点算。每四分音符 960 tick，单片段长度上限 100000000 tick，整批最多 8192 个音符。写入通道 1，逐音核验音高、起止和力度。禁止越界或同音高重叠。两类片段遇到已有片段或同批片段时间冲突会返回 `ITEM_OVERLAP`。
+- `item.insert_audio` 用 `start_ms` 定位。先将可信的单声道或立体声 WAV 放在已保存工程旁的 `Media` 目录中。用 `file` 指定[相对路径](mcp-primitives.md#自带采样器的-wav-和键区)，例如 `鼓组/Kit A/Kick 01.wav`。不接受工程外文件和采样器额外目录。预览和执行核对文件身份、完整内容及音源信息，成功后核对 `verified` 中的文件名与 SHA-256。扫描预算为 500 ms（`limits.media_scan_ms`）。遇到 `MEDIA_SCAN_LIMIT` 可减少一批中不同文件的数量。单件过大也可能被拒绝。
+- `item.insert_midi` 的 `start_tick` 从工程起点算，`notes[].tick` 从片段起点算。每四分音符 960 tick，单片段长度上限 100000000 tick，整批最多 8192 个音符。可逐音指定 `notes[].channel`，取值 1 到 16，省略为 1。逐音核验通道、音高、起止和力度。禁止越界或同通道同音高重叠。两类片段遇到已有片段或同批片段时间冲突会返回 `ITEM_OVERLAP`。
 - 可用 [已扫描插件引用](mcp-primitives.md) 加载 VST 或 VST3。原有 `fx.add` 仍可用短名追加 REAPER 自带的 ReaEQ、ReaComp、ReaLimit、ReaDelay、ReaVerbate、ReaSynth 或 ReaGate。检查实际插件路径、实例 GUID 和在线状态。返回的 `fx_ref` 可用于 `marine_fx_list`，再用 `fx.set_param` 调节。确认对话框会列出轨道、插件或片段摘要。
 - `marine_timeline_get` 的普通片段列表已含 `item_ref` 和 `item_version`，可直接预览 `item.edit`。需要核对音频源起点和源长、速率、保调、淡变及伸缩标记数时，传 `full=true`。可修改 `name`、`muted`、`gain_db`（−96 到 +12 dB）、`start_ms` 或从右边裁短 `length_ms`。执行后复用回读的新版本。锁定、分组、多 take 或已变更的片段会被拒绝。
 - 音频可在同一条 `item.edit` 中任选 `source_offset_ms`（从源文件头算起）、`play_rate`（0.01 到 100 倍）、`fade_in_ms` 和 `fade_out_ms`。四项都可用小数。`start_ms`、`length_ms` 和手动淡变用工程毫秒。改速保留片长及 `preserve_pitch` 开关，关时音高会随速率变化。例：源起点 100 ms、2 倍、片长 200 ms 读取源的 [100, 500) ms。需满足 `source_offset_ms + length_ms × play_rate ≤ source_length_ms`，可明确右裁以适配。
 - 两端淡变总长不得超过片长，设 0 清除，省略保持原值。`fade_in_shape`、`fade_out_shape` 是宿主形状编号，`fade_in_curve`、`fade_out_curve` 是曲线方向值，均保留。上述四项限已保存工程 Media 内经采样检查的 WAV，单文件最多 16 MiB，同批不同文件合计最多 32 MiB。片段不重叠、不开源循环（`looped`），无伸缩标记，且两端自动淡变（`auto_fade_in_ms`、`auto_fade_out_ms`）均未生效。可与其他片段和轨道操作同批预览，按原键查询执行结果。
-- `item.replace_midi` 用同一对引用和 `notes` 替换片段内的**全部音符**，新音符只写通道 1，保留 CC、文本等非音符事件。多通道原谱请先确认意图。共享池、循环、外部 MIDI、偏移或变速源不开放此操作。
+- `item.replace_midi` 用同一对引用和 `notes` 替换片段内的**全部音符**，每个音符都可指定 `channel`，保留 CC、文本等非音符事件。省略通道按 1 重建，多通道原谱请明确提供各音符通道。共享池、循环、外部 MIDI、偏移或变速源不开放此操作。
 - 所有工程编辑共用预览、临写核验、回读、逆序补偿与一次撤销。MCP 不接收任意文件路径、脚本或动作编号。
 
 例如，在一次普通批次里新建合成器轨，放入一小节的 MIDI 片段。
@@ -302,7 +302,9 @@ result = await run_listen_adjust(
 
 如果模型服务返回结构化 JSON 之外的内容，适配层会拒绝该轮。只有文本结果时只报告测得的指标，不能声称模型听过处理后的声音。测试 `tests/check_audio_agent.py` 会用真实 WAV 验证 HTTP 音频块、命令适配和 MCP WAV 到反馈再到候选的闭环，不需要任何 API 密钥。
 
-**授权与信号位置。** 仍然通过 `marine_changes_preview` 创建任务，`scope.render.position` 决定测量位置。同一任务内使用同一份快照、时段和输出点。
+只想听某个位置的短片段，可直接[预览单次试听](mcp-primitives.md#单次试听)。以下是多轮比较接口。
+
+**授权与信号位置。** 通过 `marine_changes_preview` 创建比较任务，`scope.render.position` 决定测量位置。同一任务内使用同一份快照、时段和输出点。
 
 | 请求 | 实际音频来源 |
 | --- | --- |

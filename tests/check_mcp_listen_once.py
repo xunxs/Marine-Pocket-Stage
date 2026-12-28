@@ -129,6 +129,9 @@ async def guards():
                 dict(READY, audio=dict(AUDIO, duration_ms=2251)), dict(READY, listen_once=False)):
         assert (await server._deliver_listen(b, REQUEST, bad))["error"] == "INVALID_RESPONSE"
     assert not b.calls
+    manual = TestHost()
+    closed = server.invoke(manual, "marine_changes_apply", dict(REQUEST, select_round=0))
+    assert closed == DONE and manual.calls == [f"select {PLAN} listen1 0"]
     assert server.listen(b, dict(REQUEST, round=0))["error"] == "AUDIO_NOT_AUTHORIZED"
     assert b.calls.pop() == f"clipbin {PLAN} listen1 0 0"
     with patch.object(b, "query", return_value={"error": "BAD_QUERY"}) as probe:

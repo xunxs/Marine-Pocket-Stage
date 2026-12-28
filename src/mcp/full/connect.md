@@ -11,7 +11,7 @@ Use this folder when the user requests a connection. Preserve other client setti
 
 ## Operations
 
-New configurations use `--on-demand`. Keep it before `--profile PATH`. Omitting the flag restores the full catalog. If needed, include `{"definitions":["track.rename","scope"]}` in a project query. Any mix of registered operations can be looked up together. Known formats go directly to `marine_changes_preview`.
+New configurations use `--on-demand`. Keep it before `--profile PATH`. Omitting the flag restores the full catalog. If needed, include `{"definitions":["track.rename","scope"]}` in a project query. Any mix of registered operations can be looked up together. Known formats go directly to `marine_changes_preview`. For one short clip use `listen` with a signal position and time window. Sharing requires explicit authorization.
 
 For edits, let the user choose ASK and reconnect. Preview the requested changes together. Apply only the approved scope with the original `plan_id` and one stable `idempotency_key`. For a pending or uncertain apply, check `marine_changes_status` with that key. Honor `retry_after_ms`. Never submit a new write to obtain a reply. `"full":true` gives more readback detail. Curves over 256 points return a summary even in full mode. Page through the envelope for individual points. See `MCP.txt` for controls, permissions and recovery.
 

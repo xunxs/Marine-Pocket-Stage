@@ -27,19 +27,31 @@ Use the **Full root** or **AddOn’s installed `Scripts/MarineMCP`** for setup, 
 
 ## Check an audio reading
 
-In READ mode, `marine_audio_measure` measures media before track effects and the fader. Up to four tracks share a 300 ms read budget. Even when the call succeeds, check `valid`, `state` and `reason` for each entry in `audio.stems`. Retry only the affected tracks after a `READ_TIMEOUT`. A failed read tells you nothing about silence. `MIDI_BEFORE_INSTRUMENT` means the measurement point precedes the instrument. To hear the instrument or effects, request an authorized render with `scope.render`.
+In READ mode, `marine_audio_measure` measures media before track effects and the fader. Up to four tracks share a 300 ms read budget. Even when the call succeeds, check `valid`, `state` and `reason` for each entry in `audio.stems`. Retry only the affected tracks after a `READ_TIMEOUT`. A failed read tells you nothing about silence. `MIDI_BEFORE_INSTRUMENT` means the measurement point precedes the instrument. To hear the instrument or effects, request an authorized [single listen](#listen-once) or a comparison with `scope.render`.
 
 ## Preview and review
 
 READ permits previews without executable plans. For edits choose **ASK**. Without the panel, repeat the binding action to disconnect, then run `MARINE MCP: Bind current project for reviewed changes / disconnect`. When switching between READ and write access, reconnect and refresh references.
 
-With current references, preview mixed operations directly via `marine_changes_preview`. For details, pass one, several or all listed operation names to `marine_project_get`, optionally including `scope`. Try `{"definitions":["track.rename","track.set_gain"]}`.
+With current references, preview mixed operations directly via `marine_changes_preview`. For details, pass one, several or all listed operation names to `marine_project_get`, optionally including `listen` or `scope`. The `catalog_mode` field in a full project reply shows the server’s current catalog. A full reply alone does not fetch definitions. Try `{"definitions":["track.rename","track.set_gain"]}`.
 
 > Preview renaming Room to Ambience and lowering its fader by 2 dB. Ask if multiple tracks match.
 
 For review in ASK, submit the preview’s `plan_id` and a unique `idempotency_key` once via `marine_changes_apply`. Stay connected. Check the project, bridge PID and changes in REAPER. **应用这批修改** approves edits, **授权此范围** authorizes a scope, **生成本地文件** creates files and **授权并允许发送音频** allows audio sharing. Decline with **拒绝** or close the pending prompt.
 
 **AUTO** preapproves validated edits, renders and WAV requests for all clients on this project binding. Pending reviews remain open. Returning to ASK stops active automatic tasks.
+
+When inserting or replacing all MIDI notes, set each note’s `channel` from 1 to 16. Omitting it writes channel 1, even when replacing a multichannel part. To change a single note, use a local note edit. For `item.insert_audio`, give a path relative to a saved project's `Media` folder, such as `鼓组/Kit A/Kick 01.wav`. Extra sampler folders remain sampler-only.
+
+## Listen once
+
+For two seconds from the master, pass this to `marine_changes_preview` with your current project reference.
+
+```json
+{"project_ref":"<project_ref>","listen":{"position":"master","start_ms":0,"duration_ms":2000}}
+```
+
+Submit the plan in ASK or AUTO as above. By default the WAV stays in REAPER. Use **播放片段** to play locally and **结束试听** to close. To receive a WAV in the apply reply, put `"recipient":"mcp_client"` inside `listen` before review. With permission, a normal apply delivers the clip once and closes the task. An explicit `select_round:0` closes it without delivering audio. Status and replays carry no audio. If approval or rendering is still pending, follow `next_step` with the same plan and key. If a reply is lost, check status first. For a track, use `post_fx` or `post_fader` and its `track_ref`. For a multi-round comparison, send `operations` and `scope` together and omit `listen`.
 
 ## Extra sampler folder
 

@@ -491,7 +491,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     }, ["project_ref"], **PLAN_FORM)
 
 REVIEW_TOOLS = [
-    tool("marine_audio_listen", "Fetch the authorized stereo WAV from an active REAPER render. "
+    tool("marine_audio_listen", "Fetch a WAV from an active comparison. For single listens use apply. "
          "Requires scope.render.recipient=mcp_client approved in REAPER. Round 0 is the baseline, "
          "otherwise request the latest completed round. For level A/B fetch both at the same paired_round or account for monitor_gain_db.", {
              "plan_id": PLAN, "idempotency_key": KEY, "round": {**ROUND, "minimum": 0}
@@ -500,7 +500,8 @@ REVIEW_TOOLS = [
          "If a reply is lost, query marine_changes_status with the original key and match plan_id before continuing. "
          "Check marine_changes_status (optional wait_ms) for awaiting_confirmation, running (including plug-in loading) or rendering. "
          "When a rendering response includes retry_after_ms, wait at least that long before polling again. "
-         "File plans finish as exported. For authorized or candidate, pass just one of proposal (rounds from 1, "
+         "For listen, follow next_step. Only apply can return its authorized WAV. File plans finish as exported. "
+         "For authorized or candidate comparisons, pass just one of proposal (rounds from 1, "
          "values in range order), select_round (0 keeps original) or stop (cancel). Only REAPER users can enable auto-approval.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
              "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],
@@ -1116,6 +1117,9 @@ def _request(bridge, name, args, full, deadline=None):
         data = bridge.query(cmd) if deadline is None else bridge.query(cmd, deadline=deadline)
         if apply:
             data = _settle_short_apply(bridge, data, key)
+            if "select_round" in extra:
+                # An explicit choice closes the comparison without collecting a WAV.
+                data.pop("closed_now", None)
             if "proposal" in extra:
                 data = _proposal_refusal(bridge, data, args["plan_id"], key)
             if data.get("plan_id") and data["plan_id"] != args["plan_id"] and not data.get("next_step"):

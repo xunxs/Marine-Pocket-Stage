@@ -59,6 +59,8 @@ On Windows x64, start with read-only access. With Full, run `Setup_MCP.cmd` from
 
 Try asking for the project tempo, time signature and track count. To review edits, switch to **ASK**, reconnect your client and inspect the preview before approving it. Hiding the panel leaves access active. Select **OFF** to disconnect and cancel pending or running tasks. A client may forward project data to a cloud model.
 
+Set a channel per note when creating or replacing a MIDI part, or insert a WAV from a subfolder of the project’s `Media` directory. To [hear one short passage](mcp.en.md#listen-once), specify a time window and a signal point. Audio stays local unless sharing is requested and authorized.
+
 [Connection and recovery](mcp.en.md) · [Design principles in Chinese](mcp-architecture.md#三条设计哲学) · [Report a problem](https://github.com/xunxs/Marine-Pocket-Stage/issues)
 
 MARINE is an unofficial DJMAX RESPECT V fan project. Original project code is [MIT licensed](../LICENSE). Artwork, characters, screenshots and other assets have [separate terms](../NOTICE.md).

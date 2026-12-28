@@ -39,7 +39,7 @@
 
 新生成的 JSON 和 TOML 在末尾的 `--profile` 和路径之前带 `--on-demand`。客户端条目中加上这个参数并重新加载，预览工具会列出全部操作名，省略详细参数。移除它并重新加载即可恢复完整目录。两种连接共用同一预览、校验与授权。
 
-知道格式和当前引用就能直接预览混合计划。提交时仍按当前权限处理，ASK 需要用户在 REAPER 确认。需要参数时，可在任何一次读工程时调用 `marine_project_get({"definitions":["track.rename","scope"]})`。返回的 `definitions` 按名称给出能独立校验的 JSON Schema。可单查 `scope`、任意几项或一次列全。列表非空，名称不能重复。省略列表只读工程，`full` 单独控制工程详情。查询不改变后续可用的操作或权限。
+知道格式和当前引用就能直接预览混合计划。提交时仍按当前权限处理，ASK 需要用户在 REAPER 确认。需要参数时，可在任何一次读工程时调用 `marine_project_get({"definitions":["track.rename","scope"]})`。返回的 `definitions` 按名称给出能独立校验的 JSON Schema。可单查 `listen` 或 `scope`，也能合查任意几项或一次列全。列表非空，名称不能重复。省略列表只读工程。`full:true` 会带上当前服务的 `catalog_mode`（`on_demand` 或 `full`），不会自动返回定义。查询不改变后续可用的操作或权限。
 
 预览错误的 `path` 从 0 计数，`operation_index` 从 1 计数。明确拒绝时看 `reason` 和 `next_step`。若预览丢答，计划是否登记未知，此时还没有执行键。执行结果不明时只按原键查状态。
 
@@ -84,11 +84,29 @@
 
 用原键查询 `marine_changes_status` 默认立即读一次。可加 `"wait_ms":5000`（整数 0 至 10000，0 同省略）。首次读到 `awaiting_confirmation`、`running` 或 `rendering` 时，在预算内等一次状态、阶段或轮号变化。正预算回复的 `status_elapsed_ms` 只计服务端本次查询和等待。按 `retry_after_ms` 至少等足再查，预算不够下一次查询会提前返回。宿主忙或失联时结果仍可能未知，请用原键核对 `plan_id` 并回读现场，勿重提写入。
 
-只听一次可用空操作、`max_rounds:0` 和 `compare_only`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可复取基线和最新完成轮，按 `paired_round` 与 `monitor_gain_db` 核对配对。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
+沿用比较接口时，空操作要求 `max_rounds:0`、`delivery:"compare_only"` 和明确的 `scope.render.position`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可复取基线和最新完成轮，按 `paired_round` 与 `monitor_gain_db` 核对配对。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
 
 输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。连续参数的 `value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
 
 `max_rounds` 是上限。每轮比较 `audio.candidate` 与 `audio.baseline`，达到用户的目标即可 `select_round` 结束，不必跑满。比如目标为 RMS 增加 3 dB，第一轮测得差值已在容差内即可选第 1 轮。`compare_only` 保留原工程，`apply_selected` 才提交选中结果，`select_round=0` 保留基线。峰值和 RMS 不能代表听感。
+
+### 单次试听
+
+只听工程开头两秒，可向 `marine_changes_preview` 传入下列内容。请使用本次连接的 `project_ref`。
+
+```json
+{
+  "project_ref": "<project_ref>",
+  "listen": {"position":"master","start_ms":0,"duration_ms":2000}
+}
+```
+
+- `master` 取主控。单轨或总线可选 `post_fx`（推子前）或 `post_fader`（推子后），同时给出 `track_ref`。时长 20 至 4000 ms。可用 `pre_roll_ms` 在副本预热，最多为 4000 和 `start_ms` 中较小的值。预热不计入测量和交付。
+- 默认 `recipient:"local"`，只回传指标。授权后在 REAPER 的任务窗口点 **播放片段**，听完点 **结束试听**。请先调低监听音量。要把片段发给客户端，预览前在 `listen` 里写 `"recipient":"mcp_client"`。客户端可能将音频交给云端服务。
+- 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。ASK 等待确认，AUTO 沿用当前绑定的授权。若审批或渲染仍在进行，按 `next_step` 用原计划原键继续。丢答先查原键状态。READ 只能预览。
+- 授权分享后，用原计划和原键继续执行。普通 `apply` 取片并关闭任务时会附上 WAV。显式提交 `select_round:0` 只结束任务，不取音频。查状态、重放及 `marine_audio_listen` 均不能再次领取这份片段。结束后丢失的 WAV 需重新预览。拿到指标或收到文件都不能证明模型已经听过音频。
+
+`listen` 单独使用，不与 `operations` 或 `scope` 混用。需要对比和试调时，仍可用上面的多轮接口。
 
 ### 按名称查找插件参数
 
@@ -268,7 +286,7 @@ asyncio.run(main())
 
 每次绑定最多共享一处，工程根、工程外及 `Media` 目录树不可选。所选目录自身的相对路径最多 256 个 UTF-8 字节，各段沿用下列字符规则。重选同一路径也会产生新引用。停止、切换、断开、重开或检测到工程文件或目录对象被替换时旧许可失效。保存时若宿主替换了工程文件，也需重新选择。收到 `SAMPLE_ROOT_UNAVAILABLE` 时核对当前许可，重新预览。无许可时不能核验或恢复该目录的槽位。两根共用同一动作的限额。
 
-- 最多 8 级子目录，含分隔符和小写 `.wav` 后缀共不超过 256 个 UTF-8 字节。每段目录名和文件主体各 1 至 80 个字符，允许 ASCII 字母、数字、`_ - + # ( ) [ ]`、内部普通空格和汉字（U+3400–4DBF、U+4E00–9FFF）。不接受绝对路径、空段、点段、设备名、首尾空格或额外的点。`item.insert_audio` 与输出文件名规则保持不变。
+- 最多 8 级子目录，含分隔符和小写 `.wav` 后缀共不超过 256 个 UTF-8 字节。每段目录名和文件主体各 1 至 80 个字符，允许 ASCII 字母、数字、`_ - + # ( ) [ ]`、内部普通空格和汉字（U+3400–4DBF、U+4E00–9FFF）。不接受绝对路径、空段、点段、设备名、首尾空格或额外的点。时间线插入 `item.insert_audio` 也接受这种相对路径，只从已保存工程的 `Media` 取源。输出文件仍使用短名。
 - Windows 宿主逐段核验并在当次动作中持有目录和文件句柄。链接、重定向、外部来源和无法确认身份的对象均拒绝。预览、确认前和实际提交时分别检查目录链、文件身份及全文件 SHA-256。即使两个文件内容相同，也不能互代。宿主发现采样资源错误时，可按从 1 开始的 `operation_index` 和含从 0 开始的数组下标的 `path` 定位。若指向 `fx_ref`，先检查现有实例及槽位。接口参数校验失败时可能只返回 `path`。
 - 支持单声道或双声道 RIFF PCM 16/24/32 位及 32 位浮点。单件最多 16 MiB 和 1024 个 RIFF 块，每次宿主动作最多检查 128 个未命中资源、累计 32 MiB。新检查累计预算 300 毫秒，分段间检测，重复引用已核实资源时复用当次句柄。资源超限时由调用方选择分批，每批独立预览和确认。
 
@@ -393,7 +411,7 @@ asyncio.run(main())
 - 同一片段每批仅一个操作。所有 `edits` 引用同一份修改前快照，每个已有目标只出现一次。可混用修改、插入和移除。跨页沿用同一读取模式，引用过期时重新核实目标。出现 `ambiguous: true` 的重叠或重复音没有可写引用。
 - 修改仅传要改变的字段。可选 `tick`、`duration`、`pitch`、`velocity`、`channel`（1–16）、`selected` 和 `muted`。移除用 `{"note_ref":"<目标引用>","remove":true}`。插入用 `{"insert":true,"tick":480,"duration":120,"pitch":62,"velocity":64}`，默认通道 1，未选中且不静音。
 - 起点和时长按每四分音符 960 tick 表示，起点相对片段。时间必须能在源分辨率下精确表达，时长为正且终点不越界。同通道同音高允许首尾相接。读取到的 `start_ppq` 和 `end_ppq` 可分辨投影到相同 tick 的音符。省略起点或时长会保留该属性的原始精度。
-- 仅支持未保护的单 take 内嵌 MIDI，不可共享、循环、偏移或变速。批内音符和局部编辑合计至多 8192 条，还受编码请求 256 KiB 限制。仅需改变少数音符时不要提交全段。`item.replace_midi` 按通道 1 重建整组音符，不保留原音符通道、选择、静音及释放力度。
+- 仅支持未保护的单 take 内嵌 MIDI，不可共享、循环、偏移或变速。批内音符和局部编辑合计至多 8192 条，还受编码请求 256 KiB 限制。仅需改变少数音符时不要提交全段。`item.insert_midi` 和 `item.replace_midi` 支持逐音 `channel`（1 至 16，见 `midi.note_channels`）。同音高可在不同通道重叠。整组替换时，省略通道就写 1，不会继承原音符通道、选择、静音及释放力度。
 
 ## MIDI 控制器和片段移调
 
