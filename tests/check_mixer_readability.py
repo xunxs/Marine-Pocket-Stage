@@ -23,7 +23,12 @@ def generate(stem, night):
     with ZipFile(stream, "w") as z:
         z.writestr(stem + "/rtconfig.txt", mt.rtconfig(raw) if night else raw)
         for name in mt.build_theme.TRACK_KEYS:
-            z.writestr(stem + "/" + name, b"original")
+            data = b"original"
+            if name.startswith("mcp_"):
+                buf = BytesIO()
+                mt.build_theme.track_key(name, night).save(buf, format="PNG")
+                data = buf.getvalue()
+            z.writestr(stem + "/" + name, data)
     result = BytesIO(mixer.apply(stream.getvalue(), night))
     with ZipFile(result) as z:
         for name in mt.build_theme.TRACK_KEYS:

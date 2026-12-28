@@ -7,14 +7,8 @@ else:
     import glass, pxfont
 
 
-# A shared pitch keeps the two panels on the same pixel grid. The second
-# row fits between the channel sparkles, or just right of the master portrait.
-POSITIONS = {
-    "mcp": {"recarm": (6, 30), "mute": (31, 30), "solo": (56, 30),
-            "fx": (17, 56), "io": (42, 56)},
-    "master.mcp": {"mute": (64, 30), "solo": (90, 30),
-                   "fx": (64, 56), "io": (89, 56)},
-}
+MODES = ("mute_off", "mute_on", "solo_off", "solo_on", "recarm_off",
+         "recarm_on", "fx_empty", "fx_norm", "fx_off", "io")
 
 
 def size(action):
@@ -136,10 +130,3 @@ def key(name, night):
         _symbol(ImageDraw.Draw(cell), mode, ink, state == 2)
         strip.paste(cell, (state*2*w, 0))
     return strip
-
-
-def assets(night):
-    for mode in ("mute_off", "mute_on", "solo_off", "solo_on", "recarm_off",
-                 "recarm_on", "fx_empty", "fx_norm", "fx_off", "io"):
-        name = "mcp_" + mode + ".png"
-        yield name, key(name, night)

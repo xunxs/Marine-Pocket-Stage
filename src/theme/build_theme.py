@@ -8,6 +8,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 import pxfont
 import pan_dial
 import glass
+import mixer_keys
 import strip_controls
 from stage_art import box, sprite, charm, wings, txt, WINGS, card_portrait
 
@@ -509,15 +510,14 @@ def icon_phase(d, w, h, ink):
     for i in range(-4, 5):
         d.point((cx + i, cy + i), fill=ink)
 
-# Track controls have a single 2x master. WALTER still owns the original
-# 20/22/24-unit slots, including the mouse hit boxes at fractional scaling.
+# One 2x strip per key. WALTER sets the hit areas independently for TCP and mixer.
 TRACK_KEYS = {
     'track_'+action+'.png' for action in (
         'recarm_off', 'recarm_on', 'mute_off', 'mute_on', 'solo_off', 'solo_on',
         'fx_off', 'fx_norm', 'fx_empty', 'io', 'env', 'phase_norm', 'phase_inv')
-} | {'mcp_'+action+'.png' for action in ('mute_off','solo_off','fx_empty','recarm_off')}
+} | {'mcp_'+action+'.png' for action in mixer_keys.MODES}
 
-# Ink, face, edge and lip. A single palette serves the track and mixer strips.
+# Ink, face, edge and lip for track controls.
 TRACK_COLORS = {
     'key':   ('#353C7A','#EFF4FF','#8F9CD4','#757FB6'),
     'rose':  ('#9B2F60','#FFF0F7','#E99ABB','#C66A99'),
@@ -542,11 +542,13 @@ NIGHT_COLORS = {
 
 def track_key(name, night=False):
     panel, mode = name[:-4].split('_', 1)
+    if panel == 'mcp':
+        return mixer_keys.key(name, night)
     action = mode.split('_')[0]
     role = {
         'recarm_off':'rose', 'recarm_on':'armed', 'phase_inv':'armed',
         'mute_on':'mute', 'solo_on':'solo', 'fx_norm':'fx',
-        'fx_empty':'empty' if panel == 'mcp' else 'rose',
+        'fx_empty':'rose',
     }.get(mode, 'key')
     colors = (NIGHT_COLORS if night else TRACK_COLORS)[role]
     text = {'mute':'M', 'solo':'S', 'fx':'FX', 'io':'I/O', 'env':'ENV'}.get(action)
@@ -956,11 +958,11 @@ set mcp.label [4 6 76 20 0 0 0 0]
 set mcp.label.color [74 59 87]
 set mcp.label.margin [2 0 2 0 0.5]
 set mcp.label.font os_type==1 [4] os_type==3 [4] [2]
-set mcp.recarm [9 32 20 20 0 0 0 0]
-set mcp.mute [32 32 20 20 0 0 0 0]
-set mcp.solo [55 32 20 20 0 0 0 0]
-set mcp.fx [19 56 20 20 0 0 0 0]
-set mcp.io [43 56 22 20 0 0 0 0]
+set mcp.recarm [6 30 22 22 0 0 0 0]
+set mcp.mute [31 30 22 22 0 0 0 0]
+set mcp.solo [56 30 22 22 0 0 0 0]
+set mcp.fx [17 56 22 22 0 0 0 0]
+set mcp.io [42 56 24 22 0 0 0 0]
 set mcp.pan [28 82 27 27 0 0 0 0]
 set mcp.pan.fadermode [1]
 set mcp.volume [18 114 22 176 0 0 0 1]
@@ -982,10 +984,10 @@ set master.mcp.label [5 6 74 20 0 0 0 0]
 set master.mcp.label.color [74 59 87]
 set master.mcp.label.margin [6 0 6 0 0.5]
 set master.mcp.label.font os_type==1 [4] os_type==3 [4] [2]
-set master.mcp.mute [65 32 20 20 0 0 0 0]
-set master.mcp.solo [89 32 20 20 0 0 0 0]
-set master.mcp.fx [65 56 20 20 0 0 0 0]
-set master.mcp.io [88 56 22 20 0 0 0 0]
+set master.mcp.mute [64 30 22 22 0 0 0 0]
+set master.mcp.solo [90 30 22 22 0 0 0 0]
+set master.mcp.fx [64 56 22 22 0 0 0 0]
+set master.mcp.io [89 56 24 22 0 0 0 0]
 set master.mcp.pan [46 82 27 27 0 0 0 0]
 set master.mcp.pan.fadermode [1]
 set master.mcp.volume [14 114 26 176 0 0 0 1]
