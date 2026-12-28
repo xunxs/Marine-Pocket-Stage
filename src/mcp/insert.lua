@@ -6,7 +6,7 @@ local function clipSpace(o,start,finish,ignore,liveOnly)
   local function free(pos,len)
     check(pos+len<=start+1e-8 or pos>=finish-1e-8,"ITEM_OVERLAP")
   end
-  if not o.new then
+  if not o.new or liveOnly then
     for i=0,r.CountTrackMediaItems(o.t)-1 do
       local it=r.GetTrackMediaItem(o.t,i)
       if it~=ignore then free(r.GetMediaItemInfo_Value(it,"D_POSITION"),r.GetMediaItemInfo_Value(it,"D_LENGTH")) end
@@ -18,35 +18,41 @@ local function clipSpace(o,start,finish,ignore,liveOnly)
   o.clips[#o.clips+1]={start,finish-start}
   depend(string.format("%.17g,%.17g",start,finish))
 end
-local function inspectWav(name)
-  local stem=name:match("^([%w_%-]+)%.wav$")
-  check(stem and #stem<=80 and not (" CON PRN AUX NUL "):find(" "..stem:upper().." ",1,true)
-    and not stem:upper():match("^COM%d$") and not stem:upper():match("^LPT%d$"),"INVALID_MEDIA_NAME")
-  local _,project=r.EnumProjects(-1,"")
-  local root=project:match("^(.*[/\\])[^/\\]+$")
-  check(root,"SAVE_PROJECT_FIRST")
-  local path=root.."Media\\"..name
-  local file=io.open(path,"rb")
-  check(file,"SOURCE_UNAVAILABLE")
-  -- Bound work on the UI thread. Bind the path, format, size and edge samples,
-  -- not a promise that externally edited media is immutable.
-  local size=file:seek("end")
-  local head,tail
-  if size and size>=44 and file:seek("set",0) then
-    head=file:read(4096)
-    if file:seek("set",math.max(0,size-4096)) then tail=file:read(4096) end
-  end
-  file:close()
-  check(head and tail and head:sub(1,4)=="RIFF" and head:sub(9,12)=="WAVE","INVALID_WAV")
-  depend(path);depend(size);depend(fold(fold(5381,head),tail))
-  local src=r.PCM_Source_CreateFromFile(path)
-  check(src,"SOURCE_UNAVAILABLE")
+local audioEdit={satisfied={}}
+function audioEdit.clipSource(step,src)
+  check(r.GetMediaSourceType(src,"")=="WAVE" and not r.GetMediaSourceParent(src),"UNSUPPORTED_AUDIO_SOURCE")
+  local path=r.GetMediaSourceFileName(src,"")
+  check(type(path)=="string","SOURCE_CHANGED")
+  local actual,reason=sampler.mediaSource(path,true)
+  local file=step.media
+  check(actual and actual.token==file.token and actual.public.sha256==file.public.sha256
+    and actual.public.file:lower()==file.public.file:lower(),reason=="MEDIA_SCAN_LIMIT" and reason or "SOURCE_CHANGED")
   local len,qn=r.GetMediaSourceLength(src)
   local sr,n=r.GetMediaSourceSampleRate(src),r.GetMediaSourceNumChannels(src)
+  check(not qn and len and len>0 and len<math.huge and sr and sr>0 and sr<math.huge and (n==1 or n==2),"INVALID_WAV")
+  if step.length then
+    check(len==step.length and sr==step.rate and n==step.channels,"SOURCE_CHANGED")
+  else
+    step.length,step.rate,step.channels=len,sr,n
+  end
+  return actual.public.file
+end
+local function inspectWav(step,name)
+  local file,why=sampler.clipFile(name)
+  if not file then
+    local path=array()
+    path[1],path[2],path[3]="operations",result.operation_index-1,"file"
+    error({error=why=="SAMPLE_MISSING" and "SOURCE_UNAVAILABLE" or why,
+      operation_index=result.operation_index,path=path},0)
+  end
+  step.media,step.name=file,file.public.file:match("[^/]+$")
+  local src=r.PCM_Source_CreateFromFile(file.path)
+  check(src,"SOURCE_UNAVAILABLE")
+  local ok,err=pcall(audioEdit.clipSource,step,src)
   r.PCM_Source_Destroy(src)
-  check(not qn and len>0 and sr>0 and (n==1 or n==2),"INVALID_WAV")
-  depend(sr);depend(n)
-  return path,len
+  if not ok then error(err,0) end
+  depend(file.public.file);depend(file.token);depend(file.public.sha256)
+  depend(string.pack("ddd",step.length,step.rate,step.channels))
 end
 local noteCount=0
 local function parseNotes(data,len)
@@ -167,7 +173,6 @@ local function midiOptions(body,step,item,len)
 end
 -- Keep live values as well as the serialized version. A later setter must
 -- not adopt a user's change to either a pending field or a retained one.
-local audioEdit={satisfied={}}
 function audioEdit.facts(it,take)
   local facts={}
   for _,key in ipairs({"D_POSITION","D_LENGTH","D_VOL","B_MUTE","D_SNAPOFFSET","B_LOOPSRC",
@@ -175,6 +180,7 @@ function audioEdit.facts(it,take)
       "C_FADEINSHAPE","C_FADEOUTSHAPE","D_FADEINDIR","D_FADEOUTDIR"}) do
     facts[key]=r.GetMediaItemInfo_Value(it,key)
   end
+  if not take then return facts end
   for _,key in ipairs({"D_STARTOFFS","D_PLAYRATE","B_PPITCH","D_PITCH","I_PITCHMODE","I_CHANMODE","D_PAN","D_VOL"}) do
     facts["take."..key]=r.GetMediaItemTakeInfo_Value(take,key)
   end
@@ -418,10 +424,9 @@ local function planInsert(spec)
     local ms,hex=body:match("^(%d+),(%x+)$")
     check(ms,"BAD_QUERY")
     step.start=tonumber(ms)/1000
-    step.name=decode(hex)
-    step.path,step.length=inspectWav(step.name)
-    item.op,item.file="item.insert_audio",step.name
-    detail="插入 Media/"..step.name
+    inspectWav(step,decode(hex))
+    item.op,item.file,item.sha256="item.insert_audio",step.media.public.file,step.media.public.sha256
+    detail="插入 Media/"..item.file.." [SHA-256 "..item.sha256.."]"
   else
     local options
     body,options=midiOptions(body,step,item,tonumber(body:match("^%d+,(%d+),")) or 0)

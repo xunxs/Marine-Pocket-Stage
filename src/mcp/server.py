@@ -196,9 +196,10 @@ def operation(required, optional=None, **rules):
 MIDI_KEY = {"type": "integer", "minimum": 0, "maximum": 127}
 # The native check uses the same component limits and also excludes device names.
 SAMPLE_PART = r"(?! )[A-Za-z0-9_+#()\[\] \u3400-\u4dbf\u4e00-\u9fff-]{1,80}(?<! )"
+WAV_NAME = {"type": "string", "maxLength": NAME_BYTES,
+            "pattern": rf"^(?:{SAMPLE_PART}[/\\]){{0,8}}{SAMPLE_PART}\.wav$(?![\s\S])"}
 SAMPLE = {
-    "file": {"type": "string", "maxLength": NAME_BYTES,
-             "pattern": rf"^(?:{SAMPLE_PART}[/\\]){{0,8}}{SAMPLE_PART}\.wav$(?![\s\S])",
+    "file": {**WAV_NAME,
              "description": "Relative to the saved project's Media folder or explicit root_ref, e.g. 鼓组/Kit A/Kick 01.wav. "
                             "Up to 8 subfolders, 80 characters per folder or stem, 256 UTF-8 bytes total. "
                             "Use / or backslash. Check the returned file and SHA-256."},
@@ -276,8 +277,10 @@ OPERATIONS = {
                                          "For writable_enum use one option by name, e.g. Low Cut. Only continuous controls allow value_normalized."}},
         oneOf=exclusive("value_normalized", "range_normalized", "value_display")),
     "item.insert_audio": operation({"track_ref": ref("target"), "start_ms": ref("ms"),
-        "file": {"type": "string", "pattern": r"^[a-zA-Z0-9_-]{1,80}\.wav$",
-                 "description": "Whole WAV in saved project's Media folder. No paths."}}),
+        "file": {**WAV_NAME,
+                 "description": "Whole WAV relative to the saved project's Media folder, e.g. 鼓组/Kit A/Kick 01.wav. "
+                                "Up to 8 subfolders, 80 characters per folder or stem, 256 UTF-8 bytes total. "
+                                "Use / or backslash. Check verified.file and sha256."}}),
     "item.insert_midi": operation({"track_ref": ref("target"), "name": NAME, "start_tick": TICK,
         "length_ticks": {**TICK, "minimum": 1}, "notes": ref("notes")},
         {**MIDI_OPTIONS, "cc": {**ref("cc"), "items": {"properties": {"value": {"type": "integer"}}}},
@@ -1079,6 +1082,7 @@ def _request(bridge, name, args, full, deadline=None):
                                   "synth_files": 8, "preview_operations": BATCH, "rename_operations": RENAMES, "fx_tracks": MAX_FX_TRACKS,
                                   "sample_bytes": 16*1024*1024, "sample_action_bytes": 32*1024*1024,
                                   "sample_checks": 128, "sample_riff_chunks": 1024, "sample_check_ms": 300,
+                                  "media_scan_ms": 500,
                                   "fx_param_page": FX_PAGE, "request_bytes": MAX_REQUEST, "midi_request_bytes": MIDI_REQUEST,
                                   "midi_notes": MAX_NOTES, "midi_cc": MAX_CC, "tempo_points": MAX_TEMPO,
                                   "render_ms": MAX_RENDER_MS, "render_tracks": MAX_RENDER_TRACKS, "envelope_points": MAX_POINTS,
@@ -1303,6 +1307,8 @@ def _compact_verified(row):
     if not isinstance(row, dict):
         return row
     out = {key: value for key, value in row.items() if key in _VERIFIED_KEYS}
+    if row.get("op") == "item.insert_audio":
+        out.update({k: row[k] for k in ("file", "sha256") if k in row})
     if row.get("op") == "track.set_gain":
         out.update({k: row[k] for k in ("before_db", "target_db", "delta_db", "unchanged") if k in row})
     parameter = row.get("parameter")
@@ -1421,6 +1427,7 @@ ERROR_NEXT_STEPS = {
     "SAVE_LOCATION_UNAVAILABLE": "Ask the user to save this tab to a writable local folder in REAPER. Verify marine_project_get.saved before retrying.",
     "FIRST_SAVE_UNVERIFIED": "Check the open tab and files in REAPER before doing anything else. Do not repeat the save.",
     "SOURCE_UNAVAILABLE": "Check the requested media in the saved project's Media folder. Do not replace or delete items automatically.",
+    "MEDIA_SCAN_LIMIT": "Full WAV verification exceeded the time budget. Preview fewer distinct files per batch. A single large file can exceed this limit.",
     "POST_FX_EXCLUDES_FADER": "Use post_fader for this track, or master without track_ref.",
     "GAIN_UNAVAILABLE": "Check the actual fader. Both levels must survive Undo without becoming zero, up to linear 4.",
     "GAIN_BELOW_RESOLUTION": "REAPER cannot preserve this fader change as a separate undo step. Check the original and requested levels.",

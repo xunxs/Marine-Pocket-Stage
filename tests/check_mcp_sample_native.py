@@ -16,6 +16,7 @@ DRIVER = r"""
 static std::string testPath;
 static void (*checkSamples)();
 extern "C" __declspec(dllexport) void moveProject(const char *p){testPath=p;}
+extern "C" __declspec(dllexport) void expireClips(){sample::invocation->clipRemaining={};}
 // Only inspect candidates. This driver has no window and cannot select one.
 extern "C" __declspec(dllexport) int directory(const char *p){
     auto name=wide(p);
@@ -252,6 +253,23 @@ def exercise(lib, root, timing):
     before = run(nested)
     tokens = [verify(v, b) for v, b in zip(before, blobs, strict=True)]
     assert len(set(tokens)) == len(names)
+    # Only a timeline request can ask for a held Media clip. Its proof and
+    # content agree with the independent sampler check for the same object.
+    def clips():
+        values = [probe("|"+name) for name in names]
+        for v, token, blob in zip(values, tokens, blobs, strict=True):
+            assert v == f"CLIP {sha256(blob).hexdigest()} {token} {len(blob)}", v
+        locked(lambda: (media/names[4]).write_bytes(first))
+        assert probe("|"+names[4]) == values[4]
+    for op in ("batch", "prepare", "verify proof", "commit proof"):
+        run(clips, op+" w,")
+    assert not run(lambda: probe("|"+names[4])).startswith("CLIP ")
+    def expired():
+        prior = probe("|"+names[0])
+        lib.expireClips()
+        assert probe("|"+names[1]) == "ERR MEDIA_SCAN_LIMIT"
+        assert probe("|"+names[0]) == prior and probe(names[1]) == before[1]
+    run(expired, "batch w,")
     assert run(lambda: [probe(n) for n in reversed(names)]) == before[::-1]
     deep = media/names[4]
     old = deep.parent.with_name("previous")
@@ -269,16 +287,20 @@ def exercise(lib, root, timing):
     _winapi.CreateJunction(str(media/"KitB"), str(alias))
     try:
         assert run(lambda: probe("鼓组/redirect/Kick.wav")) == "ERR SAMPLE_UNSAFE"
+        assert run(lambda: probe("|鼓组/redirect/Kick.wav"), "batch w,") == "ERR SAMPLE_UNSAFE"
     finally:
         alias.rmdir()
     file_alias = media/"KitA/alias.wav"
     file_alias.hardlink_to(deep)
     assert run(lambda: probe("KitA/alias.wav")) == "ERR SAMPLE_UNSAFE"
+    assert run(lambda: probe("|KitA/alias.wav"), "batch w,") == "ERR SAMPLE_UNSAFE"
     file_alias.unlink()
     invalid = ["../Kick.wav", "KitA/../Kick.wav", "/KitA/Kick.wav", "KitA//Kick.wav", "KitA/./Kick.wav",
                "KitA/ 来.wav", "鼓 /a.wav", "AUX/Kick.wav", "Drums/Com1.wav", "鼓组/鼓\u202e.wav",
                "a/"*9+"b.wav", "鼓"*81+"/A.wav", "aa/"+"a/"*7+"鼓"*78+"01.wav", "A/b.wav:tag"]
     assert run(lambda: [probe(n) for n in invalid]) == ["ERR INVALID_MEDIA_NAME"]*len(invalid)
+    refused = invalid + ["sr_"+"a"*32+"|Kick.wav", "?", "!", "|Kick.wav"]
+    assert run(lambda: [probe("|"+n) for n in refused], "batch w,") == ["ERR INVALID_MEDIA_NAME"]*len(refused)
     assert run(lambda: lib.probe(b"KitA/\xff.wav")) == b"ERR INVALID_MEDIA_NAME"
     print("Nested WAVs, distinct parents and objects, full content, exact limits and per-directory guards OK")
 
@@ -349,6 +371,34 @@ def exercise(lib, root, timing):
         print("Alias charged once by physical ID")
     sample.write_bytes(wav(frames=frames+1))
     assert run() == "ERR SAMPLE_LIMIT"
+    # The insert budget is time-based. Repeated clips reuse a held file, and
+    # a preceding clip can never turn a large or unusual WAV into a valid slot.
+    for size in ([17, 64, 256] if timing else [17]):
+        data = wav(frames=(size << 18)-11)
+        sample.write_bytes(data)
+        group = ["|a.wav"]*32+["a.wav"]
+        if timing:
+            print("Timeline clip MiB", size)
+        values = run(lambda: series(group), "commit proof w,")
+        assert values[:32] == [values[0]]*32 and values[32] == "ERR SAMPLE_LIMIT"
+        if timing and values[0] == "ERR MEDIA_SCAN_LIMIT":
+            print("Time budget reached")
+            continue
+        assert values[0].split()[:2] == ["CLIP", sha256(data).hexdigest()], values[0]
+        with sample.open("r+b") as f:
+            f.seek(len(data)//2)
+            f.write(b"\x01")
+        after = run(lambda: probe("|a.wav"), "batch w,")
+        if timing and after == "ERR MEDIA_SCAN_LIMIT":
+            print("Time budget reached on second read")
+            continue
+        assert after.split()[2] == values[0].split()[2] and after.split()[1] != values[0].split()[1]
+    sample.write_bytes(wav(1, 8))
+    clip, slot = run(lambda: series(["|a.wav", "a.wav"]), "prepare w,")
+    assert clip.startswith("CLIP ") and slot == "ERR INVALID_WAV"
+    sample.write_bytes(b"not WAV"*20)
+    assert run(lambda: probe("|a.wav"), "batch w,") == "ERR INVALID_WAV"
+    print("Timeline identity, full middle-byte check, large clips, repeat and separate slot policy OK")
     if timing:
         sample.write_bytes(maximum)
         for group in [["a.wav"], ["a.wav"]*101, ["a.wav", "b.wav"], names[:101], names[:128]]:

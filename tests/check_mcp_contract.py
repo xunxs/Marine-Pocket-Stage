@@ -484,17 +484,27 @@ def check():
         assert invoke(host, tool.name, args)["command"] == f"batch sample,{fx},{fields}"
         args = request("fx.add", **plug, sample=sample)
         assert invoke(host, tool.name, args)["command"] == f"batch x,{plug['track_ref']},{plug['plugin_ref']},sample,{fields}"
-    for name in (r"鼓 组\Room 02\底鼓 01.wav", "a/"*8+"鼓"*78+"01.wav"):
+    for name in ("Kick01.wav", "鼓组/Kit A/Kick 01.wav", r"鼓 组\Room 02\底鼓 01.wav",
+                 r"Drums\Kit B/C#4 (短) [02]+.wav", "a/"*8+"鼓"*78+"01.wav"):
         assert len(name.encode()) <= 256
         validator.validate(request("fx.set_sample", fx_ref=fx, file=name))
         validator.validate(request("fx.add", **plug, sample=dict(file=name)))
-        assert not validator.is_valid(request("item.insert_audio", track_ref=track, file=name, start_ms=0))
+        args = request("item.insert_audio", track_ref=track, file=name, start_ms=250)
+        validator.validate(args)
+        assert invoke(host, tool.name, args)["command"] == f"batch w,{track},250,{name.encode().hex()}"
     for name in (r"鼓 组\..\底鼓.wav", "/Drums/Kick.wav", r"\\server\share\Kick.wav", "A//Kick.wav",
                  "A/./Kick.wav", "A/../Kick.wav", "A /Kick.wav", "A/ Kick.wav", "A/鼓 .wav",
-                 "A/鼓.wav:stream", "Kit/鼓\u202e.wav", "a/"*9+"b.wav", "鼓"*81+".wav"):
+                 "A/鼓.wav:stream", "Kit/鼓\u202e.wav", "a/"*9+"b.wav", "鼓"*81+".wav",
+                 "a.wav\n", "C:/a.wav", "a.WAV", "a.1.wav", root+"|a.wav"):
         assert not validator.is_valid(request("fx.set_sample", fx_ref=fx, file=name))
         assert not validator.is_valid(request("fx.add", **plug, sample=dict(file=name)))
+        assert not validator.is_valid(request("item.insert_audio", track_ref=track, file=name, start_ms=0))
+    for extra in (dict(root_ref=root), dict(if_sha256="a"*64), dict(key_start=0)):
+        assert not validator.is_valid(request("item.insert_audio", **examples["item.insert_audio"], **extra))
     too_long = "aa\\" + "a/"*7 + "鼓"*80 + ".wav"
+    error = invoke(host, tool.name, request("item.insert_audio", track_ref=track, file=too_long, start_ms=0))
+    assert error["error"] == "INVALID_ARGUMENTS" and error["path"] == ["operations", 0, "file"]
+    assert error["writes_performed"] == 0 and error["utf8_bytes"] == 261
     error = invoke(host, tool.name, request("fx.add", **plug, sample=dict(file=too_long)))
     assert error["error"] == "INVALID_ARGUMENTS" and error["path"] == ["operations", 0, "sample", "file"]
     assert error["writes_performed"] == 0 and error["utf8_bytes"] == 261

@@ -32,7 +32,7 @@ local function projectDir()
   if not base then return nil,"SAVE_PROJECT_FIRST" end
   return norm(base)
 end
-local function asset(name,ref)
+local function asset(name,ref,clip)
   local base,err=projectDir()
   if not base then return nil,err end
   -- Keep control commands and the root delimiter out of legacy filenames.
@@ -44,12 +44,17 @@ local function asset(name,ref)
     folder,used=v.folder,true
   end
   if not r.MarineRead_Sample then return nil,"SAMPLE_UNAVAILABLE" end
-  local reply=r.MarineRead_Sample(ref and ref.."|"..name or name) or ""
+  local reply=r.MarineRead_Sample(clip and "|"..name or ref and ref.."|"..name or name) or ""
   if ref and (reply=="ERR "..unavailable or not permitted()) then
     lost=true
     return nil,unavailable
   end
-  local sha,id,size,channels,sr,frames=reply:match("^OK (%x+) (%x+) (%d+) ([12]) (%d+) (%d+)$")
+  local sha,id,size,channels,sr,frames
+  if clip then
+    sha,id,size=reply:match("^CLIP (%x+) (%x+) (%d+)$")
+  else
+    sha,id,size,channels,sr,frames=reply:match("^OK (%x+) (%x+) (%d+) ([12]) (%d+) (%d+)$")
+  end
   if not sha or #sha~=64 or #id~=64 then
     return nil,reply:match("^ERR ([A-Z_]+)$") or "SAMPLE_UNAVAILABLE"
   end
@@ -76,11 +81,15 @@ local function localSlot(path,mediaOnly)
   return name,nil,ref
 end
 
--- Only sampler slots may use a selected folder. Existing takes stay under Media.
-function S.mediaSource(path)
+-- Only sampler slots may use a selected folder. Both the requested relative
+-- name and the actual source reported by REAPER must resolve under Media.
+function S.clipFile(name)
+  return asset(norm(name),nil,true)
+end
+function S.mediaSource(path,clip)
   local name,err=localSlot(path,true)
   if not name then return nil,err end
-  return asset(name)
+  return asset(name,nil,clip)
 end
 
 -- A missing reply and an empty string can both be observed on an empty

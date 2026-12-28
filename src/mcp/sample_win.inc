@@ -7,7 +7,7 @@ using Clock=std::chrono::steady_clock;
 using Handle=std::unique_ptr<void,decltype(&CloseHandle)>;
 constexpr const char *unavailable="ERR SAMPLE_UNAVAILABLE", *unsafe="ERR SAMPLE_UNSAFE",
                      *unreadable="ERR SAMPLE_UNREADABLE", *limit="ERR SAMPLE_LIMIT",
-                     *bad="ERR INVALID_WAV";
+                     *bad="ERR INVALID_WAV", *clipLimit="ERR MEDIA_SCAN_LIMIT";
 
 // A slash-delimited root-relative name, never a native path. Validate every
 // component before opening anything, including device names in the middle.
@@ -120,6 +120,22 @@ static const char *wav(HANDLE file,DWORD size,Sha256 &hash,Clock::time_point unt
     }
     if(!frames || (fact && fact!=frames))return bad;
     geometry=std::to_string(size)+" "+std::to_string(channels)+" "+std::to_string(hz)+" "+std::to_string(frames);
+    return nullptr;
+}
+
+// Timeline clips can be much longer than sampler hits. Preserve the native
+// decoder's WAV support and bind every byte without loading the whole clip.
+static const char *clipWav(HANDLE file,uint64_t size,Sha256 &hash,Clock::time_point until){
+    if(size<44)return bad;
+    std::vector<BYTE> block(std::min<uint64_t>(size,256*1024));
+    for(uint64_t left=size;left;){
+        if(Clock::now()>=until)return clipLimit;
+        DWORD count=DWORD(std::min<uint64_t>(left,block.size())),got=0;
+        if(!ReadFile(file,block.data(),count,&got,nullptr) || got!=count)return unreadable;
+        if(left==size && (std::memcmp(block.data(),"RIFF",4) || std::memcmp(block.data()+8,"WAVE",4)))return bad;
+        if(!hash.add(block.data(),count))return unavailable;
+        left-=count;
+    }
     return nullptr;
 }
 
@@ -274,16 +290,19 @@ struct Action;
 static Action *invocation;
 struct Action {
     std::string rpp,ref;
-    bool metadataOnly=false;
+    bool metadataOnly=false,allowClips=false;
     Folder media,extra;
     std::map<std::string,Entry> files;
     BCRYPT_ALG_HANDLE alg=nullptr;
     DWORD count=0,budget=32*1024*1024;
     Clock::duration remaining=std::chrono::milliseconds(300);
+    Clock::duration clipRemaining=std::chrono::milliseconds(500);
 
     explicit Action(std::string_view command){
         auto verb=command.substr(0,command.find(' '));
         metadataOnly=verb=="project";
+        allowClips=(verb=="batch" || verb=="prepare" || verb=="verify" || verb=="commit") &&
+                   command.find(" w,")!=command.npos;
         if(metadataOnly || verb=="fx" || verb=="preview" || verb=="batch" || verb=="prepare" ||
            verb=="verify" || verb=="commit")invocation=this;
     }
@@ -305,7 +324,7 @@ struct Action {
         rpp=path;
         return nullptr;
     }
-    const char *inspect(const Folder &root,std::wstring_view name,Entry &entry,Clock::time_point until){
+    const char *inspect(const Folder &root,std::wstring_view name,Entry &entry,Clock::time_point until,bool clip){
         if(!alg && BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return unavailable;
         // Never traverse an unchecked component. Keep the handles and bind
         // this file's proof to its own directory chain, independent of order.
@@ -327,6 +346,8 @@ struct Action {
         // Two differently cased names can identify the same file. Reuse only
         // after opening it and matching the actual ID, never by folding a path.
         for(auto &pair:files){
+            // A clip check cannot satisfy the stricter sampler parser or its quota.
+            if((pair.first.front()=='|')!=clip)continue;
             const auto &known=pair.second;
             if(!std::memcmp(&entry.identity,&known.identity,sizeof(entry.identity))){
                 if(!known.unchanged())return unsafe;
@@ -334,17 +355,22 @@ struct Action {
                 return nullptr;
             }
         }
-        auto size=entry.info.nFileSizeLow;
-        if(entry.info.nFileSizeHigh || size>16*1024*1024 || size>budget)return limit;
-        budget-=size;
+        uint64_t size=(uint64_t(entry.info.nFileSizeHigh)<<32)|entry.info.nFileSizeLow;
         Sha256 content(alg),identity(alg);
         std::string geometry;
         if(!identity.add(reinterpret_cast<BYTE*>(proof.data()),ULONG(proof.size())))return unavailable;
-        if(auto err=wav(entry.file.get(),size,content,until,geometry))return err;
+        if(clip){
+            if(auto err=clipWav(entry.file.get(),size,content,until))return err;
+            geometry=std::to_string(size);
+        }else{
+            if(size>16*1024*1024 || size>budget)return limit;
+            budget-=DWORD(size);
+            if(auto err=wav(entry.file.get(),DWORD(size),content,until,geometry))return err;
+        }
         auto digest=content.finish(),id=identity.finish();
         if(digest.empty() || id.empty())return unavailable;
         if(!entry.unchanged())return unsafe;
-        entry.answer="OK "+digest+" "+id+" "+geometry;
+        entry.answer=(clip ? "CLIP " : "OK ")+digest+" "+id+" "+geometry;
         return nullptr;
     }
     const char *read(const char *name){
@@ -353,10 +379,13 @@ struct Action {
         bool query=request=="?",guard=request=="!";
         if(metadataOnly && !query)return unavailable;
         auto sep=request.find('|');
-        bool selected=sep!=request.npos;
+        // An empty root prefix is reserved for the fixed timeline planner.
+        // It never resolves the user's selected sampler folder.
+        bool clip=sep==0 && allowClips;
+        bool selected=sep!=request.npos && !clip;
         if(selected && (selection.ref.empty() || request.substr(0,sep)!=selection.ref))return noRoot;
         if(query && selection.ref.empty())return noRoot;
-        if(selected)request.remove_prefix(sep+1);
+        if(selected || clip)request.remove_prefix(sep+1);
         if(request.size()>256)return "ERR INVALID_MEDIA_NAME";
         auto relative=wide(std::string(request));
         if(!query && !guard && !validName(relative))return "ERR INVALID_MEDIA_NAME";
@@ -375,19 +404,23 @@ struct Action {
         }
         auto it=files.find(name);
         if(it!=files.end())return it->second.unchanged() ? it->second.answer.c_str() : unsafe;
-        if(count>=128 || remaining<=Clock::duration::zero())return limit;
-        ++count;
+        auto &timeLeft=clip ? clipRemaining : remaining;
+        if(timeLeft<=Clock::duration::zero())return clip ? clipLimit : limit;
+        if(!clip){
+            if(count>=128)return limit;
+            ++count;
+        }
         Entry entry;
         auto begin=Clock::now();
         const char *err=nullptr;
         if(!selected && media.path.empty()){
             Folder root;
-            err=root.open(path,L"Media",begin+remaining);
+            err=root.open(path,L"Media",begin+timeLeft);
             if(!err){media=std::move(root);rpp=path;}
         }
-        if(!err)err=inspect(selected ? extra : media,relative,entry,begin+remaining);
-        remaining-=Clock::now()-begin;
-        if(remaining<=Clock::duration::zero())return limit;
+        if(!err)err=inspect(selected ? extra : media,relative,entry,begin+timeLeft,clip);
+        timeLeft-=Clock::now()-begin;
+        if(timeLeft<=Clock::duration::zero() || err==limit)return clip ? clipLimit : limit;
         if(err)return err;
         return files.emplace(name,std::move(entry)).first->second.answer.c_str();
     }

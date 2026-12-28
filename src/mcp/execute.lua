@@ -328,13 +328,115 @@ local function verifyMidi(step)
     end
   end
 end
+-- A clip is created in stages. Its empty item, take and attached source can
+-- each survive a failed setter. Only advance the journal after reading back
+-- the one expected change and checking all the fields that were left alone.
+function audioEdit.ownClip(step,field,value)
+  local it,c=step.item,step.clip
+  check(c and r.EnumProjects(-1,"")==proj,"PROJECT_CHANGED")
+  protect(nil)
+  local take=c.take
+  check(r.ValidatePtr2(proj,it,"MediaItem*") and r.GetMediaItemTrack(it)==live(step.dst)
+    and itemRef(it)==c.id and r.CountTakes(it)==(take and 1 or 0) and r.GetActiveTake(it)==take
+    and r.GetMediaItemInfo_Value(it,"C_LOCK")&1==0 and r.GetMediaItemInfo_Value(it,"I_GROUPID")==0,
+    "ITEM_CHANGED")
+  if take then
+    check(r.ValidatePtr2(proj,take,"MediaItem_Take*") and r.GetMediaItemTake_Source(take)==c.source
+      and not r.TakeIsMIDI(take) and r.GetTakeNumStretchMarkers(take)==0,"ITEM_CHANGED")
+    local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+    check(ok and guid==c.guid,"ITEM_CHANGED")
+  end
+  local file=c.source and audioEdit.clipSource(step,c.source)
+  local now=audioEdit.facts(it,take)
+  if field=="item" then
+    check(now.D_POSITION==0 and now.D_LENGTH==0 and now.D_VOL==1 and now.B_MUTE==0 and now.D_SNAPOFFSET==0,
+      "ITEM_CHANGED")
+  elseif field=="take" then
+    check(now.name=="" and now["take.D_STARTOFFS"]==0 and now["take.D_PLAYRATE"]==1 and now["take.D_PITCH"]==0
+      and now["take.D_VOL"]==1 and now["take.D_PAN"]==0 and now["take.I_CHANMODE"]==0,"ITEM_CHANGED")
+  elseif field=="source" then
+    -- Some decoders supply a take name when the empty take acquires a source.
+    if now.name==step.name then field,value="name",step.name end
+  end
+  for key,before in pairs(c.facts) do
+    if key==field then
+      check(now[key]==value or ((key=="D_POSITION" or key=="D_LENGTH") and
+        math.abs(now[key]-value)<1e-7),"ITEM_READBACK_FAILED")
+    else check(now[key]==before,"ITEM_CHANGED") end
+  end
+  local version,chunk=itemVersion(it)
+  if field then
+    if c.source then
+      -- Retain settings not exposed by the live fields during compound writes.
+      local settings=chunk:gsub("\n[ \t]*([A-Z]+) [^\n]*",function(key)
+        if key=="SEL" or key=="POSITION" or key=="LENGTH" or key=="LOOP" or
+           key=="FADEIN" or key=="FADEOUT" or key=="NAME" then return "" end
+      end)
+      check(not c.settings or c.settings==settings,"ITEM_CHANGED")
+      c.settings=settings
+    end
+    c.version,c.facts=version,now
+  else
+    check(version==c.version,"ITEM_CHANGED")
+  end
+  return file
+end
+function audioEdit.insertClip(step)
+  local it=step.item
+  local c={id=itemRef(it),facts={}}
+  step.clip=c
+  audioEdit.ownClip(step,"item")
+  local take=r.AddTakeToMediaItem(it)
+  check(take,"TAKE_FAILED")
+  local ok,guid=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+  check(ok and guid and guid~="","TAKE_FAILED")
+  c.take,c.guid=take,guid
+  audioEdit.ownClip(step,"take")
+  local src=r.PCM_Source_CreateFromFile(step.media.path)
+  check(src,"SOURCE_UNAVAILABLE")
+  local ready,err=pcall(function()
+    audioEdit.clipSource(step,src)
+    audioEdit.ownClip(step)
+  end)
+  if not ready then r.PCM_Source_Destroy(src);error(err,0) end
+  if not r.SetMediaItemTake_Source(take,src) then
+    if not r.GetMediaItemTake_Source(take) then r.PCM_Source_Destroy(src) end
+    check(false,"SOURCE_ATTACH_FAILED")
+  end
+  c.source=src
+  audioEdit.ownClip(step,"source")
+  local function set(key,value)
+    if c.facts[key]==value then return end
+    check(r.SetMediaItemInfo_Value(it,key,value),"ITEM_WRITE_FAILED")
+    audioEdit.ownClip(step,key,value)
+  end
+  set("D_POSITION",step.start)
+  set("D_LENGTH",step.length)
+  set("D_FADEINLEN",0)
+  set("D_FADEOUTLEN",0)
+  set("B_LOOPSRC",0)
+  if c.facts.name~=step.name then
+    check(r.GetSetMediaItemTakeInfo_String(take,"P_NAME",step.name,true),"ITEM_WRITE_FAILED")
+    audioEdit.ownClip(step,"name",step.name)
+  end
+  r.UpdateItemInProject(it)
+  local file=audioEdit.ownClip(step)
+  return {op="item.insert_audio",track_ref=step.dst.actual,item_ref=c.id,item_version=c.version,
+    file=file,sha256=step.media.public.sha256,name=c.facts.name,start_seconds=c.facts.D_POSITION,
+    length_seconds=c.facts.D_LENGTH}
+end
 local function insertClip(t,step)
   local count=r.CountTrackMediaItems(t)
-  uncertain=true
   if step.notes then
+    uncertain=true
     step.item=r.CreateNewMIDIItemInProj(t,step.start,step.start+step.length,false)
   else
+    clipSpace(step.dst,step.start,step.start+step.length,nil,true)
+    local existing={}
+    for i=0,count-1 do existing[r.GetTrackMediaItem(t,i)]=true end
+    uncertain=true
     step.item=r.AddMediaItemToTrack(t)
+    check(not existing[step.item],"ITEM_INSERT_FAILED")
   end
   local it=step.item
   if r.CountTrackMediaItems(t)==count then uncertain=false end
@@ -366,21 +468,7 @@ local function insertClip(t,step)
       if step.cc and not step.bends then step.expected=noteIO.insertedCC(take,step.qn,step.expected,step.cc) end
       verifyMidi(step)
     end
-  else
-    take=r.AddTakeToMediaItem(it)
-    check(take,"TAKE_FAILED")
-    local src=r.PCM_Source_CreateFromFile(step.path)
-    check(src,"SOURCE_UNAVAILABLE")
-    if not r.SetMediaItemTake_Source(take,src) then
-      r.PCM_Source_Destroy(src)
-      check(false,"SOURCE_ATTACH_FAILED")
-    end
-    check(r.GetMediaItemTake_Source(take)==src and r.GetMediaSourceLength(src)==step.length,
-          "SOURCE_CHANGED")
-    for k,v in pairs({D_POSITION=step.start,D_LENGTH=step.length,D_FADEINLEN=0,D_FADEOUTLEN=0}) do
-      check(r.SetMediaItemInfo_Value(it,k,v),"ITEM_WRITE_FAILED")
-    end
-  end
+  else return audioEdit.insertClip(step) end
   check(r.SetMediaItemInfo_Value(it,"B_LOOPSRC",0),"ITEM_WRITE_FAILED")
   if step.creating then
     step.creating.loop=0
@@ -397,7 +485,7 @@ local function insertClip(t,step)
   end
   r.UpdateItemInProject(it)
   if step.notes then verifyMidi(step) end
-  return {op=step.notes and "item.insert_midi" or "item.insert_audio",track_ref=step.dst.actual,
+  return {op="item.insert_midi",track_ref=step.dst.actual,
           item_ref=itemRef(it),item_version=itemVersion(it),name=name,start_seconds=step.start,length_seconds=step.length,
           note_count=step.notes and #step.notes,transpose_semitones=step.pitch,cc_changes=step.cc and #step.cc,
           bends_inserted=step.bends and #step.bends,event_summary=step.counts and step.counts.event_summary}
@@ -834,7 +922,7 @@ local function reverse(step)
     if step.notes then
       if not step.neutral or not step.expected or not (step.post or step.creating) then return false end
       verifyMidi(step)
-    end
+    else audioEdit.ownClip(step) end
     return r.ValidatePtr2(proj,step.item,"MediaItem*") and r.GetMediaItemTrack(step.item)==t
       and r.DeleteTrackMediaItem(t,step.item) and not r.ValidatePtr2(proj,step.item,"MediaItem*")
   elseif step.kind=="gain" then
@@ -931,7 +1019,10 @@ local function run()
   pools=nil
   for i,step in ipairs(steps) do
     result.failed_step=i
-    if step.audio then
+    if step.clip then
+      clipSpace(step.dst,step.start,step.start+step.length,step.item,true)
+      audioEdit.ownClip(step)
+    elseif step.audio then
       audioEdit.check(step,true)
     elseif step.takeGuid then
       verifyMidi(step)
