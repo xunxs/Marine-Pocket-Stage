@@ -149,6 +149,30 @@ local function stemPlan(spec)
   for k,v in pairs(native) do row[k]=v end
   add("file",row,table.concat(lines,"\n"),{})
 end
+-- A saved RPP includes both ranges and repeat, even when a fixed-window
+-- render would ignore them. Never undo or temporarily replace a user's range.
+local function saveDependencies()
+  check(reader.temporary,"DECK_RESTORE_PENDING")
+  local temp=reader.temporary(proj)
+  for _,field in ipairs({"b","rack","loop"}) do
+    local state=temp and temp[field]
+    check(state and state~="pending" and state~="check","DECK_RESTORE_PENDING")
+  end
+  check(temp.rack=="none","DECK_MONITOR_ACTIVE")
+  check(temp.b=="none","DECK_COMPARE_ACTIVE")
+  check(temp.loop=="none","DECK_LOOP_ACTIVE")
+  depend(renderStamp(true));depend(exporting)
+  local ok,a,b,x,y,on=pcall(function()
+    local s,e=r.GetSet_LoopTimeRange2(proj,false,false,0,0,false)
+    local l,h=r.GetSet_LoopTimeRange2(proj,false,true,0,0,false)
+    return s,e,l,h,r.GetSetRepeatEx(proj,-1)
+  end)
+  local function range(s,e)
+    return type(s)=="number" and type(e)=="number" and s> -math.huge and s<=e and e<math.huge
+  end
+  check(ok and range(a,b) and range(x,y) and (on==0 or on==1),"SNAPSHOT_UNAVAILABLE")
+  depend(string.pack("ddddB",a,b,x,y,on))
+end
 local function filePlan(spec)
   check(not scope and not proposing,"STANDALONE_OUTPUT_REQUIRED")
   if #a~=first then
@@ -164,12 +188,12 @@ local function filePlan(spec)
     check(rest=="" and not renderCopy,"BAD_QUERY")
     row.op,row.base="project.save_first","recording_directory"
     detail="首次保存当前工程到录音目录下的新文件夹 · 当前标签将使用新路径，不复制媒体"
-    depend(renderStamp(true));depend(exporting)
+    saveDependencies()
   elseif kind=="save" then
     check(rest=="","BAD_QUERY")
     row.op="project.save_copy"
     detail="另存当前工程副本 · 不切换工程，不复制媒体"
-    depend(renderStamp(true));depend(exporting)
+    saveDependencies()
   elseif kind=="tone" then
     local ms,raw=rest:match("^,(%d+),(.+)$")
     ms=tonumber(ms)
