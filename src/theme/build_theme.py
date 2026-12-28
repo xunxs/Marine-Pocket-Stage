@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """MARINE // POCKET STAGE 3.1 — native REAPER 7 pixel theme and WALTER layout."""
-import os, sys, math, zipfile
+import os, sys, math, struct, zipfile
 from PIL import Image, ImageDraw, ImageColor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -865,6 +865,7 @@ RTCONFIG = '''; ================================================================
 ; ============================================================================
 
 version 7
+want_os_type 1
 use_pngs 1
 use_overlays 1
 ; Keep the custom pan control on integer pixel assets at common Windows
@@ -895,6 +896,7 @@ set tcp.custom.nameMist !trackcolor_valid [0] marineLuma{0}<162 w<92 [30 3 248 2
 set tcp.label w<92 [36 5 238 20 0 0 1 0] w<145 [36 5 210 20 0 0 1 0] [36 5 166 20 0 0 1 0]
 set tcp.label.color [59 49 86 255 0 0 0 0]
 set tcp.label.margin [4 0 2 0]
+set tcp.label.font os_type==1 [3] os_type==3 [3] [1]
 set tcp.mute w<145 [0] [206 5 20 20 1 0 1 0]
 set tcp.solo w<145 [0] [228 5 20 20 1 0 1 0]
 set tcp.fx w<92 [0] [250 5 20 20 1 0 1 0]
@@ -953,6 +955,7 @@ set mcp.size [84 320]
 set mcp.label [4 6 76 20 0 0 0 0]
 set mcp.label.color [74 59 87]
 set mcp.label.margin [2 0 2 0 0.5]
+set mcp.label.font os_type==1 [4] os_type==3 [4] [2]
 set mcp.recarm [9 32 20 20 0 0 0 0]
 set mcp.mute [32 32 20 20 0 0 0 0]
 set mcp.solo [55 32 20 20 0 0 0 0]
@@ -977,7 +980,8 @@ clear master.mcp.*
 set master.mcp.size [120 320]
 set master.mcp.label [5 6 74 20 0 0 0 0]
 set master.mcp.label.color [74 59 87]
-set master.mcp.label.margin [6 0 6 0]
+set master.mcp.label.margin [6 0 6 0 0.5]
+set master.mcp.label.font os_type==1 [4] os_type==3 [4] [2]
 set master.mcp.mute [65 32 20 20 0 0 0 0]
 set master.mcp.solo [89 32 20 20 0 0 0 0]
 set master.mcp.fx [65 56 20 20 0 0 0 0]
@@ -1029,10 +1033,21 @@ def theme_color(key, color):
     value = rgb_int(color)
     return value - (1 << 31) if key in ('col_main_bg', 'col_seltrack2') else value
 
+def title_fonts():
+    # WALTER slots 1/2 select the Windows faces, 3/4 the macOS faces.
+    faces = (("Segoe UI", 400), ("Segoe UI Semibold", 600),
+             ("PingFangSC-Regular", 400), ("PingFangSC-Semibold", 600))
+    for index, (face, weight) in enumerate(faces):
+        # Each user_font stores a 60-byte LOGFONTA followed by a checksum.
+        font = struct.pack("<5i8B32s", -11, 0, 0, 0, weight,
+                           0, 0, 0, 1, 3, 2, 1, 34, face.encode("ascii"))
+        yield f"user_font{index}={font.hex().upper()}{sum(font) & 0xff:02X}"
+
 def build_theme_file():
     from light_colors import light_colors
     cols = light_colors()
-    lines = ["[REAPER]", "ui_img=MarinePocketStage", "ui_img_path=MarinePocketStage", "", "[color theme]"]
+    lines = ["[REAPER]", "ui_img=MarinePocketStage", "ui_img_path=MarinePocketStage",
+             *title_fonts(), "", "[color theme]"]
     for k, v in cols.items():
         lines.append('%s=%d' % (k, theme_color(k, v)))
     lines.extend(['timesel_drawmode=139264','itembg_drawmode=196608','col_gridlines1dm=142336','col_gridlines2dm=158720','col_gridlines3dm=167936'])

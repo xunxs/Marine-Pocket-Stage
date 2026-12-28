@@ -62,7 +62,7 @@ def colors():
     c.update(mixer.slot_colors(True))
     return c
 def theme():
-    a=['[REAPER]','ui_img='+N,'ui_img_path='+N,'','[color theme]']
+    a=['[REAPER]','ui_img='+N,'ui_img_path='+N,*build_theme.title_fonts(),'','[color theme]']
     a.extend(k+'='+str(theme_color(k,v)) for k,v in colors().items())
     a.extend(['timesel_drawmode=139264','itembg_drawmode=196608','col_gridlines1dm=142336','col_gridlines2dm=158720','col_gridlines3dm=167936'])
     return ('\n'.join(a)+'\n').encode()
@@ -116,8 +116,8 @@ def rtconfig(b):
         return key+' '.join(map(str,rgb(ink)))
     s=re.sub(r'(?m)^( *set [^\n ]+\.color \[)\d+ \d+ \d+',label,s)
     s=re.sub(r'(?m)^(set master\.mcp\.meter\.scale\.color\.unlit\.\w+ \[)104 86 132 215',r'\g<1>168 179 212 245',s)
-    # TCP name bounds already have 4px clearance from both neighbouring keys.
-    s=re.sub(r'(?m)^(set (?:tcp|master\.mcp)\.label\.margin )\[[^\]]+\]',r'\g<1>[2 0 2 0 0.5]',s)
+    # Only the night MASTER has narrower padding. TCP keeps the day left edge.
+    s=re.sub(r'(?m)^(set master\.mcp\.label\.margin )\[[^\]]+\]',r'\g<1>[2 0 2 0 0.5]',s)
     # Draw the colour field underneath the original editable label and buttons.
     for panel,buttons in (('tcp','recarm label mute solo fx'),('mcp','label')):
         first='set '+panel+'.'+buttons.split()[0]+' '
