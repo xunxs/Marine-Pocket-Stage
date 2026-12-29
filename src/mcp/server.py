@@ -583,7 +583,7 @@ def _fx_request(bridge, ref, args, full, refs):
         if names:
             flags += " names"
         elif "display_at" in args:
-            flags += " at:" + packed(values)
+            flags += " at," + packed(values)
         # The view may change between pages. Only the instance and search affect membership.
         data = paged(bridge, ref, args, cmd + " {offset} {limit} {version}" + flags + latency, limit, cmd + term)
         if term and data.get("total") == 0:

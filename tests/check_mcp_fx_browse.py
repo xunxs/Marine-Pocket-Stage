@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import re
 from math import inf, nan
 
 from check_mcp_fx_budget import Model, Scene, SCHEMAS, invoke
@@ -40,7 +41,10 @@ def browse():
     def get(**opts):
         args = dict(base, **opts)
         schema.validate(args)
-        return invoke(api, "marine_fx_list", args)
+        data = invoke(api, "marine_fx_list", args)
+        # The native transport rejects punctuation outside this command alphabet.
+        assert re.fullmatch(r"[0-9A-Za-z_ ,\-]+", api.env.request)
+        return data
 
     def rows(data):
         return data["tracks"][0]["fx"][0]["parameters"]
@@ -86,9 +90,9 @@ def browse():
     prefix = f"fx {api.fx.split('_fx_')[0]} {api.fx} 0 1 - "
     for bad in (prefix.replace(" 0 1 - ", " 0 65 - "), prefix.replace(" 0 1 - ", " 0 513 - ") + "names"):
         assert api.query(bad, api.project)["error"] == "BAD_QUERY"
-    for bad in ["names names", "at:", "at:00", "at:," + packed([0]), "at:" + packed([0, 0]),
-                "at:" + packed([nan]), "at:" + packed([inf]), "at:" + packed([1.1]),
-                "at:" + packed([i/8 for i in range(9)]), "- - state names"]:
+    for bad in ["names names", "at,", "at,00", "at,," + packed([0]), "at," + packed([0, 0]),
+                "at," + packed([nan]), "at," + packed([inf]), "at," + packed([1.1]),
+                "at," + packed([i/8 for i in range(9)]), "- - state names"]:
         assert api.query(prefix + bad, api.project)["error"] in ("BAD_QUERY", "BAD_VALUES"), bad
     assert not api.env.writes
 

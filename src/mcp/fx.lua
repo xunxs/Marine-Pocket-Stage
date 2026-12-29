@@ -440,7 +440,7 @@ local function paramProjection()
   local tail=a[#a]
   if #a<9 then return end
   if tail=="names" then a[#a]=nil;return true end
-  local raw=tail:match("^at:(.*)$")
+  local raw=tail:match("^at,(.*)$")
   if not raw then return end
   a[#a]=nil
   local values,seen={},{}
