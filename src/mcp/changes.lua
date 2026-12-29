@@ -69,7 +69,8 @@ requireThat(scope or not (proposing or op=="begin"),"BAD_SCOPE")
 local listenOnly=native and scope.max_rounds==0 and scope.delivery=="compare_only" and #a==first-1
 requireThat(not native or native.recipient~="metrics_only" or listenOnly,"BAD_SCOPE")
 requireThat(listenOnly or ((not scope or scope.max_rounds>0) and #a>=first and #a-first<80),"BAD_BATCH_SIZE")
-if #a-first>=32 then
+local operationLimit=32
+if #a-first>=operationLimit then
   for i=first,#a do requireThat(a[i]:sub(1,2)=="n,","BAD_BATCH_SIZE") end
 end
 -- Envelope steps may precede the event steps in the same request.
@@ -667,7 +668,13 @@ local function bounded(i,bits,unit,min,max,editIndex,noteRef)
   lo,hi=unpackValue(lo),unpackValue(hi)
   check(min<=lo and lo<hi and hi<=max,"INVALID_RANGE")
   local slot=#scope.ranges+1
-  check(slot<=32,"TOO_MANY_RANGES")
+  -- Independent of operation count. Stop at the first excess without
+  -- validating or making claims about the remainder of the request.
+  local trialLimit=32
+  if slot>trialLimit then
+    error({error="TOO_MANY_RANGES",operation_index=i,trial_budget={limit=trialLimit,
+      first_excess={slot=slot,operation_index=i,unit=unit,edit_index=editIndex}}},0)
+  end
   local range={slot=slot,operation_index=i,unit=unit,min=lo,max=hi,edit_index=editIndex,note_ref=noteRef}
   scope.ranges[slot]=range
   local value=proposing and unpackValue(values[slot]) or lo

@@ -60,6 +60,10 @@ MEASURE_SOURCE = ("While temporary B is active, use source=project for A. For in
 SOURCE_BUILD = ("Check the requested source and use matching MARINE extension and MCP service builds. "
                 "Do not retry without the source.")
 BATCH, RENAMES = 32, 80
+BATCH_HELP = f"Use up to {BATCH} operations per plan, or {RENAMES} for renames alone."
+MAX_TRIAL_VARIABLES = 32  # Independent of operation count. One group may span several variables.
+TRIAL_COST = (f"Up to {MAX_TRIAL_VARIABLES} trial variables per plan. Each range counts per target, "
+              "even in groups. Fixed fields use none.")
 MAX_NOTES, MAX_CC, MAX_TEMPO, MAX_POINTS = 8192, 4096, 256, 256
 DENSE_POINTS = 4096
 MAX_RENDER_MS = 1800000
@@ -110,7 +114,7 @@ NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"co
     "note_ref": NOTE_REF,
     "note_refs": {**array(NOTE_REF, MAX_NOTES), "uniqueItems": True,
                   "description": "Share this update across explicit references in the same snapshot. "
-                                 "Each target counts once. edit_index follows expanded order."},
+                                 "Each target counts once toward the note limit. edit_index follows expanded order."},
     "shift_ms": {**NOTE_SHIFT,
                  "description": "Move onset by signed project ms instead of tick. Nearest source PPQ, ties later. "
                                 "Keep source PPQ length unless duration is given."},
@@ -405,9 +409,12 @@ def definition(name):
                 "With item.edit_notes or item.replace_midi use a positioned render. Defaults: compare_only, 120 seconds, 1 round. "
                 "Fixed edits render round 1 automatically. With ranges the first apply can include proposal "
                 "round 1. See $defs.proposal_values for ordered or named values on apply. "
-                "Select 0 to keep original. Only apply_selected can write."}
+                "Select 0 to keep original. Only apply_selected can write. "
+                "Preview trial_budget.by_operation follows operations order. " + TRIAL_COST}
     else:
         body = {"type": "object", **OPERATIONS[name]}
+        if name in ("item.edit_notes", "track.set_gain", "fx.set_param"):
+            body["description"] = (body.get("description", "") + " " + TRIAL_COST).strip()
     used = {}
 
     def visit(node):
@@ -563,7 +570,7 @@ TOOLS = [
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
          "For track.set_gain measure that track post_fader or master. post_fx taps BEFORE its fader. "
          "track.set_gain accepts one of target_db (fixed level), delta_db (relative change), delta_db_range (trial slot). "
-         "Ranges need scope. With item.edit_notes or item.replace_midi add positioned scope.render to audition first. "
+         f"Ranges need scope. {TRIAL_COST} With item.edit_notes or item.replace_midi add positioned scope.render to audition first. "
          "Fixed comparisons render automatically. Only apply_selected can write a comparison. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. For one clip provide listen instead of operations and scope. "
@@ -585,7 +592,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "replace_midi replaces all notes, edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
     "Add positioned scope.render to hear note edits or item.replace_midi first. Fixed edits auto-render, compare only by default. "
     "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
-    "Ranges need scope. Use listen alone for one clip. listen.recipient=metrics_only returns levels and closes. "
+    f"Ranges need scope. {TRIAL_COST} Use listen alone for one clip. listen.recipient=metrics_only returns levels and closes. "
     "WAV requires recipient=mcp_client and approval. "
     "source applies to listen, scope.render with position and project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
@@ -595,12 +602,12 @@ LIGHT_PREVIEW = tool(PREVIEW,
 
 TRIAL_UNITS = {"shift_ms": NOTE_SHIFT, "velocity": NOTE_FIELDS["velocity"], "velocity_delta": NOTE_DELTA}
 PROPOSAL_VALUES = {"anyOf": [
-    array({"type": "number"}, BATCH),
+    array({"type": "number"}, MAX_TRIAL_VARIABLES),
     fields([], {**TRIAL_UNITS,
-                "notes": {"type": "object", "minProperties": 1, "maxProperties": BATCH,
+                "notes": {"type": "object", "minProperties": 1, "maxProperties": MAX_TRIAL_VARIABLES,
                           "propertyNames": NOTE_REF,
                           "additionalProperties": fields([], TRIAL_UNITS, minProperties=1)},
-                "slots": {"type": "object", "minProperties": 1, "maxProperties": BATCH,
+                "slots": {"type": "object", "minProperties": 1, "maxProperties": MAX_TRIAL_VARIABLES,
                           "propertyNames": {"pattern": "^[1-9][0-9]?$"},
                           "additionalProperties": {"type": "number"}}},
            minProperties=1, description="Set each ranged note unit once for the group. notes[note_ref] overrides it. "
@@ -947,34 +954,83 @@ def _note_targets(op):
             yield j, ("note_ref",), edit, edit.get("note_ref")
 
 
-def _index_note_plan(bridge, args, data):
-    """Only index a one-to-one match between the submitted edits and the preview."""
-    plan = data.get("plan_id")
-    ranges = (data.get("scope") or {}).get("ranges")
-    if (not ranges or data.get("state") != "previewed" or data.get("writes_performed") != 0
-            or not isinstance(plan, str) or not re.fullmatch(PLAN["pattern"], plan)
-            or data.get("project_ref") != args["project_ref"]):
-        return
-    expected = []
-    for i, op in enumerate(args["operations"], 1):
+def _trial_ranges(operations):
+    """Yield each host slot in wire order and the original unexpanded input paths."""
+    for i, op in enumerate(operations, 1):
+        path = ["operations", i-1]
         if op["op"] == "item.edit_notes":
-            for j, (_, _, edit, target) in enumerate(_note_targets(op), 1):
+            for j, (row, key, edit, target) in enumerate(_note_targets(op), 1):
                 for unit in TRIAL_UNITS:
-                    if unit + "_range" in edit:
-                        expected.append((i, j, target, unit, *edit[unit + "_range"]))
+                    field = unit + "_range"
+                    if field in edit:
+                        origin = [*path, "edits", row]
+                        yield (i, j, target, unit, *edit[field]), [*origin, field], [*origin, *key]
         elif "delta_db_range" in op:
-            expected.append((i, None, None, "delta_db", *op["delta_db_range"]))
+            yield (i, None, None, "delta_db", *op["delta_db_range"]), [*path, "delta_db_range"], None
         elif "range_normalized" in op:
-            expected.append((i, None, None, "normalized", *op["range_normalized"]))
-    if not any(row[2] for row in expected) or len(expected) != len(ranges) or len(ranges) > BATCH:
+            yield (i, None, None, "normalized", *op["range_normalized"]), [*path, "range_normalized"], None
+
+
+def _trial_budget(counts, source):
+    requested = sum(counts)
+    return dict(limit=MAX_TRIAL_VARIABLES, requested=requested, by_operation=counts,
+                remaining=max(0, MAX_TRIAL_VARIABLES - requested), source=source)
+
+
+def _range_refusal(args, data):
+    """Lua stops at the first excess. Totals describe the request, not validated edits."""
+    counts = [0] * len(args["operations"])
+    first = None
+    for slot, (spec, path, target) in enumerate(_trial_ranges(args["operations"]), 1):
+        i, j, _, unit = spec[:4]
+        counts[i-1] += 1
+        if slot == MAX_TRIAL_VARIABLES + 1:
+            first = dict(slot=slot, operation_index=i, unit=unit)
+            if j is not None:
+                first["edit_index"] = j
+            # Older Actions give only the code. Never override contradictory host evidence.
+            if data.get("operation_index", i) != i or data.get("path", path) != path:
+                return data
+            if "trial_budget" in data and data["trial_budget"] != dict(limit=MAX_TRIAL_VARIABLES, first_excess=first):
+                return data
+            if target:
+                first["target_path"] = target
+            location = path
+    if not first:
+        return data
+    budget = dict(_trial_budget(counts, "request"), first_excess=first)
+    return dict(data, trial_budget=budget, path=location, operation_index=first["operation_index"])
+
+
+def _index_note_plan(bridge, args, data):
+    """Report only matched ranges. Only writable note plans can index named values."""
+    scope = data.get("scope")
+    if not isinstance(scope, dict):
+        return
+    ranges = scope.get("ranges")
+    if (data.get("state") != "previewed" or data.get("writes_performed") != 0
+            or not args.get("project_ref") or data.get("project_ref") != args["project_ref"]
+            or not isinstance(ranges, list) or len(ranges) > MAX_TRIAL_VARIABLES
+            or not (ranges or scope.get("fixed_candidate") is True)):
         return
     fields = ("operation_index", "edit_index", "note_ref", "unit", "min", "max")
-    for slot, (row, spec) in enumerate(zip(ranges, expected), 1):
+    counts = [0] * len(args["operations"])
+    keys = []
+    for slot, (spec, _, _) in enumerate(_trial_ranges(args["operations"]), 1):
+        if slot > len(ranges):
+            return
+        row = ranges[slot-1]
         if not isinstance(row, dict) or row.get("slot") != slot or tuple(row.get(k) for k in fields) != spec:
             return
-    keys = tuple((row[2], row[3]) if row[2] else ("slots", str(i)) for i, row in enumerate(expected, 1))
-    if len(set(keys)) == len(keys):
-        _remember(bridge, "_note_plans", plan, keys)
+        counts[spec[0]-1] += 1
+        keys.append((spec[2], spec[3]) if spec[2] else ("slots", str(slot)))
+    if len(keys) != len(ranges):
+        return
+    plan = data.get("plan_id")
+    if (isinstance(plan, str) and re.fullmatch(PLAN["pattern"], plan)
+            and len(set(keys)) == len(keys) and any(note != "slots" for note, _ in keys)):
+        _remember(bridge, "_note_plans", plan, tuple(keys))
+    return _trial_budget(counts, "scope.ranges")
 
 
 def _named_values(bridge, plan, values):
@@ -1208,7 +1264,9 @@ def preview(bridge, ref, args):
         args = dict(args, operations=[], scope=dict(render=args["listen"], delivery="compare_only",
                                                    max_rounds=0, duration_seconds=120))
     if len(args["operations"]) > BATCH and any(op["op"] != "track.rename" for op in args["operations"]):
-        return {"error": "BAD_BATCH_SIZE", "state": "rejected", "writes_performed": 0}
+        return {"error": "BAD_BATCH_SIZE", "state": "rejected", "writes_performed": 0,
+                "requested_operations": len(args["operations"]), "max_operations": BATCH,
+                "next_step": BATCH_HELP}
     metrics_only = single and args["listen"].get("recipient") == "metrics_only"
     parts = ["measureonce" if metrics_only else "audition" if single else "batch"]
     requested_source = None
@@ -1499,8 +1557,13 @@ def preview(bridge, ref, args):
                 data["reason"] = "Use db for volume, pan for pan, and fx_raw or display for FX."
     if "observed_revision" in args and "revision" in data:
         data["revision_changed"] = args["observed_revision"] != data["revision"]
-    if "error" not in data and "scope" in args:
-        _index_note_plan(bridge, args, data)
+    if "scope" in args:
+        if "error" not in data:
+            budget = _index_note_plan(bridge, args, data)
+            if budget:
+                data = dict(data, trial_budget=budget)
+        elif data["error"] == "TOO_MANY_RANGES" and data["state"] == "rejected" and data["writes_performed"] == 0:
+            data = _range_refusal(args, data)
     return data
 
 
@@ -1613,7 +1676,8 @@ def _request(bridge, name, args, full, deadline=None):
                                   "audio_tracks": MAX_AUDIO_TRACKS, "audio_ms": LENGTH["maximum"], "rounds": ROUND["maximum"],
                                   "pre_roll_ms": RENDER["properties"]["pre_roll_ms"]["maximum"],
                                   "task_seconds": SCOPE["properties"]["duration_seconds"]["maximum"],
-                                  "synth_files": 8, "preview_operations": BATCH, "rename_operations": RENAMES, "fx_tracks": MAX_FX_TRACKS,
+                                  "synth_files": 8, "preview_operations": BATCH, "rename_operations": RENAMES,
+                                  "trial_variables": MAX_TRIAL_VARIABLES, "fx_tracks": MAX_FX_TRACKS,
                                   "sample_bytes": 16*1024*1024, "sample_action_bytes": 32*1024*1024,
                                   "sample_checks": 128, "sample_riff_chunks": 1024, "sample_check_ms": 300,
                                   "media_scan_ms": 500,
@@ -1986,7 +2050,7 @@ ERROR_NEXT_STEPS = {
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
     "NOTE_OVERLAP": "Check start times and lengths. Notes of the same pitch on one channel must not overlap.",
-    "TOO_MANY_RANGES": f"Use at most {BATCH} variable values per proposal across the plan. Fixed edits take no slots.",
+    "TOO_MANY_RANGES": TRIAL_COST,
     "INVALID_VELOCITY": "Check each snapshot velocity plus velocity_delta or both velocity_delta_range endpoints. "
                         "Every result must be 1–127.",
     "DECK_COMPARE_ACTIVE": "Temporary B is active. " + SOURCE_HELP + " Saves do not accept source.",
@@ -2518,6 +2582,10 @@ def _argument_error(name, args, err):
         error["next_step"] = f"Use an integer limit from {err.schema['minimum']} to {err.schema['maximum']} for {name}."
     if path == ["item_refs"] and reason == "maxItems":
         error["next_step"] = f"Split item_refs into groups of at most {err.validator_value} for this view."
+    if name == PREVIEW and path == ["operations"] and reason == "maxItems":
+        error["next_step"] = BATCH_HELP
+    if name == "marine_changes_apply" and path[:2] == ["proposal", "values"] and reason in ("maxItems", "maxProperties"):
+        error["next_step"] = TRIAL_COST + " Match the preview's scope.ranges."
     if name == PREVIEW:
         error.update(state="rejected", writes_performed=0)
     return error
