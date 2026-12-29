@@ -1473,9 +1473,16 @@ result.operation_index=nil
 check(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
 result.writes_performed=0
 if scope then
-  -- An ordinary note patch is already a complete candidate. It needs no
-  -- fabricated fader range or empty proposal from the client.
-  if native and eventBatch and #scope.ranges==0 then
+  -- A positioned render can compare a fixed patch without any trial slots.
+  -- Of the allowed native steps only a rename cannot change the sound.
+  -- Fully satisfied patches still pass through the evidence check below.
+  if native and not listenOnly and #scope.ranges==0 then
+    local satisfied=#steps==0 and (eventBatch or gains>0 or #satisfiedFx>0)
+    local audible=false
+    for _,step in ipairs(steps) do
+      if step.kind~="rename" then audible=true;break end
+    end
+    check(audible or satisfied,checking and "PLAN_CHANGED" or "EMPTY_SCOPE")
     scope.fixed_candidate=true
     scope.max_rounds=1
   end
