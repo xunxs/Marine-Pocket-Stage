@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.6 · 操作与限制
+# MARINE MCP 1.3.0-preview.7 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -43,7 +43,8 @@
 | `marine_envelope_get` | 128 | 256 | `envelope_page` |
 | `marine_timeline_get` | 64 | 128 | `timeline_page` |
 | `marine_routing_get` | 仅传游标时 128 | 512 | `routing_page` |
-| `marine_fx_list` 参数或已扫描插件 | 32 | 64 | `fx_param_page`、`fx_installed_page` |
+| `marine_fx_list` 参数名（`names_only:true`） | 32 | 512 | `fx_names_page` |
+| `marine_fx_list` 参数详情或已扫描插件 | 32 | 64 | `fx_param_page`、`fx_installed_page` |
 
 路由查询省略 `limit` 和 `cursor` 时不分页。分页时指定一条轨道和单个方向，去掉目标筛选。使用 `track_refs` 读取 FX 树时不接受分页参数。
 
@@ -123,7 +124,7 @@
 
 沿用比较接口时，空操作要求 `max_rounds:0`、`delivery:"compare_only"` 和明确的 `scope.render.position`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可[回听基线和任一已完成轮](#按轮试听)。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
 
-输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。连续参数的 `value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
+输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。显示单位缺失、非单调或目标不可表示时，可[核对插件在指定位置的读数](#按名称查找插件参数)。当前旋钮位置未必是目标，不要把它当作换算结果。
 
 `max_rounds` 是上限。每轮比较 `audio.candidate` 与 `audio.baseline`，达到用户的目标即可 `select_round` 结束，不必跑满。比如目标为 RMS 增加 3 dB，第一轮测得差值已在容差内即可选第 1 轮。`compare_only` 保留原工程，`apply_selected` 才提交选中结果，`select_round=0` 保留基线。峰值和 RMS 不能代表听感。
 
@@ -207,9 +208,29 @@ B 可以来自工程外，所以每份 B 计划都要在 REAPER 确认一次，�
 
 `search` 按 REAPER 显示的参数名做字面子串匹配，忽略英文字母大小写，支持中文。插件目录仍用 `installed.name_contains`。不知道参数名时可省略 `search` 浏览原列表。
 
-参数列表按插件原顺序排列，搜索和浏览都默认每页 32 项，`limit` 最大为 64。`total` 是命中数，`param_count` 是实例的参数总数。翻页时保留原搜索词，将 `next_cursor` 传给 `cursor`。搜索无匹配时返回空列表和 `next_step`，可以缩短关键词或省略 `search` 查看当前预设提供的参数。遇到同名参数时请核对原始 `index` 和当前值，写入仍须使用 `param_ref` 并遵守 `blocked_reason`。
+参数按插件原顺序排列。默认每页 32 项，详情最多 64 项。只想看名称时，加 `"names_only":true`，单页最多 512 项。此时每项只含从 0 起的 `index` 和 `name`，可配合搜索。它不会读取旋钮值、生成可写引用或展开预设。已知名称时可直接查详情。
 
-连续参数的 `value_display` 可以直接写成 `-3 dB`、`50 ms` 或 `45%`。数值解析兼容插件显示的窄不换行空格、不换行空格、细空格和数学减号 `−`。`display` 保留插件原文，`dB` 和 `dBTP` 仍严格区分。
+`total` 是命中数，`param_count` 是实例的参数总数。翻页保留搜索词并把 `next_cursor` 传给 `cursor`。没有命中时可缩短关键词。遇到同名参数，请在详情中核对原始序号和当前值。写入须使用 `param_ref` 并遵守 `blocked_reason`。参数名只表示宿主看得见的控件。片段内的控制器事件另见 `marine_timeline_get` 的 `cc` 视图。仅凭名称或事件无法确定插件内部的 CC 映射。
+
+给详情查询加 `"display_at":[0,0.25,1]`，可以不动旋钮就问插件这三个位置显示什么。最多 8 个不同的归一化位置，范围 0 到 1，按请求顺序返回。每项含 `value_normalized` 和 `display`，无法取得可信显示时为 `unavailable:true`。它不能证明插件实际发声、连续可调或可写。不能与 `names_only` 同用。
+
+连续参数的 `value_display` 可写 `-3 dB`、`50 ms` 或 `45%`。时间支持 `ms`、`s`、`sec`、`secs`、毫秒和秒，按显示精度核对。窄空格、数学减号 `−` 和科学计数法也可识别。`display` 保留原文，`dB` 和 `dBTP` 严格区分。找不到精确值时，`nearest` 若存在只供判断，不会替你改成近似值。归一化范围的两端都有可信显示时，`scope.ranges` 给出 `display_at_min` 和 `display_at_max`，两端之间未必线性。
+
+### 按一组确定的值试听
+
+“把起音设为 3.5 毫秒，先听主控开头两秒。”用真实工程、实例和参数引用替换示例值。
+
+```json
+{
+  "project_ref": "…",
+  "operations": [
+    {"op": "fx.set_param", "fx_ref": "…", "param_ref": "…", "value_display": "3.5 ms"}
+  ],
+  "scope": {"render": {"position": "master", "start_ms": 0, "duration_ms": 2000}}
+}
+```
+
+带 `scope.fixed_audio` 的宿主支持把 `fx.set_param`、`fx.set_bypass`、`track.set_gain` 与[可试听的音符改动](#先试听音符编辑)组合。固定计划获准后在副本生成原版和第 1 轮，默认仅本机比较、120 秒，无需构造范围或提交提案。默认禁止写回。要允许写回，在预览时给 `scope` 加 `"delivery":"apply_selected"`，明确选中已完成的候选后才会写入。选第 0 轮保留原版。省去整个 `scope` 即为普通编辑，提交并获准后直接执行。
 
 ### 按插件显示的名称选择档位
 
@@ -592,6 +613,8 @@ asyncio.run(main())
 
 - **固定改动**。照常提交计划和请求键。获得授权后，宿主自动渲染原版和第 1 轮，`scope.fixed_candidate=true`。不用再提供变量或空提案。默认 `compare_only`、1 轮、120 秒。`candidate` 表示可比较，工程内容尚未写入。
 - **允许写回**。预览前在 `scope` 中明确设置 `"delivery":"apply_selected"`。授权后，只有用该任务的 `marine_changes_apply` 选定已完成的非零轮次，才会一次写入该轮和固定改动。`select_round:0` 保留原版并结束。`stop:true` 终止任务。仅比较的任务不能中途升级成写入。
+
+范围预览中，`changes[].example_at="range_min"` 表示该项示例取自范围下限。每轮实际用值和时间量化结果见候选回执。
 
 ### 多颗音，共用一组试调值
 

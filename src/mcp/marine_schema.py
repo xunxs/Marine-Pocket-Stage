@@ -54,7 +54,7 @@ MAX_RENDER_MS = 1800000
 MAX_RENDER_TRACKS = 8
 MAX_FX_TRACKS, MAX_AUDIO_TRACKS, NAME_BYTES = 80, 4, 256
 MAX_PAGE, MAX_ROUTES, MAX_TIMELINE, FX_PAGE = 256, 512, 128, 64
-MAX_DISPLAY_AT = 8
+FX_NAMES_PAGE, MAX_DISPLAY_AT = 512, 8
 MAX_DIGEST_ITEMS = 1024
 MAX_MIDI_ITEMS = 16
 TRACKS_DEFAULT, TIMELINE_DEFAULT, FX_PAGE_DEFAULT = 64, 64, 32
@@ -467,6 +467,8 @@ def tool(name, description, props, required=(), *, writes=False, **schema):
         if name == "marine_routing_get":
             # A schema default could turn an unpaged connection check into an invalid paged query.
             description += f" Unpaged unless limit or cursor is set. Cursor alone uses {ROUTING_DEFAULT}, max {limit['maximum']}."
+        elif name == "marine_fx_list":
+            description += f" Page limit defaults to {limit['default']}, max {FX_PAGE} ({FX_NAMES_PAGE} for names_only)."
         else:
             description += f" Page limit defaults to {limit['default']}, max {limit['maximum']}."
     return types.Tool(
@@ -558,12 +560,13 @@ TOOLS = [
              "search": {**NAME, "pattern": r"\S"}, "state": {"type": "boolean"},
              "names_only": {"const": True, "description": "Only parameter index and name, no param_ref."},
              "display_at": {**array(NORMAL, MAX_DISPLAY_AT), "uniqueItems": True,
-                            "description": "Preview continuous controls. Each position returns value_normalized "
+                            "description": "Check normalized positions without writing. Each returns value_normalized "
                                            "and display or unavailable=true."},
-             "limit": {"type": "integer", "minimum": 1, "maximum": FX_PAGE, "default": FX_PAGE_DEFAULT},
+             "limit": {"type": "integer", "minimum": 1, "maximum": FX_NAMES_PAGE, "default": FX_PAGE_DEFAULT},
              "cursor": CURSOR
          }, ["project_ref"], oneOf=exclusive("track_refs", "fx_ref", "installed"),
          dependentRequired={"search": ["fx_ref"], "state": ["fx_ref"], "display_at": ["fx_ref"]},
+         anyOf=[{"required": ["names_only"]}, {"properties": {"limit": {"maximum": FX_PAGE}}}],
          dependentSchemas={"names_only": {"required": ["fx_ref"], "not": {"required": ["display_at"]},
                                           "properties": {"state": {"const": False}}},
                            "track_refs": {"not": {"anyOf": exclusive("limit", "cursor")}},

@@ -423,7 +423,14 @@ def check():
         ("marine_fx_list", "fx_param_page", 32, 64),
     ):
         page = schemas[name]["properties"]["limit"]
-        assert page["minimum"] == 1 and page["maximum"] == limits[key] == maximum
+        if name == "marine_fx_list":
+            assert page["maximum"] == limits["fx_names_page"] == 512
+            assert schemas[name]["anyOf"] == [{"required": ["names_only"]},
+                                              {"properties": {"limit": {"maximum": maximum}}}]
+            assert limits["fx_display_at"] == 8
+        else:
+            assert page["maximum"] == maximum
+        assert page["minimum"] == 1 and limits[key] == maximum
         if name == "marine_routing_get":
             assert "default" not in page
         else:

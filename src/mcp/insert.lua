@@ -569,7 +569,8 @@ local function planEdit(spec)
         expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots,report)
         pinCandidate(expected,chosen)
         if slots and not proposing then
-          summary=summary.."\n"..description.."\n按区间下限预检，实际值逐轮核验"
+          item.example_at="range_min"
+          summary=summary.."\n"..description.."\n范围下限示例（实际值逐轮核验）"
         end
         if timing then depend(timing) end
       end

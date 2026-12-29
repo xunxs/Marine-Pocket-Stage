@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.6 · Windows x64
+# MARINE MCP 1.3.0-preview.7 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
@@ -109,7 +109,9 @@ REAPER 可能没有把单独切换 ReaEQ 低架开关记入撤销历史。重要
 
 渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续旋钮显示“分贝”“毫秒”“赫兹”时，可直接传 `-18 dB`、`18 ms`、`12 kHz`。单位不明时，请先核实目标对应的 `value_normalized`，不要猜换算。
 
-给 `marine_fx_list` 传 `project_ref` 和 `fx_ref` 时可加 `"search":"freq"` 按名称查找插件参数。默认每页 32 项，最多 64 项。核对返回的名称和当前值后再使用 `param_ref`。标有 `writable_enum:true` 的档位可直接用 `value_display` 指定，传 `full:true` 可查看选项。
+给 `marine_fx_list` 传 `project_ref` 和 `fx_ref`，可用 `"names_only":true` 浏览名称，或用 `"search":"freq"` 直接找旋钮。默认每页 32 项，纯名称最多 512 项，详情最多 64 项。详情可加 `"display_at":[0,0.5,1]` 只读查看三个位置的显示值。写入须核对 `param_ref` 和保护条件。档位看 `writable_enum` 和 `full:true` 的选项。
+
+“起音改成 3.5 毫秒，先听一下”可直接用 `value_display="3.5 ms"` 和带取音位置的 `scope.render`。[固定参数试听](mcp-primitives.md#按一组确定的值试听)默认只比较，获准后自动生成原版和第 1 轮。允许写回时要在预览中声明 `apply_selected`，明确选中完成的候选才会改工程。省去 `scope` 的普通编辑获准后直接执行。
 
 要查宿主报告的延迟，可给 FX 树或普通轨参数页加 `"latency":true`。用 `"track_refs":["master"]` 单查主控，或把 `"master"` 和普通轨引用放在同一列表。只读的主控树不提供参数页。实例的 `pdc_samples` 可以是 0，缺失时查 `pdc_unavailable`。设备采样率和工程设置可能不同。容器和子项可能报告同一段延迟，不能相加或据此移动 MIDI。见[读数含义](mcp-lab.md#实例报告延迟)。
 

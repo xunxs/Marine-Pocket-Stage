@@ -35,7 +35,8 @@ local function encode(x)
   end
   for k,v in pairs(x) do
     local text=encode(v)
-    if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms)
+    if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms
+        or k=="value_normalized")
       and type(v)=="number" and tonumber(text)~=v then
       text=string.format("%.17g",v)
     end
@@ -46,6 +47,14 @@ end
 
 local function requireThat(ok,code)
   if not ok then error({error=code},0) end
+end
+-- FX display probes and change plans share finite, big-endian doubles.
+local function unpackValue(bits)
+  requireThat(bits and #bits==16 and bits:match("^%x+$"),"BAD_VALUES")
+  local raw=bits:gsub("%x%x",function(x) return string.char(tonumber(x,16)) end)
+  local v=string.unpack(">d",raw)
+  requireThat(v==v and math.abs(v)<math.huge,"BAD_VALUES")
+  return v
 end
 --@@TEMPORARY@@
 local function label(s)
@@ -165,7 +174,7 @@ local function read()
     result.dirty=r.IsProjectDirty(proj)~=0
     result.features=array()
     result.render_scan_ms=renderScanMs
-    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","fx.latency","tempo.write","midi.cc","midi.transpose","midi.edit_notes",
+    for i,v in ipairs({"fx.installed","fx.writable_enum","fx.param_search","fx.names_only","fx.display_at","fx.latency","tempo.write","midi.cc","midi.transpose","midi.edit_notes",
       "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest","midi.note_channels","midi.project_time","midi.batch",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
@@ -178,6 +187,7 @@ local function read()
     if newMidiGrid() then result.features[#result.features+1]="midi.audition_insert" end
     result.features[#result.features+1]="midi.millisecond_notes"
     result.features[#result.features+1]="scope.first_proposal"
+    result.features[#result.features+1]="scope.fixed_audio"
     if rawget(r,"MarineRead_Replay") then result.features[#result.features+1]="audio.round_replay" end
     result.features[#result.features+1]="changes.recheck"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end

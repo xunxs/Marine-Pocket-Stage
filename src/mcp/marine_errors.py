@@ -2,7 +2,7 @@
 import re
 
 from marine_schema import (
-    AUDITION_OPS, BATCH_HELP, DENSE_POINTS, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
+    AUDITION_OPS, BATCH_HELP, DENSE_POINTS, FX_NAMES_PAGE, FX_PAGE, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
     MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, PREVIEW,
     SOURCE_HELP, TAP_HELP, TRIAL_COST,
 )
@@ -329,6 +329,10 @@ def _argument_error(name, args, err):
         reason = "display_at requires fx_ref for a single FX instance."
     elif name == "marine_fx_list" and path[:1] == ["display_at"]:
         reason = f"Use 1–{MAX_DISPLAY_AT} distinct normalized positions from 0 to 1."
+    elif (name == "marine_fx_list" and "track_refs" not in args and "limit" in args
+          and (path == ["limit"] or (isinstance(args["limit"], (int, float)) and args["limit"] > FX_PAGE))):
+        path = ["limit"]
+        reason = f"Use 1–{FX_PAGE} for parameters or installed plugins. names_only=true with fx_ref allows 1–{FX_NAMES_PAGE}."
     elif name == "marine_fx_list" and "search" in args and "fx_ref" not in args:
         reason = "Parameter search requires fx_ref. For plug-ins use installed.name_contains."
     elif name == "marine_fx_list" and "installed" in args and "latency" in args:

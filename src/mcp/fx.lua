@@ -398,7 +398,7 @@ end
 local function scanParams(t,n,count,offset,limit,term,hash)
   if term then hash=fold(hash,term) end
   local page={}
-  if r.MarineRead_ParamPage and not (term and term:find("\0",1,true)) then
+  if limit<=64 and r.MarineRead_ParamPage and not (term and term:find("\0",1,true)) then
     local total,encoded=r.MarineRead_ParamPage(t,n.idx,count,offset,limit,term or "",
                                               string.format("%016x",hash),"")
     if total>=0 then
@@ -434,6 +434,29 @@ sampler=(function()
 --@@SAMPLER@@
 end)()
 
+-- A page projection never changes the parameter identities bound by the cursor.
+-- Read order from the request. No live value is a fallback for a hypothetical one.
+local function paramProjection()
+  local tail=a[#a]
+  if #a<9 then return end
+  if tail=="names" then a[#a]=nil;return true end
+  local raw=tail:match("^at:(.*)$")
+  if not raw then return end
+  a[#a]=nil
+  local values,seen={},{}
+  for bits in raw:gmatch("[^,]+") do
+    local v=unpackValue(bits)
+    requireThat(v>=0 and v<=1 and not seen[v] and #values<8,"BAD_QUERY")
+    values[#values+1]=v
+    seen[v]=true
+  end
+  requireThat(#values>0 and #raw==17*#values-1,"BAD_QUERY")
+  return false,values
+end
+local function probeDisplay(t,n,k,v)
+  local ok,text=pcall(fxDisplay,t,n,k,v)
+  if ok and type(text)=="string" and safe(text) and text:find("%S") then return text end
+end
 local function describeFx(row,t)
   local s=fxTree(t,nil,row.master)
   if not a[5] then
@@ -445,10 +468,11 @@ local function describeFx(row,t)
   fxAvailable(t,n)
   local offset,limit=tonumber(a[6]),tonumber(a[7])
   local count=r.TrackFX_GetNumParams(t,n.idx)
+  local names,positions=paramProjection()
   local term=unpackName(a[10])
-  requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=64
-    and (not a[9] or a[9]=="options" or (a[9]=="-" and (term or a[11]))) and
-    (not a[11] or a[11]=="state") and not a[12],"BAD_QUERY")
+  requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1
+    and limit<=(names and 512 or 64) and (not a[9] or a[9]=="options" or (a[9]=="-" and (term or a[11]))) and
+    (not a[11] or (not names and a[11]=="state")) and not a[12],"BAD_QUERY")
   requireThat(offset<=count,"STALE_CURSOR")
   local total,page,token=count,{}
   if term or count>limit or a[8]~="-" then
@@ -461,15 +485,30 @@ local function describeFx(row,t)
   end
   requireThat(offset<=total and ((offset==0 and a[8]=="-") or (token and a[8]==token)),"STALE_CURSOR")
   local info=fxInfo(t,n)
-  tones.describe(t,n,info,a[11]=="state")
-  local sample=sampler.inspect(t,n)
-  if sample then info.sampler=sample.info end
+  if not names then
+    tones.describe(t,n,info,a[11]=="state")
+    local sample=sampler.inspect(t,n)
+    if sample then info.sampler=sample.info end
+  end
   row.fx=array()
   row.fx[1]=info
   info.parameters=array()
   for _,k in ipairs(page) do
-    local p=parameter(t,n,k)
-    if a[9]~="options" then p.options=nil end
+    local p
+    if names then
+      local ok,name=r.TrackFX_GetParamName(t,n.idx,k,"")
+      p={index=k,name=ok and safe(name) and name or "[hidden]"}
+    else
+      p=parameter(t,n,k)
+      if a[9]~="options" then p.options=nil end
+      if positions then
+        p.display_at=array()
+        for j,v in ipairs(positions) do
+          local text=probeDisplay(t,n,k,v)
+          p.display_at[j]={value_normalized=v,display=text,unavailable=not text or nil}
+        end
+      end
+    end
     info.parameters[#info.parameters+1]=p
   end
   requireThat(count==r.TrackFX_GetNumParams(t,n.idx) and r.TrackFX_GetFXGUID(t,n.idx)==n.id,

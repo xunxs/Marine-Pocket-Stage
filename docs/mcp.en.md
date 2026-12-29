@@ -42,6 +42,14 @@ With `project.context` in the full project reply’s `features`, try `marine_pro
 
 Refresh when current UI state matters, even at the same `revision`. Selection, focus and parameter touches grant no permissions. Edits still require explicit targets.
 
+## Explore a plug-in or audition one change
+
+With `project_ref` and `fx_ref`, `marine_fx_list` accepts `names_only=true` for names and indices, or a literal `search` with either view. Pages default to 32 entries. The limit is 512 for names and 64 for details. In details, `display_at=[0,0.5,1]` asks the plug-in how those positions would read without moving the control. Up to eight distinct positions are allowed. A missing display is marked `unavailable`. Parameter names alone cannot establish MIDI CC mappings.
+
+For a continuous control, `fx.set_param` can request `value_display="3.5 ms"` even when the plug-in displays `0.0035 secs`. Check `param_ref` and write restrictions. If an exact display is unavailable, `nearest` is advisory only.
+
+To hear a fixed FX or fader change first, add `"scope":{"render":{"position":"master","start_ms":0,"duration_ms":2000}}`. Once approved, the original and round 1 render in an isolated copy. No proposal is needed. The default is local comparison only. Only a plan approved for `apply_selected` can write a completed candidate when you explicitly select it. Round 0 keeps the original. Without `scope`, approved edits apply directly.
+
 ## Read several MIDI clips
 
 To read just the selected notes, call `marine_timeline_get` with `project_ref` and `view="selected_notes"` (feature `midi.selected_notes`). This reads up to 16 editable takes in the active MIDI editor, active first. Explicit `item_ref` or `item_refs` work without an open editor. Timing, `item.note_snapshot` and unambiguous `note_ref` values are included automatically. Check `failed_count` for editor and list results. A successful `total=0` means no selected notes matched. If the selection changes, start again.

@@ -96,7 +96,11 @@ def parameter_pages():
                      dict(project_ref=project, track_refs=[track], display_at=[.5])):
             rejected = server._argument_error(FX, args, next(schema.iter_errors(args)))
             assert rejected["path"][0] in ("names_only", "display_at") and "fx_ref" in rejected["reason"]
-        assert not schema.is_valid(dict(page, names_only=True, limit=65))
+        assert schema.is_valid(dict(page, names_only=True, limit=512))
+        assert not schema.is_valid(dict(page, names_only=True, limit=513))
+        assert not schema.is_valid(dict(page, limit=65))
+        assert not schema.is_valid(dict(page, display_at=[.5], limit=65))
+        assert not schema.is_valid(dict(project_ref=project, installed={}, limit=65))
     print("Optional FX page fields, bounds, exclusivity, absent flags and paging OK")
 
 

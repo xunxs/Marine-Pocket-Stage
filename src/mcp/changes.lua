@@ -654,13 +654,6 @@ if renderCopy and renderCopy.recheck then
   return table.concat(dependencies)
 end
 -- Each slot belongs to the immutable plan. A proposal supplies only numbers.
-local function unpackValue(bits)
-  check(bits and #bits==16 and bits:match("^%x+$"),"BAD_VALUES")
-  local raw=bits:gsub("%x%x",function(x) return string.char(tonumber(x,16)) end)
-  local v=string.unpack(">d",raw)
-  check(v==v and math.abs(v)<math.huge,"BAD_VALUES")
-  return v
-end
 local function bounded(i,bits,unit,min,max,editIndex,noteRef)
   local lo,hi=bits:match("^(%x+),(%x+)$")
   if not lo then return unpackValue(bits) end
@@ -1031,7 +1024,16 @@ local function planFx(i,id,param,value,range,display)
     value=(choice-1)/(#options-1)
     step.after=value
   elseif display then
-    value=resolveNumeric(display,function(x) return fxDisplay(t,n,step.k,x) end,0,1)
+    local ok,v=pcall(resolveNumeric,display,function(x) return fxDisplay(t,n,step.k,x) end,0,1)
+    if not ok then
+      if type(v)=="table" then
+        v.operation_index,v.fx_ref,v.param_ref=i,id,param
+        v.display_before=safe(row.display) and row.display or nil
+        v.display_unit=row.display_unit
+      end
+      error(v,0)
+    end
+    value=v
     local want,unit=numericDisplay(display)
     local now,u=numericDisplay(row.display)
     same=now==want and unit==u
@@ -1071,12 +1073,23 @@ local function planFx(i,id,param,value,range,display)
     item.name,item.unit=row.name,"normalized"
     item.display_before,item.display_after=row.display,step.enumAfter or fxDisplay(t,n,step.k,value)
     depend(row.name);depend(item.display_before or "")
-    if not range then depend(item.display_after or "") end
-    if range and not proposing then
-      item.after,item.display_after,item.range=nil,nil,range
+    local targetText
+    if range then
+      -- Labels describe two positions, not a promise of linearity or even monotonicity.
+      local low=probeDisplay(t,n,step.k,range.min)
+      local high=probeDisplay(t,n,step.k,range.max)
+      depend(low or "");depend(high or "")
+      targetText=describeRange(range)
+      if low and high then
+        range.display_at_min,range.display_at_max=low,high
+        targetText=targetText.." · 两端显示 "..encode(low).." / "..encode(high)
+      end
+      if not proposing then item.after,item.display_after,item.range=nil,nil,range end
+    else
+      depend(item.display_after or "")
+      targetText=fmt(value,item.display_after)
     end
-    summary=summary.." / "..encode(row.name).." [0–1] "..fmt(before,item.display_before)
-      .." → "..(range and describeRange(range) or fmt(value,item.display_after))
+    summary=summary.." / "..encode(row.name).." [0–1] "..fmt(before,item.display_before).." → "..targetText
   else
     if n.kids then
       local total=0
@@ -1494,12 +1507,12 @@ if scope then
     table.insert(notes,1,string.format("单次测量，授权后有效 %d 秒。测完自动结束，禁止写回。",scope.duration_seconds))
   elseif listenOnly then
     table.insert(notes,1,string.format("单次试听，授权后有效 %d 秒。仅比较，禁止写回。",scope.duration_seconds))
-  elseif scope.fixed_candidate then
-    table.insert(notes,1,string.format("原版与固定候选各渲染一次，%d 秒。%s",scope.duration_seconds,
-      scope.delivery=="apply_selected" and "仅当客户端选定候选后才一次写入全部改动。" or "仅比较，禁止写回。"))
   else
-    table.insert(notes,1,string.format("一次授权，最多 %d 轮，%d 秒。%s",scope.max_rounds,scope.duration_seconds,
-      scope.delivery=="apply_selected" and "允许客户端选中一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"))
+    local purpose=scope.fixed_candidate and "授权后在副本中各渲染一次原版和固定候选。"
+      or "授权后可试不同取值，本步不写入工程。"
+    local decision=scope.delivery=="apply_selected" and
+      "选原版不改工程。允许客户端选定已完成的一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"
+    table.insert(notes,1,purpose..decision..string.format("一次授权，最多 %d 轮，%d 秒。",scope.max_rounds,scope.duration_seconds))
   end
   if scope.render and scope.max_rounds>1 then
     notes[1]=notes[1].." 任务中可回听原版与各轮，结束即释放本机试听缓存。"
@@ -1524,7 +1537,10 @@ elseif #steps==0 and not (checking and (#satisfiedRoutes>0 or #satisfiedGains>0 
   result.state="already_satisfied";return result
 end
 -- Length-prefixed facts, not a whole-project revision. Keep this private.
-if monitor and monitor.note then table.insert(notes,1,monitor.note) end
+if monitor and monitor.note then table.insert(notes,scope and 2 or 1,monitor.note) end
+if not scope and (op=="prepare" or op=="verify") and steps[1] and steps[1].kind~="file" then
+  table.insert(notes,1,"提交并获准后直接写入工程，不先生成试听版。")
+end
 -- The plan binds ranges. A trial additionally binds its resolved timing and
 -- exact expected MIDI on the original, the renderer and the final selection.
 if noteImage and proposing and not initial then
@@ -1618,6 +1634,7 @@ if op~="commit" and op~="choose" and not renderCopy then
       for i,entry in ipairs(steps) do
         if entry.briefEvent then
           notes[headers+i],changes[i].event_summary=entry.briefEvent()
+          if changes[i].example_at then notes[headers+i]="范围下限示例 · "..notes[headers+i] end
         elseif entry.kind=="envelope" then
           local lane=changes[i].target
           local c=envIO.curve(#entry.after>0 and entry.after or changes[i].before or {})
