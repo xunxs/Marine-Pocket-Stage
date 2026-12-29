@@ -55,6 +55,12 @@ local function inspectWav(step,name)
   depend(string.pack("ddd",step.length,step.rate,step.channels))
 end
 local noteCount,satisfiedNotes=0,{}
+-- One selection per live Action, even for mixed plans and satisfied edits.
+-- A changed selection stops forward writes, never recovery of proven bytes.
+local requiredSelection
+local function checkSelection()
+  if requiredSelection then arrange.check(requiredSelection,"STALE_ITEM_SELECTION") end
+end
 local function parseNotes(data,step)
   local extended,timed=data:sub(1,3)=="nc,",data:sub(1,3)=="nm,"
   local width=timed and 38 or extended and 22 or 20
@@ -417,7 +423,7 @@ local function planEdit(spec)
   local it=findItem(id)
   local before,chunkSize,controls,chunk=itemInfo(it)
   if before.item_version~=version then
-    local stale=data:match("^notes,(m%x+),")
+    local stale=data:match("^notes,([ms]%x+),")
     if stale then noteIO.stale("ITEM_CHANGED",it,before,chunk,version,stale) end
     check(false,"ITEM_CHANGED")
   end
@@ -437,10 +443,10 @@ local function planEdit(spec)
   -- all three tags at their fixed positions.
   local patch,ranges=data:match("^(notes,.-),vary,(g?[%xsv]+)$")
   if patch then data=patch end
-  local event,snapshot,edits=data:match("^(%a+),(m%x+),(%x+)$")
+  local event,snapshot,edits=data:match("^(%a+),([ms]%x+),(%x+)$")
   local insert,relative
   if not event then
-    event,snapshot,relative,edits=data:match("^(notes),(m%x+),(rel),(%x+)$")
+    event,snapshot,relative,edits=data:match("^(notes),([ms]%x+),(rel),(%x+)$")
   end
   if not event then
     event,snapshot,insert,edits=data:match("^(bend),(m%x+),pb,(%x+),([%x%-]+)$")
@@ -451,7 +457,7 @@ local function planEdit(spec)
     "UNSUPPORTED_SCOPE_OPERATION")
   if kind=="e" and snapshot then
     if event=="bend" then
-      check(#snapshot==17 and #edits%38==0 and not edits:find("-",1,true)
+      check(snapshot:sub(1,1)=="m" and #snapshot==17 and #edits%38==0 and not edits:find("-",1,true)
         and (not insert or #insert%24==0),"INVALID_BEND")
       ccCount=ccCount+#edits//38+(insert and #insert//24 or 0)
       check(ccCount<=4096,"CC_BATCH_TOO_LARGE")
@@ -554,11 +560,25 @@ local function planEdit(spec)
     end
     local expected
     if edits then
+      local arranged=snapshot:sub(1,1)=="s"
       if event=="bend" then
         check(stamp==snapshot,"STALE_BEND")
         expected,step.counts,step.briefEvent=noteIO.editBends(before,raw,edits,insert,origin,limit,chunkSize,controls)
       else
-        if stamp~=snapshot then noteIO.stale("STALE_NOTE",it,before,chunk,version,snapshot) end
+        if arranged then
+          -- The disposable copy may have no UI selection. Its proof must
+          -- still match both the live source stamp above and this exact
+          -- selection-bound snapshot, as well as the requested edit below.
+          depend(snapshot)
+          if not renderCopy then
+            requiredSelection=requiredSelection or arrange.read()
+            check(requiredSelection.items[id]==it,"STALE_ITEM_SELECTION")
+            stamp=arrange.snapshot(stamp,requiredSelection)
+          end
+        end
+        if stamp~=snapshot and not (arranged and renderCopy and native and checking) then
+          noteIO.stale("STALE_NOTE",it,before,chunk,version,snapshot)
+        end
         local width=relative and 54 or 36
         local slots,description=noteRanges(ranges,edits,width,snapshot)
         -- Bind the ordered note identities, fixed fields and range units
@@ -577,7 +597,7 @@ local function planEdit(spec)
       if raw==expected and (not ranges or proposing) then
         -- Even a zero delta refers to a particular source. A later step
         -- must not silently replace an already-satisfied target.
-        if (relative or scope) and writing then
+        if (relative or scope or arranged) and writing then
           step.expected,step.post,step.itemId=raw,version,id
           step.playback,step.operation=before.transpose_semitones,result.operation_index
           satisfiedNotes[#satisfiedNotes+1]=step

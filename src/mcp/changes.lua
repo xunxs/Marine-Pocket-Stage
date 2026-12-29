@@ -1301,7 +1301,7 @@ for k=first,#a do
   local uid,up,ud=spec:match("^u,([%w_]+),([%w_]+),(%x+)$")
   local gid,gain=spec:match("^[gG],([%w_]+),([%x,]+)$")
   if native then
-    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,m%x+,") or spec:match("^[ME],"),
+    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,[ms]%x+,") or spec:match("^[ME],"),
       "UNSUPPORTED_RENDER_OPERATION")
   elseif scope and scope.render then check(nid or (gid and gains<4),"RENDER_REQUIRES_GAINS") end
   if spec:match("^d,") then
@@ -1621,6 +1621,7 @@ if steps[1] and steps[1].kind=="file" and changes[1].op=="media.synthesize" then
   if renderCopy then expected=expected:match("^([^_]+)_")
   else evidence=evidence.."_"..string.format("%016x",fold(5381,exporting)) end
 end
+checkSelection()
 if checking and evidence~=expected then return reject("PLAN_CHANGED") end
 -- Selection and annotations may change while reading plug-ins without a
 -- project revision. Verify again before delivering a plan or starting work.

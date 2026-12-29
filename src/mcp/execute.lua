@@ -561,7 +561,10 @@ local function editItem(step)
     check(not step.raw or noteIO.read(take)==step.raw,"ITEM_CHANGED")
   end
   check(itemVersion(it)==step.before.item_version,"ITEM_CHANGED")
-  if step.counts then protect(step.dst.t) end
+  if step.counts then
+    protect(step.dst.t)
+    checkSelection()
+  end
   remember(step)
   if step.notes then
     fillMidi(take,step)
@@ -1016,6 +1019,7 @@ local function writeBatch()
     -- changing the target's chunk or the project revision.
     if i>1 and step.pool then pools=nil end
     sampler.guard()
+    checkSelection()
     verified[i]=mutate(step)
     sampler.guard()
   end
@@ -1117,6 +1121,7 @@ local function verifyBatch()
   end
   sampler.guard()
   if result.region and not renderCopy then markerIO.resolve(result.region.region_ref,true) end
+  checkSelection()
   result.failed_step=nil
 end
 check(r.Undo_BeginBlock2 and r.Undo_EndBlock2 and r.PreventUIRefresh,"UNDO_UNAVAILABLE")

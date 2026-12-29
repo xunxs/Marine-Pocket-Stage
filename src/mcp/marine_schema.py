@@ -393,8 +393,9 @@ OPERATIONS = {
                     "New notes are unselected and unmuted. Keep CC. Add positioned scope.render to hear "
                     "the full replacement in a copy before deciding whether to write."),
     "item.edit_notes": operation({**ITEM_ID, "note_snapshot": {"type": "string", "maxLength": 17,
-        "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("note_edits")},
-        description="From view=selected_notes or notes with note_refs=true. Update or remove by note_ref or note_refs. "
+        "pattern": "^[ms][a-f0-9]{16}$"}, "edits": ref("note_edits")},
+        description="From view=selected_notes or notes with note_refs=true. Keep the arrange selection if using selected_items. "
+                    "Update or remove by note_ref or note_refs. "
                     "To audition first add scope.render with position. Fixed edits render one candidate automatically. "
                     "For trials use shift_ms_range and/or velocity_delta_range (relative) or velocity_range (absolute). "
                     "Apply with proposal round 1. Set unit defaults in values and independent overrides in notes[note_ref]. "
@@ -523,6 +524,7 @@ TOOLS = [
          "view=markers reads annotations as data only. Use region_ref for listen or scope.render. "
          "view=selected_notes + project_ref reads editable takes in the active MIDI editor, active first. "
          'For edits and auditions see marine_project_get definitions=["item.edit_notes","scope"]. '
+         "For selected arrange items use selected_items=true with notes or selected_notes. No editor needed. "
          "item_ref or item_refs bypass the editor. Check total. item_ref returns notes, others results[].notes. "
          f"Notes/cc also accept 1–{MAX_MIDI_ITEMS} item_refs. Ordered results share limit round-robin. "
          "Check failed_count, item/offset/total or item_ref/reason. Keep list with next_cursor. "
@@ -536,20 +538,30 @@ TOOLS = [
          "Compare endpoints separately. Sum page_checked. Check reason on misses.", {
              "project_ref": PROJECT, "view": {"enum": ["items", "markers", "notes", "selected_notes", "cc", "tempo", "pitch_bend", "midi_digest"], "default": "items"},
              "item_refs": {**array(DEFS["item"], MAX_DIGEST_ITEMS), "uniqueItems": True},
+             "selected_items": {"type": "boolean", "const": True,
+                                "description": f"Active takes of 0–{MAX_MIDI_ITEMS} selected arrange items. "
+                                "Returns results[] with project time and note refs bound to this selection. "
+                                "For compact view=notes set note_refs=false."},
              "channel": {"type": "integer", "minimum": 1, "maximum": 16},
              **{k: {"type": "integer", "minimum": -(2**53-1), "maximum": 2**53-1} for k in ("start_ppq", "end_ppq")},
              "note_refs": {"type": "boolean", "description": "Compact notes give tick, duration, pitch, velocity. Channel 1 and muted=false may be omitted. "
-                           "True (automatic for selected_notes) adds channel, muted, selected, start_ppq, end_ppq, "
-                           "item.note_snapshot and note_ref. ambiguous=true omits note_ref. Selection changes invalidate refs."},
+                           "True (automatic for selected_notes, default for selected_items) adds channel, muted, selected, start_ppq, end_ppq, "
+                           "item.note_snapshot and note_ref. ambiguous=true omits note_ref. Note selection changes invalidate refs."},
              "track_ref": TRACK, "item_ref": DEFS["item"],
              "selected_only": {"const": True, "description": "markers only. Returned refs depend on selection."},
              "visible_only": {"const": True, "description": "markers only. Omit to include hidden entries."},
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
-         }, ["project_ref"], dependentSchemas={k: {"required": ["view"], "properties": {"view": {"const": "markers"}}}
-                                               for k in ("selected_only", "visible_only")},
+         }, ["project_ref"], dependentSchemas={
+             **{k: {"required": ["view"], "properties": {"view": {"const": "markers"}}}
+                for k in ("selected_only", "visible_only")},
+             "selected_items": {
+                 "required": ["view"], "properties": {"view": {"enum": ["notes", "selected_notes"]}},
+                 "not": {"anyOf": exclusive("item_ref", "item_refs", "track_ref")},
+                 "if": {"properties": {"view": {"const": "selected_notes"}}},
+                 "then": {"properties": {"note_refs": {"const": True}}}}},
          **{"if": {"properties": {"view": {"enum": ["notes", "selected_notes", "cc"]}}},
-                                "then": {"properties": {"item_refs": {"maxItems": MAX_MIDI_ITEMS}}}}),
+            "then": {"properties": {"item_refs": {"maxItems": MAX_MIDI_ITEMS}}}}),
     tool("marine_routing_get", "Read direct sends/receives by track_refs or one exact track_name. "
          "For a one-call check use track_name=Kick, destination_name=Bass, destination_pair_first=3. "
          "Connected means a configured direct send spans both 1-based destination channels, "

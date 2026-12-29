@@ -99,7 +99,7 @@ def _note_refusal(bridge, data, args):
         target = op["edits"][j][field]
         if index:
             target = target[index[0]]
-        original = stamps.get((op["item_ref"], "m" + target[1:17]))
+        original = stamps.get((op["item_ref"], op["note_snapshot"][:1] + target[1:17]))
         other = stamps.get((op["item_ref"], op["note_snapshot"]))
         if not original or not other or other[0] != op["item_version"]:
             return data

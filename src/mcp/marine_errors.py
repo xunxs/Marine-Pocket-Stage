@@ -26,14 +26,22 @@ _DISPLAY_FALLBACK = (" For writable continuous fx.set_param, use only a verified
 ERROR_NEXT_STEPS = {
     "WAVEFORM_REQUIRES_SHARED_LISTEN": "Use waveform on apply only for a single listen with recipient=mcp_client. "
                                       "For an approved comparison add waveform to marine_audio_listen instead.",
-    "NO_ACTIVE_MIDI_EDITOR": "Focus the intended MIDI editor in this project or supply item_ref or item_refs to read confirmed targets.",
+    "NO_ACTIVE_MIDI_EDITOR": "Focus the intended MIDI editor, use selected_items=true for an intended arrange selection, "
+                             "or supply confirmed item_ref or item_refs.",
+    "SELECTED_ITEMS_UNAVAILABLE": "Cannot verify the arrange selection. Check midi.selected_items in full=true project "
+                                  "features and use matching host and service builds.",
+    "SELECTED_ITEMS_LIMIT": f"More than {MAX_MIDI_ITEMS} arrange items selected. Narrow the selection or supply "
+                            f"confirmed item_refs in groups of at most {MAX_MIDI_ITEMS}.",
+    "STALE_ITEM_SELECTION": "Check which arrange items are selected. Read again with selected_items=true and confirm "
+                            "the intended targets before preparing a new edit.",
     "MIDI_EDITOR_UNAVAILABLE": "Cannot verify this editor and its editable takes in the bound project. Check focus and active takes or give explicit item_refs.",
     "MIDI_EDITOR_LIMIT": f"More than {MAX_MIDI_ITEMS} editable takes. Use confirmed item_refs in groups of at most {MAX_MIDI_ITEMS}.",
     "ENVELOPE_RANGE_TOO_LARGE": f"Use dense=true on envelope.write or envelope.clear for up to {DENSE_POINTS} existing points.",
     "DENSE_RANGE_TOO_LARGE": f"Choose a window containing at most {DENSE_POINTS} existing points.",
     "ENVELOPE_TOO_LARGE": "Check total points after replacement. The entire base envelope must fit 65536 points.",
     "INVALID_POINT": "Use strictly increasing times inside [start_ms,end_ms), also distinct and in range after conversion to seconds. Use nonzero tension only with bezier.",
-    "STALE_NOTE": "Read marine_timeline_get for the same item_ref. For selection-based edits use view=selected_notes. "
+    "STALE_NOTE": "Repeat marine_timeline_get with the same target source, including selected_items=true if used. "
+                  "For selected notes use view=selected_notes. "
                   "Otherwise use view=notes and note_refs=true. Check the original subset and refresh item_version, "
                   "note_snapshot and note_ref only if the edit still applies.",
     "UNSUPPORTED_RENDER_OPERATION": f"Check this comparison. Supported changes include {AUDITION_OPS}. "
@@ -381,6 +389,10 @@ def _argument_error(name, args, err):
         error["next_step"] = f"Use an integer limit from {err.schema['minimum']} to {err.schema['maximum']} for {name}."
     if path == ["item_refs"] and reason == "maxItems":
         error["next_step"] = f"Split item_refs into groups of at most {err.validator_value} for this view."
+    if name == "marine_timeline_get" and "selected_items" in args and (
+            "selected_items" in err.schema_path or path in (["selected_items"], ["view"], ["note_refs"])):
+        error.update(path=path or ["selected_items"], reason="Use selected_items=true with view=notes or selected_notes "
+                     "without item_ref, item_refs or track_ref. Only notes allows note_refs=false.")
     if name == PREVIEW and path == ["operations"] and reason == "maxItems":
         error["next_step"] = BATCH_HELP
     if name == "marine_changes_apply" and path[:2] == ["proposal", "values"] and reason in ("maxItems", "maxProperties"):

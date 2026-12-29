@@ -30,11 +30,6 @@ local function cursor(play)
   requireThat(finite(s) and finite(qn),"READ_UNAVAILABLE")
   return {state=state,position_seconds=s,position_qn=qn}
 end
-local function checked(id,prefix)
-  requireThat(id:sub(1,#prefix)==prefix and #id==#prefix+32 and id:sub(#prefix+1):match("^%x+$"),
-              "READ_UNAVAILABLE")
-  return id
-end
 local function trackRef(t)
   return checked(ref(t),"t_"..key:sub(1,12).."_")
 end
@@ -48,12 +43,7 @@ local function selection(items)
   for i=0,math.min(total,limit)-1 do
     local row
     if items then
-      local it=r.GetSelectedMediaItem(proj,i)
-      requireThat(it and r.ValidatePtr2(proj,it,"MediaItem*") and r.IsMediaItemSelected(it),"SNAPSHOT_CHANGED")
-      local t=r.GetMediaItemTrack(it)
-      requireThat(t and r.ValidatePtr2(proj,t,"MediaTrack*"),"SNAPSHOT_CHANGED")
-      local tr=trackRef(t)
-      row={track_ref=tr,item_ref=checked(itemRef(it),tr.."_i_")}
+      row=arrange.item(i)
     else
       local t=r.GetSelectedTrack2(proj,i,true)
       requireThat(t and r.ValidatePtr2(proj,t,"MediaTrack*") and r.IsTrackSelected(t),"SNAPSHOT_CHANGED")

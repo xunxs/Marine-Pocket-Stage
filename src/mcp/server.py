@@ -55,20 +55,25 @@ def midi_list_page(bridge, ref, args, view, scope, full):
     """One host call. Bind continuation to the ordered request, host stamp and position."""
     digest = view == "midi_digest"
     selected = view == "selected_notes"
+    arranged = args.get("selected_items") is True
     single = selected and "item_ref" in args
-    editor = selected and not single and "item_refs" not in args
+    editor = selected and not arranged and not single and "item_refs" not in args
     refs = [args["item_ref"]] if single else args.get("item_refs", [])
 
     def valid_refs(values):
-        return (isinstance(values, list) and 1 <= len(values) <= (MAX_DIGEST_ITEMS if digest else MAX_MIDI_ITEMS)
+        minimum = 0 if arranged else 1
+        maximum = MAX_DIGEST_ITEMS if digest else MAX_MIDI_ITEMS
+        return (isinstance(values, list) and minimum <= len(values) <= maximum
                 and all(isinstance(item, str) and re.fullmatch(DEFS["item"]["pattern"], item) for item in values)
                 and len(set(values)) == len(values))
 
-    if not editor and not valid_refs(refs):
+    if not (editor or arranged) and not valid_refs(refs):
         return {"error": "BAD_TARGETS"}
     key = " ".join([ref, view, scope, *refs])
     if single:
         key += " single"
+    if arranged:
+        key += " selected_items"
 
     def cursor(version, index):
         tag = hashlib.sha256(f"{key} {version} {index}".encode()).hexdigest()[:16]
@@ -86,13 +91,19 @@ def midi_list_page(bridge, ref, args, view, scope, full):
         targets = refs[offset:offset + limit]
         cmd = f"timeline midi_digest {version}" + (scope or " - -") + " " + " ".join(targets)
     else:
-        wire = "timed_" + view if full and not selected else view
-        target = "editor" if editor else refs[0] if single else "list," + ",".join(refs)
+        timed = full or (arranged and view == "note_refs")
+        wire = "timed_" + view if timed and not selected else view
+        if arranged or editor:
+            target = "selected_items" if arranged else "editor"
+        else:
+            target = refs[0] if single else "list," + ",".join(refs)
         cmd = f"timeline {wire} {target} {offset} {limit} {version}" + scope
     if len(cmd) + 33 > MAX_REQUEST:
         return {"error": "BATCH_TOO_LARGE"}
     data = bridge.query(cmd, ref)
     if "error" in data:
+        if arranged and data["error"] in ("BAD_QUERY", "BAD_TARGETS", "STALE_ITEM"):
+            return {"error": "SELECTED_ITEMS_UNAVAILABLE"}
         if selected and data["error"] == "BAD_QUERY":
             return {"error": "MIDI_SELECTION_UNAVAILABLE",
                     "next_step": "Check midi.selected_notes in full=true project features and use matching host and service builds."}
@@ -103,12 +114,14 @@ def midi_list_page(bridge, ref, args, view, scope, full):
             or (offset and stamp != version)):
         return {"error": "INVALID_RESPONSE"}
     if not digest:
-        if editor:
-            refs = data.pop("editor_item_refs", None)
+        if arranged or editor:
+            refs = data.pop("selected_item_refs" if arranged else "editor_item_refs", None)
             if not valid_refs(refs) or any(not item.startswith("t_" + ref[2:14] + "_") for item in refs):
                 return {"error": "INVALID_RESPONSE"}
-        result = midi_results(data, refs, args["view"], offset, limit, lambda pos: cursor(stamp, pos))
-        if selected and "error" not in result:
+        result = midi_results(data, refs, view, offset, limit, lambda pos: cursor(stamp, pos), arranged)
+        if arranged and "error" not in result:
+            result["scope"] = dict(source="selected_items", total=len(refs))
+        elif selected and "error" not in result:
             if editor:
                 result["scope"] = dict(source="active_midi_editor", editable_only=True, active_item_ref=refs[0])
             else:
@@ -142,14 +155,16 @@ def midi_list_page(bridge, ref, args, view, scope, full):
     return data
 
 
-def selected_page(info, events):
-    """An unknown selection, unbound edit identity or unprojected note is not a selected-notes page."""
+def _note_page(info, events, selected, arranged):
+    """A selection read must preserve the requested source, edit identities and timing."""
     snapshot = info.get("note_snapshot")
-    if info.get("kind") != "midi" or not isinstance(snapshot, str) or not re.fullmatch("m[0-9a-f]{16}", snapshot):
+    prefix = "s" if arranged else "m"
+    if info.get("kind") != "midi" or not isinstance(snapshot, str) or not re.fullmatch(prefix + "[0-9a-f]{16}", snapshot):
         return False
     seen = set()
     for event in events:
-        if (event.get("selected") is not True or type(event.get("muted")) is not bool
+        if (type(event.get("selected")) is not bool or (selected and not event["selected"])
+                or type(event.get("muted")) is not bool
                 or any(type(event.get(k)) not in (int, float) or not math.isfinite(event[k])
                        for k in ("start_ppq", "end_ppq", "project_seconds", "project_end_seconds",
                                  "project_qn", "project_end_qn"))
@@ -169,7 +184,7 @@ def selected_page(info, events):
     return True
 
 
-def midi_results(data, refs, view, offset, limit, cursor):
+def midi_results(data, refs, view, offset, limit, cursor, arranged=False):
     """The logical position of event j of item i is j * len(refs) + i (zero based)."""
     invalid = {"error": "INVALID_RESPONSE"}
     rows = data.get("results")
@@ -188,12 +203,18 @@ def midi_results(data, refs, view, offset, limit, cursor):
                 return invalid
             failed += 1
             continue
-        info, events, total = row.get("item"), row.get("notes" if selected else view), row.get("total")
+        info, events, total = row.get("item"), row.get("cc" if view == "cc" else "notes"), row.get("total")
         if (not isinstance(info, dict) or info.get("item_ref") != target
                 or info.get("track_ref") != target.split("_i_")[0]
                 or not isinstance(info.get("item_version"), str) or not re.fullmatch(VERSION["pattern"], info["item_version"])
                 or not isinstance(events, list) or not all(isinstance(e, dict) for e in events)
-                or type(total) is not int or total < 0 or (selected and not selected_page(info, events))):
+                or type(total) is not int or total < 0):
+            return invalid
+        if selected or (arranged and view == "note_refs"):
+            if not _note_page(info, events, selected, arranged):
+                return invalid
+        elif arranged and (info.get("kind") != "midi" or "note_snapshot" in info or "_note_stamp" in info
+                           or any("note_ref" in e for e in events)):
             return invalid
         start = min(total, (offset + count - 1 - i) // count)
         end = start + len(events)
@@ -522,13 +543,18 @@ def _timeline_request(bridge, ref, args, full):
     if marker_flags and (view != "markers" or any(args[k + "_only"] is not True for k in marker_flags)):
         return {"error": "INVALID_ARGUMENTS", "path": [marker_flags[0] + "_only"], "reason": "Use true with view=markers."}
     selected = view == "selected_notes"
+    arranged = "selected_items" in args
+    if arranged and (args["selected_items"] is not True or view not in ("notes", "selected_notes")
+                     or {"item_ref", "item_refs", "track_ref"} & args.keys()
+                     or type(args.get("note_refs", True)) is not bool):
+        return {"error": "BAD_TARGETS"}
     many = "item_refs" in args
     if many and view not in ("notes", "selected_notes", "cc", "midi_digest") or view == "midi_digest" and not many:
         return {"error": "BAD_TARGETS"}
     if selected:
         if "item_ref" in args and many or args.get("note_refs", True) is not True:
             return {"error": "BAD_TARGETS"}
-    elif ("item_ref" in args) != (not many and view in ("notes", "cc", "pitch_bend")):
+    elif ("item_ref" in args) != (not many and not arranged and view in ("notes", "cc", "pitch_bend")):
         return {"error": "BAD_TARGETS"}
     if "track_ref" in args and view != "items" or "note_refs" in args and view not in ("notes", "selected_notes"):
         return {"error": "BAD_TARGETS"}
@@ -541,9 +567,9 @@ def _timeline_request(bridge, ref, args, full):
             return {"error": "INVALID_PPQ_WINDOW"}
         keys = ("start_ppq", "end_ppq") if view == "midi_digest" else ("start_ppq", "end_ppq", "channel")
         scope = " " + " ".join(str(int(args[k])) if k in args else "-" for k in keys)
-    if args.get("note_refs") and not selected:
+    if args.get("note_refs", arranged) and not selected:
         view = "note_refs"
-    if many or selected:
+    if many or selected or arranged:
         return midi_list_page(bridge, ref, args, view, scope, full)
     target = ",".join(marker_flags) or args.get("track_ref") or args.get("item_ref") or "-"
     cmd = f"timeline {view} {target}"
@@ -848,7 +874,7 @@ def invoke(bridge, name, args, *, deadline=None):
         if name == "marine_changes_preview":
             data.update(state="rejected", writes_performed=0)
     if isinstance(data, dict) and name == "marine_timeline_get" and "error" not in data and (
-            args.get("note_refs") or args.get("view") == "selected_notes"):
+            args.get("note_refs", args.get("selected_items")) or args.get("view") == "selected_notes"):
         data = _note_read(bridge, data)
     if isinstance(data, dict) and data.get("error") in ("ITEM_CHANGED", "STALE_NOTE"):
         data = _note_refusal(bridge, data, args)

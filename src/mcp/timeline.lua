@@ -120,6 +120,49 @@ end
 local noteIO=(function()
 --@@NOTE_EDITS@@
 end)()
+-- Project context and MIDI reads share the same validated arrange identities.
+-- Only a MIDI request depends on the whole selection. Never truncate it.
+local function checked(id,prefix)
+  requireThat(id:sub(1,#prefix)==prefix and #id==#prefix+32 and id:sub(#prefix+1):match("^%x+$"),
+              "READ_UNAVAILABLE")
+  return id
+end
+local arrange={}
+function arrange.item(i)
+  local it=r.GetSelectedMediaItem(proj,i)
+  requireThat(it and r.ValidatePtr2(proj,it,"MediaItem*") and r.IsMediaItemSelected(it)==true,"SNAPSHOT_CHANGED")
+  local t=r.GetMediaItemTrack(it)
+  requireThat(t and r.ValidatePtr2(proj,t,"MediaTrack*"),"SNAPSHOT_CHANGED")
+  local tr=checked(ref(t),"t_"..key:sub(1,12).."_")
+  return {track_ref=tr,item_ref=checked(itemRef(it),tr.."_i_")},it
+end
+local function readSelectedItems()
+  requireThat(r.CountSelectedMediaItems and r.GetSelectedMediaItem and r.IsMediaItemSelected
+    and r.ValidatePtr2,"SELECTED_ITEMS_UNAVAILABLE")
+  local n=r.CountSelectedMediaItems(proj)
+  requireThat(type(n)=="number" and n>=0 and n%1==0,"SELECTED_ITEMS_UNAVAILABLE")
+  requireThat(n<=16,"SELECTED_ITEMS_LIMIT")
+  local refs,items=array(),{}
+  for i=1,n do
+    local row,it=arrange.item(i-1)
+    requireThat(not items[row.item_ref],"AMBIGUOUS_ITEM")
+    refs[i],items[row.item_ref]=row.item_ref,it
+  end
+  return {refs=refs,items=items,key=table.concat(refs,",")}
+end
+function arrange.read(failure)
+  local ok,current=pcall(readSelectedItems)
+  requireThat(ok,failure or type(current)=="table" and current.error or "SELECTED_ITEMS_UNAVAILABLE")
+  return current
+end
+function arrange.check(previous,code)
+  local current=arrange.read(code)
+  requireThat(current.key==previous.key,code)
+  for id,it in pairs(previous.items) do requireThat(current.items[id]==it,code) end
+end
+function arrange.snapshot(stamp,selection)
+  return string.format("s%016x",noteIO.fnv(5381,stamp..selection.key))
+end
 if op=="timeline" and a[4]=="midi_digest" then
   local tag="i"..string.format("%016x",fold(5381,revision))
   requireThat(#a>=8 and #a<=7+128,"BAD_QUERY")
@@ -199,6 +242,7 @@ if op=="timeline" then
   if selection then timed=true end
   local expand=view=="note_refs" or selection
   local field=expand and "notes" or view
+  local arranged
   local hash=fold(fold(5381,view),id)
   local filtered=a[9]~=nil
   local lo,hi,channel
@@ -273,9 +317,11 @@ if op=="timeline" then
   end
   local function midiPage(page,target,offset,limit,guard)
     local it=findItem(target,guard)
+    requireThat(not arranged or arranged.items[target]==it,"SNAPSHOT_CHANGED")
     local take=r.GetActiveTake(it)
     if guard then
       requireThat(take,"NO_ACTIVE_TAKE")
+      requireThat(not arranged or r.ValidatePtr2(proj,take,"MediaItem_Take*"),"MIDI_UNAVAILABLE")
       requireThat(r.TakeIsMIDI(take),"NOT_MIDI")
     end
     local info,_,_,chunk=itemInfo(it,timed,guard)
@@ -284,10 +330,14 @@ if op=="timeline" then
       guard()
       requireThat(#info.name<=1024,"ITEM_UNAVAILABLE")
     end
-    local out,total,snapshot,recheck=array(),0
-    -- Bind even unfiltered lists and CC to the active source. Read this
-    -- before a potentially long scan. Expanded notes capture it once below.
-    if guard and not expand then snapshot=select(2,noteIO.capture(take,info,false,guard)) end
+    local out,total,snapshot,recheck,source=array(),0
+    -- Bind the source before a long scan. Arrange reads also retain it
+    -- through projection to check for changes without a new revision.
+    if guard and (not expand or arranged or selection) then
+      source={noteIO.capture(take,info,false,guard)}
+      if arranged and expand then source[2]=arrange.snapshot(source[2],arranged) end
+      snapshot=source[2]
+    end
     page.item,page[field]=info,out
     if view=="cc" then
       eachCC(take,info,function(event,_,_,ppq,selected,mute)
@@ -326,11 +376,8 @@ if op=="timeline" then
             out[#out+1]=row
           end
         end
-        local indices,source
+        local indices
         if selection then
-          -- Bind the raw stream before filtering. The same selected index
-          -- can move in or out of the requested window without changing ids.
-          source={noteIO.capture(take,info,false,guard)}
           indices=selectedIndices(take,info.note_count,guard,visit)
         else
           local last=filtered and info.note_count or math.min(info.note_count,offset+limit)
@@ -342,19 +389,20 @@ if op=="timeline" then
         end
         if expand then
           source=source or {noteIO.capture(take,info,false,guard)}
-          local raw,guid=noteIO.references(take,info,out,guard,source)
+          noteIO.references(take,info,out,guard,source)
           info._note_stamp=noteIO.evidence(info,chunk,source)
           snapshot=info.note_snapshot
-          if selection then
-            snapshot=snapshot..indices
-            recheck=function(checkTime)
-              checkTime()
-              requireThat(r.ValidatePtr2(proj,it,"MediaItem*") and r.ValidatePtr2(proj,take,"MediaItem_Take*")
-                and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
-              local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
-              requireThat(ok and current==guid and selectedIndices(take,info.note_count,checkTime)==indices
-                and noteIO.read(take)==raw and itemVersion(it)==info.item_version,"SNAPSHOT_CHANGED")
-            end
+          if selection then snapshot=snapshot..indices end
+        end
+        if selection or arranged then
+          recheck=function(checkTime)
+            checkTime()
+            requireThat(r.ValidatePtr2(proj,it,"MediaItem*") and r.ValidatePtr2(proj,take,"MediaItem_Take*")
+              and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
+            local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+            requireThat(ok and current==source[3]
+              and (not selection or selectedIndices(take,info.note_count,checkTime)==indices)
+              and noteIO.read(take)==source[1] and itemVersion(it)==info.item_version,"SNAPSHOT_CHANGED")
           end
         end
       end
@@ -376,7 +424,7 @@ if op=="timeline" then
   end
   result.tracks=nil
   local list=id:sub(1,5)=="list,"
-  if list or selection then
+  if list or selection or id=="selected_items" then
     requireThat(field=="notes" or field=="cc","BAD_QUERY")
     local targets,editor,editable
     if list then
@@ -387,6 +435,12 @@ if op=="timeline" then
         targets[#targets+1],seen[target]=target,true
       end
       requireThat(#targets>0 and table.concat(targets,",")==id:sub(6),"BAD_TARGETS")
+    elseif id=="selected_items" then
+      requireThat(field=="notes","BAD_QUERY")
+      arranged=arrange.read()
+      targets=arranged.refs
+      hash=fold(hash,arranged.key)
+      result.selected_item_refs=targets
     elseif id=="editor" then
       local ok
       ok,editor,targets,editable=pcall(editorItems)
@@ -398,7 +452,7 @@ if op=="timeline" then
       targets={id}
     end
     local n=#targets
-    local single=not list and not editor
+    local single=not list and not editor and not arranged
     -- Leave time for projection, tempo validation and encoding under the 300 ms budget.
     local function pageGuard(seconds)
       local now=r.time_precise()
@@ -425,7 +479,7 @@ if op=="timeline" then
     local rows,takes,stamps,checks=array(),{},{},{}
     local function failed(i,err)
       local reason=type(err)=="table" and err.error or "MIDI_UNAVAILABLE"
-      requireThat(not selection or reason~="SNAPSHOT_CHANGED",reason)
+      requireThat(not (selection or arranged) or reason~="SNAPSHOT_CHANGED",reason)
       rows[i]={item_ref=targets[i],reason=reason}
     end
     local function project(take,event)
@@ -470,10 +524,11 @@ if op=="timeline" then
       end
     end
     if more or token~="-" then hash=fold(hash,tempoIO.read(pageGuard)) end
-    if selection then
+    if selection or arranged then
       for i,row in ipairs(rows) do
         if row.item then checks[i](pageGuard) end
       end
+      if arranged then arrange.check(arranged,"SNAPSHOT_CHANGED") end
       if editor then
         local ok,current,refs,takes=pcall(editorItems)
         requireThat(ok and current==editor and #refs==n,"SNAPSHOT_CHANGED")
