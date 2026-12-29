@@ -65,18 +65,22 @@ local function regionWindow(spec)
   local id,lo,hi,before,after=spec:match("^([%w_]+),([%d%-]+),([%d%-]+),(%d+),(%d+)$")
   requireThat(id and ((lo=="-" and hi=="-") or (lo:match("^%d+$") and hi:match("^%d+$"))),"BAD_QUERY")
   local row=markerIO.resolve(id)
-  local first=math.ceil(row.start_seconds*1000-5e-7)
-  local last=math.floor(row.end_seconds*1000+5e-7)
-  local span=last-first
-  local left,right=tonumber(lo) or 0,tonumber(hi) or span
+  local origin,edge=row.start_seconds*1000,row.end_seconds*1000
+  local left,right=tonumber(lo) or 0,tonumber(hi) or edge-origin
+  -- Offsets are relative to the actual boundary, never to a rounded origin.
+  local tolerance=5e-7
+  local first=math.ceil(origin+left-tolerance)
+  local last=math.floor((hi=="-" and edge or origin+right)+tolerance)
   before,after=tonumber(before),tonumber(after)
-  local start,finish=first+left-before,first+right+after
-  if left<0 or right<=left or right>span or (hi~="-" and right>86400000) or before>4000 or after>4000
+  local start,finish=first-before,last+after
+  if last<=first or left<0 or right<=left or right>edge-origin+tolerance
+      or (hi~="-" and right>86400000) or before>4000 or after>4000
       or start<0 or start>86400000 or finish-start<20 or finish-start>4000 then
+    local span=math.floor(edge+tolerance)-math.ceil(origin-tolerance)
     error({error="BAD_REGION_WINDOW",details={region_usable_ms=math.max(0,span),
       start_ms=start,duration_ms=finish-start,min_duration_ms=20,max_duration_ms=4000}},0)
   end
-  row.start_ms,row.end_ms=row.start_seconds*1000,row.end_seconds*1000
+  row.start_ms,row.end_ms=origin,edge
   row.start_seconds,row.end_seconds=nil,nil
   row.before_ms,row.after_ms=before,after
   if lo~="-" then

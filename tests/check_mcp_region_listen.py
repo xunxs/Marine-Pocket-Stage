@@ -91,6 +91,7 @@ def test_bounds():
         w = d["window"]
         assert (w["start_ms"], w["duration_ms"], w["end_ms"], w["pre_roll_ms"]) == (515, 710, 1225, 350)
         assert w["recipient"] == recipient and "区域 2" in d["confirmation_text"]
+        assert "前 125 ms、后 125 ms 的实际音频" in d["confirmation_text"]
         assert "selected" not in h.calls[-1] and ",region,rg_" in h.calls[-1]
     assert listen(h, before_ms=641)["error"] == "BAD_REGION_WINDOW"
     assert listen(h, pre_roll_ms=641)["error"] == "INVALID_ARGUMENTS"
@@ -102,6 +103,10 @@ def test_bounds():
     assert listen(h, region_ref=rows[1]["region_ref"].replace(project[2:], "f"*32))["error"] == "STALE_REGION"
     fractional = listen(h, region_ref=rows[2]["region_ref"])["window"]
     assert (fractional["start_ms"], fractional["end_ms"]) == (976, 1575)
+    excerpt = listen(h, region_ref=rows[2]["region_ref"], within_ms=[100, 200])["window"]
+    assert (excerpt["start_ms"], excerpt["end_ms"]) == (1076, 1175)
+    assert listen(h, region_ref=rows[2]["region_ref"], within_ms=[0, 20])["error"] == "BAD_REGION_WINDOW"
+    assert listen(h, region_ref=rows[2]["region_ref"], within_ms=[0, 600])["window"] == fractional
     long = rows[3]["region_ref"]
     err = listen(h, region_ref=long)
     assert err["error"] == "BAD_REGION_WINDOW" and err["details"]["region_usable_ms"] == 5690
@@ -114,6 +119,10 @@ def test_bounds():
     g.cues[2].B_UISEL = g.cues[3].B_UISEL = 1
     assert listen(h)["error"] == "AMBIGUOUS_REGION"
     assert listen(h, region_ref=selected["markers"][1]["region_ref"])["state"] == "previewed"
+    g.new_cues()
+    g.cues[2].D_STARTPOS, g.cues[2].D_ENDPOS = .6402, .6408
+    for side in ("before_ms", "after_ms"):
+        assert listen(h, **{side: 21})["error"] == "BAD_REGION_WINDOW"
     g.new_cues()
 
 
@@ -160,7 +169,7 @@ def test_lifetime(worker):
 
 
 def test_responses():
-    for mode in ("old", "wrong_id", "changed", "wrong_window", "missing"):
+    for mode in ("old", "wrong_id", "changed", "wrong_window", "missing", "end", "scope", "delivery"):
         class Fault(Host):
             def query(self, cmd, ref):
                 if mode == "old":
@@ -174,6 +183,12 @@ def test_responses():
                         g.cues[3].B_UISEL = 1
                 elif mode == "wrong_window":
                     res["window"]["duration_ms"] = 20
+                elif mode == "end":
+                    res["window"]["end_ms"] = res["scope"]["render"]["end_ms"] = 123456
+                elif mode == "scope":
+                    res["scope"] = None
+                elif mode == "delivery":
+                    res["scope"]["delivery"] = "apply_selected"
                 else:
                     res.pop("region", None)
                 return res

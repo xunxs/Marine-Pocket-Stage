@@ -1532,7 +1532,7 @@ if scope then
     table.insert(notes,2,string.format("本机临时工程副本 · %s · %d 至 %d ms · 48 kHz 双声道。",point,native.start_ms,native.end_ms))
     if result.region then
       local region=result.region
-      notes[2]=notes[2]..string.format("区域 %d%s，含前 %d ms、后 %d ms 留白。",region.number,
+      notes[2]=notes[2]..string.format("区域 %d%s，包含前 %d ms、后 %d ms 的实际音频。",region.number,
         region.within_ms and " 片段" or "",region.before_ms,region.after_ms)
       if scope.delivery=="apply_selected" then notes[2]=notes[2].."区域仅限试听，写入对象见改动清单。" end
     end

@@ -478,6 +478,14 @@ def _resolve_region(bridge, ref, w, single):
     return d
 
 
+def _matches_render(window, scope, requested):
+    """Match both copies of the approved, absolute transport window."""
+    return (isinstance(window, dict) and isinstance(scope, dict) and scope.get("render") == window
+            and all(window.get(k) == requested.get(k) for k in ("position", "track_ref", "start_ms", "duration_ms", "source"))
+            and window.get("recipient") == requested.get("recipient", "local")
+            and window.get("pre_roll_ms", 0) == requested.get("pre_roll_ms", 0))
+
+
 def _append_scope(parts, args, single, metrics_only):
     """Return the requested window, or a refusal before any bridge query."""
     suffix = ""
@@ -741,12 +749,11 @@ def preview(bridge, ref, args):
     command, requested_source = encoded
     data = bridge.query(command, ref)
     if resolved and "error" not in data:
-        output = data.get("window")
-        if (not isinstance(output, dict) or data.get("region") != resolved["region"]
-                or data.get("scope", {}).get("render") != output
-                or any(output.get(k) != w.get(k) for k in ("position", "track_ref", "start_ms", "duration_ms", "source"))
-                or output.get("recipient") != w.get("recipient", "local")
-                or output.get("pre_roll_ms", 0) != w.get("pre_roll_ms", 0)):
+        output, scope = data.get("window"), data.get("scope")
+        if (not _matches_render(output, scope, w) or data.get("region") != resolved["region"]
+                or output.get("end_ms") != w["start_ms"] + w["duration_ms"]
+                or scope.get("delivery") != args["scope"].get("delivery", AUDITION_DEFAULTS["delivery"])
+                or (single and (scope.get("max_rounds") != 0 or data.get("changes")))):
             data = {"error": "INVALID_RESPONSE"}
     if requested_source:
         data = _source_receipt(data, requested_source, "scope" if "scope" in args else "export")
@@ -760,10 +767,7 @@ def preview(bridge, ref, args):
         window, scope = data.get("window"), data.get("scope")
         if (data.get("state") != "previewed" or data.get("writes_performed") != 0 or data.get("changes")
                 or ("plan_id" in data and data.get("listen_once") is not True)
-                or not isinstance(scope, dict) or scope.get("max_rounds") != 0 or scope.get("delivery") != "compare_only"
-                or not isinstance(window, dict) or scope.get("render") != window
-                or any(window.get(k) != w.get(k) for k in ("recipient", "position", "track_ref", "start_ms", "duration_ms", "source"))
-                or window.get("pre_roll_ms", 0) != w.get("pre_roll_ms", 0)):
+                or not _matches_render(window, scope, w) or scope.get("max_rounds") != 0 or scope.get("delivery") != "compare_only"):
             data = {"error": "INVALID_RESPONSE", "next_step": "Verify the measurement preview with matching MARINE builds."}
     if "error" in data:
         # The binding is checked again after exchange. Even NOT_BOUND may mean a lost reply.
