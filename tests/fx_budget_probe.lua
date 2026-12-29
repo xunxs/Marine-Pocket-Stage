@@ -14,6 +14,11 @@ do
   end
   counter("GetTrack","tracks")
   counter("GetMasterTrack","master")
+  c.source_guards=0
+  function reaper.GetExtState(section,key)
+    if section=="MarinePocketStage" and key:match("^tempV1:") then c.source_guards=c.source_guards+1 end
+    return real.GetExtState(section,key)
+  end
   counter("GetTrackMediaItem","media")
   counter("TrackFX_GetParamName","names")
   counter("TrackFX_GetParamNormalized","values")

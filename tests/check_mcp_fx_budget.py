@@ -305,7 +305,10 @@ def exercise(api, s, minimal=False):
         assert p["parallel"] == 2*s.n
         assert p["io_sizes"] == 2*s.n
         assert p["pins"] >= 16*s.n  # both banks, in and out, on both passes for these fixtures
-        assert p["tracks"] == 3*len(ids) and p["master"] == 2
+        # The source is checked before scanning and again after a complete
+        # snapshot. Each check binds its marker to the master GUID.
+        assert p["source_guards"] == (1 if s.fault == "8MiB+1" else 2)
+        assert p["tracks"] == 3*len(ids) and p["master"] - p["source_guards"] == 2
         if s.fault == "8MiB+1":
             assert data["error"] == "SNAPSHOT_TOO_LARGE" and p["chunk_bytes"] == 8*1024**2+1
             detail = data["details"]
