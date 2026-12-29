@@ -599,11 +599,13 @@ PROPOSAL_VALUES = {"anyOf": [
                                         "Use slots by 1-based number for non-note ranges in mixed plans.")
 ]}
 
+WAIT_MS = {"type": "integer", "minimum": 0, "maximum": 10000}
 REVIEW_TOOLS = [
-    tool("marine_audio_listen", "Fetch a WAV from an active comparison. For single listens use apply. "
+    tool("marine_audio_listen", "Fetch a WAV from an active comparison. Optional wait_ms waits for rendering, never approval. "
+         "For single listens use apply. "
          "Requires scope.render.recipient=mcp_client approved in REAPER. Round 0 is the baseline, "
          "otherwise request the latest completed round. For level A/B fetch both at the same paired_round or account for monitor_gain_db.", {
-             "plan_id": PLAN, "idempotency_key": KEY, "round": {**ROUND, "minimum": 0}
+             "plan_id": PLAN, "idempotency_key": KEY, "round": {**ROUND, "minimum": 0}, "wait_ms": WAIT_MS
          }, ["plan_id", "idempotency_key", "round"]),
     tool("marine_changes_apply", "Submit within 600s of preview. ASK has its own 120s deadline. Keep this client, plan and key. "
          "If a reply is lost, query marine_changes_status with the original key and match plan_id before continuing. "
@@ -626,7 +628,7 @@ REVIEW_TOOLS = [
          "Optional wait_ms waits from the first pending read for a state, phase or round change. "
          "While rendering, wait the remaining retry_after_ms before polling again. status_elapsed_ms measures this lookup. "
          "not_found means no matching key in this binding. Never replay unknown or partially completed work.", {
-             "idempotency_key": KEY, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 10000}
+             "idempotency_key": KEY, "wait_ms": WAIT_MS
          }, ["idempotency_key"]),
 ]
 

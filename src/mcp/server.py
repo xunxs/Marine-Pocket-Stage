@@ -230,6 +230,8 @@ def listen(bridge, args, *, single=False):
             binary = False
             data = bridge.query(f"clip {prefix} 0")
         if "error" in data:
+            if part and args.get("wait_ms") and data["error"] == "RENDER_PENDING":
+                return {"error": "INCOMPLETE_AUDIO"}  # a different render began midway
             return data
         payload = data.pop("pcm16", None)
         frames, duration = data.get("frames"), data.get("duration_ms")
@@ -766,7 +768,7 @@ def invoke(bridge, name, args, *, deadline=None):
             isinstance(data, dict) and data.get("state") == "rendering"):
         # Give clients a useful back-off without adding a polling policy to the
         # host protocol. The host remains authoritative for the final state.
-        data.setdefault("retry_after_ms", 2000)
+        data.setdefault("retry_after_ms", _RENDER_RETRY_MS)
     if name in ("marine_changes_apply", "marine_changes_status") and isinstance(data, dict):
         # Restore shared fields from the corresponding change only when
         # its target is identical. Both short and full status use this path.
@@ -787,6 +789,32 @@ def invoke(bridge, name, args, *, deadline=None):
                 if target and "active" not in target and target.items() <= change.get("target", {}).items():
                     verified["target"] = change["target"].copy()
     return data if full else _brief(data, name, args)
+
+
+# Shared with status receipts. Never hold a host lock while waiting.
+_RENDER_RETRY_MS = 2000
+
+
+async def _wait_clip(bridge, args, *, check_cancelled=None):
+    """Wait only for this already approved clip. Never poll an approval or re-submit a trial."""
+    start = time.perf_counter()
+    end = start + args["wait_ms"] / 1000
+    while True:
+        if check_cancelled is not None:
+            await check_cancelled()
+        reply = await asyncio.to_thread(listen, bridge, args)
+        # Only the host's explicit first-part "still rendering" refusal is retryable.
+        if (not args["wait_ms"] or reply != {"state": "rejected", "error": "RENDER_PENDING", "writes_performed": 0}):
+            return reply
+        received = time.perf_counter()
+        due = received + _RENDER_RETRY_MS / 1000
+        while (left := min(due, end) - time.perf_counter()) > 0:
+            await asyncio.sleep(left)
+        now = time.perf_counter()
+        if now >= end:
+            return dict(reply, retry_after_ms=max(0, _RENDER_RETRY_MS - int((now - received) * 1000)),
+                        next_step="Clip pending. Keep this plan, key and round. Wait retry_after_ms, then fetch again. "
+                                  "Do not resubmit the proposal.")
 
 
 async def _wait_status(bridge, args, *, check_cancelled=None):
@@ -1024,11 +1052,11 @@ async def run(profile, on_demand=False):
     async def call(name, arguments):
         with request_scope():
             try:
-                if name == "marine_changes_status" and "wait_ms" in arguments:
+                if name in ("marine_changes_status", "marine_audio_listen") and "wait_ms" in arguments:
                     err = next(validators[name].iter_errors(arguments), None)
+                    wait = _wait_status if name == "marine_changes_status" else _wait_clip
                     data = (_argument_error(name, arguments, err) if err else
-                            _error_next_step(await _wait_status(
-                                bridge, arguments, check_cancelled=checkpoint_if_cancelled)))
+                            _error_next_step(await wait(bridge, arguments, check_cancelled=checkpoint_if_cancelled)))
                 else:
                     data = await asyncio.to_thread(dispatch, name, arguments)
                     if (name == "marine_changes_apply" and data.get("listen_once") is True
