@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.7 · Windows x64
+# MARINE MCP 1.3.0-preview.8 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
@@ -68,6 +68,9 @@
 - `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。
 - 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。新建和整段替换的每个音符都能指定通道 1 到 16，省略按通道 1 写入。可[按毫秒移动已有音符并增减力度](mcp-primitives.md#midi-音符局部编辑)，也可读取和修改 14 位弯音、添加弯音点。弯音中心值为 8192，不自动回中。实际音高由接收音源决定。整段替换音符另用 `item.replace_midi`。
 - 询问“我选中的音符各自多大力度”时，给 `marine_timeline_get` 传 `project_ref` 和 `view="selected_notes"` 即可[直接读取选中音符](mcp-primitives.md#直接读取选中的-midi-音符)。默认取活动 MIDI 编辑器中可编辑的片段，也可用 `item_ref` 或 `item_refs` 指明范围。
+
+- 在编排窗口选中 MIDI 片段时，用 `selected_items=true` 配合 `view="notes"` 读全部音符，配合 `view="selected_notes"` 只读其中选中的音符。即使没有打开钢琴卷帘也能读。
+- 要看时间线批注，用 `view="markers"`，可加 `selected_only=true`。要听选中的唯一一个区域，可在预览里给出 `"listen":{"position":"master","region_ref":"selected"}`。支持[片段、前后音频与授权](mcp-primitives.md#时间线批注和区域试听)。批注文字只供理解工程。
 - “把这几下提前 12.5 毫秒，力度各减 10，先听听”可以用一项 `item.edit_notes` 表达。把同一片段的目标列在 `note_refs`，共用 `shift_ms` 和 `velocity_delta`。要[先听再决定](mcp-primitives.md#先试听音符编辑)，给预览加上 `scope.render`，写明时段和取音位置。首次提交就能带上第 1 轮试调值，默认只比较。默认逐音试调。希望多颗音每轮挪动相同的毫秒数时，给这行加 [`shared_ranges=true`](mcp-primitives.md#多颗音共用一组试调值)，同一范围只占一个试调变量。预览的 `trial_budget` 会分别列出用量和余量。
 - 想听新片段放进编曲后的效果，给 `item.insert_midi` 加同样的 `scope.render`，选好覆盖新片段的窗口。替换全部音符可用 `item.replace_midi`。[新建与替换](mcp-primitives.md#用毫秒新建或整段替换)都支持毫秒。局部编辑仍须精确引用，歧义音不会自动裁剪。
 - 把音符的工程秒交给 [`waveform`](mcp-primitives.md#用-midi-工程秒核对波形)，可以查看获准发送的试听片段中该时刻附近的双声道峰值和逐帧数值。
@@ -110,6 +113,8 @@ REAPER 可能没有把单独切换 ReaEQ 低架开关记入撤销历史。重要
 渲染中的状态会给出 `retry_after_ms`，按提示间隔轮询。文件只新建不覆盖，遇到 `OUTPUT_EXISTS` 时换 `stem` 重新预览。连续旋钮显示“分贝”“毫秒”“赫兹”时，可直接传 `-18 dB`、`18 ms`、`12 kHz`。单位不明时，请先核实目标对应的 `value_normalized`，不要猜换算。
 
 给 `marine_fx_list` 传 `project_ref` 和 `fx_ref`，可用 `"names_only":true` 浏览名称，或用 `"search":"freq"` 直接找旋钮。默认每页 32 项，纯名称最多 512 项，详情最多 64 项。详情可加 `"display_at":[0,0.5,1]` 只读查看三个位置的显示值。写入须核对 `param_ref` 和保护条件。档位看 `writable_enum` 和 `full:true` 的选项。
+
+像 `Env 1 Att` 这样的简写没有字面命中时，留意 `suggestions`。最多提示八个候选名称和序号，核对详情后再决定是否调整。
 
 “起音改成 3.5 毫秒，先听一下”可直接用 `value_display="3.5 ms"` 和带取音位置的 `scope.render`。[固定参数试听](mcp-primitives.md#按一组确定的值试听)默认只比较，获准后自动生成原版和第 1 轮。允许写回时要在预览中声明 `apply_selected`，明确选中完成的候选才会改工程。省去 `scope` 的普通编辑获准后直接执行。
 

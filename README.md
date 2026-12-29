@@ -2,7 +2,7 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0-preview.8 · MARINE MCP 1.3.0-preview.7**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.2.0-preview.9 · MARINE MCP 1.3.0-preview.8**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -20,6 +20,8 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 **先听 B，保留 A**　Windows 掌机正在试听 B 时，MCP 可以[分别取工程原声和当前候选](docs/mcp-primitives.md#掌机正在比较-a-和-b)。确认后可带着临时对齐和 MATCH 补偿试听或导出 B，原片段保持不变。机架临时独听和临时循环也有了交付保护。
 
 **先听再改**　在 Windows 的钢琴卷帘里选中几个音符，试试说“这几下稍微提前、轻一点，保留强弱，再让我听听”。[每轮都从原版开始](docs/mcp-primitives.md#先试听音符编辑)，可以整组调整，也可以单独照顾某一颗。在掌机顶部的 **MCP** 菜单里[回听原版和任意已完成轮次](docs/mcp-primitives.md#按轮试听)，再决定要不要写回。想在空白处加一段 MIDI，或换掉整段音符，也能先听。默认保留原版。只想知道电平，可以[只取指标](docs/mcp-primitives.md#单次试听)，测完自动结束。
+
+**在时间线上指给它听**　在 REAPER 里选中一个区域，说“听听这里，前后各多听半秒”。[区域和标记](docs/mcp-primitives.md#时间线批注和区域试听)保留你写的原话。要看编排窗口选中的 MIDI 片段，也可以直接读音符，无需打开钢琴卷帘。试听与修改仍需授权。
 
 日夜轨道名都靠左，调音台和 MASTER 的标题半粗居中。竖屏掌机与调音台按键放大了。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留默认的爱心推子。
 
