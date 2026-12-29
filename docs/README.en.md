@@ -13,6 +13,8 @@
 
 **Local preview** · **IN MIX → TRANS** now aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. The downloads below are for the published release.
 
+**Hear a note edit first** · Select notes in the piano roll on Windows and ask to hear them 12.5 ms earlier and 10 velocity units softer. [Compare the result](mcp.en.md#preview-and-review) in a temporary copy. The original stays unchanged by default. For levels alone, a measurement can close automatically.
+
 **Hear B and keep A.** While comparing a sample in IN MIX on Windows, [choose the source](mcp.en.md) for an MCP audition or export. Confirm B in REAPER to hear its current alignment and MATCH trim. The original take stays in place.
 
 Track names align left in both themes. Mixer titles use centered semibold text. The mixer and portrait panel have larger controls. Choose **Quiet - 静海** for the mixer alone to keep the hearts on the track panel.

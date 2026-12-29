@@ -236,7 +236,7 @@ B 可以来自工程外，所以每份 B 计划都要在 REAPER 确认一次，�
 
 按 `files` 中的文件名、轨道引用、取点和 `state` 核对实得。核验通过后每件有绝对起始帧 `start_frame`、帧数 `frames` 和 `audio` 电平。部分交付返回 `OUTPUT_PARTIAL`、`cause` 和 `files_created`。已交付件保留，`path_at_close` 只表示结束时观察到的路径身份和大小，不能证明内容未改。`cleanup_pending` 为真时查看是否有临时文件 `residual`，勿按同名自行删除。工程写入为零也可能已有文件。仍在同一绑定时用原键查状态，勿另起任务重试整组。
 
-当 `marine_project_get(full=true)` 的 `features` 包含 `render.streamed_preflight` 时，`post_fx`、`post_fader`、`master` 试听和 `project.render` 共用整工程预检。即使只听单轨的 20 ms，也会检查主控、全部普通轨、嵌套 FX 和活动音源，并核对工程快照。无须分批拼接计划。查询和试调中需要索引的 FX 链仍与完整路由行共用 `limits.routes_or_fx`（512 项）。单独试听不消耗这项索引额度。同遍多文件还会检查整个工程的发送，计入这项共享额度。
+当 `marine_project_get(full=true)` 的 `features` 包含 `render.streamed_preflight` 时，`post_fx`、`post_fader`、`master` 试听和 `project.render` 共用整工程预检。即使只听单轨的 20 ms，也会检查主控、全部普通轨、嵌套 FX 和活动音源，并核对工程快照。无须分批拼接计划。查询和试调中需要索引的 FX 链仍与完整路由行共用 `limits.routes_or_fx`（512 项）。单独试听不消耗这项索引额度。同遍多文件和音符编辑试听还会检查整个工程的发送，计入这项共享额度。
 
 MARINE 在同一份计划中记录整条 FX 链开关、轨道反相、直达父轨或主控的输出开关，以及每个常规轨道 FX 的身份、启用状态、父容器、槽位、串并联方式和输入输出引脚的声道映射。扫描包括主控。扫完 FX 和活动音源后，再次核对轨道开关、实例身份、可用状态、容器内的槽位、串并联和引脚映射。已获批的非默认映射和关闭直达输出均可保留。临时副本首次核对时，即使插件顺序未变，移出旁路容器、关闭整条链、把串联改为并联或改变直达开关、引脚映射都会触发 `PLAN_CHANGED`。修改 Wet 后，保存候选前和重开后还会核对信号路径，路径不符时返回 `COPY_RELOAD_CHANGED`，停止该轮渲染。
 
@@ -533,6 +533,34 @@ asyncio.run(main())
 - 两个字段可单用或组合，只能修改已有音符。`shift_ms` 按工程毫秒移动起点，正值延后，负值提前，支持小数。它与 `tick` 互斥。`velocity_delta` 是加到快照力度上的整数，与 `velocity` 互斥。结果超出 1–127 时拒绝该批，不会自动改成边界值。
 - 起点按当前 take 的实际时间映射换算，跨工程变速点也按毫秒移动。落在最近的源 PPQ，恰好半格取较晚一格。非零位移若仍落在原处，报 `MIDI_RESOLUTION`。默认保留原始 PPQ 时长，跨变速点后秒数可能改变。另给 `duration` 可按原有的 960 tick / 四分音符规则指定新时长。
 - 预览的 `changes` 与成功后的 `verified` 给出发生变化的相对编辑数 `relative_edits`。`relative_example` 记录其中第一条的 `edit_index`（从 1 开始）、提交的相对字段、结果 `start_ppq`、`end_ppq` 和 `velocity`。移位时另给 `actual_shift_ms`。例如 120 BPM、960 PPQ 下请求延后 10 毫秒，最近可移 19 个脉冲，实际约 9.896 毫秒。编辑多音时，可用 `view="notes"` 和 `full=true` 重读各音的源端点与工程秒数。
+
+## 先试听音符编辑
+
+当 `features` 含 `midi.audition_notes` 时，同一份 `item.edit_notes` 既可以按普通编辑提交，也可以先在临时工程副本试听。例如要先听“提前 12.5 毫秒、力度减 10”的效果，将[选中音符](#直接读取选中的-midi-音符)的实际引用填入下面的 `marine_changes_preview` 请求。每个片段使用自己的快照。
+
+```json
+{
+  "project_ref": "<本次连接的 project_ref>",
+  "operations": [{
+    "op": "item.edit_notes",
+    "item_ref": "<item.item_ref>",
+    "item_version": "<item.item_version>",
+    "note_snapshot": "<item.note_snapshot>",
+    "edits": [{"note_ref": "<note_ref>", "shift_ms": -12.5, "velocity_delta": -10}]
+  }],
+  "scope": {"render": {"position": "master", "start_ms": 0, "duration_ms": 2000}}
+}
+```
+
+时间窗和取音位置由调用者选择。这里听主控开头两秒。听单轨可用 `post_fx` 或 `post_fader` 并传 `track_ref`。默认只允许本机试听。若需向客户端发送 WAV，在 `render` 内明确给出 `recipient="mcp_client"` 并获授权。
+
+- **固定改动**。照常提交计划和请求键。获得授权后，宿主自动渲染原版和第 1 轮，`scope.fixed_candidate=true`。不用再提供变量或空提案。默认 `compare_only`、1 轮、120 秒。`candidate` 表示可比较，工程内容尚未写入。
+- **允许写回**。预览前在 `scope` 中明确设置 `"delivery":"apply_selected"`。授权后，只有用该任务的 `marine_changes_apply` 选定已完成的非零轮次，才会一次写入该轮和固定改动。`select_round:0` 保留原版并结束。`stop:true` 终止任务。仅比较的任务不能中途升级成写入。
+- **尝试多个值**。将示例的 `edits` 改为 `[{"note_ref":"<note_ref>","shift_ms_range":[-25,25],"velocity_range":[40,100]}]`，并按需给出 `scope.max_rounds`。前者为相对毫秒，后者为绝对力度整数。每个属性只能有一种表达。范围用于已有音符，预检检查边界并试用下限。每轮从原版出发，按 `scope.ranges` 的槽位顺序传值。例如 `"proposal":{"round":1,"values":[-12.5,70]}`。可与获准的推子、插件参数共同试调。小到无法移动一格或碰到同音邻居时，按回执中的 `task_state` 和 `next_round` 决定是否改值重试或选回较早的轮次。
+
+试听和写回分别核对片段、音符、时间映射和本轮实际结果。副本还要核对推子、发送和活动 MIDI 内容。用户修改了目标，或副本核对失败时，先重新核对现场。发生写入故障后，若轨道进入自动化写入或宿主开始录音，工具会停止受保护的 MIDI 回写。收到 `partial` 时，按 `remaining_steps` 回读未恢复的步骤。
+
+只取电平可用[单次试听](#单次试听)的 `metrics_only`，不需要构造本节的编辑计划。
 
 ## MIDI 控制器和片段移调
 

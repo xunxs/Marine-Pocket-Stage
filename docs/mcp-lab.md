@@ -414,7 +414,8 @@ result = await run_listen_adjust(
 
 - `track.set_gain` 三选一。固定目标用 `target_db`，固定增量用 `delta_db`，试调区间用 `delta_db_range`。实际变化限 −12 至 +6 dB，试调相对授权时的基准。原阶段的增量试验仍按当时输入解读。现行[推子契约](mcp-primitives.md#推子与测量位置)还要求初值和整个许可区间内的线性增益都大于 1.05×10⁻¹³ 且不超过 4。已有音量包络的启用状态、点和自动化项都会检查。
 - 连续参数的 `fx.set_param` 可把固定 `value_normalized` 换成 `range_normalized`，边界在 0 到 1 之间。继续使用阶段 4 的引用、控制保护与回读。范围必须从小到大。固定改名等操作可以同批列入。
-- 试调时 `scope` 至少含一个可调字段。省略 `render` 时只验证候选改动。未指定位置的干声比较限 1 至 4 条轨道的推子，可附固定改名。原生分轨和母带渲染可试调推子及已有 FX 参数，可附固定的改名与 FX 旁通。暂不允许渲染任务增轨、创建发送或改变拓扑。
+- 数值试调需要至少一个范围。省略 `render` 时只验证候选改动。未指定位置的干声比较限 1 至 4 条轨道的推子，可附固定改名。原生分轨和母带渲染可试调推子、已有 FX 参数和[局部音符编辑](mcp-primitives.md#先试听音符编辑)，可附固定的改名与 FX 旁通。暂不允许渲染任务增轨、创建发送或改变拓扑。
+- 含 `item.edit_notes` 并指定 `scope.render.position` 的固定改动自动生成候选，无须提案。默认只比较，授权中明确允许写回并选定候选才提交。下表的提案示例用于带范围的任务。只取电平用 `listen.recipient="metrics_only"`，测完自动结束。
 - 试调的 `max_rounds` 为 1 至 20，只听原生基线时为 0。`duration_seconds` 为 5 至 600。预览有效期为 600 秒。任务时限从获准开始计算。渲染状态返回 `retry_after_ms` 时，至少等待该时间再轮询。宿主绑定计划、申请进程和幂等键，禁止在后续轮次增加目标、扩大范围或变更交付方式。
 
 | 调用 | 宿主行为 |
@@ -456,6 +457,9 @@ if ((Get-FileHash -LiteralPath $deck).Hash -ne $theme.sha256) { throw 'Theme ZIP
 & $py tests/check_mcp_context.py
 & $py tests/check_mcp_midi_batch.py
 & $py tests/check_mcp_selected_notes.py
+& $py tests/check_mcp_relative_notes.py
+& $py tests/check_mcp_note_audition.py
+& $py tests/check_mcp_listen_metrics.py
 & $py tests/check_mcp_midi_time.py
 & $py tests/check_mcp_fx_latency.py
 & $py tests/check_mcp_probe.py
