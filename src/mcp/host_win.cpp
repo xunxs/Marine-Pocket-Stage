@@ -312,7 +312,7 @@ static bool measureLive(uint64_t id){
 #include "param_page_win.inc"
 #include "sample_win.inc"
 
-static std::string invokeLua(const std::string &command){
+static std::string invokeLua(const std::string &command,bool verifyStems=false){
     if(!current())return "{\"error\":\"PROJECT_CHANGED\"}";
     if(GetFileAttributesW(entryPath.c_str())==INVALID_FILE_ATTRIBUTES)
         return "{\"error\":\"ACTION_UNAVAILABLE\"}";
@@ -324,7 +324,9 @@ static std::string invokeLua(const std::string &command){
     }
     active=0;payload.clear();
     if(actionReply.empty())return "{\"error\":\"ACTION_UNAVAILABLE\"}";
-    if(actionReply.rfind("@pcm ",0)==0 && command.rfind("measure ",0)!=0)return audioReply(command,actionReply);
+    if(actionReply.rfind("@pcm ",0)==0 && command.rfind("measure ",0)!=0)
+        return audioReply(command,actionReply,nullptr,verifyStems);
+    if(verifyStems)return R"({"error":"SOURCE_CHANGED"})";
     return std::move(actionReply);
 }
 

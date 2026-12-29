@@ -1,5 +1,6 @@
 """Bounded views of a complete, authorized listening clip. No files, host calls or cache."""
 from array import array
+from decimal import Decimal, ROUND_FLOOR
 import math
 import sys
 
@@ -42,7 +43,9 @@ def waveform(pcm, clip, options):
     measured = {}  # Chord notes can share entire windows. Keep input order, reuse only in this reply.
     for seconds in times or [origin / rate]:
         # Snap to the nearest sample on the project grid, with ties towards later time.
-        anchor = math.floor(seconds * rate + .5) - origin
+        # Preserve a decimal tie even when binary multiplication falls one ULP short.
+        sample = Decimal(str(seconds)) * rate + Decimal("0.5")
+        anchor = int(sample.to_integral_value(rounding=ROUND_FLOOR)) - origin
         start = anchor + offset
         rows = []
         for i in range(count):

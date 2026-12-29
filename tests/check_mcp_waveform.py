@@ -151,6 +151,11 @@ async def edges():
     verify(view)
     ties, first, last = view["windows"]
     assert ties["anchor_frame"] == 38
+    # Decimal half frames can fall just below the tie after binary64 multiplication.
+    exact = 1.00109375
+    positions = [math.nextafter(exact, 0), exact, math.nextafter(exact, 2), -exact]
+    details = server.listen(Host(), dict(TASK, waveform=dict(project_seconds=positions, frames_per_bin=1, bins=1)))
+    assert [w["anchor_frame"] + START for w in details[0]["waveform"]["windows"]] == [48052, 48053, 48053, -48052]
     assert [r[:2] for r in first["rows"]] == [[0, 2], [2, 7]]
     assert [r[:2] for r in last["rows"]] == [[FRAMES-3, FRAMES]]
     chord = dict(project_seconds=[.3]*16, bins=16, frames_per_bin=FRAMES // 16)

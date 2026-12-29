@@ -82,7 +82,8 @@ static std::string nonce(){
     auto id=std::to_string(++n);
     return std::string(32-id.size(),'0')+id;
 }
-static std::string invokeLua(const std::string &cmd){
+static std::string invokeLua(const std::string &cmd,bool verifyStems=false){
+    assert(!verifyStems); // This fixture exercises only the offline worker.
     std::cout<<"lua "<<cmd<<std::endl;
     std::string response;
     if(!std::getline(std::cin,response))std::abort();
@@ -118,7 +119,7 @@ struct Audition{
     static constexpr int localScale=28000;
     std::vector<double> baseline,candidate;
     std::string summary;
-    void stop(){}
+    void stop(){played=0;}
     double baselinePeak=0;
     template<class T> bool listen(const std::vector<T>&data,double peak){played=data.at(0)/peak;return true;}
     double monitorPeak(){return 1;}
@@ -161,7 +162,9 @@ int main(){
     reviewed=true;
     std::string cmd;
     while(std::getline(std::cin,cmd)){
-        if(cmd=="@play"){
+        if(cmd=="@start"){assert(playReview(1) && played>0);}
+        else if(cmd=="@silence"){assert(played==0);}
+        else if(cmd=="@play"){
             auto menu=std::string(localReplay(""));
             assert(menu.find(".2 post_fx ")!=menu.npos);
             auto stamp=menu.substr(0,menu.find(' '));
@@ -172,10 +175,10 @@ int main(){
             reviewMessage(reviewWindow,WM_COMMAND,7,&ui);
             assert(std::abs(played-.2)<1e-6 && task.focus==1);
             assert(play("0")=="ok" && std::abs(played-.1)<1e-6 && task.focus==1);
-            assert(play("stop")=="ok" && play("3")=="unavailable");
+            assert(play("stop")=="ok" && played==0 && play("3")=="unavailable");
             assert(std::string(localReplay("0.1 1"))=="changed");
             transport=1;
-            assert(play("1")=="transport" && std::abs(played-.1)<1e-6);
+            assert(play("1")=="transport" && played==0);
             transport=0;
         }
         else if(cmd=="@closed"){assert(!*localReplay("") && task.rounds.empty());}
@@ -323,7 +326,9 @@ def check(host):
     assert [v["value"] for v in one["scope"]["ranges"]] == first["values"]
     assert call(request, proposal=first) == one
     assert call(request, proposal=wrong)["error"] == "ROUND_CONFLICT"
+    host.query("@start")
     assert call(request, proposal=second)["round"] == 2
+    host.query("@silence")
     host.query("@tick")
     host.query("@play")
     assert call(request, proposal=first) == one and status(request)["round"] == 2

@@ -22,7 +22,15 @@ using ULONGLONG=unsigned long long;
 using DWORD=unsigned int;
 using LPCWSTR=const wchar_t *;
 constexpr int SND_MEMORY=1,SND_ASYNC=2,SND_NODEFAULT=4;
-void PlaySoundW(LPCWSTR,void*,int){assert(false);}
+static bool localOK=true,playing=false;
+bool PlaySoundW(LPCWSTR data,void*,int options){
+    if(data){
+        assert((options & SND_MEMORY) && std::memcmp(data,"RIFF",4)==0);
+        int16_t v;std::memcpy(&v,(const char*)data+44,2);assert(v==14000);
+    }
+    playing=data && localOK;
+    return localOK;
+}
 struct Host {void *(*get)(const char*);};
 void *bound=nullptr;
 static bool boundHere=true,connected=true;
@@ -114,7 +122,7 @@ int main(){
                 if(mode=="play")transport=1;
                 if(mode=="cancel")connected=false;
             }
-            response=audioReply(cmd+" test",query+"\n{\"ok\":true}",cmd=="measure"?&batch:nullptr);
+            response=audioReply(cmd+" test",query+"\n{\"ok\":true}",cmd=="measure"?&batch:nullptr,mode=="replay");
         }
         assert(opened==closed && !live);
         std::cout<<name<<" "<<opened<<" "<<reads<<" "<<response<<std::endl;
@@ -131,6 +139,16 @@ int main(){
     audition.stems.clear();
     run("failed","begin");run("baseline","begin");run("proposal","trial");
     run("different","trial");run("slow","trial");
+    auto before=audition.summary;
+    run("replay","begin");
+    assert(audition.stems.size()==1 && audition.summary==before);
+    mode="different";
+    auto stale=audioReply("begin test","@pcm 250 4000 1 t0 1 .5 ok\n{\"ok\":true}",nullptr,true);
+    assert(stale.find("SOURCE_CHANGED")!=stale.npos && audition.summary==before);
+    assert(audition.listen(audition.candidate,1) && playing);
+    audition.stop();assert(!playing);
+    localOK=false;assert(!audition.listen(audition.baseline,2) && !playing && audition.wav.empty());
+    localOK=true;transport=1;assert(!audition.listen(audition.baseline,2) && !playing);
 }
 """
 

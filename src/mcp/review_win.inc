@@ -170,6 +170,7 @@ static void candidate(Plan &p,const std::string &trial,const std::string &values
 static void queueTrial(Plan &p,unsigned round,const std::string &values,const std::string &trial){
     if(offline.process){
         if(!offline.queue(p,round,values,trial))cancel("RENDERER_UNAVAILABLE","rejected");
+        else audition.stop(); // The local replay menu is unavailable until this render finishes.
     }else candidate(p,trial,values);
 }
 // The host owns this continuation through ASK and asynchronous baseline
@@ -243,7 +244,7 @@ static bool currentAudio(const Round *replay=nullptr){
     // MIDI take identities. Never prove it with the latest round's evidence.
     const auto &midi=replay ? replay->midi : offline.midi;
     const auto &values=replay ? replay->values : offline.values;
-    auto checked=invokeLua(phase+p.evidence+midi+" "+(offline.number ? values+" " : "")+p.ops);
+    auto checked=invokeLua(phase+p.evidence+midi+" "+(offline.number ? values+" " : "")+p.ops,!offline.process);
     if(!stillValid())return false;
     if(checked.find(expected)==checked.npos){
         cancel(file && checked.find(R"("error":"OUTPUT_EXISTS")")!=checked.npos ?
@@ -258,7 +259,9 @@ static bool playReview(unsigned index){
     if(!task.active || !stillValid() || plans.at(waiting).metricsOnly || playState()!=0 ||
        !offline.reply.empty() || index>task.rounds.size() || audition.baseline.empty())return false;
     const Round *take=index ? &task.rounds[index-1] : nullptr;
-    if(offline.process && !currentAudio(take))return false;
+    // The pre-FX estimator has no worker. Recheck its baseline stem bytes
+    // without replacing either the latest trial or the local replay choice.
+    if(!currentAudio(offline.process ? take : nullptr))return false;
     if(!take)return audition.listen(audition.baseline,std::max(task.localPeak,audition.monitorPeak()));
     if(!audition.listen(take->samples,task.localPeak))return false;
     showRound(index);

@@ -114,9 +114,11 @@ static std::string capture(int index,const std::string &id,int start,Samples &ou
 }
 // Empty means the next unread stem needs a fresh UI turn. begin/trial
 // always finish synchronously under their original shared 300 ms budget.
-static std::string audioReply(const std::string &cmd,const std::string &reply,Measurement *batch=nullptr){
+static std::string audioReply(const std::string &cmd,const std::string &reply,Measurement *batch=nullptr,
+                              bool verifyStems=false){
     const bool initial=cmd.rfind("begin ",0)==0, trial=cmd.rfind("trial ",0)==0;
     auto error=[](std::string code){return R"({"state":"rejected","writes_performed":0,"error":")"+code+"\"}";};
+    if(verifyStems && (!initial || batch || audition.stems.empty()))return error("SOURCE_CHANGED");
     if(!batch && !initial && !trial)return error("BAD_QUERY");
     if(batch && batch->check())return error(batch->aborted);
     auto split=reply.find('\n');
@@ -129,7 +131,7 @@ static std::string audioReply(const std::string &cmd,const std::string &reply,Me
     double before,after;
     size_t n=0;
     const size_t size=2*(rate/1000)*ms;
-    Samples mix(initial || trial ? size : 0);
+    Samples mix(!verifyStems && (initial || trial) ? size : 0);
     const auto slice=audioMicros();
     constexpr ULONGLONG budget=300000;
     while(input>>index>>id>>before>>after>>reason){
@@ -174,18 +176,20 @@ static std::string audioReply(const std::string &cmd,const std::string &reply,Me
             items+=std::string(R"("valid":false,"state":")")+(failed?"read_error":"unavailable")+
                    R"(","reason":")"+reason+"\"}";
         }else{
+            if((trial || verifyStems) && (n>=audition.stems.size() || data!=audition.stems[n]))return error("SOURCE_CHANGED");
+            if(verifyStems){++n;continue;}
             items+=metrics(data)+"}";
-            if(trial && (n>=audition.stems.size() || data!=audition.stems[n]))return error("SOURCE_CHANGED");
             for(size_t i=0;i<mix.size();++i)mix[i]+=data[i]*(initial ? before : after);
             if(initial)audition.stems.push_back(std::move(data));
         }
         ++n;
     }
-    if(!n || !input.eof() || (trial && n!=audition.stems.size()))return error("READ_FAILED");
+    if(!n || !input.eof() || ((trial || verifyStems) && n!=audition.stems.size()))return error("READ_FAILED");
     if(batch && batch->check())return error(batch->aborted);
     if(!current() || (playState()&4))return error("PROJECT_CHANGED");
     auto json=reply.substr(split+1);
     if(json.empty() || json.back()!='}')return error("READ_FAILED");
+    if(verifyStems)return json; // Do not replace the last round's samples, metrics or stems.
     json.pop_back();
     auto summary=R"("audio":{"stems":[)"+items+"]";
     if(batch){
