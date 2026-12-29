@@ -217,6 +217,23 @@ def edits():
     h.lua.execute("selection={3};reaper.CountSelectedMediaItems=nil")
     assert json.loads(h.raw(command))["state"] == "applied" and h.env.sets == 1
 
+    # Reading an explicit second target can invalidate an earlier, satisfied
+    # selection-bound edit even though neither target requires a write.
+    h, first, _ = start()
+    explicit = patch(h.page(item_ref=REFS[4]))
+    first["edits"][0]["velocity"] = explicit["edits"][0]["velocity"] = 75
+    plan = dict(project_ref=PROJECT, operations=[first, explicit])
+    assert server.invoke(h, server.PREVIEW, plan)["state"] == "already_satisfied"
+    h.lua.execute("""
+        local get=reaper.MIDI_GetAllEvts
+        function reaper.MIDI_GetAllEvts(t,...)
+          if t==takes[5] then selection={2} end
+          return get(t,...)
+        end
+    """)
+    refused = server.invoke(h, server.PREVIEW, plan)
+    assert refused["error"] == "STALE_ITEM_SELECTION" and refused["writes_performed"] == h.env.sets == 0
+
     for mode in ("during", "satisfied", "final"):
         h, first, second = start()
         if mode == "satisfied":

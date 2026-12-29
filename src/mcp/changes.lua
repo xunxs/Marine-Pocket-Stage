@@ -1549,6 +1549,7 @@ if scope then
   else table.insert(notes,2,"仅校验参数与变更，不渲染音频。") end
 elseif #steps==0 and not (checking and (#satisfiedRoutes>0 or #satisfiedGains>0 or #satisfiedFx>0
     or #satisfiedEnvelopes>0 or #audioEdit.satisfied>0)) then
+  checkSelection()
   result.state="already_satisfied";return result
 end
 -- Length-prefixed facts, not a whole-project revision. Keep this private.
