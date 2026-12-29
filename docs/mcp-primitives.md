@@ -515,6 +515,16 @@ asyncio.run(main())
 - 起点和时长按每四分音符 960 tick 表示，起点相对片段。时间必须能在源分辨率下精确表达，时长为正且终点不越界。同通道同音高允许首尾相接。读取到的 `start_ppq` 和 `end_ppq` 可分辨投影到相同 tick 的音符。省略起点或时长会保留该属性的原始精度。
 - 仅支持未保护的单 take 内嵌 MIDI，不可共享、循环、偏移或变速。批内音符和局部编辑合计至多 8192 条，还受编码请求 256 KiB 限制。仅需改变少数音符时不要提交全段。`item.insert_midi` 和 `item.replace_midi` 支持逐音 `channel`（1 至 16，见 `midi.note_channels`）。同音高可在不同通道重叠。整组替换时，省略通道就写 1，不会继承原音符通道、选择、静音及释放力度。
 
+当 `features` 包含 `midi.relative_notes` 时，要把某音提前 12.5 毫秒并加重 6 级，保留上面的片段、版本和快照，将 `edits` 换成下面这一项。
+
+```json
+[{"note_ref":"<目标音符的 note_ref>","shift_ms":-12.5,"velocity_delta":6}]
+```
+
+- 两个字段可单用或组合，只能修改已有音符。`shift_ms` 按工程毫秒移动起点，正值延后，负值提前，支持小数。它与 `tick` 互斥。`velocity_delta` 是加到快照力度上的整数，与 `velocity` 互斥。结果超出 1–127 时拒绝该批，不会自动改成边界值。
+- 起点按当前 take 的实际时间映射换算，跨工程变速点也按毫秒移动。落在最近的源 PPQ，恰好半格取较晚一格。非零位移若仍落在原处，报 `MIDI_RESOLUTION`。默认保留原始 PPQ 时长，跨变速点后秒数可能改变。另给 `duration` 可按原有的 960 tick / 四分音符规则指定新时长。
+- 预览的 `changes` 与成功后的 `verified` 给出发生变化的相对编辑数 `relative_edits`。`relative_example` 记录其中第一条的 `edit_index`（从 1 开始）、提交的相对字段、结果 `start_ppq`、`end_ppq` 和 `velocity`。移位时另给 `actual_shift_ms`。例如 120 BPM、960 PPQ 下请求延后 10 毫秒，最近可移 19 个脉冲，实际约 9.896 毫秒。编辑多音时，可用 `view="notes"` 和 `full=true` 重读各音的源端点与工程秒数。
+
 ## MIDI 控制器和片段移调
 
 用 `marine_timeline_get` 的 `items` 找到 `item_ref`，再用 `view: "cc"` 和该引用读取事件及 `item.item_version`。用 `item.edit` 修改已有片段，或在 `item.insert_midi` 中随音符一起传入 `cc` 和 `transpose_semitones`。

@@ -54,7 +54,7 @@ local function inspectWav(step,name)
   depend(file.public.file);depend(file.token);depend(file.public.sha256)
   depend(string.pack("ddd",step.length,step.rate,step.channels))
 end
-local noteCount=0
+local noteCount,satisfiedNotes=0,{}
 local function parseNotes(data,len)
   local extended=data:sub(1,3)=="nc,"
   local width=extended and 22 or 20
@@ -246,7 +246,10 @@ local function planEdit(spec)
   local summary=eventBatch and track..string.format(" · ms=%.3f / ",before.start_ms)..title
     or track.." / "..title..string.format(" · %.3f ms",before.start_ms)
   local event,snapshot,edits=data:match("^(%a+),(m%x+),(%x+)$")
-  local insert
+  local insert,relative
+  if not event then
+    event,snapshot,relative,edits=data:match("^(notes),(m%x+),(rel),(%x+)$")
+  end
   if not event then
     event,snapshot,insert,edits=data:match("^(bend),(m%x+),pb,(%x+),([%x%-]+)$")
     if edits=="-" then edits="" end
@@ -259,8 +262,9 @@ local function planEdit(spec)
       check(ccCount<=4096,"CC_BATCH_TOO_LARGE")
       item.op="item.edit_pitch_bend"
     else
-      check(event=="notes" and #snapshot==17 and #edits%36==0,"INVALID_NOTE")
-      noteCount=noteCount+#edits//36
+      local width=relative and 54 or 36
+      check(event=="notes" and #snapshot==17 and #edits%width==0,"INVALID_NOTE")
+      noteCount=noteCount+#edits//width
       check(noteCount<=8192,"MIDI_BATCH_TOO_LARGE")
       item.op="item.edit_notes"
     end
@@ -341,6 +345,9 @@ local function planEdit(spec)
     local raw,stamp,guid,origin,limit=noteIO.capture(take,before,event=="bend")
     depend(stamp)
     step.takeGuid=guid
+    -- Keep buffers only for the current write. A trial may edit its own
+    -- disposable copy, never the source project.
+    local writing=op=="commit" or event=="notes" and (op=="choose" or renderCopy and op=="trial")
     local expected
     if edits then
       if event=="bend" then
@@ -348,9 +355,21 @@ local function planEdit(spec)
         expected,step.counts,step.briefEvent=noteIO.editBends(before,raw,edits,insert,origin,limit,chunkSize,controls)
       else
         check(stamp==snapshot,"STALE_NOTE")
-        expected,step.counts,step.briefEvent=noteIO.edits(take,before,raw,edits)
+        local timing
+        expected,step.counts,step.briefEvent,timing,step.checkTiming=noteIO.edits(take,before,raw,edits,relative)
+        if timing then depend(timing) end
       end
-      if raw==expected then skipped[#skipped+1]=result.operation_index;return end
+      if raw==expected then
+        -- Even a zero delta refers to a particular source. A later step
+        -- must not silently replace an already-satisfied target.
+        if relative and writing then
+          step.expected,step.post,step.itemId=raw,version,id
+          step.playback,step.operation=before.transpose_semitones,result.operation_index
+          satisfiedNotes[#satisfiedNotes+1]=step
+        end
+        skipped[#skipped+1]=result.operation_index
+        return
+      end
       for k,v in pairs(step.counts) do item[k]=v end
       if event=="bend" then
         summary=summary..string.format(" · 弯音修改 %d",item.bends_updated)
@@ -370,11 +389,7 @@ local function planEdit(spec)
       local start=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
       expected=noteIO.controllers(take,start,raw,step.cc)
     end
-    -- Keep buffers only for the current write. A trial may edit its own
-    -- disposable copy, never the source project.
-    if op=="commit" or event=="notes" and (op=="choose" or renderCopy and op=="trial") then
-      step.raw,step.expected=raw,expected
-    end
+    if writing then step.raw,step.expected=raw,expected end
   elseif before.kind=="midi" then
     -- Take-local settings do not require permission to rewrite events.
     -- Keep their identity guard even when all supplied CCs were unchanged.

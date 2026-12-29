@@ -157,6 +157,7 @@ local function read()
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
     result.features[#result.features+1]="midi.audition_notes"
     result.features[#result.features+1]="midi.selected_notes"
+    result.features[#result.features+1]="midi.relative_notes"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
     result.track_count=count
     result.playing=(state&1)~=0

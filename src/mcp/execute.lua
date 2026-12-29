@@ -303,6 +303,7 @@ local function midiOwner(step)
   end
   if step.post then check(itemVersion(it)==step.post,"ITEM_CHANGED") end
   if step.before then editSettings(step) end
+  if step.checkTiming then step.checkTiming() end
 end
 -- Recheck the result of the previous setter before the next one, including
 -- while unwinding a partially completed edit. Metadata alone has no pool.
@@ -1065,6 +1066,11 @@ local function run()
   for _,step in ipairs(audioEdit.satisfied) do
     result.operation_index=step.operation
     audioEdit.check(step,true)
+  end
+  for _,step in ipairs(satisfiedNotes) do
+    result.operation_index=step.operation
+    live(step.dst)
+    verifyMidi(step)
   end
   for _,step in ipairs(satisfiedFx) do
     result.operation_index=step.operation

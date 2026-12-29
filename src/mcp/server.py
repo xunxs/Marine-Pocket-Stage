@@ -93,11 +93,19 @@ NOTE_FIELDS = {k: {"type": "integer", "minimum": lo, "maximum": hi} for k, lo, h
 NOTE_CHANNEL = {"type": "integer", "minimum": 1, "maximum": 16}
 NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"const": True},
     "note_ref": {"type": "string", "pattern": "^n[a-f0-9]{16}_[a-f0-9]{12}$", "maxLength": 30},
+    "shift_ms": {"type": "number", "minimum": -START["maximum"], "maximum": START["maximum"],
+                 "description": "Move onset by signed project ms instead of tick. Nearest source PPQ, ties later. "
+                                "Keep source PPQ length unless duration is given."},
+    "velocity_delta": {"type": "integer", "minimum": -126, "maximum": 126,
+                       "description": "Add to snapshot velocity instead of setting velocity. Result must be 1–127."},
     "channel": NOTE_CHANNEL,
     "selected": {"type": "boolean"}, "muted": {"type": "boolean"}},
-    oneOf=[{"required": ["insert", *NOTE_FIELDS], "not": {"anyOf": exclusive("note_ref", "remove")}},
+    oneOf=[{"required": ["insert", *NOTE_FIELDS],
+            "not": {"anyOf": exclusive("note_ref", "remove", "shift_ms", "velocity_delta")}},
            {"required": ["note_ref", "remove"], "maxProperties": 2},
-           {"required": ["note_ref"], "minProperties": 2, "not": {"anyOf": exclusive("insert", "remove")}}])
+           {"required": ["note_ref"], "minProperties": 2, "not": {"anyOf": [
+               *exclusive("insert", "remove"), {"required": ["tick", "shift_ms"]},
+               {"required": ["velocity", "velocity_delta"]}]}}])
 CC = fields(["tick", "controller", "value"], {
     "tick": TICK, "channel": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1},
     "controller": {"type": "integer", "minimum": 0, "maximum": 119},
@@ -315,6 +323,7 @@ OPERATIONS = {
     "item.edit_notes": operation({**ITEM_ID, "note_snapshot": {"type": "string", "maxLength": 17,
         "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("note_edits")},
         description="One snapshot from view=notes with note_refs=true. Patch specified fields or remove by note_ref. "
+                    "For midi.relative_notes combine shift_ms and velocity_delta on existing notes. "
                     "For insert=true supply tick, duration, pitch, velocity (default channel 1, unmuted, unselected)."),
     "item.edit_pitch_bend": operation({**ITEM_ID, "bend_snapshot": {"type": "string", "maxLength": 17,
         "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("bend_edits")},
@@ -526,7 +535,8 @@ LIGHT_PREVIEW = tool(PREVIEW,
     'Submit known formats directly. Query marine_project_get definitions=["track.rename"] or any ops, "listen", "scope". '
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values require continuous controls. Use display text for named options. "
-    "replace_midi replaces all notes, edit_notes patches. Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
+    "replace_midi replaces all notes, edit_notes patches (including shift_ms, velocity_delta). "
+    "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
     "Ranges need scope. For one clip use listen instead of operations and scope. WAV requires recipient=mcp_client and approval. "
     "source applies to listen, scope.render with position and project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
@@ -1117,6 +1127,7 @@ def preview(bridge, ref, args):
         elif op["op"] == "item.edit_notes":
             snapshot = op["note_snapshot"]
             edits = []
+            relative = any("shift_ms" in e or "velocity_delta" in e for e in op["edits"])
             for j, edit in enumerate(op["edits"]):
                 target = edit.get("note_ref")
                 if target and target[1:17] != snapshot[1:]:
@@ -1127,8 +1138,14 @@ def preview(bridge, ref, args):
                          + 16 * ("insert" in edit) + 32 * ("remove" in edit))
                 values = [int(edit.get(k, 0xffffffff if k in ("tick", "duration") else 255))
                           for k in (*NOTE_FIELDS, "channel")]
-                edits.append((target[18:] if target else "0"*12) + struct.pack(">IIBBBB", *values, flags).hex())
-            parts.append(f"e,{op['item_ref']},{op['item_version']},notes,{snapshot}," + "".join(edits))
+                extra = ""
+                if relative:
+                    flags |= 64 * ("shift_ms" in edit) | 128 * ("velocity_delta" in edit)
+                    extra = struct.pack(">db", edit.get("shift_ms", 0), int(edit.get("velocity_delta", 0))).hex()
+                edits.append((target[18:] if target else "0"*12) + struct.pack(">IIBBBB", *values, flags).hex() + extra)
+            # An explicit non-hex token keeps older Actions from parsing a wider row as several edits.
+            parts.append(f"e,{op['item_ref']},{op['item_version']},notes,{snapshot},"
+                         + ("rel," if relative else "") + "".join(edits))
         elif op["op"] == "item.edit":
             changes = [str(int(op[k])) if k in op else "-" for k in ("start_ms", "length_ms", "muted")]
             changes.extend([packed([op["gain_db"]]) if "gain_db" in op else "-", name_arg(op.get("name", ""))])
@@ -1544,6 +1561,7 @@ _VERIFIED_KEYS = {
     "cc_count", "cc_changes", "field", "undo_label", "length_ms", "muted",
     *AUDIO_OPTIONS, "preserve_pitch", "source_length_ms",
     "notes_inserted", "notes_removed", "notes_updated", "bends_updated", "bends_inserted", "event_summary",
+    "relative_edits", "relative_example",
     "start_seconds", "length_seconds", "transpose_semitones", "active",
     "tempo_version", "updated", "total", "tempo_bpm", "numerator", "denominator"
 }
@@ -1646,6 +1664,7 @@ ERROR_NEXT_STEPS = {
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
     "NOTE_OVERLAP": "Check exact PPQ endpoints at this channel and pitch and adjust the intended edits.",
+    "INVALID_VELOCITY": "Check the snapshot velocity plus velocity_delta for each note. The result must be 1–127.",
     "DECK_COMPARE_ACTIVE": "Temporary B is active. " + SOURCE_HELP + " Saves do not accept source.",
     "DECK_COMPARE_REQUIRED": "in_mix needs an active temporary B. Ask the user to check B in REAPER. Never substitute project.",
     "DECK_SOURCE_UNAVAILABLE": "Cannot verify the requested deck source. Ask the user to check it in REAPER. Do not switch sources.",
@@ -2015,7 +2034,16 @@ def _argument_error(name, args, err):
             else:
                 reason = "Use a single stem or targets. With targets, put stem, position and any track_ref inside each target."
         elif path[-2:-1] == ["edits"]:
-            if "insert" in value:
+            if ("insert" in value or "remove" in value) and ("shift_ms" in value or "velocity_delta" in value):
+                reason = "Use shift_ms and velocity_delta only to update existing notes by note_ref."
+                path.append("shift_ms" if "shift_ms" in value else "velocity_delta")
+            elif "tick" in value and "shift_ms" in value:
+                reason = "Use either tick or shift_ms."
+                path.append("shift_ms")
+            elif "velocity" in value and "velocity_delta" in value:
+                reason = "Use either velocity or velocity_delta."
+                path.append("velocity_delta")
+            elif "insert" in value:
                 reason = "Insert needs tick, duration, pitch and velocity without note_ref or remove."
             else:
                 reason = "Use note_ref with edits or with remove alone."
@@ -2065,6 +2093,15 @@ def _argument_error(name, args, err):
 def _preview_guidance(data, args):
     """Only give repair hints for a known refusal. A preview has no execution key."""
     path = data.get("path") or []
+    if data["error"] in ("MIDI_RESOLUTION", "INVALID_NOTE"):
+        index = data.get("operation_index")
+        if isinstance(index, int) and 1 <= index <= len(args.get("operations", ())):
+            op = args["operations"][index-1]
+            if op.get("op") == "item.edit_notes" and any("shift_ms" in edit for edit in op["edits"]):
+                hint = ("Check the source PPQ grid. A nonzero shift_ms must move at least one source pulse. "
+                        "Explicit tick and duration must be exactly representable." if data["error"] == "MIDI_RESOLUTION"
+                        else "Check both note endpoints against the item bounds. By default shift_ms keeps the source PPQ length.")
+                return {**data, "next_step": hint}
     if data["error"] == "ITEM_CHANGED":
         tags = {op["op"] for op in args.get("operations", ()) if "item_version" in op}
         if tags == {"item.edit_notes"}:

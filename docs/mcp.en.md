@@ -54,6 +54,8 @@ Check `failed_count` even on a successful call. Each entry in `results` follows 
 
 READ permits previews without executable plans. For edits choose **ASK**. Without the panel, repeat the binding action to disconnect, then run `MARINE MCP: Bind current project for reviewed changes / disconnect`. When switching between READ and write access, reconnect and refresh references.
 
+With `midi.relative_notes`, an `item.edit_notes` update can use `{"note_ref":"<ref>","shift_ms":-12.5,"velocity_delta":6}` to move a note earlier and increase its velocity. Use the same item's version and note snapshot. Choose one of `shift_ms` or `tick`, and one of `velocity_delta` or `velocity`, as needed. Project milliseconds follow tempo changes. The onset rounds to the nearest source pulse, ties later. Native PPQ length stays unchanged unless you supply `duration`. A nonzero shift that rounds back to the same pulse or a velocity outside 1–127 is rejected. For the first changed relative edit, `relative_example` reports the result, including `actual_shift_ms` when that edit requested a shift.
+
 With current references, preview mixed operations directly via `marine_changes_preview`. For details, pass one, several or all listed operation names to `marine_project_get`, optionally including `listen` or `scope`. The `catalog_mode` field in a full project reply shows the server’s current catalog. A full reply alone does not fetch definitions. Try `{"definitions":["track.rename","track.set_gain"]}`.
 
 > Preview renaming Room to Ambience and lowering its fader by 2 dB. Ask if multiple tracks match.

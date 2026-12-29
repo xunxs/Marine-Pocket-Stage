@@ -218,14 +218,38 @@ local function exact(take,qn)
   check(math.abs(value-at)<1e-5,"MIDI_RESOLUTION")
   return at
 end
-local function edits(take,info,raw,data)
+-- Resolve an onset against the take's actual project-time map. Moving a
+-- note preserves its native PPQ length, including sub-display-tick lengths.
+local function shift(take,info,pos,ms,length)
+  local function finite(v)
+    check(type(v)=="number" and math.abs(v)<math.huge,"MIDI_UNAVAILABLE")
+    return v
+  end
+  check(r.MIDI_GetProjTimeFromPPQPos and r.MIDI_GetPPQPosFromProjTime,"MIDI_UNAVAILABLE")
+  local old=finite(r.MIDI_GetProjTimeFromPPQPos(take,pos))
+  local target=old+ms/1000
+  check(target>=info.start_ms/1000-1e-10 and target<(info.start_ms+info.length_ms)/1000,"INVALID_NOTE")
+  local ppq=finite(r.MIDI_GetPPQPosFromProjTime(take,target))
+  check(ppq>=-1e-5 and ppq<0xffffffff+.5,"INVALID_NOTE")
+  -- Validate the inverse before quantizing. A stale but monotonic map
+  -- can give a plausible PPQ in the right direction on the wrong beat.
+  check(math.abs(finite(r.MIDI_GetProjTimeFromPPQPos(take,ppq))-target)<1e-8,"MIDI_UNAVAILABLE")
+  local at=math.floor(ppq+.5)
+  check(ms>0 and at>pos or ms<0 and at<pos,"MIDI_RESOLUTION")
+  local actual=finite(r.MIDI_GetProjTimeFromPPQPos(take,at))
+  local finish=finite(r.MIDI_GetProjTimeFromPPQPos(take,at+length))
+  check((ms>0 and actual>old or ms<0 and actual<old) and finish>actual,"MIDI_UNAVAILABLE")
+  return at,(actual-old)*1000,string.pack("ddI4dd",old,ppq,at,actual,finish)
+end
+local function edits(take,info,raw,data,relative)
   local list,wanted={},{}
-  for i=1,#data,36 do
+  local width,hasRelative=relative and 54 or 36,false
+  for i=1,#data,width do
     local function value(k,n) return tonumber(data:sub(i+k,i+k+n-1),16) end
     local key,tick,duration=value(0,12),value(12,8),value(20,8)
     local pitch,vel,ch,flags=value(28,2),value(30,2),value(32,2),value(34,2)
     local insert,remove=flags&16~=0,flags&32~=0
-    check(flags<64 and flags&3&~(flags>>2)==0 and
+    check((flags<64 or relative and not insert and not remove) and flags&3&~(flags>>2)==0 and
       (tick<100000000 or tick==0xffffffff) and (duration>0 and duration<=100000000 or duration==0xffffffff)
       and (pitch<128 or pitch==255) and (vel>0 and vel<128 or vel==255)
       and (ch>=1 and ch<=16 or ch==255),"INVALID_NOTE")
@@ -235,16 +259,30 @@ local function edits(take,info,raw,data)
     if pitch~=255 then e.pitch=pitch end
     if vel~=255 then e.vel=vel end
     if ch~=255 then e.ch=ch-1 end
+    if relative then
+      local bytes=data:sub(i+36,i+53):gsub("%x%x",function(x) return string.char(tonumber(x,16)) end)
+      local ms,delta=string.unpack(">db",bytes)
+      if flags&64~=0 then
+        check(not e.tick and math.abs(ms)<=86400000,"INVALID_NOTE")
+        e.shift=ms
+      else check(ms==0,"INVALID_NOTE") end
+      if flags&128~=0 then
+        check(not e.vel and math.abs(delta)<=126,"INVALID_NOTE")
+        e.delta=delta
+      else check(delta==0,"INVALID_NOTE") end
+      if flags>=64 then hasRelative=true end
+    end
     if insert then
       check(not remove and key==0 and e.tick and e.duration and e.pitch and e.vel,"INVALID_NOTE")
     else
-      local change=e.tick or e.duration or e.pitch or e.vel or e.ch or flags&15~=0
+      local change=e.tick or e.duration or e.pitch or e.vel or e.ch or e.shift or e.delta or flags&15~=0
       check((remove and not change or not remove and change) and key&0xffff<0x1000 and key&255<128,"INVALID_NOTE")
       check(not wanted[key],"DUPLICATE_NOTE")
       wanted[key]=e
     end
     list[#list+1]=e
   end
+  check(not relative or hasRelative,"INVALID_NOTE")
   if next(wanted) then locate(raw,wanted) end
   for _,e in pairs(wanted) do
     check(e.on,"STALE_NOTE")
@@ -256,7 +294,8 @@ local function edits(take,info,raw,data)
   local patch,added,switched={},{},{}
   local counts={notes_inserted=0,notes_updated=0,notes_removed=0}
   local summary=describe(info,data)
-  for _,e in ipairs(list) do
+  local timing,hash={},5381
+  for index,e in ipairs(list) do
     local on,off=e.on,e.off
     if e.remove then
       patch[on.pos],patch[off.pos]=false,false
@@ -265,14 +304,22 @@ local function edits(take,info,raw,data)
     else
       local a=e.tick and exact(take,start+e.tick/960) or on.at
       local length=e.duration and exact(take,start+e.duration/960)-exact(take,start) or off.at-on.at
+      local actual=e.shift
+      if e.shift and e.shift~=0 then
+        local proof
+        a,actual,proof=shift(take,info,on.at,e.shift,length)
+        timing[#timing+1]={pos=on.at,ms=e.shift,length=length,proof=proof}
+        hash=fnv(hash,proof)
+      end
       local b=a+length
       -- An existing release may have rounded up at the visible edge.
       -- Accept that physical endpoint only when timing is left intact.
-      local tolerance=not e.tick and not e.duration and .50001 or 1e-5
+      local tolerance=not e.tick and not e.duration and (not e.shift or e.shift==0) and .50001 or 1e-5
       check(a>=0 and b>a and b<=endPPQ+tolerance,"INVALID_NOTE")
       local ch=e.ch or on and on.msg:byte(1)&15 or 0
       local pitch=e.pitch or on.msg:byte(2)
-      local velocity=e.vel or on.msg:byte(3)
+      local velocity=e.vel or on.msg:byte(3)+(e.delta or 0)
+      check(velocity>=1 and velocity<=127,"INVALID_VELOCITY")
       local changed=false
       local function endpoint(old,at,status,v,before)
         local flags=((old and old.flags or 0)&~((e.flags>>2)&3))|(e.flags&3)
@@ -295,6 +342,11 @@ local function edits(take,info,raw,data)
       local startEvent=endpoint(on,a,0x90,velocity,false)
       local endEvent=endpoint(off,b,off and off.msg:byte(1)&0xf0 or 0x80,off and off.msg:byte(3) or 0,true)
       if changed then
+        if e.shift or e.delta then
+          counts.relative_edits=(counts.relative_edits or 0)+1
+          counts.relative_example=counts.relative_example or {edit_index=index,shift_ms=e.shift,actual_shift_ms=actual,
+            velocity_delta=e.delta,start_ppq=a,end_ppq=b,velocity=velocity}
+        end
         summary(on and on.at or a,function(short)
           if short and on then return briefMove(on,off,startEvent,endEvent) end
           if on and on.at==a and off.at==b and on.msg:sub(1,2)==startEvent.msg:sub(1,2)
@@ -302,7 +354,8 @@ local function edits(take,info,raw,data)
             return noteLabel(on,off).." → 力度 "..velocity
           end
           local from=on and noteLabel(on,off,short).." → " or "插入 "
-          return from..noteLabel(startEvent,endEvent,short)
+          local offset=e.shift and string.format(" · 移位 %+.9g ms，实际 %+.9g ms",e.shift,actual) or ""
+          return from..noteLabel(startEvent,endEvent,short)..offset
         end)
       end
       if not on then counts.notes_inserted=counts.notes_inserted+1
@@ -331,7 +384,17 @@ local function edits(take,info,raw,data)
   end
   local brief
   counts.event_summary,brief=summary()
-  return compose(raw,patch,added),counts,brief
+  local expected=compose(raw,patch,added)
+  if #timing==0 then return expected,counts,brief end
+  -- The source snapshot binds item boundaries, but a tempo edit inside
+  -- the clip can preserve both boundaries while moving these onsets.
+  local function checkTiming()
+    for _,t in ipairs(timing) do
+      local _,_,proof=shift(take,info,t.pos,t.ms,t.length)
+      check(proof==t.proof,"PLAN_CHANGED")
+    end
+  end
+  return expected,counts,brief,string.format("%016x",hash),checkTiming
 end
 -- Build the expected CC image from independently enumerated source slots.
 -- A deletion owns the immediately attached Bezier record, never its neighbor.

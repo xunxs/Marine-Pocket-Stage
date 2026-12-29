@@ -66,7 +66,7 @@
 - 在 READ 下，`marine_audio_measure` 只测轨道效果器和推子前的媒体。每批最多四轨，每轨独立计时 300 毫秒。按原顺序查看 `audio.stems` 中的 `valid`、`state` 和 `reason`。当 `audio.partial` 为真时，`audio.failed_count` 给出错误轨数，`audio.failures` 把每条失败轨的引用对应到具体原因。`audio.retryable_track_refs` 只列出可重试的轨道。无媒体和乐器前的 MIDI 不计入错误。只有 `silent` 表示本窗样本全为零。要听乐器或效果器的输出，可授权[单次试听](mcp-primitives.md#单次试听)或使用 `scope.render` 比较多个版本。
 - 查询轨道、文件夹、路由、FX、参数、时间线、MIDI 和基础包络。可批量建轨、改名、建立发送、添加内置 FX、设置旁通和调整参数。
 - `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。
-- 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。新建和整段替换的每个音符都能指定通道 1 到 16，省略按通道 1 写入。可改已有音符的力度、读取和修改 14 位弯音、添加弯音点。弯音中心值为 8192，不自动回中。实际音高由接收音源决定。整段替换音符另用 `item.replace_midi`。
+- 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。新建和整段替换的每个音符都能指定通道 1 到 16，省略按通道 1 写入。可[按毫秒移动已有音符并增减力度](mcp-primitives.md#midi-音符局部编辑)，也可读取和修改 14 位弯音、添加弯音点。弯音中心值为 8192，不自动回中。实际音高由接收音源决定。整段替换音符另用 `item.replace_midi`。
 - 询问“我选中的音符各自多大力度”时，给 `marine_timeline_get` 传 `project_ref` 和 `view="selected_notes"` 即可[直接读取选中音符](mcp-primitives.md#直接读取选中的-midi-音符)。默认取活动 MIDI 编辑器中可编辑的片段，也可用 `item_ref` 或 `item_refs` 指明范围。
 - 批量核对 MIDI 时，给 `marine_timeline_get` 传 `view="midi_digest"` 和有序的 `item_refs`。逐段比对活动源摘要，未核成时看 `reason`。同刻事件调序也可能改变摘要。
 - [批量读取源事件](mcp-primitives.md#批量读取-midi-源事件)时，`view="notes"` 或 `"cc"` 可以传 1–16 个 `item_refs`。加 `full=true` 查看原始 PPQ、工程秒、QN、通道及事件的静音和选中状态。先看 `failed_count`，再按 `results` 中的片段归属读事件或核对失败原因。
