@@ -70,10 +70,12 @@ if #a-first>=32 then
 end
 -- Envelope steps may precede the event steps in the same request.
 local eventBatch,envelopeBatch=false,false
+local noteImage
 local satisfiedEnvelopes={}
 for i=first,#a do
   if a[i]:match("^[aA],") then envelopeBatch=true end
   local event=a[i]:match("^e,[%w_]+,%x+,(%a+),")
+  if native and scope and event=="notes" then noteImage=5381 end
   if event=="notes" or event=="bend" or a[i]:match("^[ME],") then eventBatch=true end
 end
 local objects,byTrack,known={},{},{}
@@ -324,16 +326,23 @@ local function inspectRender(native)
       route[cursor]=value
     end
   end
-  -- A stem group and its optional master share the entire mix, including
-  -- unselected tracks. Compare these facts with the loaded copy, using
-  -- the same decimal precision as the worker's RPP mixer readback.
+  -- Bind the original mix for stem groups and MIDI auditions, including
+  -- unselected tracks. Fold MIDI audition facts into one compact value.
+  -- Unlike the FX topology above, these facts can intentionally differ
+  -- after the worker edits a note or fader. reloadMix checks that new mix.
+  local mixHash,midiBytes=noteImage,0
+  local function mixFact(v)
+    if not mixHash then bind(v);return end
+    local s=tostring(v)
+    mixHash=fold(mixHash,#s..":"..s)
+  end
   local function mixValue(v)
     check(type(v)=="number" and math.abs(v)<math.huge,"READ_UNAVAILABLE")
-    bind(string.format("%.10g",v))
+    mixFact(string.format("%.10g",v))
   end
   local function mixTrack(t)
     local parent=r.GetParentTrack(t)
-    bind(parent and reader.guid(parent) or "-")
+    mixFact(parent and reader.guid(parent) or "-")
     for _,k in ipairs({"D_VOL","D_PAN","D_WIDTH","D_DUALPANL","D_DUALPANR","D_PANLAW","I_PANMODE",
       "B_MUTE","I_SOLO","B_SOLO_DEFEAT","I_NCHAN","I_FOLDERDEPTH","C_MAINSEND_OFFS","C_MAINSEND_NCH"}) do
       mixValue(number(t,k))
@@ -342,13 +351,13 @@ local function inspectRender(native)
     check(sends and sends>=0,"ROUTE_UNAVAILABLE")
     budget=budget-sends
     check(budget>=0,"RESULT_TOO_LARGE")
-    bind(sends)
+    mixFact(sends)
     for j=0,sends-1 do
       local function get(k) return r.GetTrackSendInfo_Value(t,0,j,k) end
       local dst=get("P_DESTTRACK")
       check(get("P_SRCTRACK")==t and dst and r.ValidatePtr2(proj,dst,"MediaTrack*")
         and known[ref(dst)]==dst,"ROUTE_UNAVAILABLE")
-      bind(reader.guid(dst))
+      mixFact(reader.guid(dst))
       for _,k in ipairs({"I_SENDMODE","I_SRCCHAN","I_DSTCHAN","I_MIDIFLAGS","D_VOL","B_MUTE",
         "D_PAN","D_PANLAW","B_PHASE","B_MONO","I_AUTOMODE"}) do mixValue(get(k)) end
       checkpoint()
@@ -358,7 +367,7 @@ local function inspectRender(native)
     for _,k in ipairs({"D_POSITION","D_LENGTH","D_VOL","B_MUTE","B_LOOPSRC"}) do
       mixValue(r.GetMediaItemInfo_Value(it,k))
     end
-    bind(not take and "empty" or src and "audio" or "midi")
+    mixFact(not take and "empty" or src and "audio" or "midi")
     if not take then return end
     for _,k in ipairs({"D_STARTOFFS","D_VOL","D_PAN","D_PLAYRATE","D_PITCH","I_CHANMODE"}) do
       mixValue(r.GetMediaItemTakeInfo_Value(take,k))
@@ -369,7 +378,16 @@ local function inspectRender(native)
       -- Never forward a media path in the private evidence or in errors.
       local path=r.GetMediaSourceFileName(src,"")
       check(type(path)=="string","SOURCE_UNAVAILABLE")
-      bind(fold(5381,path))
+      mixFact(fold(5381,path))
+    elseif mixHash then
+      local raw=noteIO.read(take)
+      midiBytes=midiBytes+#raw
+      if midiBytes>8*1024*1024 then
+        error({error="RESULT_TOO_LARGE",details={phase="render_preflight",resource="snapshot_bytes",
+          track_number=progress.track_number,observed=midiBytes,limit=8*1024*1024}},0)
+      end
+      mixFact(itemGuid(it));mixFact(#raw)
+      mixHash=noteIO.fnv(mixHash,raw)
     end
   end
   local observed,tracks={},{}
@@ -424,7 +442,7 @@ local function inspectRender(native)
     check(top==total,"SNAPSHOT_CHANGED")
     tracks[#tracks+1]={tr=t,total=total,flags=flags,last=#observed}
     local items=r.CountTrackMediaItems(t)
-    if native.targets then bind(items) end
+    if native.targets or mixHash then mixFact(items) end
     for j=0,items-1 do
       local it=r.GetTrackMediaItem(t,j)
       local take=r.GetActiveTake(it)
@@ -445,7 +463,7 @@ local function inspectRender(native)
             start_ms=r.GetMediaItemInfo_Value(it,"D_POSITION")*1000},0)
         end
       end
-      if native.targets then
+      if native.targets or mixHash then
         -- A Trial reports B's format, but SaveState always writes A. Verify
         -- the real A snapshot before replaying any local B in the worker.
         if source and monitor.take then
@@ -472,9 +490,9 @@ local function inspectRender(native)
     check((raw==nil and slot.children==nil) or (slot.children~=nil and tonumber(raw)==slot.children),"SNAPSHOT_CHANGED")
   end
   local function scan()
-    if native.targets then
-      bind(string.pack("d",r.GetProjectTimeOffset(proj,false)))
-      bind(string.pack("iid",r.TimeMap_GetTimeSigAtTime(proj,0)))
+    if native.targets or mixHash then
+      mixFact(string.pack("d",r.GetProjectTimeOffset(proj,false)))
+      mixFact(string.pack("iid",r.TimeMap_GetTimeSigAtTime(proj,0)))
     end
     for idx=-1,count-1 do inspectTrack(idx) end
     -- Do not rely solely on a revision bump for changes to earlier slots.
@@ -495,9 +513,10 @@ local function inspectRender(native)
       check(r.TrackFX_GetCount(t)==track.total and switches(t)==track.flags,"SNAPSHOT_CHANGED")
       -- A late plug-in read can affect an earlier fader or send. Capture
       -- the mix once here, after the full FX traversal, under its deadline.
-      if native.targets then mixTrack(t) end
+      if native.targets or mixHash then mixTrack(t) end
       checkpoint(true)
     end
+    if mixHash then depend(mixHash) end
     if route then
       check(cursor==#route,"COPY_RELOAD_CHANGED")
       renderCopy.beforeWet=not renderCopy.recheck and route or nil

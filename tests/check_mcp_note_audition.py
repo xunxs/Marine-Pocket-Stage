@@ -20,10 +20,12 @@ def setup_copy():
     local count,get,info=r.CountTrackMediaItems,r.GetTrackGUID,r.GetMediaTrackInfo_Value
     function r.GetMasterTrack() return master end
     function r.TrackFX_GetCount() return 0 end
+    function r.GetTrackNumSends() return 0 end
     function r.GetTrackStateChunk(t) return true,t==master and "MASTER" or "MIDI" end
     function r.GetTrackGUID(t) return t==master and string.rep("A",32) or get(t) end
     function r.CountTrackMediaItems(t) return t==master and 0 or count(t) end
     function r.GetMediaTrackInfo_Value(t,k)
+      if k=="B_MUTE" and copy_muted then return 1 end
       if k=="D_VOL" or k=="I_FXEN" then return 1 end
       return info(t,k)
     end
@@ -68,6 +70,9 @@ def run():
     assert data["scope"]["fixed_candidate"] and not data["scope"]["ranges"]
     assert "禁止写回" in data["confirmation_text"]
     assert render_copy(f"begin {proof} {cmd}").state == "authorized"
+    g.copy_muted = True
+    assert render_copy(f"begin {proof} {cmd}").error == "PLAN_CHANGED"
+    g.copy_muted = False
     trial = f"trial {proof} - {cmd}"
     assert json.loads(query(trial))["state"] == "candidate"
     rejected(f"choose {proof} - {cmd}", "BAD_SCOPE")
