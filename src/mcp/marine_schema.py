@@ -84,7 +84,8 @@ NOTE_FIELDS = {k: {"type": "integer", "minimum": lo, "maximum": hi} for k, lo, h
 NOTE_CHANNEL = {"type": "integer", "minimum": 1, "maximum": 16}
 MIDI_MS = {"start_ms": {**START, "type": "number"},
            "duration_ms": {"type": "number", "exclusiveMinimum": 0, "maximum": START["maximum"]}}
-NOTE_AUDITIONS = ("item.edit_notes", "item.replace_midi")
+NOTE_AUDITIONS = ("item.edit_notes", "item.replace_midi", "item.insert_midi")
+NOTE_LISTEN = "Add positioned scope.render to audition " + ", ".join(NOTE_AUDITIONS) + "."
 
 
 def midi_timing(start, length):
@@ -334,7 +335,9 @@ OPERATIONS = {
          "cc": {**ref("cc"), "items": {"properties": {"value": {"type": "integer"}}}},
          "pitch_bend": ref("pitch_bend")}, oneOf=midi_timing("start_tick", "length_ticks"),
         description="Place the item using project start_tick + length_ticks or start_ms + duration_ms. "
-                    "Notes use item-relative times. CC and bends keep item-relative ticks."),
+                    "Notes use item-relative times. CC and bends keep item-relative ticks. "
+                    "Use positioned scope.render to hear a new item first on a track with free space. "
+                    "Requires midi.audition_insert. Only apply_selected can write a trial."),
     "item.edit": operation(ITEM_ID, {**MIDI_OPTIONS, **AUDIO_OPTIONS, "name": NAME, "start_ms": ref("ms"),
         "length_ms": {**START, "minimum": 1, "description": "Trim right, never extend."},
         "gain_db": {"type": "number", "minimum": -96, "maximum": 12}, "muted": {"type": "boolean"}},
@@ -391,7 +394,7 @@ def definition(name):
     elif name == "scope":
         body = {**SCOPE, "description": "For operations=[] use compare_only, max_rounds=0 and render with "
                 "start_ms, duration_ms and position. " + TAP_HELP + " Alternatively preview listen alone. "
-                "With item.edit_notes or item.replace_midi use a positioned render. Defaults: compare_only, 120 seconds, 1 round. "
+                f"{NOTE_LISTEN} Defaults: compare_only, 120 seconds, 1 round. "
                 "Fixed edits render round 1 automatically. With ranges the first apply can include proposal "
                 "round 1. See $defs.proposal_values for ordered or named values on apply. "
                 "Select 0 to keep original. Only apply_selected can write. "
@@ -555,7 +558,7 @@ TOOLS = [
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
          "For track.set_gain measure that track post_fader or master. post_fx taps BEFORE its fader. "
          "track.set_gain accepts one of target_db (fixed level), delta_db (relative change), delta_db_range (trial slot). "
-         f"Ranges need scope. {TRIAL_COST} With item.edit_notes or item.replace_midi add positioned scope.render to audition first. "
+         f"Ranges need scope. {TRIAL_COST} {NOTE_LISTEN} "
          "Fixed comparisons render automatically. Only apply_selected can write a comparison. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. For one clip provide listen instead of operations and scope. "
@@ -575,7 +578,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values require continuous controls. Use display text for named options. "
     "replace_midi replaces all notes, edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
-    "Add positioned scope.render to hear note edits or item.replace_midi first. Fixed edits auto-render, compare only by default. "
+    f"{NOTE_LISTEN} Fixed edits auto-render, compare only by default. "
     "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
     f"Ranges need scope. {TRIAL_COST} Use listen alone for one clip. listen.recipient=metrics_only returns levels and closes. "
     "WAV requires recipient=mcp_client and approval. "

@@ -23,9 +23,11 @@ ERROR_NEXT_STEPS = {
     "STALE_NOTE": "Read marine_timeline_get for the same item_ref. For selection-based edits use view=selected_notes. "
                   "Otherwise use view=notes and note_refs=true. Check the original subset and refresh item_version, "
                   "note_snapshot and note_ref only if the edit still applies.",
-    "UNSUPPORTED_RENDER_OPERATION": "Check the operations in this positioned scope.render. Use item.edit_notes for "
-                                    "referenced notes or item.replace_midi for a complete note list. "
-                                    "For other unsupported edits preview without scope.render. No audition is then produced.",
+    "UNSUPPORTED_RENDER_OPERATION": "Check the operations in this positioned scope.render. For notes use "
+                                    "item.edit_notes, item.replace_midi or item.insert_midi (check midi.audition_insert "
+                                    "in project features). Other edits may need a separate preview without audio.",
+    "MIDI_AUDITION_CHANGED": "MIDI creation no longer matches the audition. Check the take, MIDI resolution and "
+                             "any remaining steps before previewing again.",
     "STALE_BEND": "Read marine_timeline_get for the same item_ref with view=pitch_bend. Check the target and use a fresh item_version, bend_snapshot and bend_ref.",
     "AMBIGUOUS_BEND": "The target or result would be indistinguishable from another point at this source position.",
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",

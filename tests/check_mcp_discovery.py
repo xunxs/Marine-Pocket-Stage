@@ -100,6 +100,22 @@ async def exercise(light):
         cc = [dict(tick=0, controller=11, value=None)]
         assert Validator(defs["item.edit"]).is_valid(op("item.edit", cc=cc))
         assert not Validator(defs["item.insert_midi"]).is_valid(dict(midi, cc=cc))
+        # All three ways of writing a phrase can audition without expanding
+        # protocol defaults. Only the user can allow a later write.
+        assert "midi.audition_insert" in defs["item.insert_midi"]["description"]
+        assert "item.insert_midi" in defs["scope"]["description"]
+        tap = dict(position="master", start_ms=0, duration_ms=350)
+        for change in (midi, op("item.replace_midi"), op("item.edit_notes")):
+            trial = plan(change, scope=dict(render=tap))
+            visible.validate(trial)
+            receipt = await call(PREVIEW, trial)
+            assert receipt["wire"].startswith("batch q,1,120,0,0,350 r,master,-,0 ")
+        refused = await call(PREVIEW, plan(midi, scope=dict(render=dict(start_ms=0, duration_ms=350))),
+                             "INVALID_ARGUMENTS")
+        assert refused["path"] == ["scope", "render", "position"]
+        zero = dict(render=tap, max_rounds=0)
+        refused = await call(PREVIEW, plan(midi, scope=zero), "INVALID_ARGUMENTS")
+        assert refused["path"] == ["scope", "max_rounds"]
         sampler = dict(op="fx.add", track_ref=track, plugin_ref="v_"+"1"*16, sample={"file": "tone.wav"})
         nested = dict(sampler, sample={"file": "鼓 组/Kit B/底鼓 01.wav"})
         replacement = op("fx.set_sample", file=r"鼓 组\Kit A\底鼓 01.wav", if_sha256="a"*64)
@@ -157,5 +173,5 @@ if __name__ == "__main__":
             assert "key" not in data["next_step"] and "writes_performed" not in data
         legacy = asyncio.run(exercise(False))
         light = asyncio.run(exercise(True))
-        assert legacy == light and len(light) == 5
+        assert legacy == light and len(light) == 5 + 3
         print(len(examples), "operation schemas + scope, both listings and identical preview commands OK")
