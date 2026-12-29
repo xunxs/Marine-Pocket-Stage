@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.3 · 操作与限制
+# MARINE MCP 1.3.0-preview.4 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -98,7 +98,9 @@
 
 同轨推子与 `post_fx` 放在一个试调任务中会收到 `POST_FX_EXCLUDES_FADER`。要测上游推子对下游总线的影响，可以选择下游总线。默认只回传指标。只有明确授权 `recipient="mcp_client"` 才能调用 `marine_audio_listen` 领取短片段。
 
-用原键查询 `marine_changes_status` 默认立即读一次。可加 `"wait_ms":5000`（整数 0 至 10000，0 同省略）。首次读到 `awaiting_confirmation`、`running` 或 `rendering` 时，在预算内等一次状态、阶段或轮号变化。正预算回复的 `status_elapsed_ms` 只计服务端本次查询和等待。按 `retry_after_ms` 至少等足再查，预算不够下一次查询会提前返回。宿主忙或失联时结果仍可能未知，请用原键核对 `plan_id` 并回读现场，勿重提写入。
+查询 `marine_changes_status` 只需原 `idempotency_key`，不要另传 `project_ref` 或 `plan_id`。默认立即读一次。可加 `"wait_ms":5000`（整数 0 至 10000，0 同省略）。首次读到 `awaiting_confirmation`、`running` 或 `rendering` 时，服务在预算内等状态、阶段或轮号变化。仍在渲染且等不及下一次查询时，先等完本次预算，再返回剩余的 `retry_after_ms`。客户端按余量等待，避免空转。`status_elapsed_ms` 只计本次查询和等待。`authorized`、`candidate` 等已可行动的状态可以立即返回。
+
+`UNKNOWN_REQUEST` 与 `not_found` 表示当前连接未找到该键。核实计划是否已提交、是否沿用了原键和原连接。若曾提交而回执丢失，先核对记录和工程现场，勿换键重提。
 
 沿用比较接口时，空操作要求 `max_rounds:0`、`delivery:"compare_only"` 和明确的 `scope.render.position`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可复取基线和最新完成轮，按 `paired_round` 与 `monitor_gain_db` 核对配对。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
 
@@ -519,7 +521,8 @@ asyncio.run(main())
 }
 ```
 
-- 同一片段每批仅一个操作。所有 `edits` 引用同一份修改前快照，每个已有目标只出现一次。可混用修改、插入和移除。跨页沿用同一读取模式，引用过期时重新核实目标。出现 `ambiguous: true` 的重叠或重复音没有可写引用。
+- 同一片段每批仅一个操作。所有 `edits` 使用同一份修改前快照，每个已有目标只出现一次。可混用修改、插入和移除。对多个目标做相同改动时，可以将一行的 `note_ref` 换成明确的 `note_refs` 数组。列表按给定次序展开，每个目标占一条编辑，回执的 `edit_index` 从 1 开始，按展开顺序计。不会跟随之后的编辑器选择。
+- `ambiguous=true` 的重叠或重复音没有可写引用。翻页用原筛选条件，`STALE_CURSOR` 后从头再读。选区也参与快照保护。在同一客户端读过对应快照时，`ITEM_CHANGED` 或 `STALE_NOTE` 可能附带 `details.selection_only_changed`、`content_changed`。前者为真表示该片段仅音符选择标记变化，后者为真表示还存在其他片段、事件或映射差异。`compared=item_at_refusal` 比较读时和拒绝时，`two_reads` 仅比较两份已读快照。片段状态块和 MIDI 合计超过 512 KiB、缺少历史或无法确认时省略判断。原目标来自选区就重读 `view="selected_notes"`，核对原来的目标子集和意图，不要直接套用新选择。
 - 修改仅传要改变的字段。可选 `tick`、`duration`、`pitch`、`velocity`、`channel`（1–16）、`selected` 和 `muted`。移除用 `{"note_ref":"<目标引用>","remove":true}`。插入用 `{"insert":true,"tick":480,"duration":120,"pitch":62,"velocity":64}`，默认通道 1，未选中且不静音。
 - 起点和时长按每四分音符 960 tick 表示，起点相对片段。时间必须能在源分辨率下精确表达，时长为正且终点不越界。同通道同音高允许首尾相接。读取到的 `start_ppq` 和 `end_ppq` 可分辨投影到相同 tick 的音符。省略起点或时长会保留该属性的原始精度。
 - 仅支持未保护的单 take 内嵌 MIDI，不可共享、循环、偏移或变速。批内音符和局部编辑合计至多 8192 条，还受编码请求 256 KiB 限制。仅需改变少数音符时不要提交全段。`item.insert_midi` 和 `item.replace_midi` 支持逐音 `channel`（1 至 16，见 `midi.note_channels`）。同音高可在不同通道重叠。整组替换时，省略通道就写 1，不会继承原音符通道、选择、静音及释放力度。
@@ -556,11 +559,60 @@ asyncio.run(main())
 
 - **固定改动**。照常提交计划和请求键。获得授权后，宿主自动渲染原版和第 1 轮，`scope.fixed_candidate=true`。不用再提供变量或空提案。默认 `compare_only`、1 轮、120 秒。`candidate` 表示可比较，工程内容尚未写入。
 - **允许写回**。预览前在 `scope` 中明确设置 `"delivery":"apply_selected"`。授权后，只有用该任务的 `marine_changes_apply` 选定已完成的非零轮次，才会一次写入该轮和固定改动。`select_round:0` 保留原版并结束。`stop:true` 终止任务。仅比较的任务不能中途升级成写入。
-- **尝试多个值**。将示例的 `edits` 改为 `[{"note_ref":"<note_ref>","shift_ms_range":[-25,25],"velocity_range":[40,100]}]`，并按需给出 `scope.max_rounds`。前者为相对毫秒，后者为绝对力度整数。每个属性只能有一种表达。范围用于已有音符，预检检查边界并试用下限。每轮从原版出发，按 `scope.ranges` 的槽位顺序传值。例如 `"proposal":{"round":1,"values":[-12.5,70]}`。可与获准的推子、插件参数共同试调。小到无法移动一格或碰到同音邻居时，按回执中的 `task_state` 和 `next_round` 决定是否改值重试或选回较早的轮次。
+### 多颗音，共用一组试调值
+
+例如三颗音的原力度为 96、74、87。要保留相互之间的力度差，把三颗音的实际引用一起放进同一片段的 `edits`。给上面的 `scope` 加 `"max_rounds":2` 就能听两种不同的提案。
+
+```json
+[{"note_refs":["<第一颗>","<第二颗>","<第三颗>"],
+  "shift_ms_range":[-75,-2],"velocity_delta_range":[-26,-4]}]
+```
+
+首次 `marine_changes_apply` 可将 `proposal` 与计划和请求键一起交给宿主。获准后宿主会先取原版再试第 1 轮。也可以只交计划和键，等 `authorized` 后再提案。两种方式都保留用户授权和明确选轮。`pending_round:1` 表示首轮已排入任务，等 `candidate` 再选。
+
+```json
+{
+  "plan_id": "<预览返回的计划>",
+  "idempotency_key": "phrase_01",
+  "proposal": {"round":1,"values":{"shift_ms":-21.6,"velocity_delta":-16}}
+}
+```
+
+这一轮力度变为 80、58、71。下一轮若想整体收回一点，但给第二颗多留点力，仍用同一客户端、同一计划和同一个键，只换 `proposal`。
+
+```json
+{"round":2,"values":{"shift_ms":-10.8,"velocity_delta":-8,"notes":{"<第二颗>":{"velocity_delta":-4}}}}
+```
+
+这一轮从原版算得 88、70、79。也可以只在 `notes` 里逐音指定。每个已获准的变量都须有值，遗漏、错引用、未使用的字段都会拒绝。`velocity_delta_range` 是相对快照的整数增量，两个端点都要保持实际力度在 1–127。`velocity_range` 是绝对力度，与增量二选一。每项均可独立设置固定值或范围。每批至多 32 个变量，预检会校验范围并试算下限。
+
+- 仍可给 `values` 传数字数组，按 `scope.ranges` 的顺序填写，跳过固定项。混合计划使用命名值时，推子和 FX 的范围按原槽号给出，例如 `"slots":{"7":-2}`。按需模式下，`marine_project_get` 的 `definitions=["scope"]` 可查 `$defs.proposal_values`。
+- `scope.ranges` 保留每个变量的音符引用、单位和来源。试听成功后可按项核对 `value` 与 `actual_shift_ms`、`actual_velocity` 或 `actual_velocity_delta`。独立固定的移位和力度记录在 `scope.fixed_note_results`，最多 32 条，超出数量见 `fixed_note_results_omitted`。这些值对应本轮结果，`candidate` 仍未写入工程。
+- 越界、移位过小或同音碰撞时，查看 `task_state`、`next_round` 再决定。只想保留原样可选 0。主动 `stop:true` 正常完成时返回 `state="cancelled"` 和 `cancel_reason="CLIENT_STOPPED"`。若有已交付文件或其他错误，仍须核对回执。
 
 试听和写回分别核对片段、音符、时间映射和本轮实际结果。副本还要核对推子、发送和活动 MIDI 内容。用户修改了目标，或副本核对失败时，先重新核对现场。发生写入故障后，若轨道进入自动化写入或宿主开始录音，工具会停止受保护的 MIDI 回写。收到 `partial` 时，按 `remaining_steps` 回读未恢复的步骤。
 
 只取电平可用[单次试听](#单次试听)的 `metrics_only`，不需要构造本节的编辑计划。
+
+## 用毫秒新建或整段替换
+
+`item.insert_midi` 可用工程绝对 `start_ms` 和 `duration_ms` 定位新片段，或沿用 `start_tick` 和 `length_ticks`。新建和 `item.replace_midi` 的每颗音可以单独选用 `tick` 与 `duration`，或用片段起点起算的 `start_ms` 与 `duration_ms`。毫秒可以带小数，两个端点分别经工程速度映射换算，不需要假定每拍的秒数。音符的两种单位不能在同一颗上混填。重叠的同通道同音高目标会被拒绝。
+
+例如要把一个片段的全部音符换成以下两颗，给同一计划附上有明确取音位置的 `scope.render` 就能先听。保留控制器、弯音等非音符事件。新表中的音符默认通道 1、未选中、不静音。原有谱面含歧义音时，需由调用者明确决定新的完整内容。试听不会自动裁掉任何尾音。
+
+```json
+{
+  "op":"item.replace_midi",
+  "item_ref":"<片段引用>",
+  "item_version":"<片段版本>",
+  "notes":[
+    {"start_ms":160,"duration_ms":118,"pitch":62,"velocity":94,"channel":2},
+    {"start_ms":383,"duration_ms":91,"pitch":69,"velocity":63,"channel":2}
+  ]
+}
+```
+
+`timing_example` 显示首个毫秒音符的请求和实际起止精度。新建时须等真实源创建后才能核实，若量化后两端重合，将拒绝并按写入保护处理。新建片段本身不支持副本试听。可在项目详情查 `midi.millisecond_notes`、`midi.audition_replace`、`midi.relative_velocity_trials` 和 `scope.first_proposal`。
 
 ## MIDI 控制器和片段移调
 

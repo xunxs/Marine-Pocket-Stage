@@ -420,8 +420,8 @@ result = await run_listen_adjust(
 
 | 调用 | 宿主行为 |
 | --- | --- |
-| 首次 `marine_changes_apply(plan_id, idempotency_key)` | 进入 `awaiting_confirmation`，独立窗口显示范围、期限和交付方式。用 `marine_changes_status` 查询，进入 `authorized` 后才可提议 |
-| 相同计划和键，另传 `"proposal": {"round": 1, "values": [-3, 0]}` | 数值按 `scope.ranges` 的槽位顺序填写，跳过固定项。返回 `candidate`。开启渲染时比较 `audio.baseline` 与 `audio.candidate`。所有候选均不写入原工程 |
+| 首次 `marine_changes_apply(plan_id, idempotency_key)` | 逐批模式显示范围、期限和交付方式。有试调范围时可在首次提交附第 1 轮 `proposal`，授权后自动试该轮。也可等 `authorized` 再提案。状态查询只需原键 |
+| 相同计划和键，传 `"proposal": {"round": 1, "values": [-3, 0]}` | 推子示例按 `scope.ranges` 的顺序填写，跳过固定项。音符也可用[命名值](mcp-primitives.md#多颗音共用一组试调值)。等 `candidate` 后比较 `audio.baseline` 与 `audio.candidate`。候选均不写入原工程 |
 | 另传 `"proposal": {"round": 2, "values": [-3, 3]}` | 按最初基线计算。重复同一轮和数值返回原结果。同轮不同值返回 `ROUND_CONFLICT`。越界返回 `SCOPE_EXCEEDED` 和允许区间，不消耗轮次，无需再确认 |
 | 另传 `"select_round": 1` | 可以选回前一轮。复核当前依赖与原始样本。`compare_only` 返回 `compared` 并释放试听。`apply_selected` 才把选定值和固定项交给原批量执行器，回读并合入一次撤销。使用原生渲染时，返回的音频是选定轮的实际副本渲染结果 |
 | 另传 `"stop": true` 或在宿主终止 | 撤销任务许可，关闭试听。客户端退出、超时、录音或检测到工程切换也会中止。手动改动已绑定推子或片段时，下一次复核终止任务，保留人工修改 |

@@ -6,7 +6,8 @@ from copy import deepcopy
 from jsonschema import Draft202012Validator as Validator
 
 from check_mcp_note_audition import setup_copy, write
-from check_mcp_relative_notes import Memory, g, item, operation, packet, patch, project, query, seed, server, timeline
+from check_mcp_relative_notes import (Memory, g, item, operation, packet, patch, project, query,
+                                      schema as preview_schema, seed, server, timeline, wire)
 
 
 PLAN, KEY = "plan_" + "a"*32, "intent"
@@ -46,16 +47,20 @@ def plans():
     by_note = {a: dict(velocity=61, shift_ms=4), b: dict(velocity=83, shift_ms=-15.25)}
     group = dict(shift_ms=-15.25, velocity=83, notes={a: by_note[a]})
     flat = [-15.25, 83, 4, 61]
+    full_schema = Validator(next(t.inputSchema for t in server.catalog_for(True) if t.name == APPLY))
+    detailed = Validator(server.definition("scope")["$defs"]["proposal_values"])
     for light in (False, True):
         schema = Validator(next(t.inputSchema for t in server.catalog_for(True, light) if t.name == APPLY))
         for value in (group, dict(notes=by_note), flat):
             schema.validate(submit(value))
+            detailed.validate(value)
             assert server.invoke(host, APPLY, submit(value))["state"] == "candidate"
             assert host.sent[-1] == f"propose {PLAN} {KEY} 1 {server.packed(flat)}"
         for value in (dict(shift_ms=True), dict(velocity=94.5), dict(notes={"unknown": dict(velocity=2)}),
                       dict(notes={a: {}}), dict(velocity_delta=127), dict(unused=0), dict(slots={"0": 5})):
-            assert not schema.is_valid(submit(value))
-            err = next(schema.iter_errors(submit(value)))
+            assert not detailed.is_valid(value)
+            assert not full_schema.is_valid(submit(value))
+            err = next(full_schema.iter_errors(submit(value)))
             problem = server._argument_error(APPLY, submit(value), err)
             assert problem["error"] == "INVALID_ARGUMENTS" and problem["path"][:2] == ["proposal", "values"]
     sent = len(host.sent)
@@ -92,6 +97,41 @@ def plans():
     server.invoke(mixed, APPLY, submit(dict(group, slots={"6": .6, "5": -2})))
     assert mixed.sent[-1].endswith(server.packed([*flat, -2, .6]))
     print("Group, note overrides, arrays, mixed slots, invalid arguments and client boundaries OK")
+
+
+def shared_edits():
+    page = seed(neighbor=3410)
+    refs = [n["note_ref"] for n in reversed(page["notes"])]
+    update = dict(shift_ms=-12.5, velocity_delta=-6)
+    ranges = dict(shift_ms_range=[-25, 5], velocity_delta_range=[-12, 0])
+    for change in (update, ranges, dict(remove=True), dict(muted=True)):
+        row = dict(note_refs=refs, **change)
+        many = operation(page, row)
+        single = operation(page, *(dict(note_ref=n, **change) for n in refs))
+        Validator(server.definition("item.edit_notes")).validate(many)
+        if change != ranges:
+            assert wire(many) == wire(single)
+    host = PreviewHost()
+    def preview(edit):
+        args = dict(project_ref=project, operations=[operation(page, edit)], scope=write)
+        preview_schema.validate(args)
+        return server.invoke(host, server.PREVIEW, args)
+
+    row = dict(note_refs=refs, **ranges)
+    viewed = preview(row)
+    assert [r["edit_index"] for r in viewed["scope"]["ranges"]] == [1, 1, 2, 2]
+    assert [r["note_ref"] for r in viewed["scope"]["ranges"]] == [refs[0]]*2 + [refs[1]]*2
+    server.invoke(host, APPLY, submit(dict(update, notes={refs[0]: dict(velocity_delta=-3)})))
+    assert host.sent[-1].endswith(server.packed([-12.5, -3, -12.5, -6]))
+    other = "n" + "0"*16 + "_00000000000a"
+    stale = preview(dict(row, note_refs=[refs[0], other]))
+    assert stale["error"] == "STALE_NOTE" and stale["path"][-2:] == ["note_refs", 1]
+    for bad in (dict(row, note_ref=refs[0]), dict(row, note_refs=[]), dict(note_refs=refs),
+                dict(row, note_refs=refs*2), dict(row, remove=True), dict(row, insert=True)):
+        assert not Validator(server.definition("item.edit_notes")).is_valid(operation(page, bad))
+    large = operation(page, *[dict(note_refs=refs, **update)]*4097)
+    assert server.invoke(host, server.PREVIEW, dict(project_ref=project, operations=[large]))["error"] == "MIDI_BATCH_TOO_LARGE"
+    print("Shared fields expand to the original wire, retain reference order, path and batch limits OK")
 
 
 def changes():
@@ -132,6 +172,9 @@ def changes():
     assert refused["error"] == "STALE_NOTE" and refused["details"]["selection_only_changed"], refused
     assert refused["details"]["compared"] == "two_reads"
     assert "selected_notes" in server._error_next_step(refused)["next_step"]
+    grouped = operation(later, dict(note_refs=[op["edits"][0]["note_ref"]], velocity_delta=-5))
+    refused = server.invoke(host, server.PREVIEW, dict(args, operations=[grouped]))
+    assert refused["details"]["selection_only_changed"] and refused["path"][-2:] == ["note_refs", 0]
     assert "details" not in server.invoke(Memory(), server.PREVIEW, args)
     for data, ev, other, code in (
             (packet(960, 2640, 120, velocity=78), "e", "", "STALE_NOTE"),
@@ -150,4 +193,5 @@ def changes():
 
 if __name__ == "__main__":
     plans()
+    shared_edits()
     changes()

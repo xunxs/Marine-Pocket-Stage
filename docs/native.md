@@ -1,4 +1,4 @@
-# MARINE 5.2.0-preview.4 · 安装到正在使用的 REAPER 7
+# MARINE 5.2.0-preview.5 · 安装到正在使用的 REAPER 7
 
 **只试主题和掌机**　把对应平台的主题包完整解压到新的可写目录。Windows 双击 `Start.cmd`，Mac 双击 `Start.command`。这会打开独立配置，不用运行 `Install.lua`。
 
