@@ -17,6 +17,7 @@ POINT = dict(project_ref="bound")
 LIVE = dict(TASK, **POINT, state="authorized", scope=dict(max_rounds=1, delivery="apply_selected"))
 END = dict(TASK, **POINT, state="applied", selected_round=1, writes_performed=1)
 STOP = dict(TASK, **POINT, state="cancelled", error="CLIENT_STOPPED", writes_performed=0)
+CANCELLED = dict(TASK, **POINT, state="cancelled", cancel_reason="CLIENT_STOPPED", writes_performed=0)
 
 
 def rejected_proposals():
@@ -180,17 +181,17 @@ async def regression():
                  {"error": "HOST_BUSY", "state": "unknown"},
                  SimpleNamespace(isError=True, structuredContent={"error": "HOST_UNAVAILABLE"}),
                  {"error": "NOT_BOUND"}, {"error": "BINDING_CHANGED"}):
-        for finish in (END, STOP, dict(END, state="already_satisfied", writes_performed=0),
+        for finish in (END, STOP, CANCELLED, dict(END, state="already_satisfied", writes_performed=0),
                        dict(END, state="compared", selected_round=0, writes_performed=0)):
             f = Trial()
             f.finish = loss
             f.status = finish
-            if finish == STOP:
+            if finish in (STOP, CANCELLED):
                 f.decision = Feedback("stop")
             elif finish["selected_round"] == 0:
                 f.decision = Feedback("select", select_round=0)
             result = await f.run()
-            assert f.events[-2:] == ["stop" if finish == STOP else "select", "status"]
+            assert f.events[-2:] == ["stop" if finish in (STOP, CANCELLED) else "select", "status"]
             assert result["result"] == finish and result["state"] == finish["state"]
     print("Host vs caller budget, direct and recovered success including zero writes OK")
 
@@ -214,6 +215,13 @@ async def regression():
     f.decision = Feedback("stop")
     await f.uncertain()
     assert f.events[-1] == "stop"
+    for wrong in (dict(CANCELLED, cancel_reason="USER_STOPPED"), dict(CANCELLED, error="CLIENT_DISCONNECTED"),
+                  dict(CANCELLED, writes_performed=1), dict(CANCELLED, selected_round=1)):
+        f = Trial()
+        f.decision = Feedback("stop")
+        f.finish, f.status = TimeoutError(), wrong
+        await f.uncertain()
+        assert f.events[-2:] == ["stop", "status"]
     print("Contradictions, missing identity, absent record, unconfirmed write or stop OK")
 
     for part in ("start", "offer"):

@@ -60,7 +60,7 @@ class Script:
 
 
 async def scenarios():
-    async def check(*replies, ms=5000, times=(0,), full=False, early=False):
+    async def check(*replies, ms=5000, times=(0,), full=False, early=False, elapsed=None):
         script = Script(replies, early)
 
         async def observe(read, timeout):
@@ -75,12 +75,14 @@ async def scenarios():
             result = await server._wait_status(script, dict(ARGS, wait_ms=ms, full=full))
         assert script.reads == list(times)
         assert result.pop("status_elapsed_ms") == int(script.now*1000)
+        if elapsed is not None:
+            assert int(script.now*1000) == elapsed
         return server._error_next_step(result)
 
     waiting = dict(RUN, state="awaiting_confirmation")
     render = dict(RUN, state="rendering", round=0, phase="loading_snapshot")
     for state in ("authorized", "candidate", "compared", "exported", "applied"):
-        assert (await check(dict(DONE, state=state)))["state"] == state
+        assert (await check(dict(DONE, state=state), elapsed=0))["state"] == state
     assert await check(RUN, RUN, DONE, times=(0, .25, .5), full=True, early=True) == DONE
     assert (await check(waiting, RUN, DONE, times=(0, .25)))["state"] == "running"
     for altered in (dict(render, round=1), dict(render, state="authorized"), dict(RUN, state="rendering", round=0)):
@@ -90,7 +92,12 @@ async def scenarios():
     for ms in (1, 249, 250):
         pending = await check(RUN, ms=ms)
         assert pending == dict(state="running", plan_id=P, retry_after_ms=250)
-    assert (await check(render, ms=2000))["retry_after_ms"] == 2000
+    for ms in (1, 250, 1250, 2000):
+        pending = await check(render, ms=ms, elapsed=ms, early=True)
+        assert pending["retry_after_ms"] == 2000-ms and pending["state"] == "rendering"
+    pending = await check(render, render, render, ms=5000, elapsed=5000, times=(0, 2, 4))
+    assert pending["retry_after_ms"] == 1000
+    assert (await check(dict(render, retry_after_ms=7000), ms=5000, elapsed=5000))["retry_after_ms"] == 2000
     assert (await check(render, DONE, ms=2001, times=(0, 2)))["state"] == "applied"
     # At or beyond the deadline, a late answer cannot be attributed to this observation.
     for latency in (.125, .25):
@@ -105,6 +112,16 @@ async def scenarios():
         end = dict(RUN, state=state, error=error)
         assert end.items() <= (await check(waiting, end, DONE, times=(0, .25))).items()
         assert (await check(waiting, DONE, end, times=(0, .25)))["state"] == "applied"
+    stop = dict(RUN, state="cancelled", writes_performed=0, cancel_reason="CLIENT_STOPPED")
+    legacy = dict(stop, error=stop["cancel_reason"])
+    del legacy["cancel_reason"]
+    for end in (legacy, stop):
+        assert await check(end, full=True, elapsed=0) == stop
+    for contradiction in (dict(legacy, files_created=1), dict(legacy, selected_round=1),
+                          dict(legacy, cancel_reason="USER_STOPPED"), dict(legacy, writes_performed=1),
+                          dict(legacy, state="partial"), dict(legacy, state="unknown")):
+        view = await check(contradiction)
+        assert view["error"] == "CLIENT_STOPPED" and contradiction.items() <= view.items()
     for changed in (dict(plan_id="plan_"+"3"*32), dict(project_ref="p_"+"4"*32), dict(idempotency_key="Q")):
         result = await check(RUN, dict(DONE, private="private", **changed), times=(0, .25), full=True)
         assert result["state"] == "unknown" and "private" not in result and "plan_id" not in result
@@ -124,13 +141,15 @@ class Simulated:
         with self.lock:
             if cmd == "project":
                 return dict(project_ref=PROJECT, read_only=False, reads=self.count)
+            if cmd == "status R":
+                return dict(RUN, idempotency_key="R", state="rendering", round=1)
             if cmd == "status K":
                 self.count += 1
             else:
                 assert cmd == f"stop {P} K" and not self.stopped
                 self.stopped = True
             if self.stopped:
-                return dict(RUN, state="cancelled", error="CLIENT_STOPPED")
+                return dict(RUN, state="cancelled", writes_performed=0, error="CLIENT_STOPPED")
             return RUN.copy()
 
 
@@ -152,6 +171,8 @@ async def sdk(light):
             assert (await call(**ARGS, wait_ms=bad))["error"] == "INVALID_ARGUMENTS"
         assert (await call(**ARGS, wait_ms=500, stop=True))["error"] == "INVALID_ARGUMENTS"
         assert (await call("marine_project_get"))["reads"] == 0
+        pending = await call(idempotency_key="R", wait_ms=100)
+        assert pending["status_elapsed_ms"] >= 100 and pending["status_elapsed_ms"] + pending["retry_after_ms"] >= 1999
         assert await call(**ARGS) == await call(**ARGS, wait_ms=0) == dict(state="running", plan_id=P)
         pending = asyncio.create_task(call(**ARGS, wait_ms=10000, full=True))
         for _ in range(50):
@@ -162,7 +183,8 @@ async def sdk(light):
             raise AssertionError("no pending status read")
         assert not pending.done()
         stop = await call("marine_changes_apply", **ARGS, plan_id=P, stop=True)
-        assert stop["error"] == "CLIENT_STOPPED"
+        assert stop["cancel_reason"] == "CLIENT_STOPPED" and "error" not in stop
+        assert await call(**ARGS) == stop
         end = await asyncio.wait_for(pending, 2)
         assert stop.items() <= end.items() and end["status_elapsed_ms"] >= 250
         print("SDK", "light" if light else "full", "validation, immediate, concurrent read and stop OK")

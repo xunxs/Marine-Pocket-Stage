@@ -215,7 +215,8 @@ async def exercise(profile, qa, proc, scan_dir=None):
             return next(line for line in (folder/"reaper.ini").read_bytes().splitlines()
                         if line.startswith(b"vstpath64="))
         assert vst_paths(worker) == vst_paths(profile) and b"Marine VST " in vst_paths(worker)
-        stopped = await call("changes_apply", "CLIENT_STOPPED", **req, stop=True)
+        stopped = await call("changes_apply", **req, stop=True)
+        assert stopped["cancel_reason"] == "CLIENT_STOPPED"
         assert stopped["state"] == "cancelled" and not (folder / "Media/Abort.wav").exists()
         assert not list(root.glob("Render-*"))
 

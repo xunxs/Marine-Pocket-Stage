@@ -34,7 +34,8 @@ START = {"type": "integer", "minimum": 0, "maximum": 86400000}
 LENGTH = {"type": "integer", "minimum": 20, "maximum": 4000}
 ROUND = {"type": "integer", "minimum": 1, "maximum": 20}
 LOCAL = {"type": "string", "pattern": "^local_[a-zA-Z0-9_]{1,40}$"}
-KEY = {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$"}
+KEY = {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+       "description": "One key per plan. Reuse the first apply key for every round, listen, selection, stop and status."}
 PLAN = {"type": "string", "pattern": "^plan_[a-f0-9]{32}$"}
 NAME = {"type": "string", "minLength": 1, "maxLength": 128}
 COLOR = {"type": "string", "pattern": "^[0-9a-fA-F]{6}$"}
@@ -610,8 +611,10 @@ REVIEW_TOOLS = [
          "When a rendering response includes retry_after_ms, wait at least that long before polling again. "
          "For listen, follow next_step. Only apply can return its authorized WAV. File plans finish as exported. "
          "in_mix requires local approval even in AUTO. Keep the approved source for every round. "
-         "For authorized or candidate comparisons, pass just one of proposal (rounds from 1, "
-         "values in range order), select_round (0 keeps original) or stop (cancel). Only REAPER users can enable auto-approval.", {
+         "With scope.ranges, include proposal round 1 on the first apply or submit it after authorization. "
+         "pending_round means it is queued. Wait for candidate before choosing. "
+         "Use the same idempotency_key and just one of proposal (values in range order), "
+         "select_round (0 keeps original) or stop (cancelled with cancel_reason). Only REAPER users can enable auto-approval.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
              "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],
                           "properties": {"round": ROUND, "values": PROPOSAL_VALUES}}
@@ -620,8 +623,8 @@ REVIEW_TOOLS = [
     tool("marine_changes_status", "Look up the original key in this project binding. Match plan_id before claiming success. "
          "An applied receipt is historical, even after undo. Re-read affected objects for current values. "
          "Use full=true with the same key for details, including local_refs. "
-         "Honor retry_after_ms before checking again. Optional wait_ms waits from the first pending read "
-         "for a state, phase or round change. status_elapsed_ms measures this lookup, not task progress. "
+         "Optional wait_ms waits from the first pending read for a state, phase or round change. "
+         "While rendering, wait the remaining retry_after_ms before polling again. status_elapsed_ms measures this lookup. "
          "not_found means no matching key in this binding. Never replay unknown or partially completed work.", {
              "idempotency_key": KEY, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 10000}
          }, ["idempotency_key"]),
@@ -1476,6 +1479,10 @@ def _proposal_refusal(bridge, data, plan, key):
             data.get("error") not in ("SCOPE_EXCEEDED", "BAD_VALUES", "ROUND_SEQUENCE", "ROUND_CONFLICT", "ROUND_LIMIT",
                                       "MIDI_RESOLUTION", "NOTE_OVERLAP")):
         return data
+    reason = {"MIDI_RESOLUTION": "The shift must move at least one source pulse. ",
+              "NOTE_OVERLAP": "Avoid overlapping notes of the same pitch on the same channel. "}.get(data["error"], "")
+    if data.get("task_state") == "previewed":
+        return dict(data, next_round=1, next_step=reason + "No key or approval used. Check scope.ranges and correct round 1 on this plan.")
     # Only the host can tell how many proposals actually completed. The
     # requested round may be a duplicate, a jump or already past the limit.
     status = bridge.query(f"status {key}")
@@ -1484,6 +1491,8 @@ def _proposal_refusal(bridge, data, plan, key):
             status.get("plan_id") != plan or status.get("idempotency_key", key) != key):
         return unknown
     state = status.get("state")
+    if state in ("awaiting_confirmation", "rendering") and "error" not in status:
+        return dict(data, task_state=state, next_step="A request is pending. Check marine_changes_status with the original key.")
     if state in ("cancelled", "expired", "rejected"):
         return dict(data, task_state=state, next_step="Task ended. Check marine_changes_status with the original key.")
     if state not in ("authorized", "candidate") or "error" in status or status.get("writes_performed", 0) != 0:
@@ -1498,8 +1507,6 @@ def _proposal_refusal(bridge, data, plan, key):
     if done < limit:
         result["next_round"] = done+1
         options = f"Propose valid values for round {done+1}, select an available round (0 keeps the baseline) or stop."
-    reason = {"MIDI_RESOLUTION": "The shift must move at least one source pulse. ",
-              "NOTE_OVERLAP": "Avoid overlapping notes of the same pitch on the same channel. "}.get(data["error"], "")
     result["next_step"] = reason + "Keep the original client, plan and key. " + options
     return result
 
@@ -1608,6 +1615,21 @@ def _request(bridge, name, args, full, deadline=None):
             data = {**data, "next_step": "Different key. " + _RECOVER_PLAN}
         if "error" in data and "state" not in data:
             data["state"] = "unknown"
+        if (extra and data.get("state") == "not_found" and data.get("error") == "UNKNOWN_REQUEST"
+                and data.get("writes_performed") == 0 and not data.get("next_step")):
+            data = dict(data, next_step="No task matches this idempotency_key. Check the first apply, then use "
+                        "marine_changes_status with its original key and match plan_id. "
+                        "If a previous write lost its reply, do not replay it.")
+        # The legacy host records every cancellation as an error. Only an
+        # explicit, clean client stop is a successful outcome of that request.
+        if (data.get("state") == "cancelled" and data.get("error") == "CLIENT_STOPPED"
+                and data.get("cancel_reason", "CLIENT_STOPPED") == "CLIENT_STOPPED"
+                and type(data.get("writes_performed")) is int and data["writes_performed"] == 0
+                and data.get("files_created", 0) == 0 and "selected_round" not in data
+                and data.get("idempotency_key") == key and data.get("plan_id")
+                and (not apply or data["plan_id"] == args["plan_id"])):
+            data = dict(data)
+            data["cancel_reason"] = data.pop("error")
         if data.get("metrics_only") is True:
             return _measurement_reply(args, data)
         if not apply and data.get("listen_once") is True and "error" not in data:
@@ -1616,6 +1638,13 @@ def _request(bridge, name, args, full, deadline=None):
                 data["next_step"] = _LOCAL_LISTEN if target.get("recipient") == "local" else _CONTINUE_LISTEN
             elif data.get("state") in ("awaiting_confirmation", "rendering"):
                 data["next_step"] = _CONTINUE_LISTEN
+        elif (data.get("plan_id") and data.get("idempotency_key") == key and not data.get("listen_once")
+              and "error" not in data and "next_step" not in data):
+            if data.get("pending_round") == 1:
+                data = dict(data, next_step="Round 1 is queued. Check marine_changes_status with this idempotency_key.")
+            elif data.get("state") in ("authorized", "candidate"):
+                data = dict(data, next_step="Keep this client, plan_id and idempotency_key through selection or stop. "
+                            "select_round=0 keeps the original.")
         return data
     if name == "marine_changes_preview":
         return preview(bridge, ref, args)
@@ -1766,7 +1795,7 @@ def _brief(data, name, args):
                 omit.add("write_steps")
         if data.get("state") in ("applied", "running", "awaiting_confirmation") and not data.get("listen_once"):
             omit.add("project_ref")
-            if args.get("idempotency_key") == data.get("idempotency_key"):
+            if args.get("idempotency_key") == data.get("idempotency_key") and not data.get("pending_round"):
                 omit.add("idempotency_key")
         if data.get("state") == "previewed":
             changes = data.get("changes", [])
@@ -1951,6 +1980,9 @@ ERROR_NEXT_STEPS = {
     "ENUM_DISPLAY_REQUIRED": "Replace value_normalized or range_normalized with value_display set to one of options.",
     "ENUM_UNAVAILABLE": "The plug-in did not expose a reliable list of distinct options. Set this parameter in REAPER.",
     "BUSY": "Check the active task with marine_changes_status using its original key. Wait, or stop your own task with marine_changes_apply using its original plan_id, idempotency_key and stop=true.",
+    "PLAN_ALREADY_SUBMITTED": "This plan already has a key. Check marine_changes_status with the original key and match plan_id.",
+    "NO_PROPOSAL_SLOTS": "A proposal requires scope.ranges. Check the preview before applying a fixed plan without a proposal.",
+    "RENDER_PENDING": "Check marine_changes_status with the original key and wait for the render to finish.",
     "RENDERER_DIALOG_BLOCKED": "Check details for the offline load dialog. Ask the user to check plug-in prompts and missing media in REAPER, then preview a new plan.",
     "DISCRETE_PARAM": "This stepped control is read-only for both value_display and value_normalized. Use a continuous control or ask the user to set the switch in REAPER.",
     "SAVE_PROJECT_FIRST": 'While stopped, preview and apply [{"op":"project.save_first","stem":"Session01"}] '
@@ -2020,13 +2052,16 @@ def _error_next_step(data):
         if state in ("partial", "unknown") and data.get("error") != "FIRST_SAVE_UNVERIFIED":
             hint = _RECOVER_PLAN
         elif state == "not_found":
-            hint = "No record in this binding. Prior writes are unconfirmed. " + _RECOVER_PLAN
+            hint = ("No matching idempotency_key in this binding. Check the first apply. "
+                    "Do not replay an unconfirmed write. Query marine_changes_status with the original key, "
+                    "compare plan_id, then re-read affected objects and any output files.")
         elif data.get("error") == "IDEMPOTENCY_CONFLICT":
             hint = "Key belongs to a different plan. " + _RECOVER_PLAN
         elif not data.get("plan_id") and state in (
                 "awaiting_confirmation", "running", "applied", "rendering", "authorized", "candidate", "compared", "exported"):
             hint = "Plan identity unconfirmed. " + _RECOVER_PLAN
-        if data.get("metrics_only") is True and data.get("cleanup_pending") is True and data.get("error"):
+        if (data.get("metrics_only") is True and data.get("cleanup_pending") is True
+                and (data.get("error") or data.get("cancel_reason"))):
             hint = ((hint + " ") if hint else "") + "Check temporary render cleanup locally before continuing."
         if hint and not data.get("next_step"):
             return {**data, "next_step": hint}
@@ -2116,16 +2151,22 @@ async def _wait_status(bridge, args, *, check_cancelled=None):
         hint = data.setdefault("retry_after_ms", 250)
         observed = (state, data.get("phase"), data.get("round"))
         if (not all(current) or data.get("idempotency_key") != key or
-                (first and observed != first) or type(hint) is not int or not 0 <= hint < wait_ms):
+                (first and observed != first) or type(hint) is not int or hint < 0):
             break
         first, identity = observed, current
-        due = time.perf_counter() + max(250, hint) / 1000
-        if due >= end:
+        interval = max(250, hint)
+        received = time.perf_counter()
+        due = received + min(interval, wait_ms) / 1000
+        if due >= end and state != "rendering":
             break
-        # The event loop can wake early. Never shorten a host retry interval.
-        while (remaining := due - time.perf_counter()) > 0:
+        # A short rendering wait still spends its budget without probing the
+        # host early. Report only the unspent part of the retry interval.
+        while (remaining := min(due, end) - time.perf_counter()) > 0:
             await asyncio.sleep(remaining)
-        if time.perf_counter() >= end:
+        now = time.perf_counter()
+        if now >= end:
+            if state == "rendering":
+                data["retry_after_ms"] = max(0, interval - int((now - received) * 1000))
             break
     data["status_elapsed_ms"] = int((time.perf_counter() - start) * 1000)
     return data if args.get("full") else _brief(data, name, args)
@@ -2153,7 +2194,7 @@ def _measurement_reply(args, data):
             or type(data.get("writes_performed")) is not int or data["writes_performed"] != 0
             or "closed_now" in data or "pcm16" in data):
         return invalid
-    if "error" in data:
+    if "error" in data or (data.get("state") == "cancelled" and data.get("cancel_reason") == "CLIENT_STOPPED"):
         if (data.get("state") not in ("rejected", "cancelled", "expired", "unknown")
                 or "audio" in data or "selected_round" in data or type(data.get("cleanup_pending", False)) is not bool):
             return invalid
@@ -2210,7 +2251,7 @@ async def _deliver_listen(bridge, args, data):
     while True:
         if not matches(data):
             return unknown()
-        if "error" in data:
+        if "error" in data or (data.get("state") == "cancelled" and data.get("cancel_reason") == "CLIENT_STOPPED"):
             return _error_next_step(data)
         state = data.get("state")
         if state not in ("awaiting_confirmation", "rendering"):

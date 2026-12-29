@@ -501,8 +501,10 @@ def _check_finish(data, queried, common, choice, delivery):
     writes = data.get("writes_performed", 1 if state == "applied" else 0)
     valid = type(writes) is int
     if choice is None:
+        reason = data.get("cancel_reason", data.get("error"))
         valid = (valid and state == "cancelled" and writes == 0 and "selected_round" not in data
-                 and (data.get("error") == "CLIENT_STOPPED" or (not queried and "error" not in data)))
+                 and data.get("error", "CLIENT_STOPPED") == "CLIENT_STOPPED"
+                 and (reason == "CLIENT_STOPPED" or (not queried and "cancel_reason" not in data and "error" not in data)))
     else:
         # Keep distinct host failures, especially partial writes and rollback
         # details. This is never a reason to select or stop again.

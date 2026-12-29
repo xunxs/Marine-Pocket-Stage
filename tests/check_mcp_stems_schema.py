@@ -158,7 +158,10 @@ def receipts():
         for full in (False, True):
             status = server.invoke(Host(), "marine_changes_status", dict(idempotency_key=key, full=full))
             replay = server.invoke(Host(), "marine_changes_apply", dict(args, full=full))
-            assert status == replay == receipt
+            expected = receipt.copy()
+            if state == "cancelled":
+                expected["cancel_reason"] = expected.pop("error")
+            assert status == replay == expected
             if state == "partial":
                 assert "Do not replay" in server._error_next_step(status)["next_step"]
 

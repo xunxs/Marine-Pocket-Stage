@@ -117,8 +117,6 @@ async def exercise(profile, qa, proc, ref, mode):
                     else:
                         assert args["plan_id"] == task["plan_id"]
                     error = None
-                    if args.get("stop"):
-                        error = "CLIENT_STOPPED"
                     if name == "audio_listen":
                         n = args["round"]
                         if (tag == "revoke" and n == 1) or (tag == "revoke_pair" and not n and len(requests) == 2):
@@ -166,8 +164,10 @@ async def exercise(profile, qa, proc, ref, mode):
                         n = requests[-1][0]
                         raw = states[n]["audio"]["candidate" if n else "baseline"]
                         assert exc.measurements == {"round": n, "float": raw}
-                expected = "AUTHORIZATION_REVOKED" if revoked else "CLIENT_STOPPED" if expect_stop else None
+                expected = "AUTHORIZATION_REVOKED" if revoked else None
                 status = await call("changes_status", expected, idempotency_key=task["idempotency_key"])
+                if expect_stop and not revoked:
+                    assert status["cancel_reason"] == "CLIENT_STOPPED"
                 assert status["plan_id"] == task["plan_id"] and len(states) == len(changes) + 1
                 summaries = []
                 for n, (ctx, clips, size) in enumerate(server.received):

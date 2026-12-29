@@ -122,7 +122,12 @@ async def guards():
     for state, error in (("cancelled", "CLIENT_STOPPED"), ("rejected", "SOURCE_CHANGED"), ("expired", "PLAN_EXPIRED")):
         host.query.return_value = dict(PENDING, state=state, error=error)
         result = await server._deliver_listen(host, REQUEST, PENDING)
-        assert result["state"] == state and result["error"] == error and "audio" not in result
+        assert result["state"] == state and "audio" not in result
+        if state == "cancelled":
+            assert result["cancel_reason"] == error and "error" not in result
+            assert server.invoke(host, "marine_changes_apply", dict(REQUEST, stop=True)) == result
+        else:
+            assert result["error"] == error
     pending = await server._deliver_listen(host, REQUEST, dict(DONE, cleanup_pending=True))
     assert "cleanup" in pending["next_step"] and pending["audio"] == AUDIO
     failed = dict(PENDING, state="rejected", error="SOURCE_CHANGED", cleanup_pending=True)

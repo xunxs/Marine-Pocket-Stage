@@ -23,7 +23,8 @@ struct Round { std::string values,reply,audio,midi; };
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
-    bool write=false,active=false,fixed=false;
+    bool write=false,active=false;
+    std::string first; // Explicit proposal (or "-" for a fixed patch), until the baseline is ready.
     std::vector<Round> rounds;
 };
 static Task task;
@@ -42,6 +43,7 @@ static std::string linked(const std::string &id,const Plan &p){
         "\"project_ref\":\"p_"+session+"\"," : "";
     if(p.listenOnce)projectField+=R"("listen_once":true,)";
     if(p.metricsOnly)projectField+=R"("metrics_only":true,)";
+    if(id==waiting && !task.first.empty() && task.first!="-")projectField+=R"("pending_round":1,)";
     if(id==waiting && offline.loading)projectField+=R"("phase":"loading_snapshot",)";
     if(p.ops.rfind("y,stems,",0)==0 && p.result.find("\"files_created\":")==p.result.npos){
         StemDelivery requested;
@@ -109,6 +111,25 @@ static void candidate(Plan &p,const std::string &trial,const std::string &values
         SetWindowTextW(b,(L"试听第 "+std::to_wstring(round)+L" 轮").c_str());
         EnableWindow(b,TRUE);
     }
+}
+static void queueTrial(Plan &p,unsigned round,const std::string &values,const std::string &trial){
+    if(offline.process){
+        if(!offline.queue(p,round,values,trial))cancel("RENDERER_UNAVAILABLE","rejected");
+    }else candidate(p,trial,values);
+}
+// The host owns this continuation through ASK and asynchronous baseline
+// rendering. A lost apply reply never requires a second submission.
+static void firstTrial(Plan &p){
+    if(!stillValid())return;
+    if(usesRack(p) && !rackMatches()){cancel("RACK_OUTPUT_UNAVAILABLE","rejected");return;}
+    auto values=std::move(task.first);
+    task.first.clear();
+    auto trial=invokeLua("trial "+p.evidence+" "+values+" "+p.ops);
+    if(!stillValid())return;
+    if(trial.find(R"("state":"candidate")")==trial.npos){
+        p.result=std::move(trial);dismiss();return;
+    }
+    queueTrial(p,1,values,trial);
 }
 static void fileDone(Plan &p,std::string result){
     const std::string state=R"("state":"file_ready")";
@@ -221,15 +242,9 @@ static void countdown(){
                 EnableWindow(GetDlgItem(reviewWindow,5),FALSE);
             }
             offline.reply.clear();
-            // A fixed note patch is fully specified at preview. Render it
-            // against the same frozen snapshot, without selecting a winner.
-            if(!offline.number && task.fixed){
-                auto trial=invokeLua("trial "+p.evidence+" - "+p.ops);
-                if(!stillValid())return;
-                if(trial.find(R"("state":"candidate")")==trial.npos){
-                    p.result=std::move(trial);dismiss();return;
-                }
-                if(!offline.queue(p,1,"-",trial)){cancel("RENDERER_UNAVAILABLE","rejected");return;}
+            if(!offline.number && !task.first.empty()){
+                firstTrial(p);
+                if(waiting.empty())return;
             }
         }
     }
@@ -242,14 +257,14 @@ static void countdown(){
     reviewUI.label(13,L"剩余 "+std::to_wstring(n)+suffix);
 }
 static void executeReviewed();
-static bool showReview(const std::string &id,ULONG caller,const std::string &summary){
+static bool showReview(const std::string &id,ULONG caller,const std::string &summary,const std::string &first){
     if(!caller || summary.empty() || summary.size()>64000 || !IsWindow(mainWindow))return false;
     auto text=wide(summary);
     if(text.empty())return false;
     for(size_t i=0;(i=text.find(L'\n',i))!=std::wstring::npos;i+=2)text.replace(i,1,L"\r\n");
     clientProcess=OpenProcess(SYNCHRONIZE,FALSE,caller);
     if(!clientProcess)return false;
-    waiting=id;task.owner=caller;
+    waiting=id;task.owner=caller;task.first=first;
     bool scoped=plans.at(id).ops.rfind("q,",0)==0;
     bool output=plans.at(id).ops.rfind("y,",0)==0;
     if(plans.at(id).ops.rfind("y,first,",0)==0){
@@ -346,8 +361,9 @@ static void executeReviewed(){
             p.result=std::move(result);
             if(p.result.find("\"state\":\"authorized\"")==std::string::npos)dismiss();
             else if(stillValid()){
-                task.fixed=native && p.result.find(R"("fixed_candidate":true)")!=p.result.npos;
-                task.limit=task.fixed ? 1 : rounds;
+                const bool fixed=native && p.result.find(R"("fixed_candidate":true)")!=p.result.npos;
+                if(fixed)task.first="-";
+                task.limit=fixed ? 1 : rounds;
                 task.write=write;task.active=true;
                 if(native && !offline.queue(p,0,"",p.result)){
                     cancel(usesMix(p) ? "DECK_SOURCE_UNAVAILABLE" : "RENDERER_UNAVAILABLE","rejected");
@@ -363,6 +379,7 @@ static void executeReviewed(){
                     ShowWindow(GetDlgItem(reviewWindow,5),SW_SHOWNOACTIVATE);
                     EnableWindow(GetDlgItem(reviewWindow,5),FALSE);
                 }
+                if(!native && !task.first.empty())firstTrial(p);
                 countdown();
             }
         }
@@ -438,6 +455,7 @@ static bool token(const std::string &s){
     return !s.empty() && s.size()<=64 && s.find_first_not_of(
         "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")==std::string::npos;
 }
+static std::string submit(const std::string &id,const std::string &key,ULONG caller,const std::string &first);
 // No new targets or executable commands are accepted after the local decision.
 // The same review slot, client handle, key, clock and cancellation paths stay live.
 static std::string advance(const std::string &verb,const std::string &args,ULONG caller){
@@ -450,7 +468,15 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
        (verb=="propose" && !(input>>values)) || input>>extra)return failure("BAD_QUERY");
     auto it=plans.find(id);
     auto used=keys.find(key);
-    if(used==keys.end())return failure("UNKNOWN_REQUEST","not_found");
+    if(used==keys.end()){
+        // Only a known, unsubmitted preview can start here. Never fall back
+        // to apply on a missing record, different key or terminal history.
+        if(verb=="propose" && it!=plans.end() && it->second.key.empty()){
+            if(round!=1)return extend(failure("ROUND_SEQUENCE"),R"("task_state":"previewed")");
+            return submit(id,key,caller,values);
+        }
+        return failure("UNKNOWN_REQUEST","not_found");
+    }
     if(used->second!=id)return failure("IDEMPOTENCY_CONFLICT");
     if(it==plans.end() || it->second.key!=key)return failure("COMPLETION_UNVERIFIED","unknown");
     auto &p=it->second;
@@ -460,6 +486,8 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         cancel("CLIENT_STOPPED","cancelled");
         return linked(id,p);
     }
+    if(verb=="propose" && round==1 && !task.first.empty() && task.first!="-")
+        return values==task.first ? linked(id,p) : failure("ROUND_CONFLICT");
     if(!task.active || !offline.output.empty())return failure("NOT_AUTHORIZED");
     if(verb=="propose" && round && round<=task.rounds.size()){
         auto &prior=task.rounds[round-1];
@@ -511,9 +539,7 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         p.result=trial;
         dismiss();
     }else if(!select){
-        if(offline.process){
-            if(!offline.queue(p,round,values,trial))cancel("RENDERER_UNAVAILABLE","rejected");
-        }else candidate(p,trial,values);
+        queueTrial(p,round,values,trial);
         countdown();
     }else{
         bool write=task.write;
@@ -636,8 +662,8 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(verb=="propose" || verb=="select" || verb=="stop")return advance(verb,args,caller);
     if(verb!="apply" && verb!="status")return "{\"error\":\"BAD_QUERY\"}";
     if(!reviewed)return failure("READ_ONLY",verb=="status" ? "unknown" : "rejected");
-    if(!waiting.empty())stillValid();
     if(verb=="status"){
+        if(!waiting.empty())stillValid();
         if(!token(args))return failure("BAD_QUERY");
         auto found=keys.find(args);
         if(found==keys.end())return failure("UNKNOWN_REQUEST","not_found");
@@ -648,6 +674,10 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(sep==std::string::npos || !token(id))return failure("BAD_QUERY");
     auto key=args.substr(sep+1);
     if(!token(key))return failure("BAD_QUERY");
+    return submit(id,key,caller,"");
+}
+static std::string submit(const std::string &id,const std::string &key,ULONG caller,const std::string &first){
+    if(!waiting.empty())stillValid();
     auto used=keys.find(key);
     if(used!=keys.end()){
         if(used->second!=id)return failure("IDEMPOTENCY_CONFLICT");
@@ -659,6 +689,18 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(!p.key.empty())return failure("PLAN_ALREADY_SUBMITTED");
     if(!waiting.empty())return failure("BUSY");
     if(keys.size()>=256)return failure("SESSION_LIMIT");
+    if(!first.empty() && GetTickCount64()<p.until){
+        if(p.ops.rfind("q,",0)!=0 || p.listenOnce)return failure("NO_PROPOSAL_SLOTS");
+        // Validate the exact proposal without consuming a key. The ordinary
+        // verify below still reviews the entire scope, including fixed items
+        // and targets that happen to be satisfied by this particular round.
+        auto check=invokeLua("verify "+p.evidence+" first,"+first+" "+p.ops);
+        if(check.find(R"("state":"proposal_checked")")==check.npos){
+            if(check.find(R"("state":"rejected")")!=check.npos)
+                return extend(check,R"("task_state":"previewed")");
+            return failure("INVALID_RESULT","unknown");
+        }
+    }
     p.key=key;keys.emplace(key,id);
     if(GetTickCount64()>=p.until)p.result=failure("PLAN_EXPIRED","expired");
     else if(usesRack(p) && !rackMatches())p.result=failure("RACK_OUTPUT_UNAVAILABLE");
@@ -670,7 +712,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
             else{
                 p.result="{\"state\":\"awaiting_confirmation\",\"writes_performed\":0}";
                 p.until=GetTickCount64()+reviewSeconds*1000;
-                if(!showReview(id,caller,summary)){
+                if(!showReview(id,caller,summary,first)){
                     dismiss();
                     if(p.result.find("awaiting_confirmation")!=std::string::npos)
                         p.result=failure("CONFIRMATION_UNAVAILABLE");

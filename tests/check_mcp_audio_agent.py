@@ -110,10 +110,6 @@ def run(reaper: Path, dll: Path, scan_cache: Path | None):
                             heard.append(context["round"])
                             return Feedback("continue", (-1.,))
 
-                    async def cancel_aware(name, **kwargs):
-                        error = "CLIENT_STOPPED" if kwargs.get("stop") else None
-                        return await call(name, error, **kwargs)
-
                     before = qa("state")
                     plan = await call("changes_preview", project_ref=project, operations=[
                         dict(op="track.set_gain", track_ref=kick, delta_db_range=[-6, 3])],
@@ -123,8 +119,9 @@ def run(reaper: Path, dll: Path, scan_cache: Path | None):
                     task = dict(plan_id=plan["plan_id"], idempotency_key="agent_cap")
                     await call("changes_apply", **task)
                     decide(proc)
-                    stopped = await run_listen_adjust(cancel_aware, task, More(), ranges=[[-6, 3]], max_rounds=1)
+                    stopped = await run_listen_adjust(call, task, More(), ranges=[[-6, 3]], max_rounds=1)
                     assert heard == [0, 1] and stopped["state"] == "cancelled" and stopped["selected_round"] is None
+                    assert stopped["result"]["cancel_reason"] == "CLIENT_STOPPED"
                     assert stopped["result"]["writes_performed"] == 0 and qa("state") == before
                     await call("audio_listen", "AUDIO_NOT_AUTHORIZED", **task, round=1)
                     print("No automatic write at the cap under apply_selected, audio permission ended OK")

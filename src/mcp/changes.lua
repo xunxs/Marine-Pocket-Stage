@@ -1,6 +1,9 @@
 -- Inserted in the fixed host Action. Only the native confirmation handler
 -- can supply the commit phase. Rebuild this plan from live facts each time.
-local proposing=op=="trial" or op=="choose"
+-- A first proposal must pass the same slot and note checks before the
+-- host takes a key or opens ASK. Stay in verify: no PCM, proof or write.
+local initial=op=="verify" and a[5] and a[5]:match("^first,(.*)$")
+local proposing=initial or op=="trial" or op=="choose"
 local checking=op=="verify" or op=="commit" or op=="begin" or proposing
 local expected=checking and a[4]
 local first=checking and 5 or 4
@@ -11,7 +14,8 @@ if op=="preview" then
 end
 local values,scope,native={},nil,nil
 if proposing then
-  local packed=a[first] or ""
+  local packed=initial or a[first] or ""
+  requireThat(not initial or packed~="-","BAD_VALUES")
   -- Only the host's automatic fixed candidate has no variable values.
   if packed~="-" then
     for v in packed:gmatch("[^,]+") do values[#values+1]=v end
@@ -1423,6 +1427,7 @@ if scope then
   end
   check(listenOnly or scope.fixed_candidate or #scope.ranges>0,"EMPTY_SCOPE")
   check(not scope.render or native or gains>0,"RENDER_REQUIRES_GAINS")
+  check(not initial or #scope.ranges>0,"NO_PROPOSAL_SLOTS")
   check(not proposing or #values==#scope.ranges,"BAD_VALUES")
   if listenOnly and native.recipient=="metrics_only" then
     table.insert(notes,1,string.format("单次测量，授权后有效 %d 秒。测完自动结束，禁止写回。",scope.duration_seconds))
@@ -1458,7 +1463,7 @@ end
 if monitor and monitor.note then table.insert(notes,1,monitor.note) end
 -- The plan binds ranges. A trial additionally binds its resolved timing and
 -- exact expected MIDI on the original, the renderer and the final selection.
-if noteImage and proposing then
+if noteImage and proposing and not initial then
   -- Different requests may quantize to identical source bytes.
   local image=string.format("%016x",noteIO.fnv(noteImage,table.concat(values,",")))
   local original,stamp=expected:match("^(.-)_midi(%x+)$")
@@ -1509,6 +1514,7 @@ if steps[1] and steps[1].kind=="file" and changes[1].op=="media.synthesize" then
   else evidence=evidence.."_"..string.format("%016x",fold(5381,exporting)) end
 end
 if checking and evidence~=expected then return reject("PLAN_CHANGED") end
+if initial then return {state="proposal_checked",writes_performed=0} end
 if op=="commit" and steps[1] and steps[1].kind=="file" then
   result.state="file_ready"
   return result

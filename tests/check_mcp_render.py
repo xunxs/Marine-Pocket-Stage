@@ -250,7 +250,8 @@ async def exercise(profile, qa, proc):
         await call("changes_apply","SOURCE_CHANGED",**args,select_round=1)
         assert not win32gui.IsWindow(hwnd) and not list(root.glob("Render-*"))
         args,hwnd,_ = await start("abort","master",ops=[gain],wait=False)
-        await call("changes_apply","CLIENT_STOPPED",**args,stop=True)
+        stopped = await call("changes_apply",**args,stop=True)
+        assert stopped["state"] == "cancelled" and stopped["cancel_reason"] == "CLIENT_STOPPED"
         assert not win32gui.IsWindow(hwnd) and not list(root.glob("Render-*"))
         args,hwnd,_ = await start("drop","master",ops=[gain],wait=False)
     for _ in range(25):

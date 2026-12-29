@@ -190,7 +190,8 @@ async def exercise(profile, qa, proc):
         assert bridge.query("propose "+request["plan_id"]+" stop 1 0")["error"]=="WRONG_CLIENT"
         for verb in ["begin", "choose", "trial"]:
             assert bridge.query(verb+" x y")["error"] == "BAD_QUERY"
-        await call("changes_apply", "CLIENT_STOPPED", **request, stop=True)
+        stopped = await call("changes_apply", **request, stop=True)
+        assert stopped["state"] == "cancelled" and stopped["cancel_reason"] == "CLIENT_STOPPED"
         assert not win32gui.IsWindow(hwnd)
         request, hwnd = await start("cancel")
         win32gui.PostMessage(hwnd, 16, 0, 0)
