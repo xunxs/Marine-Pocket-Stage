@@ -249,7 +249,8 @@ assert(#reply()<=524288 and short and data.confirmation_text=="@1")
 print("Read and private title fallback include both copies and stable sampling metadata budgets.")
 
 insert = (ROOT / "src/mcp/insert.lua").read_text("utf8")
-header = insert[insert.index("  depend(version)\n"):insert.index("  local event,snapshot,edits=")]
+# Stop before decoding any event payload, including optional audition ranges.
+header = insert[insert.index("  depend(version)\n"):insert.index("  local patch,ranges=")]
 lua.execute(codec + r'''
 local eventBatch,changes,notes=true,{},{}
 local function depend() end
