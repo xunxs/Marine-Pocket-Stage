@@ -2,7 +2,7 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0-preview.6 · MARINE MCP 1.3.0-preview.5**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.2.0-preview.7 · MARINE MCP 1.3.0-preview.6**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -19,7 +19,7 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 **先听 B，保留 A**　Windows 掌机正在试听 B 时，MCP 可以[分别取工程原声和当前候选](docs/mcp-primitives.md#掌机正在比较-a-和-b)。确认后可带着临时对齐和 MATCH 补偿试听或导出 B，原片段保持不变。机架临时独听和临时循环也有了交付保护。
 
-**先听再改**　在 Windows 的钢琴卷帘里选中几个音符，试试说“这几下稍微提前、轻一点，保留强弱，再让我听听”。[每轮都从原版开始](docs/mcp-primitives.md#先试听音符编辑)，可以整组调整，也可以单独照顾某一颗。想在空白处加一段 MIDI，或换掉整段音符，也能先听。默认保留原版。只想知道电平，可以[只取指标](docs/mcp-primitives.md#单次试听)，测完自动结束。
+**先听再改**　在 Windows 的钢琴卷帘里选中几个音符，试试说“这几下稍微提前、轻一点，保留强弱，再让我听听”。[每轮都从原版开始](docs/mcp-primitives.md#先试听音符编辑)，可以整组调整，也可以单独照顾某一颗。在掌机顶部的 **MCP** 菜单里[回听原版和任意已完成轮次](docs/mcp-primitives.md#按轮试听)，再决定要不要写回。想在空白处加一段 MIDI，或换掉整段音符，也能先听。默认保留原版。只想知道电平，可以[只取指标](docs/mcp-primitives.md#单次试听)，测完自动结束。
 
 日夜轨道名都靠左，调音台和 MASTER 的标题半粗居中。竖屏掌机与调音台按键放大了。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留默认的爱心推子。
 
@@ -80,7 +80,7 @@ MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高�
 <details>
 <summary>查看 MIDI、采样路径、试听、插件与同遍多轨导出的支持范围</summary>
 
-- **核对和编辑片段**　新建片段或整段替换时，可给每个音符指定通道 1 到 16。也可以只编辑个别音符，或批量找出活动 MIDI 源有变化的片段。编辑已保存工程 `Media` 内符合条件的 WAV 时，可单独改源起点、速率、淡入或淡出，也能与其他片段和轨道操作一起预览。[片段编辑](docs/mcp-lab.md) · [批量核对](docs/mcp-primitives.md#批量核对已有-midi)
+- **核对和编辑片段**　新建片段或整段替换时，可给每个音符指定通道 1 到 16。也可以只编辑个别音符，或批量找出活动 MIDI 源有变化的片段。编辑已保存工程 `Media` 内符合条件的 WAV 时，可单独改源起点、速率、淡入或淡出，也能与其他片段和轨道操作一起预览。[片段编辑](docs/mcp-lab.md) · [核对 MIDI](docs/mcp-primitives.md#批量核对已有-midi) · [对照起音和波形](docs/mcp-primitives.md#用-midi-工程秒核对波形) · [检查多批写入](docs/mcp-primitives.md#批量核对写入结果)
 - **同一遍导出多轨**　单次选择 1 至 8 条轨，统一取效果后（推子前），或统一取推子后。选推子后还可带完整主控，含未选轨的可听信号。按原键查询可选择短等。取消查询时导出仍可继续，停止任务请单独操作。[取点与文件](docs/mcp-primitives.md#合成及导出)
 - **只听一段**　说清想听的时段、取音位置和接收方，单次试听就能沿用预览与授权。默认留在本机，明确允许发送时，执行结果可直接带回这一段 WAV。[试听工程开头两秒](docs/mcp-primitives.md#单次试听)
 - **容器内编辑与试听**　向轨道追加 FX 时，可在同一批里调整容器内已有的插件。单独试听和导出的整工程预检可覆盖超过 512 个 FX，查询和显式控制仍有原来的限额。[预检与限制](docs/mcp-primitives.md#合成及导出)

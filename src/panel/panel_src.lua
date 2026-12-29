@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.2.0-preview.6)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.2.0-preview.7)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -1621,7 +1621,7 @@ local function draw_full(now, dt, key_ch)
   if not fit.singlePage or not (fit.mcp and canvas.wheelTheme) then
     px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
     if not fit.singlePage or not (fit.mcp or canvas.wheelTheme) then
-      px("V5.2P6", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+      px("V5.2P7", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
     end
   end
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
@@ -2217,7 +2217,7 @@ local function draw_compact(now, dt, key_ch)
       local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
       px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
       if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
-        px("V5.2P6", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+        px("V5.2P7", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
       end
     end
   end

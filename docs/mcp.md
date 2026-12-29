@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.5 · Windows x64
+# MARINE MCP 1.3.0-preview.6 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 
@@ -68,8 +68,10 @@
 - `track.set_gain` 可用 `target_db` 设定最终电平，也可用 `delta_db` 增减当前电平。单次实际变化限 −12 至 +6 dB。要单独改已有发送的电平，用 `routing.set_send`，保留连接和其他设置。
 - 初始化空工程的速度与拍号，添加区域，生成短音色，编排或编辑 WAV 与 MIDI 片段。新建和整段替换的每个音符都能指定通道 1 到 16，省略按通道 1 写入。可[按毫秒移动已有音符并增减力度](mcp-primitives.md#midi-音符局部编辑)，也可读取和修改 14 位弯音、添加弯音点。弯音中心值为 8192，不自动回中。实际音高由接收音源决定。整段替换音符另用 `item.replace_midi`。
 - 询问“我选中的音符各自多大力度”时，给 `marine_timeline_get` 传 `project_ref` 和 `view="selected_notes"` 即可[直接读取选中音符](mcp-primitives.md#直接读取选中的-midi-音符)。默认取活动 MIDI 编辑器中可编辑的片段，也可用 `item_ref` 或 `item_refs` 指明范围。
-- “把这几下提前 12.5 毫秒，力度各减 10，先听听”可以用一项 `item.edit_notes` 表达。把同一片段的目标列在 `note_refs`，共用 `shift_ms` 和 `velocity_delta`。要[先听再决定](mcp-primitives.md#先试听音符编辑)，给预览加上 `scope.render`，写明时段和取音位置。首次提交就能带上第 1 轮试调值，默认只比较。每颗音的每个范围占一个试调变量。预览的 `trial_budget` 会分别列出用量和余量。
+- “把这几下提前 12.5 毫秒，力度各减 10，先听听”可以用一项 `item.edit_notes` 表达。把同一片段的目标列在 `note_refs`，共用 `shift_ms` 和 `velocity_delta`。要[先听再决定](mcp-primitives.md#先试听音符编辑)，给预览加上 `scope.render`，写明时段和取音位置。首次提交就能带上第 1 轮试调值，默认只比较。默认逐音试调。希望多颗音每轮挪动相同的毫秒数时，给这行加 [`shared_ranges=true`](mcp-primitives.md#多颗音共用一组试调值)，同一范围只占一个试调变量。预览的 `trial_budget` 会分别列出用量和余量。
 - 想听新片段放进编曲后的效果，给 `item.insert_midi` 加同样的 `scope.render`，选好覆盖新片段的窗口。替换全部音符可用 `item.replace_midi`。[新建与替换](mcp-primitives.md#用毫秒新建或整段替换)都支持毫秒。局部编辑仍须精确引用，歧义音不会自动裁剪。
+- 把音符的工程秒交给 [`waveform`](mcp-primitives.md#用-midi-工程秒核对波形)，可以查看获准发送的试听片段中该时刻附近的双声道峰值和逐帧数值。
+- 核对几批写过的包络和音符时，给 `marine_changes_status` 传 [`batches`](mcp-primitives.md#批量核对写入结果)。`state` 是执行记录，`checks` 是与当前工程对照的结果。需要查看具体差异再加 `differences`。
 - 批量核对 MIDI 时，给 `marine_timeline_get` 传 `view="midi_digest"` 和有序的 `item_refs`。逐段比对活动源摘要，未核成时看 `reason`。同刻事件调序也可能改变摘要。
 - [批量读取源事件](mcp-primitives.md#批量读取-midi-源事件)时，`view="notes"` 或 `"cc"` 可以传 1–16 个 `item_refs`。加 `full=true` 查看原始 PPQ、工程秒、QN、通道及事件的静音和选中状态。先看 `failed_count`，再按 `results` 中的片段归属读事件或核对失败原因。
 - 用 `item.insert_audio` 直接放入已保存工程 `Media` 下的 WAV，例如 `鼓组/Kit A/Kick 01.wav`。路径从 `Media` 里面算。额外授权的采样器目录不能用于时间线插入。
