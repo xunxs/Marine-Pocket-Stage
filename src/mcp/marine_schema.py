@@ -48,7 +48,7 @@ BATCH, RENAMES = 32, 80
 BATCH_HELP = f"Use up to {BATCH} operations per plan, or {RENAMES} for renames alone."
 MAX_TRIAL_VARIABLES = 32  # Independent of operation count. One group may span several variables.
 TRIAL_COST = (f"Up to {MAX_TRIAL_VARIABLES} trial variables per plan. Each range counts per target, "
-              "even in groups. Fixed fields use none.")
+              "or once per note_refs row with shared_ranges=true. Fixed fields use none.")
 MAX_NOTES, MAX_CC, MAX_TEMPO, MAX_POINTS = 8192, 4096, 256, 256
 DENSE_POINTS = 4096
 MAX_RENDER_MS = 1800000
@@ -101,6 +101,9 @@ NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"co
     "note_refs": {**array(NOTE_REF, MAX_NOTES), "uniqueItems": True,
                   "description": "Share this update across explicit references in the same snapshot. "
                                  "Each target counts once toward the note limit. edit_index follows expanded order."},
+    "shared_ranges": {"const": True,
+                      "description": "Requires midi.shared_ranges. Bind each range to one value for all note_refs "
+                                     "in this row, every round. Put independent exceptions in separate edits."},
     "shift_ms": {**NOTE_SHIFT,
                  "description": "Move onset by signed project ms instead of tick. Nearest source PPQ, ties later. "
                                 "Keep source PPQ length unless duration is given."},
@@ -114,6 +117,8 @@ NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"co
                                             "velocity each round. Both endpoints must give 1–127."},
     "channel": NOTE_CHANNEL,
     "selected": {"type": "boolean"}, "muted": {"type": "boolean"}},
+    dependentSchemas={"shared_ranges": {"required": ["note_refs"], "properties": {"note_refs": {"minItems": 2}},
+                                        "anyOf": exclusive("shift_ms_range", "velocity_range", "velocity_delta_range")}},
     oneOf=[{"required": ["insert", *NOTE_FIELDS],
             "not": {"anyOf": exclusive("note_ref", "note_refs", "remove", "shift_ms", "velocity_delta", "shift_ms_range",
                                        "velocity_range", "velocity_delta_range")}},
@@ -354,8 +359,8 @@ OPERATIONS = {
         description="From view=selected_notes or notes with note_refs=true. Update or remove by note_ref or note_refs. "
                     "To audition first add scope.render with position. Fixed edits render one candidate automatically. "
                     "For trials use shift_ms_range and/or velocity_delta_range (relative) or velocity_range (absolute). "
-                    "Apply with proposal round 1. values can set group units, with notes[note_ref] overrides. "
-                    "See scope.ranges for each note_ref, unit and candidate's actual values. "
+                    "Apply with proposal round 1. Set unit defaults in values and independent overrides in notes[note_ref]. "
+                    "See scope.ranges for each note_ref or shared notes list, unit and candidate's actual values. "
                     "For midi.relative_notes combine shift_ms and velocity_delta on existing notes. "
                     "For insert=true supply tick, duration, pitch, velocity (default channel 1, unmuted, unselected)."),
     "item.edit_pitch_bend": operation({**ITEM_ID, "bend_snapshot": {"type": "string", "maxLength": 17,
@@ -598,8 +603,8 @@ PROPOSAL_VALUES = {"anyOf": [
                 "slots": {"type": "object", "minProperties": 1, "maxProperties": MAX_TRIAL_VARIABLES,
                           "propertyNames": {"pattern": "^[1-9][0-9]?$"},
                           "additionalProperties": {"type": "number"}}},
-           minProperties=1, description="Set each ranged note unit once for the group. notes[note_ref] overrides it. "
-                                        "Use slots by 1-based number for non-note ranges in mixed plans.")
+           minProperties=1, description="Set defaults by note unit. notes[note_ref] overrides independent notes only. "
+                                        "Use slots by 1-based number for shared_ranges or non-note ranges.")
 ]}
 
 WAIT_MS = {"type": "integer", "minimum": 0, "maximum": 10000}
@@ -644,7 +649,7 @@ def _compact_review(t):
     brief.inputSchema["properties"]["proposal"]["properties"]["values"] = {"anyOf": [
         PROPOSAL_VALUES["anyOf"][0],
         {"type": "object", "minProperties": 1, "additionalProperties": True,
-         "description": "Group shift_ms, velocity_delta or velocity. Override via notes[note_ref]. "
+         "description": "Group shift_ms, velocity_delta or velocity. Override independent notes via notes[note_ref]. "
                         "See marine_project_get definitions=[\"scope\"] for the full schema."}]}
     return brief
 

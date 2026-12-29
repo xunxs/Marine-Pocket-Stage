@@ -692,25 +692,45 @@ end
 -- approval binds each slot to the original item, onset, channel and pitch.
 local function noteRanges(raw,edits,width,snapshot)
   if not raw then return end
-  check(native and scope and #raw%37==0,"INVALID_RANGE")
-  local rows,lines,previous={},{},0
-  for pos=1,#raw,37 do
+  local function groupLabel(first,last)
+    local targets={}
+    for j=first,math.min(last,first+31) do
+      local off=(j-1)*width+1
+      local key=tonumber(edits:sub(off,off+11),16)
+      targets[#targets+1]=string.format("%d/%d/%d",((key>>8)&15)+1,key>>16,key&255)
+    end
+    local count=last-first+1
+    local more=count>32 and string.format(" … 另 %d 颗 · %016x",count-32,
+      noteIO.fnv(5381,edits:sub((first-1)*width+1,last*width))) or ""
+    return string.format("第 %d–%d 项 · %d 颗音（通道/PPQ/音高）%s%s",first,last,count,table.concat(targets," "),more)
+  end
+  -- The non-hex prefix adds an explicit edit count to each range record.
+  -- Older actions cannot mistake a group for independent permissions.
+  local grouped=raw:sub(1,1)=="g"
+  local header=grouped and 8 or 4
+  local size=header+33 -- one unit tag and two binary64 endpoints in hex
+  if grouped then raw=raw:sub(2) end
+  check(native and scope and #raw%size==0,"INVALID_RANGE")
+  local prefix="n"..snapshot:sub(2).."_"
+  local rows,lines,first,last,wasShift,shared={},{},0,0,false,false
+  for pos=1,#raw,size do
     local index=tonumber(raw:sub(pos,pos+3),16)
-    local kind=raw:sub(pos+4,pos+4)
+    local span=1
+    if grouped then span=tonumber(raw:sub(pos+4,pos+7),16) end
+    local at=pos+header
+    local kind=raw:sub(at,at)
     local shift,delta=kind=="s",kind=="d"
-    check(index and index>0 and index*width<=#edits and (shift or delta or kind=="v"),"INVALID_RANGE")
-    -- Both velocity units occupy the same position. Reject duplicate,
-    -- reordered or conflicting ranges even on the private wire.
-    local order=2*index+(shift and 0 or 1)
-    check(order>previous,"INVALID_RANGE")
-    previous=order
-    local bits=raw:sub(pos+5,pos+20)..","..raw:sub(pos+21,pos+36)
+    check(index and index>0 and span and span>0 and (index+span-1)*width<=#edits and
+      (shift or delta or kind=="v"),"INVALID_RANGE")
+    -- Only a velocity after a shift may revisit the exact same span.
+    check(index>last or index==first and index+span-1==last and wasShift and not shift,"INVALID_RANGE")
+    first,last,wasShift=index,index+span-1,shift
+    local bits=raw:sub(at+1,at+16)..","..raw:sub(at+17,at+32)
     local start=(index-1)*width+1
     local id=edits:sub(start,start+11)
-    local key=tonumber(id,16)
     local unit=shift and "shift_ms" or delta and "velocity_delta" or "velocity"
     local value,range=bounded(result.operation_index,bits,unit,shift and -86400000 or delta and -126 or 1,
-      shift and 86400000 or delta and 126 or 127,index,"n"..snapshot:sub(2).."_"..id)
+      shift and 86400000 or delta and 126 or 127,index,span==1 and prefix..id or nil)
     if not shift then
       range.min,range.max=math.tointeger(range.min),math.tointeger(range.max)
       check(range.min and range.max,"INVALID_RANGE")
@@ -718,15 +738,34 @@ local function noteRanges(raw,edits,width,snapshot)
       if not value then error({error="BAD_VALUES",allowed=range},0) end
     end
     if proposing then range.value=value end
-    rows[index]=rows[index] or {}
-    rows[index][unit]=range
-    lines[#lines+1]=string.format("第 %d 项 · 通道 %d PPQ %d 音高 %d · %s %s",
-      index,((key>>8)&15)+1,key>>16,key&255,
-      shift and "相对起音 ms" or delta and "力度增量（相对原值）" or "目标力度",describeRange(range))
+    local label=shift and "相对起音 ms" or delta and "力度增量（相对原值）" or "目标力度"
+    if span>1 then
+      shared=true
+      range.notes=array()
+      sharedReplyBytes=sharedReplyBytes+34 -- ,"value": plus a round-trip double
+      if not proposing and not rows[first] then lines[#lines+1]=groupLabel(first,last) end
+      lines[#lines+1]=string.format("第 %d–%d 项共用 %s %s",first,last,label,describeRange(range))
+    else
+      local key=tonumber(id,16)
+      lines[#lines+1]=string.format("第 %d 项 · 通道 %d PPQ %d 音高 %d · %s %s",
+        index,((key>>8)&15)+1,key>>16,key&255,label,describeRange(range))
+    end
+    for j=first,last do
+      local param=range
+      if range.notes then
+        local off=(j-1)*width+1
+        local member={edit_index=j,note_ref=prefix..edits:sub(off,off+11)}
+        range.notes[#range.notes+1]=member
+        param={min=range.min,max=range.max,value=range.value,note_ref=member.note_ref,report=member}
+      end
+      rows[j]=rows[j] or {}
+      rows[j][unit]=param
+    end
   end
+  check(not grouped or shared,"INVALID_RANGE")
   return rows,table.concat(lines,"\n")
 end
--- Keep one source and one resolved value per authorized slot, including
+-- Keep one source and one resolved result per authorized target, including
 -- no-ops. A fixed companion shares the same note's slot. Standalone fixed
 -- note edits have no slots, so cap their extra detail across the whole task.
 local function noteReport(slots,edits,width,snapshot)
@@ -735,6 +774,14 @@ local function noteReport(slots,edits,width,snapshot)
     local params=slots and slots[index]
     local shift=params and params.shift_ms
     local level=params and (params.velocity_delta or params.velocity)
+    -- Reserve complete per-note results before approval. Include JSON keys,
+    -- 24-byte doubles, PPQ endpoints and any fixed companion absent at preview.
+    if not proposing and params and (shift or level).report then
+      if e.shift then sharedReplyBytes=sharedReplyBytes+(shift and 100 or 168) end
+      if e.delta or e.vel then sharedReplyBytes=sharedReplyBytes+(level and 52 or 96) end
+    end
+    if shift then shift=shift.report or shift end
+    if level then level=level.report or level end
     local row=shift or level
     if not proposing then
       if shift then shift.source_start_ppq=e.on.at end

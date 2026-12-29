@@ -435,7 +435,7 @@ local function planEdit(spec)
     or track.." / "..title..string.format(" · %.3f ms",before.start_ms)
   -- 'd' (velocity delta) is already a hex character. noteRanges validates
   -- all three tags at their fixed positions.
-  local patch,ranges=data:match("^(notes,.-),vary,([%xsv]+)$")
+  local patch,ranges=data:match("^(notes,.-),vary,(g?[%xsv]+)$")
   if patch then data=patch end
   local event,snapshot,edits=data:match("^(%a+),(m%x+),(%x+)$")
   local insert,relative

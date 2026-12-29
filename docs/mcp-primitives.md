@@ -587,12 +587,16 @@ asyncio.run(main())
 
 这一轮从原版算得 88、70、79。也可以只在 `notes` 里逐音指定。每个已获准的变量都须有值，遗漏、错引用、未使用的字段都会拒绝。`velocity_delta_range` 是相对快照的整数增量，两个端点都要保持实际力度在 1–127。`velocity_range` 是绝对力度，与增量二选一。每项均可独立设置固定值或范围。预检会校验范围并试算下限。
 
-完整工程回执的 `limits.preview_operations` 限制操作数，`limits.trial_variables` 限制试调变量数。固定值不占变量。即使共用同一组值，16 颗音各试起音和力度仍占 32 个变量。只调一种时还余 16 个。预览的 `trial_budget` 给出 `limit`、`requested`、`remaining` 和与操作顺序一致的 `by_operation`。
+**整组一起动。** 当 `features` 含 `midi.shared_ranges` 时，给上面的编辑行加 `"shared_ranges":true`。同一行至少两颗音，每个范围共用一个变量。即使放入 17 颗音，起音和力度增量也只占两个变量，每轮给一次 `{"shift_ms":-21.6,"velocity_delta":-16}` 即可。每颗仍从自己的原力度和起点计算。共享变量的 `scope.ranges` 项用 `notes` 按输入顺序列出各音引用、来源和本轮结果。
+
+要给第二颗单独试力度，预览时就把它从共享行移出，另列一条 `note_ref` 编辑。只有独立变量能用 `notes` 逐音覆盖。不同共享行即使范围相同也各占变量，可按 `slots` 分别给值。省略 `shared_ranges` 时沿用上面的逐音模式，16 颗各试两项就占满 32 个变量。
+
+完整工程回执的 `limits.preview_operations` 限制操作数，`limits.trial_variables` 限制试调变量数。固定值不占变量。预览的 `trial_budget` 给出 `limit`、`requested`、`remaining` 和与操作顺序一致的 `by_operation`。共享仍按实际音符数计算编辑量。若完整逐音回执预计超过 512 KiB，预览返回 `RESULT_TOO_LARGE`。
 
 成功时按 `scope.ranges` 统计。发生 `TOO_MANY_RANGES` 时按请求统计，后续目标可能尚未校验。`first_excess.slot`、`operation_index` 从 1 起算，`path` 和音符 `target_path` 的数组下标从 0 起算。模型可调整试调目标、改用固定值或另选方案。工具不会擅自拆成几次不同的试听。
 
 - 仍可给 `values` 传数字数组，按 `scope.ranges` 的顺序填写，跳过固定项。混合计划使用命名值时，推子和 FX 的范围按原槽号给出，例如 `"slots":{"7":-2}`。按需模式下，`marine_project_get` 的 `definitions=["scope"]` 可查 `$defs.proposal_values`。
-- `scope.ranges` 保留每个变量的音符引用、单位和来源。试听成功后可按项核对 `value` 与 `actual_shift_ms`、`actual_velocity` 或 `actual_velocity_delta`。独立固定的移位和力度记录在 `scope.fixed_note_results`，最多 32 条，超出数量见 `fixed_note_results_omitted`。这些值对应本轮结果，`candidate` 仍未写入工程。
+- `scope.ranges` 保留每个变量的单位和来源。试听成功后可按项核对 `value` 与各音的 `actual_shift_ms`、`actual_velocity` 或 `actual_velocity_delta`。独立固定的移位和力度记录在 `scope.fixed_note_results`，最多 32 条，超出数量见 `fixed_note_results_omitted`。这些值对应本轮结果，`candidate` 仍未写入工程。
 - 越界、移位过小或同音碰撞时，查看 `task_state`、`next_round` 再决定。只想保留原样可选 0。主动 `stop:true` 正常完成时返回 `state="cancelled"` 和 `cancel_reason="CLIENT_STOPPED"`。若有已交付文件或其他错误，仍须核对回执。
 
 试听和写回分别核对片段、音符、时间映射和本轮实际结果。副本还要核对推子、发送和活动 MIDI 内容。用户修改了目标，或副本核对失败时，先重新核对现场。发生写入故障后，若轨道进入自动化写入或宿主开始录音，工具会停止受保护的 MIDI 回写。收到 `partial` 时，按 `remaining_steps` 回读未恢复的步骤。

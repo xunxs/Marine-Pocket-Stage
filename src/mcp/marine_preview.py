@@ -113,13 +113,17 @@ def _note_refusal(bridge, data, args):
 
 
 def _note_targets(op):
-    # Expand only an explicit list. Never re-resolve the current editor selection.
+    # Expand every target for snapshot and edit checks. A shared range is
+    # emitted only on the first target, with its exact span in this row.
     for j, edit in enumerate(op["edits"]):
         if "note_refs" in edit:
+            span = len(edit["note_refs"]) if edit.get("shared_ranges") else 1
             for index, note in enumerate(edit["note_refs"]):
-                yield j, ("note_refs", index), edit, note
+                yield j, ("note_refs", index), edit, note, span
+                if span > 1:
+                    span = 0
         else:
-            yield j, ("note_ref",), edit, edit.get("note_ref")
+            yield j, ("note_ref",), edit, edit.get("note_ref"), 1
 
 
 def _trial_ranges(operations):
@@ -127,7 +131,11 @@ def _trial_ranges(operations):
     for i, op in enumerate(operations, 1):
         path = ["operations", i-1]
         if op["op"] == "item.edit_notes":
-            for j, (row, key, edit, target) in enumerate(_note_targets(op), 1):
+            for j, (row, key, edit, target, span) in enumerate(_note_targets(op), 1):
+                if not span:
+                    continue
+                if span > 1:
+                    target, key = edit["note_refs"], ("note_refs",)
                 for unit in TRIAL_UNITS:
                     field = unit + "_range"
                     if field in edit:
@@ -181,17 +189,28 @@ def _index_note_plan(bridge, args, data):
             or not isinstance(ranges, list) or len(ranges) > MAX_TRIAL_VARIABLES
             or not (ranges or scope.get("fixed_candidate") is True)):
         return
-    fields = ("operation_index", "edit_index", "note_ref", "unit", "min", "max")
+    fields = ("operation_index", "edit_index", "unit", "min", "max")
     counts = [0] * len(args["operations"])
     keys = []
     for slot, (spec, _, _) in enumerate(_trial_ranges(args["operations"]), 1):
         if slot > len(ranges):
             return
         row = ranges[slot-1]
-        if not isinstance(row, dict) or row.get("slot") != slot or tuple(row.get(k) for k in fields) != spec:
+        op, index, target, unit, lo, hi = spec
+        if (not isinstance(row, dict) or row.get("slot") != slot
+                or tuple(row.get(k) for k in fields) != (op, index, unit, lo, hi)):
             return
-        counts[spec[0]-1] += 1
-        keys.append((spec[2], spec[3]) if spec[2] else ("slots", str(slot)))
+        if isinstance(target, list):
+            members = row.get("notes")
+            if (not isinstance(members, list) or len(members) != len(target) or "note_ref" in row
+                    or any(not isinstance(m, dict) or m.get("edit_index") != index+j or m.get("note_ref") != note
+                           for j, (m, note) in enumerate(zip(members, target)))):
+                return
+            target = slot  # An integer group slot can never match a string note_ref.
+        elif "notes" in row or row.get("note_ref") != target:
+            return
+        counts[op-1] += 1
+        keys.append((target, unit) if target else ("slots", str(slot)))
     if len(keys) != len(ranges):
         return
     plan = data.get("plan_id")
@@ -218,21 +237,26 @@ def _named_values(bridge, plan, values):
     for note, edits in by_note.items():
         for unit in edits:
             if (note, unit) not in keys or note == "slots":
-                return reject("No such ranged note and unit in this plan.", "notes", note, unit)
+                return reject("No independent range for this note and unit. Shared ranges take one value.", "notes", note, unit)
+    shared = {str(note) for note, _ in keys if isinstance(note, int)}
     for slot in other:
-        if ("slots", slot) not in keys:
-            return reject("Only non-note slots in this plan can be set by number.", "slots", slot)
+        if ("slots", slot) not in keys and slot not in shared:
+            return reject("Use slot numbers only for shared or non-note ranges.", "slots", slot)
     output, used = [], set()
     for note, unit in keys:
         if note == "slots":
             if unit not in other:
                 return reject("Missing a non-note slot.", "slots", unit)
             value = other[unit]
+        elif isinstance(note, int) and str(note) in other:
+            value = other[str(note)]
         elif unit in by_note.get(note, {}):
             value = by_note[note][unit]
         elif unit in values:
             value = values[unit]
             used.add(unit)
+        elif isinstance(note, int):
+            return reject("Missing the shared value or its unit default.", "slots", str(note))
         else:
             return reject("Missing the group value or a note override for this range.", "notes", note, unit)
         output.append(value)
@@ -302,11 +326,12 @@ def _note_command(i, op, scoped):
     snapshot = op["note_snapshot"]
     edits, slots = [], []
     relative = any("shift_ms" in e or "velocity_delta" in e for e in op["edits"])
-    for j, path, edit, target in _note_targets(op):
+    grouped = any(e.get("shared_ranges") for e in op["edits"])
+    for j, path, edit, target, span in _note_targets(op):
         if target and target[1:17] != snapshot[1:]:
             return _step_error(i, "STALE_NOTE", "edits", j, *path)
         for field, code in (("shift_ms_range", "s"), ("velocity_range", "v"), ("velocity_delta_range", "d")):
-            if field not in edit:
+            if not span or field not in edit:
                 continue
             if not scoped:
                 return _step_error(i, "SCOPE_REQUIRED", "edits", j, field,
@@ -315,7 +340,8 @@ def _note_command(i, op, scoped):
             if lo >= hi:
                 return _step_error(i, "INVALID_RANGE", "edits", j, field,
                                    reason="Supply a strictly increasing [min, max] pair.")
-            slots.append(f"{len(edits)+1:04x}{code}" + struct.pack(">dd", lo, hi).hex())
+            count = f"{span:04x}" if grouped else ""
+            slots.append(f"{len(edits)+1:04x}{count}{code}" + struct.pack(">dd", lo, hi).hex())
         # Two value bits, two presence bits, then insert and remove.
         flags = (edit.get("selected", False) + 2 * edit.get("muted", False)
                  + 4 * ("selected" in edit) + 8 * ("muted" in edit)
@@ -330,7 +356,7 @@ def _note_command(i, op, scoped):
     # An explicit non-hex token keeps older Actions from parsing a wider row as several edits.
     return (f"e,{op['item_ref']},{op['item_version']},notes,{snapshot},"
             + ("rel," if relative else "") + "".join(edits)
-            + (",vary," + "".join(slots) if slots else ""))
+            + (",vary," + ("g" if grouped else "") + "".join(slots) if slots else ""))
 
 
 def sample_fields(sample):

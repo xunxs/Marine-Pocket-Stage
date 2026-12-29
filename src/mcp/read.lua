@@ -83,6 +83,7 @@ local function fold(hash,value)
   return hash*33+255
 end
 local proof,pcm,briefRead,briefTitles
+local sharedReplyBytes=0
 local renderScanMs,replyLimit=300,512*1024
 -- A new take has no PPQ map to inspect at preview time. Only advertise
 -- and plan its audition if the host can supply the native creation grid.
@@ -168,6 +169,7 @@ local function read()
     result.features[#result.features+1]="midi.selected_notes"
     result.features[#result.features+1]="midi.relative_notes"
     result.features[#result.features+1]="midi.relative_velocity_trials"
+    result.features[#result.features+1]="midi.shared_ranges"
     result.features[#result.features+1]="midi.audition_replace"
     if newMidiGrid() then result.features[#result.features+1]="midi.audition_insert" end
     result.features[#result.features+1]="midi.millisecond_notes"
@@ -414,9 +416,11 @@ local function reply()
   if data.error and data.scope and (phase=="trial" or phase=="choose") then
     data.scope.fixed_note_results,data.scope.fixed_note_results_omitted=nil,nil
     for _,slot in ipairs(data.scope.ranges) do
-      if slot.note_ref then
-        slot.actual_shift_ms,slot.start_ppq,slot.end_ppq=nil,nil,nil
-        slot.actual_velocity,slot.actual_velocity_delta=nil,nil
+      for _,note in ipairs(slot.notes or {slot}) do
+        if note.note_ref then
+          note.actual_shift_ms,note.start_ppq,note.end_ppq=nil,nil,nil
+          note.actual_velocity,note.actual_velocity_delta=nil,nil
+        end
       end
     end
   end
@@ -471,6 +475,10 @@ local function reply()
 end
 local encoded,value=pcall(reply)
 if not encoded then value='{"error":"READ_FAILED"}'
+elseif sharedReplyBytes>0 and data.state=="previewed" and #value+sharedReplyBytes>replyLimit then
+  value=encode({error="RESULT_TOO_LARGE",state="rejected",writes_performed=0,
+    preview_only=phase~="verify",details={phase="render_preflight",resource="shared_note_results",
+      estimated_bytes=#value+sharedReplyBytes,limit=replyLimit}})
 elseif pcm and not data.error and (phase=="measure" or phase=="begin" or phase=="trial") then
   value=table.concat(pcm," ").."\n"..value
 elseif phase=="commit" and data.state=="file_ready" and data.window and data.window.targets then

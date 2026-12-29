@@ -128,6 +128,8 @@ def _error_next_step(data):
             if data.get("error") == "RESULT_TOO_LARGE":
                 hint = ("Inspect the FX control targets. Their indexed chains still share the regular lookup budget."
                         if details.get("resource") == "routes_or_fx" else
+                        "The complete shared note results must fit one reply. Reduce the number of trial targets."
+                        if details.get("resource") == "shared_note_results" else
                         "The full project evidence and review must fit one reply. A shorter window cannot reduce this scan.")
             elif data.get("error") in ("FX_OFFLINE", "FX_UNAVAILABLE"):
                 hint = "Check FX on details.track_number (0 = master), including containers. Restore availability before previewing again."
@@ -245,7 +247,11 @@ def _argument_error(name, args, err):
             path = list(err.absolute_path)
     reason = str(err.validator)
     value = err.instance
-    if err.validator == "additionalProperties" and name == PREVIEW:
+    if (name == PREVIEW and path[2:3] == ["edits"] and
+            (path[4:5] == ["shared_ranges"] or "shared_ranges" in err.schema_path)):
+        path = [*path[:4], "shared_ranges"]
+        reason = "Use shared_ranges=true with at least two note_refs and a range in this edit. Omit for independent notes."
+    elif err.validator == "additionalProperties" and name == PREVIEW:
         reason = "Unexpected field"
         for key in value:
             if key not in err.schema["properties"] and re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,23}", key):
