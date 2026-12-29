@@ -1,6 +1,6 @@
 """Small stdio client for an installed profile or isolated lab. No network or API key."""
 from collections.abc import Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import argparse
 import array
 import base64
@@ -11,6 +11,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+from typing import NamedTuple
 import uuid
 
 from mcp import ClientSession, StdioServerParameters
@@ -50,8 +51,22 @@ async def connect(profile=None, *, show_version=False):
 
 
 _PROJECT_HINT = ('Use the whole result of p = await read(client, "marine_project_get"). '
-                 'Replace p["project_ref"] with p as the third argument to read or pages '
+                 'Replace p["project_ref"] with p for read, pages or audition '
                  'so both project_ref and revision are available.')
+
+
+def _check_project(project):
+    if not isinstance(project, Mapping) or not all(
+        isinstance(value, str) and value.strip() for value in (project.get("project_ref"), project.get("revision"))
+    ):
+        raise ValueError(_PROJECT_HINT)
+
+
+def _result(reply):
+    data = reply.structuredContent
+    if reply.isError or not data or "error" in data:
+        raise RuntimeError(data or reply.content or "INVALID_RESPONSE")
+    return data
 
 
 async def read(client, name, project=None, **args):
@@ -65,16 +80,10 @@ async def read(client, name, project=None, **args):
     if "project_ref" in args or "revision" in args:
         raise ValueError("Omit project_ref= and revision=. " + _PROJECT_HINT)
     if name != "marine_project_get" or project is not None:
-        if not isinstance(project, Mapping) or not all(
-            isinstance(value, str) and value.strip() for value in (project.get("project_ref"), project.get("revision"))
-        ):
-            raise ValueError(_PROJECT_HINT)
+        _check_project(project)
     if name != "marine_project_get":
         args = dict(project_ref=project["project_ref"], **args)
-    reply = await client.call_tool(name, args)
-    data = reply.structuredContent
-    if reply.isError or not data or "error" in data:
-        raise RuntimeError(data or reply.content or "INVALID_RESPONSE")
+    data = _result(await client.call_tool(name, args))
     # Compact replies omit an unchanged project_ref. A valid cursor can span edits.
     ref = data.get("project_ref", None if args.get("full") else args.get("project_ref"))
     revision = data.get("revision")
@@ -102,6 +111,228 @@ async def pages(client, name, project=None, **args):
             raise RuntimeError("INVALID_RESPONSE", "Invalid or repeated next_cursor")
         args["cursor"] = cursor
         yield page
+
+
+class Clip(NamedTuple):
+    info: dict
+    wav: bytes
+
+
+def _window(render):
+    return tuple(render.get(k) for k in ("position", "track_ref", "start_ms", "duration_ms", "source")) + (
+        render.get("pre_roll_ms", 0),)
+
+
+async def audition(client, project, *, operations, scope):
+    """Preview a comparison. No approval, playback or submission until hear().
+
+    Pass the project from read(), the usual operations and scope.render.
+    Inspect a.preview, then await a.hear(values) or a.hear() for the
+    baseline or a fixed trial. Only a.select(number) chooses a version.
+    On interruption check a.status() on the original session, not a new plan.
+    """
+    _check_project(project)
+    if not isinstance(scope, Mapping) or not isinstance(scope.get("render"), Mapping):
+        raise ValueError("Supply scope.render for a comparison, or use listen for a single clip.")
+    target = dict(scope["render"])
+    delivery = scope.get("delivery", "compare_only")
+    project_ref, revision = project["project_ref"], project["revision"]
+    preview = _result(await client.call_tool("marine_changes_preview", dict(
+        project_ref=project_ref, observed_revision=revision, operations=operations, scope=scope, full=True)))
+    if preview.get("state") != "previewed" or not preview.get("plan_id"):
+        raise RuntimeError(preview)
+    if preview.get("project_ref") != project_ref or preview.get("revision") != revision or preview.get("revision_changed"):
+        raise RuntimeError("SNAPSHOT_CHANGED", preview)
+    trial = preview.get("scope") or {}
+    render = trial.get("render") or {}
+    if (preview.get("preview_only") is not True or preview.get("writes_performed") != 0 or preview.get("listen_once")
+            or trial.get("delivery") != delivery or _window(render) != _window(target)
+            or render.get("recipient", "local") != target.get("recipient", "local")):
+        raise RuntimeError("INVALID_RESPONSE", preview)
+    return _Audition(client, preview, render)
+
+
+class _Audition:
+    """One client, one plan and one key. REAPER owns authorization and round history."""
+    _pending = ("awaiting_confirmation", "running", "rendering")
+    _ready = ("authorized", "candidate")
+
+    def __init__(self, client, preview, render):
+        self._client, self.preview = client, preview
+        self._task = dict(plan_id=preview["plan_id"], idempotency_key=uuid.uuid4().hex)
+        self._project = preview["project_ref"]
+        self._render = render.copy()
+        self._delivery = preview["scope"]["delivery"]
+        self._fixed = preview["scope"].get("fixed_candidate") is True
+        self._last, self._busy, self._due = preview.copy(), False, 0
+
+    @property
+    def plan_id(self):
+        return self._task["plan_id"]
+
+    @property
+    def idempotency_key(self):
+        return self._task["idempotency_key"]
+
+    @contextmanager
+    def _exclusive(self):
+        if self._busy:
+            raise RuntimeError("Audition in progress on this client.")
+        self._busy = True
+        try:
+            yield
+        finally:
+            self._busy = False
+
+    def _proposal_refused(self, data, previous):
+        # Correctable input errors can occur before the host even consumes a key.
+        if "state" not in data:
+            return data.get("error") == "INVALID_ARGUMENTS" and data.get("path", [])[:1] == ["proposal"]
+        if (data["state"] != "rejected" or data.get("writes_performed") != 0
+                or any(data.get(k, v) != v for k, v in self._task.items())):
+            return False
+        return data.get("proposal_only") is True or (
+            data.get("task_state") == previous.get("state")
+            and data.get("completed_rounds", 0) == previous.get("round", 0))
+
+    async def _call(self, action=None, wait_ms=0):
+        # Mark the receipt unknown *before* a possibly cancelled call. A missing
+        # reply can only be resolved by status, never by a second submission.
+        previous, self._last = self._last, {}
+        if action is None:
+            reply = await self._client.call_tool("marine_changes_status", dict(
+                idempotency_key=self.idempotency_key, wait_ms=wait_ms, full=True))
+        else:
+            reply = await self._client.call_tool("marine_changes_apply", dict(self._task, **action, full=True))
+        data = reply.structuredContent or {}
+        if action and "proposal" in action and "error" in data and self._proposal_refused(data, previous):
+            self._last = previous
+        data = _result(reply)
+        state = data.get("state")
+        if (data.get("project_ref") != self._project or any(data.get(k) != v for k, v in self._task.items())
+                or state not in (*self._pending, *self._ready, "applied", "compared", "cancelled")
+                or state == "applied" and self._delivery != "apply_selected"):
+            raise RuntimeError("Check status with the original key.", data)
+        if state in self._ready:
+            scope = data.get("scope") or {}
+            render = scope.get("render") or {}
+            number = data.get("round", 0)
+            if (data.get("writes_performed") != 0 or type(number) is not int or number < 0
+                    or (state == "authorized") != (number == 0)
+                    or scope.get("delivery") != self._delivery or _window(render) != _window(self._render)
+                    or render.get("recipient") != self._render.get("recipient")):
+                raise RuntimeError("INVALID_RESPONSE", data)
+        delay = data.get("retry_after_ms", 250) if state in self._pending else 0
+        if type(delay) is not int or delay < 0:
+            raise RuntimeError("INVALID_RESPONSE", data)
+        self._due = asyncio.get_running_loop().time() + delay / 1000
+        self._last = data.copy()
+        return data
+
+    async def _backoff(self):
+        # Event loop timers can resume early by up to one clock tick.
+        now = asyncio.get_running_loop().time
+        while (remaining := self._due - now()) > 0:
+            await asyncio.sleep(remaining)
+
+    async def _finish(self, action, timeout):
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Use a finite, non-negative wait budget in seconds.")
+        now = asyncio.get_running_loop().time
+        data = self._last.copy()
+        if action is not None or data.get("state") not in self._pending:
+            data = await self._call(action)
+        end = now() + timeout
+        while data.get("state") in self._pending:
+            if end < self._due:
+                return data
+            await self._backoff()
+            wait_ms = min(10000, int((end - now()) * 1000))
+            if wait_ms <= 0:
+                return data
+            data = await self._call(wait_ms=wait_ms)
+        return data
+
+    async def _clip(self, number, paired):
+        reply = await self._client.call_tool("marine_audio_listen", dict(self._task, round=number))
+        info = _result(reply)
+        wav = [item.data for item in reply.content if item.type == "audio" and item.mimeType == "audio/wav"]
+        gain = info.get("monitor_gain_db")
+        if (info.get("project_ref") != self._project or info.get("plan_id") != self.plan_id
+                or info.get("idempotency_key", self.idempotency_key) != self.idempotency_key
+                or info.get("round") != number or info.get("paired_round") != paired
+                or _window(info) != _window(self._render) or len(wav) != 1 or not wav[0]
+                or type(gain) not in (int, float) or not math.isfinite(gain) or gain > 0):
+            raise RuntimeError("INVALID_RESPONSE", info)
+        try:
+            return Clip(info, base64.b64decode(wav[0], validate=True))
+        except ValueError as error:
+            raise RuntimeError("INVALID_RESPONSE", info) from error
+
+    async def hear(self, values=None, *, clips=None, timeout=150):
+        """Request a trial or listen again. Return (receipt, {round: Clip}).
+
+        With no values, start the baseline (or fixed trial), then only query
+        status on later calls. Choose clips='original', 'latest' or 'pair'
+        to fetch approved WAVs. timeout sets the budget for status polls only.
+        A pending receipt (e.g. timeout=0) can be followed by hear() or stop().
+        """
+        with self._exclusive():
+            if clips not in (None, "original", "latest", "pair"):
+                raise ValueError("Use original, latest, pair or omit clips.")
+            if clips and self._render.get("recipient") != "mcp_client":
+                raise ValueError("WAVs require explicit recipient=mcp_client and approval.")
+            state = self._last.get("state")
+            if clips == "pair" and values is None and not self._fixed and state in ("previewed", "authorized"):
+                raise ValueError("Supply trial values for a pair or use clips='original' to hear the baseline.")
+            action = {} if state == "previewed" else None
+            if values is not None:
+                if self._fixed:
+                    raise ValueError("This trial is fixed. Call hear() without values.")
+                if state not in ("previewed", *self._ready):
+                    raise RuntimeError("Check status before proposing another round.")
+                action = dict(proposal=dict(round=self._last.get("round", 0) + 1, values=values))
+            data = await self._finish(action, timeout)
+            if (values is not None and data["state"] == "candidate"
+                    and data["round"] != action["proposal"]["round"]):
+                self._last = {}
+                raise RuntimeError("Check the latest round with status().", data)
+            if not clips or data["state"] not in self._ready:
+                return data, {}
+            latest = data.get("round", 0)
+            if clips == "pair" and not latest:
+                raise ValueError("Only the original is available. Use clips='original' or propose values.")
+            rounds = (0, latest) if clips == "pair" else (0 if clips == "original" else latest,)
+            result = {n: await self._clip(n, latest) for n in rounds}
+            if clips == "pair" and result[0].info["monitor_gain_db"] != result[latest].info["monitor_gain_db"]:
+                raise RuntimeError("Mismatched monitor gain.")
+            return data, result
+
+    async def status(self):
+        """Read the original key without fetching audio or submitting any action."""
+        with self._exclusive():
+            if self._last.get("state") == "previewed":
+                raise ValueError("Only a preview exists. Inspect preview or request a trial with hear().")
+            await self._backoff()
+            return await self._call()
+
+    async def select(self, number, *, timeout=30):
+        """End the comparison. A positive choice writes only under apply_selected."""
+        with self._exclusive():
+            if (self._last.get("state") not in self._ready or type(number) is not int
+                    or not 0 <= number <= self._last.get("round", 0)):
+                raise ValueError("Check status and choose a completed round, or 0 for the original.")
+            data = await self._finish(dict(select_round=number), timeout)
+            if data["state"] in ("applied", "compared") and data.get("selected_round") != number:
+                raise RuntimeError("Check the actual selected round.", data)
+            return data
+
+    async def stop(self):
+        """Explicitly cancel, retaining the original host receipt."""
+        with self._exclusive():
+            if self._last.get("state") not in (*self._ready, *self._pending):
+                raise RuntimeError("Check status before stopping an active comparison.")
+            return await self._call(dict(stop=True))
 
 
 async def mix_demo(client, project, kick, master=False):
