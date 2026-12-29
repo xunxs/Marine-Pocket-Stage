@@ -608,25 +608,40 @@ PROPOSAL_VALUES = {"anyOf": [
 ]}
 
 WAIT_MS = {"type": "integer", "minimum": 0, "maximum": 10000}
+CLIP_FRAMES = 48 * LENGTH["maximum"]
+# A window may reach back a whole clip from a point after the last possible clip end.
+MAX_ANCHOR_SECONDS = (START["maximum"] + 2 * LENGTH["maximum"]) // 1000
+MAX_WAVE_BINS, WAVE_BINS = 256, 16
+WAVEFORM = fields([], {
+    "project_seconds": array({"type": "number", "minimum": -MAX_ANCHOR_SECONDS, "maximum": MAX_ANCHOR_SECONDS}, 16),
+    "offset_frames": {"type": "integer", "minimum": -CLIP_FRAMES, "maximum": CLIP_FRAMES, "default": 0},
+    "frames_per_bin": {"type": "integer", "minimum": 1, "maximum": CLIP_FRAMES},
+    "bins": {"type": "integer", "minimum": 1, "maximum": MAX_WAVE_BINS, "default": WAVE_BINS},
+    "include_wav": {"type": "boolean", "default": False},
+}, description="Approved mcp_client audio only. {} summarizes the clip instead of sending WAV. "
+               "Copy timeline project_seconds into an array for windows from each nearest frame + offset_frames. "
+               f"Default 48 frames/bin there, 1 for exact PCM16. Up to {MAX_WAVE_BINS} bins total. include_wav=true returns both.")
 REVIEW_TOOLS = [
     tool("marine_audio_listen", "Fetch a WAV from an active comparison. Optional wait_ms waits for rendering, never approval. "
          "For single listens use apply. "
          "Requires scope.render.recipient=mcp_client approved in REAPER. Round 0 is the baseline. "
          "Replay any completed round. For matching gain on round 0, set paired_round to the candidate number (default latest).", {
              "plan_id": PLAN, "idempotency_key": KEY, "round": {**ROUND, "minimum": 0}, "wait_ms": WAIT_MS,
-             "paired_round": {**ROUND, "minimum": 0}
+             "paired_round": {**ROUND, "minimum": 0}, "waveform": WAVEFORM,
          }, ["plan_id", "idempotency_key", "round"]),
     tool("marine_changes_apply", "Submit within 600s of preview. ASK has its own 120s deadline. Keep this client, plan and key. "
          "If a reply is lost, query marine_changes_status with the original key and match plan_id before continuing. "
          "Check marine_changes_status (optional wait_ms) for awaiting_confirmation, running (including plug-in loading) or rendering. "
          "When a rendering response includes retry_after_ms, wait at least that long before polling again. "
-         "For listen, follow next_step. Only apply can return its authorized WAV. File plans finish as exported. "
+         "For listen, follow next_step. Only apply can return its authorized WAV. Optional waveform only on a single shared listen. "
+         "File plans finish as exported. "
          "in_mix requires local approval even in AUTO. Keep the approved source for every round. "
          "With scope.ranges, include proposal round 1 on the first apply or submit it after authorization. "
          "pending_round means it is queued. Wait for candidate before choosing. "
          "Use the same idempotency_key and just one of proposal (ordered array or named note values), "
          "select_round (0 keeps original) or stop (cancelled with cancel_reason). Only REAPER users can enable auto-approval.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
+             "waveform": WAVEFORM,
              "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],
                           "properties": {"round": ROUND, "values": PROPOSAL_VALUES}}
          }, ["plan_id", "idempotency_key"], writes=True, maxProperties=4,

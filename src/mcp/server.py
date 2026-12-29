@@ -28,10 +28,11 @@ from marine_schema import (
     TIMELINE_DEFAULT, TRACKS_DEFAULT, VERSION, _AUDIO_ITEM_DETAILS, catalog_for, definition,
 )
 from marine_preview import (
-    InvalidText, _index_note_plan, _named_values, _note_read, _note_refusal, _source_receipt,
+    InvalidText, _index_note_plan, _named_values, _note_read, _note_refusal, _remember, _source_receipt,
     lane_spec, name_arg, packed, preview,
 )
 from marine_errors import _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
+from marine_waveform import waveform, waveform_error
 
 
 def paged(bridge, ref, args, command, limit, filter_key):
@@ -212,10 +213,22 @@ def midi_results(data, refs, view, offset, limit, cursor):
     return data
 
 
+_LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz", "source")
+_LISTEN_WINDOW = Draft202012Validator(definition("listen"))
+
+
+def _valid_listen_window(point):
+    window = {k: point[k] for k in LISTEN["properties"] if k in point}
+    return (_LISTEN_WINDOW.is_valid(window) and type(window["start_ms"]) is int
+            and type(window.get("pre_roll_ms", 0)) is int and window.get("pre_roll_ms", 0) <= window["start_ms"])
+
+
 def listen(bridge, args, *, single=False):
-    """Join bounded local pipe replies. Never forward file headers, metadata or paths."""
+    """Join bounded pipe replies. A successful clip returns (metadata, optional WAV)."""
     if "source" in args:
         return {"error": "INVALID_ARGUMENTS", "path": ["source"], "reason": "The approved plan fixes the source."}
+    if "waveform" in args and (error := waveform_error(args["waveform"])):
+        return error
     pcm = bytearray()
     n = int(args["round"])
     pair_with = args.get("paired_round")
@@ -235,6 +248,8 @@ def listen(bridge, args, *, single=False):
             binary = False
             data = bridge.query(f"clip {prefix} 0")
         if "error" in data:
+            if "pcm16" in data or "waveform" in data:
+                return {"error": "INVALID_RESPONSE"}
             if part and args.get("wait_ms") and data["error"] == "RENDER_PENDING":
                 return {"error": "INCOMPLETE_AUDIO"}  # a different render began midway
             return data
@@ -247,11 +262,13 @@ def listen(bridge, args, *, single=False):
                 data.get("sample_rate_hz") != 48000 or data.get("channels") != 2 or
                 type(gain) not in (int, float) or not math.isfinite(gain) or gain > 0):
             return {"error": "INVALID_RESPONSE"}
-        if binary:
+        if binary or "waveform" in args:
             pair = data.get("paired_round")
-            if (type(pair) is not int or not 0 <= pair <= ROUND["maximum"] or (n and pair != n) or
-                    (pair_with is not None and pair != pair_with) or
-                    not isinstance(payload, bytes) or data.pop("round", None) != n or
+            if (type(pair) is not int or not 0 <= pair <= ROUND["maximum"] or (n and pair != n)
+                    or (pair_with is not None and pair != pair_with)):
+                return {"error": "INVALID_RESPONSE"}
+        if binary:
+            if (not isinstance(payload, bytes) or data.pop("round", None) != n or
                     data.pop("offset_frames", None) != len(pcm)//4):
                 return {"error": "INVALID_RESPONSE"}
         else:
@@ -272,11 +289,20 @@ def listen(bridge, args, *, single=False):
             break
     else:
         return {"error": "INCOMPLETE_AUDIO"}
+    if "waveform" in args and (data.keys() - {*_LISTEN_POINT, "frames", "monitor_gain_db", "paired_round", "project_ref"}
+                               or not isinstance(data.get("project_ref"), str)
+                               or not re.fullmatch(PROJECT["pattern"], data["project_ref"])
+                               or not _valid_listen_window(data)):
+        return {"error": "INVALID_RESPONSE"}
+    data.update(round=n, plan_id=args["plan_id"], format="PCM16", sample_rate_hz=48000, channels=2)
+    if "waveform" in args:
+        data["waveform"] = waveform(pcm, data, args["waveform"])
+        if not args["waveform"].get("include_wav"):
+            return data, None
     stream = io.BytesIO()
     with wave.open(stream, "wb") as wav:
         wav.setparams((2, 2, 48000, 0, "NONE", ""))
         wav.writeframes(pcm)
-    data.update(round=n, plan_id=args["plan_id"], format="PCM16", sample_rate_hz=48000, channels=2)
     return data, types.AudioContent(type="audio", mimeType="audio/wav",
                                     data=base64.b64encode(stream.getvalue()).decode("ascii"))
 
@@ -403,16 +429,27 @@ def _project_request(bridge, args, full):
     return result
 
 
+def _listen_views(bridge):
+    return getattr(bridge, "__dict__", {}).get("_listen_views", {})
+
+
 def _review_request(bridge, name, args, full, deadline):
     apply = name == "marine_changes_apply"
     extra = set(args) - ({"plan_id", "idempotency_key"} if apply else {"idempotency_key"})
-    if extra and (not apply or len(extra) != 1 or not extra <= {"proposal", "select_round", "stop"}):
+    if extra and (not apply or len(extra) != 1 or not extra <= {"proposal", "select_round", "stop", "waveform"}):
         return {"error": "BAD_QUERY"}
     key = args["idempotency_key"]
     cmd = f"apply {args['plan_id']} {key}" if apply else f"status {key}"
+    if apply and not extra and (args["plan_id"], key) in _listen_views(bridge):
+        cmd = f"applylisten {args['plan_id']} {key}"
     if extra:
         task = f"{args['plan_id']} {key}"
-        if "proposal" in extra:
+        if "waveform" in extra:
+            if error := waveform_error(args["waveform"]):
+                return error
+            # The host must reject a non-sharing or editing plan before consuming its key.
+            cmd = f"applylisten {task}"
+        elif "proposal" in extra:
             p = args["proposal"]
             values = p["values"]
             if isinstance(values, dict):
@@ -438,6 +475,10 @@ def _review_request(bridge, name, args, full, deadline):
             data = {**data, "next_step": "Different plan. " + _RECOVER_PLAN}
     if data.get("idempotency_key", key) != key and not data.get("next_step"):
         data = {**data, "next_step": "Different key. " + _RECOVER_PLAN}
+    if (data.get("listen_once") is True and data.get("idempotency_key") == key
+            and data.get("state") in ("compared", "cancelled", "expired", "rejected")
+            and isinstance(data.get("plan_id"), str) and args.get("plan_id", data["plan_id"]) == data["plan_id"]):
+        _listen_views(bridge).pop((data["plan_id"], key), None)
     if "error" in data and "state" not in data:
         data["state"] = "unknown"
     if (extra and data.get("state") == "not_found" and data.get("error") == "UNKNOWN_REQUEST"
@@ -886,11 +927,10 @@ async def _wait_status(bridge, args, *, check_cancelled=None):
 _LOCAL_LISTEN = ("Metrics in audio.baseline. No WAV sent. Use 播放片段 in REAPER and 结束试听 when done, "
                  "or close with marine_changes_apply using the original plan_id, idempotency_key and select_round=0. "
                  "For levels alone, request recipient=metrics_only next time.")
-_CONTINUE_LISTEN = "Continue this listen with marine_changes_apply using only the same plan_id and idempotency_key."
+_CONTINUE_LISTEN = ("Continue this listen with marine_changes_apply using the same client, plan_id and idempotency_key. "
+                    "Pending waveform options are kept unless replaced.")
 _WAIT_MEASUREMENT = "REAPER will finish automatically. Check marine_changes_status with the original idempotency_key."
 _ASK_MEASUREMENT = "Await user approval in REAPER. Check marine_changes_status with the original idempotency_key."
-_LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz", "source")
-_LISTEN_WINDOW = Draft202012Validator(definition("listen"))
 
 
 def _measurement_reply(args, data):
@@ -903,7 +943,7 @@ def _measurement_reply(args, data):
             or not isinstance(plan, str) or not re.fullmatch(PLAN["pattern"], plan) or args.get("plan_id", plan) != plan
             or not isinstance(data.get("project_ref"), str) or not re.fullmatch(PROJECT["pattern"], data["project_ref"])
             or type(data.get("writes_performed")) is not int or data["writes_performed"] != 0
-            or "closed_now" in data or "pcm16" in data):
+            or "closed_now" in data or "pcm16" in data or "waveform" in data):
         return invalid
     if "error" in data or (data.get("state") == "cancelled" and data.get("cancel_reason") == "CLIENT_STOPPED"):
         if (data.get("state") not in ("rejected", "cancelled", "expired", "unknown")
@@ -921,11 +961,10 @@ def _measurement_reply(args, data):
             or audio.get("sample_rate_hz") != 48000 or audio.get("channels") != 2
             or audio.keys() - {*_LISTEN_POINT, "model", "baseline"}):
         return invalid
-    window = {k: audio[k] for k in LISTEN["properties"] if k in audio}
     baseline = audio.get("baseline")
-    if (not _LISTEN_WINDOW.is_valid(window) or window.get("pre_roll_ms", 0) > window["start_ms"]
+    if (not _valid_listen_window(audio)
             or not isinstance(baseline, dict) or baseline.get("valid") is not True
-            or baseline.get("state") not in ("measured", "silent") or baseline.get("frames") != 48*window["duration_ms"]
+            or baseline.get("state") not in ("measured", "silent") or baseline.get("frames") != 48*audio["duration_ms"]
             or baseline.keys() != {"valid", "state", "frames", "sample_peak_dbfs", "rms_dbfs", "lr_correlation"}):
         return invalid
     for field in ("sample_peak_dbfs", "rms_dbfs", "lr_correlation"):
@@ -955,6 +994,11 @@ async def _deliver_listen(bridge, args, data):
 
     def unknown(code="INVALID_RESPONSE"):
         return dict(state="unknown", error=code, plan_id=plan, idempotency_key=key, next_step=_RECOVER_PLAN)
+
+    # Keep the output projection only. A retry must still prove ownership and close at the host.
+    if ("waveform" in args and matches(data) and not metrics_only and "error" not in data
+            and data.get("state") in ("awaiting_confirmation", "rendering", "authorized")):
+        _remember(bridge, "_listen_views", (plan, key), args["waveform"])
 
     # Do not hold a pipe or an approval lock between reads. After a bounded
     # wait the normal plan, status, cancellation and expiry rules still apply.
@@ -1002,7 +1046,10 @@ async def _deliver_listen(bridge, args, data):
     if target.get("recipient") != "mcp_client":
         return unknown()
     await checkpoint_if_cancelled()
-    fetched = await asyncio.to_thread(listen, bridge, dict(plan_id=plan, idempotency_key=key, round=0), single=True)
+    view = _listen_views(bridge).get((plan, key))
+    if view is not None:
+        args = dict(args, waveform=view)
+    fetched = await asyncio.to_thread(listen, bridge, dict(args, round=0), single=True)
     if not isinstance(fetched, tuple):
         return unknown(fetched.get("error", "INVALID_RESPONSE"))
     meta, wav = fetched
@@ -1018,8 +1065,11 @@ async def _deliver_listen(bridge, args, data):
     if (closed.get("state") != "compared" or closed.get("writes_performed") != 0 or
             closed.get("selected_round") != 0 or closed.get("audio") != audio):
         return unknown()
+    _listen_views(bridge).pop((plan, key), None)
     if closed.pop("closed_now", False) is not True:
         return {**closed, "next_step": "Already closed. No cached WAV."}
+    if "waveform" in args:
+        closed = {**closed, "waveform": meta["waveform"]}
     return {**closed, "format": meta["format"], "frames": meta["frames"],
             "monitor_gain_db": meta["monitor_gain_db"]}, wav
 
@@ -1066,7 +1116,7 @@ async def run(profile, on_demand=False):
                 else:
                     data = await asyncio.to_thread(dispatch, name, arguments)
                     if (name == "marine_changes_apply" and data.get("listen_once") is True
-                            and "error" not in data and arguments.keys() <= {"plan_id", "idempotency_key", "full"}):
+                            and "error" not in data and arguments.keys() <= {"plan_id", "idempotency_key", "full", "waveform"}):
                         data = await _deliver_listen(bridge, arguments, data)
             except (ValueError, KeyError, TypeError, OverflowError):
                 data = {"error": "BAD_QUERY"}
@@ -1075,7 +1125,8 @@ async def run(profile, on_demand=False):
         audio = []
         if isinstance(data, tuple):
             data, clip = data
-            audio.append(clip)
+            if clip is not None:
+                audio.append(clip)
         return types.CallToolResult(
             isError="error" in data, structuredContent=data,
             content=[types.TextContent(type="text", text=json.dumps(data, ensure_ascii=False, separators=(",", ":"))), *audio])

@@ -139,6 +139,20 @@
 
 `listen` 单独使用，不与 `operations` 或 `scope` 混用。需要对比和试调时，仍可用上面的多轮接口。
 
+#### 用 MIDI 工程秒核对波形
+
+只有获准发送音频的 `recipient="mcp_client"` 才能查波形。单次试听给 `marine_changes_apply` 加 `waveform`，按轮比较给 `marine_audio_listen` 加同一字段。首次省略它照常取 WAV。传 `"waveform":{}` 只看整段 16 格摘要。需要同时保留 WAV 时，在对象中加 `"include_wav":true`。单次试听若尚在等待，同一客户端用原计划和原键继续时沿用上次的波形选项，也可显式更换。查状态不会领取音频，收尾后不能补领。
+
+例如从 [MIDI 详情](#核对-midi-源事件与工程时间)复制音符的 `project_seconds` 和 `project_end_seconds`，查看两个位置各自前 2 ms 至后 4 ms 的声音。把以下字段加到原计划、原键的请求中。
+
+```json
+{"waveform":{"project_seconds":[4.375,4.625],"offset_frames":-96,"frames_per_bin":48,"bins":6}}
+```
+
+- `project_seconds` 按输入顺序接收 1 至 16 个工程秒，不加显示偏移。每处从最近一帧 `anchor_frame` 加上 `offset_frames` 开始，正好半帧时取较晚一帧。默认每格 48 帧。指定 `frames_per_bin=1` 可逐帧读，所有位置合计最多 256 格。
+- 按 `waveform.columns` 读 `windows[].rows`。每格含起帧、不含末帧，`project_seconds` 对应实际起帧。双声道帧从片头 0 算起，`pre_roll_ms` 已裁掉。超出片段只给交集（`clipped`），完全不相交为 `outside` 且无行，不补零。
+- 核对 `position`、`track_ref` 和指定过的 `source`。左右声道的最小值、最大值和 RMS 均取自应用 `monitor_gain_db` 后的 PCM16，RMS 保留三位小数。峰值帧是各声道绝对值最大处的首帧，静音为 `null`。跨轮比较注意配对和增益。峰值、音符触发和插件延迟都不能单独确定实际起音。
+
 #### 掌机正在比较 A 和 B
 
 配套的 Windows 预览版支持按次选择来源。平常省略 `source` 即可。掌机正在播放未应用的 B 时，省略来源会得到 `DECK_COMPARE_ACTIVE`。向 `listen`、指定取音位置的 `scope.render` 或 `project.render` 加上以下一个字段即可，同遍分轨共用这次选择。

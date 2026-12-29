@@ -13,6 +13,8 @@ _RECOVER_PLAN = ("Do not replay. Query marine_changes_status with the original k
 
 
 ERROR_NEXT_STEPS = {
+    "WAVEFORM_REQUIRES_SHARED_LISTEN": "Use waveform on apply only for a single listen with recipient=mcp_client. "
+                                      "For an approved comparison add waveform to marine_audio_listen instead.",
     "NO_ACTIVE_MIDI_EDITOR": "Focus the intended MIDI editor in this project or supply item_ref or item_refs to read confirmed targets.",
     "MIDI_EDITOR_UNAVAILABLE": "Cannot verify this editor and its editable takes in the bound project. Check focus and active takes or give explicit item_refs.",
     "MIDI_EDITOR_LIMIT": f"More than {MAX_MIDI_ITEMS} editable takes. Use confirmed item_refs in groups of at most {MAX_MIDI_ITEMS}.",

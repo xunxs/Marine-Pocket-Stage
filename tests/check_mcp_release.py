@@ -41,7 +41,7 @@ def check(path, kind):
         assert b"MCP-qa-" not in v and b"MCP-lab-" not in v
     if kind == "AddOn":
         names = {"Read.lua", "Render.lua", "server.py", "setup_client.py", "bridge.py", "probe.py",
-                 "marine_schema.py", "marine_preview.py", "marine_errors.py",
+                 "marine_schema.py", "marine_preview.py", "marine_errors.py", "marine_waveform.py",
                  "requirements.txt", "Setup_MCP.cmd", "Check_MCP.cmd"}
         assert set(files) == {EXTENSION, BASE + SCRIPT, "MCP.txt", MCP + "MARINE_BUILD.json",
                               "LICENSE", "NOTICE.md"} | {MCP + n for n in names}

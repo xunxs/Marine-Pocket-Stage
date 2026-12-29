@@ -47,7 +47,7 @@ def packed(values):
     return ",".join(struct.pack(">d", v).hex() for v in values)
 
 
-# Per stdio binding. Keep only names and fingerprints, never events or approval state.
+# Per stdio binding. Keep names, fingerprints and output options, never events, audio or approval state.
 # No lookup grants authority. The host still verifies the original plan and every value.
 _index_lock = threading.Lock()
 
