@@ -549,7 +549,8 @@ TOOLS = [
     tool("marine_fx_list", f"track_refs (max {MAX_FX_TRACKS}) returns unpaged FX trees with aliases, GUID refs, offline and bypass. "
          "'master' is tree-only, read-only. installed={} searches local VST/VST3 without loading. "
          "Use plugin_ref with fx.add. fx_ref reads preset and parameters. search filters names before paging "
-         "(literal substring, ASCII case-insensitive). Verify names before using param_ref. "
+         "(literal substring, ASCII case-insensitive). A miss may return up to 8 suggestions (index, name) "
+         "and suggestion_total for adjacent word prefixes with exact numbers. Verify names before using param_ref. "
          "writable_enum needs value_display, full=true lists options. Stock sampler pages show slots, "
          "file evidence, key range and write limits. state=true adds stock FX observations "
          "including EQ band switches. Playback untested.", {

@@ -587,7 +587,10 @@ def _fx_request(bridge, ref, args, full, refs):
         # The view may change between pages. Only the instance and search affect membership.
         data = paged(bridge, ref, args, cmd + " {offset} {limit} {version}" + flags + latency, limit, cmd + term)
         if term and data.get("total") == 0:
-            data["next_step"] = "Try a shorter name or omit search. names_only=true lists exposed names without reading values."
+            data["next_step"] = (
+                "Search a suggested name or part of it without names_only. Verify the index and param_ref."
+                if data.get("suggestions") else
+                "Try a shorter name or omit search. names_only=true lists exposed names without reading values.")
         return data
     return bridge.query(f"fx {refs}{latency}", ref)
 

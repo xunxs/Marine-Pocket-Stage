@@ -393,11 +393,36 @@ local function parameter(t,n,k,readback)
   return row
 end
 
+-- Split at ASCII separators and number boundaries. Keep UTF-8 words intact.
+local function paramWords(text)
+  local words={}
+  for word in text:gsub("([0-9]+)"," %1 "):gmatch("[a-z0-9\128-\255]+") do
+    words[#words+1]=word
+  end
+  return words
+end
+local function adjacentPrefixes(query,text)
+  -- Reject unrelated labels without splitting them into words.
+  if not text:find(query[#query],1,true) or not text:find(query[1],1,true) then return false end
+  local words=paramWords(text)
+  for start=0,#words-#query do
+    for i,part in ipairs(query) do
+      local word=words[start+i]
+      if word~=part and (part:find("^[0-9]") or word:sub(1,#part)~=part) then break end
+      if i==#query then return true end
+    end
+  end
+end
+
 -- The optional native scan returns the same stamp and ordered indices as
 -- the Lua loop. Fall back for older hosts and names requiring redaction.
 local function scanParams(t,n,count,offset,limit,term,hash)
   if term then hash=fold(hash,term) end
   local page={}
+  local words=term and offset==0 and paramWords(term)
+  -- A single plain word would already be a literal hit.
+  local suggest=words and words[1] and words[1]~=term
+  local nativeMiss
   if r.MarineRead_ParamPage and limit<=64 and not (term and term:find("\0",1,true)) then
     local total,encoded=r.MarineRead_ParamPage(t,n.idx,count,offset,limit,term or "",
                                               string.format("%016x",hash),"")
@@ -410,21 +435,46 @@ local function scanParams(t,n,count,offset,limit,term,hash)
         page[#page+1]=k
       end
       requireThat(#page==math.max(0,math.min(limit,total-offset)),"SNAPSHOT_CHANGED")
-      return total,page,"f"..stamp
+      if total>0 or not suggest then return total,page,"f"..stamp end
+      -- The native scan exposes no labels. Only a miss can need another pass.
+      nativeMiss="f"..stamp
     end
   end
-  local total=0
+  local total,suggestions,found=0,array(),0
+  local deadline=result.sampled_at_host_seconds+.25
   for k=0,count-1 do
-    local _,name=r.TrackFX_GetParamName(t,n.idx,k,"")
+    -- Leave room for projection and encoding. Never report a partial total.
+    if suggest and k%32==0 and r.time_precise()>=deadline then
+      suggest=false
+      if nativeMiss then break end
+    end
+    local ok,name
+    if nativeMiss then
+      local read
+      read,ok,name=pcall(r.TrackFX_GetParamName,t,n.idx,k,"")
+      if not read or not ok or type(name)~="string" then return 0,page,nativeMiss end
+    else
+      ok,name=r.TrackFX_GetParamName(t,n.idx,k,"")
+      if not ok or not name then suggest=false end
+    end
     name=label(name)
-    if not term or name:lower():find(term,1,true) then
+    local lower=term and name:lower()
+    if not term or lower:find(term,1,true) then
+      if nativeMiss then error({error="SNAPSHOT_CHANGED"},0) end
+      suggest=false
       if total>=offset and #page<limit then page[#page+1]=k end
       local ok,key=r.TrackFX_GetParamIdent(t,n.idx,k,"")
       hash=fold(fold(fold(hash,tostring(k)),name),ok and key or "")
       total=total+1
+    elseif suggest and #name<=256 and adjacentPrefixes(words,lower) and safe(name) then
+      found=found+1
+      if found<=8 then suggestions[found]={index=k,name=name} end
     end
   end
-  return total,page,string.format("f%016x",hash)
+  if suggest and found>0 and r.time_precise()<deadline then
+    result.suggestions,result.suggestion_total=suggestions,found
+  end
+  return total,page,nativeMiss or string.format("f%016x",hash)
 end
 
 local tones=(function()
