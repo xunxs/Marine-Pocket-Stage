@@ -360,8 +360,13 @@ local function planEdit(spec)
       else
         check(stamp==snapshot,"STALE_NOTE")
         local slots,description=noteRanges(ranges,edits,relative and 54 or 36,snapshot)
-        local timing
-        expected,step.counts,step.briefEvent,timing,step.checkTiming=noteIO.edits(take,before,raw,edits,relative,slots)
+        local timing,chosen
+        expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots)
+        if noteImage and proposing then
+          -- Include every resolved image, even when the chosen value would
+          -- be a no-op. This stays private to the host and its worker.
+          noteImage=noteIO.fnv(fold(noteImage,string.pack("i8I8",chosen or 0,#expected)),expected)
+        end
         if slots and not proposing then
           summary=summary.."\n"..description.."\n按区间下限预检，实际值逐轮核验"
         end

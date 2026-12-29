@@ -316,7 +316,7 @@ local function edits(take,info,raw,data,relative,slots)
   local patch,added,switched={},{},{}
   local counts={notes_inserted=0,notes_updated=0,notes_removed=0}
   local summary=describe(info,data)
-  local timing,hash={},5381
+  local timing,hash,chosen={},5381,5381
   for index,e in ipairs(list) do
     local on,off=e.on,e.off
     if e.remove then
@@ -343,7 +343,8 @@ local function edits(take,info,raw,data,relative,slots)
         local proof
         a,actual,proof=shift(take,info,on.at,e.shift,length)
         timing[#timing+1]={pos=on.at,ms=e.shift,length=length,proof=proof}
-        if not e.offset then hash=fnv(hash,proof) end
+        if e.offset then chosen=fnv(chosen,proof)
+        else hash=fnv(hash,proof) end
       end
       local b=a+length
       -- An existing release may have rounded up at the visible edge.
@@ -428,7 +429,7 @@ local function edits(take,info,raw,data,relative,slots)
       check(proof==t.proof,"PLAN_CHANGED")
     end
   end
-  return expected,counts,brief,string.format("%016x",hash),checkTiming
+  return expected,counts,brief,string.format("%016x",hash),checkTiming,chosen
 end
 -- Build the expected CC image from independently enumerated source slots.
 -- A deletion owns the immediately attached Bezier record, never its neighbor.

@@ -1411,6 +1411,18 @@ elseif #steps==0 and not (checking and (#satisfiedRoutes>0 or #satisfiedGains>0 
 end
 -- Length-prefixed facts, not a whole-project revision. Keep this private.
 if monitor and monitor.note then table.insert(notes,1,monitor.note) end
+-- The plan binds ranges. A trial additionally binds its resolved timing and
+-- exact expected MIDI on the original, the renderer and the final selection.
+if noteImage and proposing then
+  local image=string.format("%016x",noteImage)
+  local original,stamp=expected:match("^(.-)_midi(%x+)$")
+  if op=="trial" and not renderCopy and not stamp then
+    proof=image
+  else
+    if image~=stamp then return reject("PLAN_CHANGED") end
+    expected=original
+  end
+end
 local evidence=table.concat(dependencies)
 if native and #evidence>=4096 then
   -- Same byte-for-byte proof without a Lua formatter call for every byte.

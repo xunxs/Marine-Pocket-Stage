@@ -137,7 +137,7 @@ struct Offline {
     ULONGLONG nextCheck=0,dialogSince=0;
     bool loading=false;
     unsigned frames=0,start=0,number=0,preRoll=0;
-    std::string position,track,reply,values,source;
+    std::string position,track,reply,values,source,midi;
     bool share=false;
     ULONGLONG deadlineAt=0;
 
@@ -287,9 +287,15 @@ struct Offline {
         try{
             if(!round && !open(p))return false;
             number=round;values=v;reply=result;
+            midi.clear();
+            if(round && reply.rfind("@midi ",0)==0){
+                if(reply.find('\n')!=22 || reply.find_first_not_of("0123456789abcdef",6)!=22)return false;
+                midi="_midi"+reply.substr(6,16);
+                reply.erase(0,23); // private evidence, never part of a client reply
+            }
             auto prefix=std::to_string(number);
             std::ofstream request(root/"next.tmp",std::ios::binary);
-            request<<session<<" 0 "<<(!output.empty() ? "commit " : round ? "trial " : "begin ")<<p.evidence<<" ";
+            request<<session<<" 0 "<<(!output.empty() ? "commit " : round ? "trial " : "begin ")<<p.evidence<<midi<<" ";
             if(round)request<<values<<" ";
             request<<p.ops;
             request.close();

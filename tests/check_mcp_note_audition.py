@@ -57,6 +57,15 @@ def plan(*ops, options=scope):
     return cmd, proof, json.loads(data)
 
 
+def propose(body):
+    head, result = query("trial " + body).split("\n", 1)
+    assert head.startswith("@midi ") and len(head) == 22
+    plan, rest = body.split(" ", 1)
+    pinned = plan + "_midi" + head[6:] + " " + rest
+    assert json.loads(query("trial " + pinned)) == json.loads(result)
+    return pinned, json.loads(result)
+
+
 def run():
     copy = setup_copy()
 
@@ -74,12 +83,14 @@ def run():
     assert render_copy(f"begin {proof} {cmd}").error == "PLAN_CHANGED"
     g.copy_muted = False
     trial = f"trial {proof} - {cmd}"
-    assert json.loads(query(trial))["state"] == "candidate"
+    pinned, candidate = propose(trial[6:])
+    assert candidate["state"] == "candidate"
     rejected(f"choose {proof} - {cmd}", "BAD_SCOPE")
     rejected(f"trial {proof} {server.packed([1])} {cmd}", "BAD_VALUES")
     rejected("batch " + cmd.replace(",notes,", ",bend,"), "UNSUPPORTED_RENDER_OPERATION")
     assert g.blocks == g.sets == 0
-    assert render_copy(trial).state == "applied"
+    assert render_copy(trial).error == "PLAN_CHANGED" and g.sets == 0
+    assert render_copy("trial " + pinned).state == "applied"
     assert g.physical() == packet(960, 2640, 120, 72) and g.blocks == g.sets == 1
     page = seed()
     # A changed stream with an unchanged revision and item chunk must still fail.
@@ -110,11 +121,17 @@ def run():
     for values, ppq in (([250, 87], 3000), ([-12.5, 60], 2616), ([0, 80], 2640)):
         page = seed()
         body = f"{proof} {server.packed(values)} {cmd}"
-        candidate = json.loads(query("trial " + body))
+        bare = body
+        body, candidate = propose(body)
         assert candidate["state"] == "candidate" and not g.blocks and not g.sets, candidate
         assert [s["value"] for s in candidate["scope"]["ranges"]] == values
         want = packet(960, ppq, 120, values[1])
         state = "already_satisfied" if values == [0, 80] else "applied"
+        rejected("choose " + bare, "PLAN_CHANGED")
+        if values[0] == 250:
+            changed = body.replace(server.packed(values), server.packed([249, 87]))
+            rejected("choose " + changed, "PLAN_CHANGED")
+            assert render_copy("trial " + changed).error == "PLAN_CHANGED" and g.sets == 0
         assert render_copy("trial " + body).state == state
         assert g.physical() == want
         seed()
@@ -124,7 +141,8 @@ def run():
     page = seed()
     cmd, proof, data = plan(patch(page, velocity_range=[80, 90]), options=write)
     assert len(data["scope"]["ranges"]) == 1 and "80, 90" in data["confirmation_text"]
-    trial = f"trial {proof} {server.packed([89])} {cmd}"
+    body, _ = propose(f"{proof} {server.packed([89])} {cmd}")
+    trial = "trial " + body
     assert render_copy(trial).state == "applied" and g.physical() == packet(960, 2640, 120, 89)
     print("MIDI ranges, original-valued boundaries, tempo crossing, proposal order and copy/choice equality OK")
 
@@ -136,7 +154,7 @@ def run():
     assert preview([patch(page, velocity_range=[72, 70])])["error"] == "INVALID_RANGE"
     assert server.preview(Capture(True), project, dict(operations=[request]))["error"] == "SCOPE_REQUIRED"
     cmd, proof, data = plan(patch(page, shift_ms=250, velocity_range=[1, 127]), rename, options=write)
-    body = f"{proof} {server.packed([86])} {cmd}"
+    body, _ = propose(f"{proof} {server.packed([86])} {cmd}")
     g.fault = "rename"
     failed = json.loads(query("choose " + body))
     assert failed["state"] == "rolled_back" and failed["restored_steps"] == [2, 1], failed

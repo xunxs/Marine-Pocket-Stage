@@ -19,7 +19,7 @@ static HWND reviewWindow,approveButton,clockLabel;
 static HANDLE clientProcess;
 #include "render_win.inc"
 #include "review_ui_win.inc"
-struct Round { std::string values,reply,audio; };
+struct Round { std::string values,reply,audio,midi; };
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
@@ -102,7 +102,7 @@ static bool stillValid(){
 static void candidate(Plan &p,const std::string &trial,const std::string &values){
     auto round=task.rounds.size()+1;
     p.result=extend(trial,"\"round\":"+std::to_string(round));
-    task.rounds.push_back({values,linked(waiting,p),audition.summary});
+    task.rounds.push_back({values,linked(waiting,p),audition.summary,offline.midi});
     audition.stop();
     if(!audition.candidate.empty()){
         auto b=GetDlgItem(reviewWindow,5);
@@ -163,7 +163,7 @@ static bool currentAudio(){
     const auto phase=file ? "commit " : offline.number ? "trial " : "begin ";
     const auto expected=file ? R"("state":"file_ready")" :
                      offline.number ? R"("state":"candidate")" : R"("state":"authorized")";
-    auto checked=invokeLua(phase+p.evidence+" "+(offline.number ? offline.values+" " : "")+p.ops);
+    auto checked=invokeLua(phase+p.evidence+offline.midi+" "+(offline.number ? offline.values+" " : "")+p.ops);
     if(!stillValid())return false;
     if(checked.find(expected)==checked.npos){
         cancel(file && checked.find(R"("error":"OUTPUT_EXISTS")")!=checked.npos ?
@@ -492,11 +492,22 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         cancel("RACK_OUTPUT_UNAVAILABLE","rejected");
         return linked(id,p);
     }
-    auto trial=invokeLua("trial "+p.evidence+" "+values+" "+p.ops);
+    auto evidence=p.evidence;
+    if(select)evidence+=task.rounds[round-1].midi;
+    auto trial=invokeLua("trial "+evidence+" "+values+" "+p.ops);
     if(!stillValid())return linked(id,p);
     if(trial.find("\"state\":\"candidate\"")==std::string::npos){
-        if(trial.find("\"error\":\"SCOPE_EXCEEDED\"")!=std::string::npos ||
-           trial.find("\"error\":\"BAD_VALUES\"")!=std::string::npos)return trial;
+        if(!select && (trial.find(R"("error":"SCOPE_EXCEEDED")")!=trial.npos ||
+                       trial.find(R"("error":"BAD_VALUES")")!=trial.npos))return trial;
+        if(!select && (trial.find(R"("error":"MIDI_RESOLUTION")")!=trial.npos ||
+                       trial.find(R"("error":"NOTE_OVERLAP")")!=trial.npos)){
+            // A value inside an approved interval can still hit a neighbour
+            // or round to no motion. Keep prior rounds only on a fresh source.
+            auto checked=invokeLua("begin "+p.evidence+" "+p.ops);
+            if(!stillValid())return linked(id,p);
+            if(checked.find(R"("state":"authorized")")!=checked.npos)return trial;
+            trial=std::move(checked);
+        }
         p.result=trial;
         dismiss();
     }else if(!select){
@@ -510,7 +521,7 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         if(!write && offline.process)trial=extend(trial,audio);
         dismiss(); // consume before entering the existing transaction
         if(write){
-            p.result=invokeLua("choose "+p.evidence+" "+values+" "+p.ops);
+            p.result=invokeLua("choose "+evidence+" "+values+" "+p.ops);
             if(p.result.find("\"state\":")==std::string::npos)p.result=failure("COMPLETION_UNVERIFIED","unknown");
         }else{
             const std::string candidate=R"("state":"candidate")";

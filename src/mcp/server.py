@@ -1282,7 +1282,8 @@ _RECOVER_PLAN = ("Do not replay. Query marine_changes_status with the original k
 def _proposal_refusal(bridge, data, plan, key):
     """One refused proposal need not terminate the host's active task."""
     if (data.get("state") != "rejected" or data.get("writes_performed") != 0 or
-            data.get("error") not in ("SCOPE_EXCEEDED", "BAD_VALUES", "ROUND_SEQUENCE", "ROUND_CONFLICT", "ROUND_LIMIT")):
+            data.get("error") not in ("SCOPE_EXCEEDED", "BAD_VALUES", "ROUND_SEQUENCE", "ROUND_CONFLICT", "ROUND_LIMIT",
+                                      "MIDI_RESOLUTION", "NOTE_OVERLAP")):
         return data
     # Only the host can tell how many proposals actually completed. The
     # requested round may be a duplicate, a jump or already past the limit.
@@ -1306,7 +1307,9 @@ def _proposal_refusal(bridge, data, plan, key):
     if done < limit:
         result["next_round"] = done+1
         options = f"Propose valid values for round {done+1}, select an available round (0 keeps the baseline) or stop."
-    result["next_step"] = "Keep the original client, plan and key. " + options
+    reason = {"MIDI_RESOLUTION": "The shift must move at least one source pulse. ",
+              "NOTE_OVERLAP": "Avoid overlapping notes of the same pitch on the same channel. "}.get(data["error"], "")
+    result["next_step"] = reason + "Keep the original client, plan and key. " + options
     return result
 
 
@@ -2197,7 +2200,7 @@ def _preview_guidance(data, args):
         index = data.get("operation_index")
         if isinstance(index, int) and 1 <= index <= len(args.get("operations", ())):
             op = args["operations"][index-1]
-            if op.get("op") == "item.edit_notes" and any("shift_ms" in edit for edit in op["edits"]):
+            if op.get("op") == "item.edit_notes" and any("shift_ms" in edit or "shift_ms_range" in edit for edit in op["edits"]):
                 hint = ("Check the source PPQ grid. A nonzero shift_ms must move at least one source pulse. "
                         "Explicit tick and duration must be exactly representable." if data["error"] == "MIDI_RESOLUTION"
                         else "Check both note endpoints against the item bounds. By default shift_ms keeps the source PPQ length.")

@@ -35,7 +35,8 @@ local function encode(x)
   end
   for k,v in pairs(x) do
     local text=encode(v)
-    if ((x.time_ms and x.shape) or x.curve_id) and type(v)=="number" and tonumber(text)~=v then
+    if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms)
+      and type(v)=="number" and tonumber(text)~=v then
       text=string.format("%.17g",v)
     end
     parts[#parts+1]=encode(k)..":"..text
@@ -427,7 +428,7 @@ local function reply()
   if trimEnvelopes then
     -- The key is not known at preview. Reserve its maximum only to choose a
     -- smaller representation. Never refuse a short key on that estimate.
-    local extra=proof and (#proof+2+#data.confirmation_text) or (phase=="commit" and 135 or 0)
+    local extra=proof and (#proof+2+#(data.confirmation_text or "")) or (phase=="commit" and 135 or 0)
     if #body+extra>512*1024 then
       compactJSON=true
       body=encode(data)
@@ -453,6 +454,8 @@ elseif phase=="commit" and data.state=="file_ready" and data.window and data.win
   local head={"@stems",w.start_ms*48,w.duration_ms*48}
   for _,target in ipairs(w.targets) do head[#head+1]=math.tointeger(target.track_number or 0) end
   value=table.concat(head," ").."\n"..value
+elseif proof and phase=="trial" and data.state=="candidate" then
+  value="@midi "..proof.."\n"..value
 elseif proof and data.state=="previewed" then
   local bytes=#proof+2+#value+#data.confirmation_text
   if bytes>replyLimit and data.window and (data.window.targets or (data.window.position and data.window.position~="pre_fx")) then
