@@ -121,6 +121,11 @@ def changes():
         assert rejected["details"] == dict(selection_only_changed=True, content_changed=False,
                                            compared="item_at_refusal"), rejected
         assert "_note_check" not in rejected and g.sets == g.blocks == 0
+        extra = dict(op="item.edit", item_ref=item[:-1]+"4", item_version="0"*16, muted=True)
+        batch = dict(args, operations=[op, extra])
+        refused = server.invoke(host, server.PREVIEW, batch)
+        assert refused["operation_index"] == 1 and refused["error"] == "ITEM_CHANGED"
+        assert "view=selected_notes" in server._preview_guidance(refused, batch)["next_step"]
     later = server.invoke(host, TIMELINE, timeline)
     mixed = operation(later, op["edits"][0])
     refused = server.invoke(host, server.PREVIEW, dict(args, operations=[mixed]))

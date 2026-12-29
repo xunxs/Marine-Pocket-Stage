@@ -139,10 +139,11 @@ local function sourceTiming(take,step,tail,verify)
   end
   local hash,ends=5381,{}
   local function endpoint(ms,tick)
-    local time=step.start+ms/1000
+    local mapped=ppq(tick)
+    local time=ms and step.start+ms/1000 or seconds(mapped)
     local pos=r.MIDI_GetPPQPosFromProjTime(take,time)
     check(type(pos)=="number" and pos>=-1e-5 and pos<=0x7fffffff and
-      math.abs(pos-ppq(tick))<1e-5 and math.abs(seconds(pos)-time)<1e-8,"MIDI_UNAVAILABLE")
+      math.abs(pos-mapped)<1e-5 and math.abs(seconds(pos)-time)<1e-8,"MIDI_UNAVAILABLE")
     -- Compare against the half pulse in project time, as for shift_ms.
     local lower=math.floor(pos)
     local mid=seconds(lower+.5)
@@ -172,7 +173,13 @@ local function sourceTiming(take,step,tail,verify)
       end
     else
       local finish=ppq(n.finish)
-      a,b=math.floor(ppq(n.pos)+.5),math.floor(finish+.5)
+      -- Adjacent ms and tick endpoints may represent the same half pulse.
+      -- Resolve them with one tie rule. Retain the tick-only wire's rounding.
+      if step.timed then
+        a,b=endpoint(nil,n.pos),endpoint(nil,n.finish)
+      else
+        a,b=math.floor(ppq(n.pos)+.5),math.floor(finish+.5)
+      end
       -- Preserve the legacy source-end convention for tick requests.
       if tail and n.finish==step.lengthTicks and math.abs(tail-finish)<=.50001 then b=tail end
       if scope then hash=noteIO.fnv(hash,string.pack("dd",seconds(a),seconds(b))) end

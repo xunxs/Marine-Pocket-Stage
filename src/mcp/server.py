@@ -2449,14 +2449,18 @@ def _preview_guidance(data, args):
                         else "Check both note endpoints against the item bounds. By default shift_ms keeps the source PPQ length.")
                 return {**data, "next_step": hint}
     if data["error"] == "ITEM_CHANGED":
-        tags = {op["op"] for op in args.get("operations", ()) if "item_version" in op}
-        if tags == {"item.edit_notes"}:
+        index, ops = data.get("operation_index"), args.get("operations", ())
+        if type(index) is int and 1 <= index <= len(ops):
+            ops = [ops[index - 1]]
+        tags = {op["op"] for op in ops if "item_version" in op}
+        if tags == {"item.edit_notes"} or "selection_only_changed" in (data.get("details") or {}):
             return {**data, "next_step": ERROR_NEXT_STEPS["STALE_NOTE"]}
         if tags == {"item.edit_pitch_bend"}:
             return {**data, "next_step": ERROR_NEXT_STEPS["STALE_BEND"]}
         if tags & {"item.edit_notes", "item.edit_pitch_bend"}:
             return {**data, "next_step": "Refresh item_version for each affected item_ref with marine_timeline_get. "
-                    "For events read view=notes with note_refs=true or view=pitch_bend, including fresh snapshots and refs."}
+                    "For selections use view=selected_notes. Otherwise use view=notes with note_refs=true or "
+                    "view=pitch_bend. Check the original subset before using fresh snapshots and refs."}
     if path[:1] in (["scope"], ["listen"]):
         key = path[0]
     elif len(path) > 1 and path[0] == "operations" and isinstance(path[1], int):

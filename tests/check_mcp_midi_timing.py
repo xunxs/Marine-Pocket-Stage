@@ -180,7 +180,26 @@ def audition():
     print("Handover, dormant pool, changed selection/raw bytes, map drift, rollback and automation protection OK")
 
 
+def touching_notes():
+    # 123.4375 ms at 120 BPM equals 237/960 QN, or 118.5 source pulses at 480.
+    return ((ms(0, 123.4375), tick(237, 240)), (tick(0, 237), ms(123.4375, 125)),
+            (ms(0, 123.4375), ms(123.4375, 125)))
+
+
 def grids():
+    worker = setup_copy()
+    for notes in touching_notes():
+        page = seed(480, start=10)
+        cmd, proof, _ = plan(replace(page, *notes), options=write)
+        body, _ = propose(f"{proof} - {cmd}")
+        assert worker(project[2:] + " 0 trial " + body, lua.table(controls=lua.table())).state == "applied"
+        rendered = g.physical()
+        assert g.it.notes[1][4] == g.it.notes[2][3] == 119
+        seed(480, start=10)
+        assert json.loads(query("choose " + body))["state"] == "applied" and g.physical() == rendered
+        page = seed(480, start=10)
+        commit, _ = prepare(wire(replace(page, *notes)))
+        assert json.loads(query(commit))["state"] == "applied" and g.physical() == rendered
     for ppq in (480, 960, 3840):
         for delta, expect in ((-1e-6, 0), (0, 1), (1e-6, 1)):
             page = seed(ppq, start=10)
@@ -290,6 +309,12 @@ def new_sources():
         assert ex["note_index"] == 1 and (ex["start_ppq"], ex["end_ppq"]) == (a, b)
         assert isclose(ex["actual_start_ms"], a*500/ppq)
         assert isclose(ex["actual_duration_ms"], (1.25025+b/ppq-2- (.625125+a/(2*ppq)))*1000)
+    for notes in touching_notes():
+        g.empty(480)
+        commit, _ = prepare(wire(insert(*notes)))
+        assert json.loads(query(commit))["state"] == "applied"
+        assert g.physical() == stream((0, 0, "933c46"), (119, 0, "833c00"), (119, 0, "933c46"),
+                                      (239, 0, "833c00"), (2880, 0, "b07b00"))
     for clip in (insert(ms()), insert(tick()), insert(ms(), start_tick=960, length_ticks=5760),
                  insert(tick(), start_tick=960, length_ticks=5760)):
         g.empty(960)
