@@ -302,6 +302,9 @@ def check_conflicts():
         end""")
     assert h.call(item_ref=A) == {"error": "SNAPSHOT_CHANGED"}
     h.lua.execute("reset()")
+    h.lua.execute("inject=function() items[1].chunk='different item contents' end")
+    assert h.call(item_ref=A) == {"error": "SNAPSHOT_CHANGED"}
+    h.lua.execute("reset()")
     print("No IPC on invalid targets. Binding, session, cursor, source, editor, take and selection drift guarded")
 
 

@@ -351,7 +351,7 @@ if op=="timeline" then
                 and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
               local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
               requireThat(ok and current==guid and selectedIndices(take,info.note_count,checkTime)==indices
-                and noteIO.read(take)==raw,"SNAPSHOT_CHANGED")
+                and noteIO.read(take)==raw and itemVersion(it)==info.item_version,"SNAPSHOT_CHANGED")
             end
           end
         end
