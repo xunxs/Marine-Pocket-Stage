@@ -35,7 +35,7 @@ local function encode(x)
   end
   for k,v in pairs(x) do
     local text=encode(v)
-    if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms)
+    if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms)
       and type(v)=="number" and tonumber(text)~=v then
       text=string.format("%.17g",v)
     end
@@ -159,6 +159,10 @@ local function read()
     result.features[#result.features+1]="midi.audition_notes"
     result.features[#result.features+1]="midi.selected_notes"
     result.features[#result.features+1]="midi.relative_notes"
+    result.features[#result.features+1]="midi.relative_velocity_trials"
+    result.features[#result.features+1]="midi.audition_replace"
+    result.features[#result.features+1]="midi.millisecond_notes"
+    result.features[#result.features+1]="scope.first_proposal"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
     result.track_count=count
     result.playing=(state&1)~=0

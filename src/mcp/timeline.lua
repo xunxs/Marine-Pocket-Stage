@@ -99,7 +99,7 @@ local function itemInfo(it,timed,guard)
       if not qn and duration>0 then row.source_length_ms=duration*1000 end
     end
   end
-  return row,#chunk,controls
+  return row,#chunk,controls,chunk
 end
 -- Channel mode (120..127), pitch bend and aftertouch are not CC lanes.
 local function eachCC(take,info,visit,guard)
@@ -278,7 +278,7 @@ if op=="timeline" then
       requireThat(take,"NO_ACTIVE_TAKE")
       requireThat(r.TakeIsMIDI(take),"NOT_MIDI")
     end
-    local info=itemInfo(it,timed,guard)
+    local info,_,_,chunk=itemInfo(it,timed,guard)
     requireThat(info.kind=="midi","NOT_MIDI")
     if guard then
       guard()
@@ -341,7 +341,9 @@ if op=="timeline" then
           if not filtered then total=info.note_count end
         end
         if expand then
+          source=source or {noteIO.capture(take,info,false,guard)}
           local raw,guid=noteIO.references(take,info,out,guard,source)
+          info._note_stamp=noteIO.evidence(info,chunk,source)
           snapshot=info.note_snapshot
           if selection then
             snapshot=snapshot..indices

@@ -9,6 +9,7 @@ import json
 import math
 import re
 import struct
+import threading
 import time
 from pathlib import Path
 
@@ -446,7 +447,7 @@ TOOLS = [
     tool("marine_timeline_get", "Page items by track, markers/regions, tempo or MIDI by item_ref. Item times in ms. "
          "For selected MIDI notes use view=selected_notes alone with project_ref. Reads editable takes in the "
          "active MIDI editor, active first. Or specify item_ref or item_refs independently of the editor. "
-         "Includes project timing, item.note_snapshot and note_ref unless ambiguous. Check total for empty selections. "
+         "Check total for empty selections. Single item_ref returns notes, editor or item_refs returns results[].notes. "
          f"Notes or cc also accept item_refs (1–{MAX_MIDI_ITEMS}) instead. Ordered results share limit round-robin. "
          "Check failed_count and each item/offset/total or item_ref/reason. Continue the same list with next_cursor. "
          "full=true adds audio source timing, rate, preserve_pitch, fades and stretch marker count. "
@@ -461,8 +462,9 @@ TOOLS = [
              "item_refs": {**array(DEFS["item"], MAX_DIGEST_ITEMS), "uniqueItems": True},
              "channel": {"type": "integer", "minimum": 1, "maximum": 16},
              **{k: {"type": "integer", "minimum": -(2**53-1), "maximum": 2**53-1} for k in ("start_ppq", "end_ppq")},
-             "note_refs": {"type": "boolean", "description": "Optional for notes, always true for selected_notes. Include item.note_snapshot, note_ref "
-                           "when unambiguous, exact PPQ endpoints, channel, selection and mute for item.edit_notes."},
+             "note_refs": {"type": "boolean", "description": "Compact notes: tick, duration, pitch, velocity. Channel 1 and muted=false may be absent. "
+                           "True (automatic for selected_notes) adds channel, muted, selected, start_ppq, end_ppq, "
+                           "item.note_snapshot and note_ref. ambiguous=true has no note_ref. Changing note selection invalidates refs."},
              "track_ref": TRACK, "item_ref": DEFS["item"],
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
@@ -556,6 +558,21 @@ LIGHT_PREVIEW = tool(PREVIEW,
                              "properties": {"op": {"enum": list(OPERATIONS)}}}, RENAMES, 0),
     }, ["project_ref"], **PLAN_FORM)
 
+TRIAL_UNITS = {"shift_ms": NOTE_SHIFT, "velocity": NOTE_FIELDS["velocity"],
+               "velocity_delta": {"type": "integer", "minimum": -126, "maximum": 126}}
+PROPOSAL_VALUES = {"anyOf": [
+    array({"type": "number"}, BATCH),
+    fields([], {**TRIAL_UNITS,
+                "notes": {"type": "object", "minProperties": 1, "maxProperties": BATCH,
+                          "propertyNames": NOTE_EDIT["properties"]["note_ref"],
+                          "additionalProperties": fields([], TRIAL_UNITS, minProperties=1)},
+                "slots": {"type": "object", "minProperties": 1, "maxProperties": BATCH,
+                          "propertyNames": {"pattern": "^[1-9][0-9]?$"},
+                          "additionalProperties": {"type": "number"}}},
+           minProperties=1, description="Set each ranged note unit once for the group. notes[note_ref] overrides it. "
+                                        "Use slots by 1-based number for non-note ranges in mixed plans.")
+]}
+
 REVIEW_TOOLS = [
     tool("marine_audio_listen", "Fetch a WAV from an active comparison. For single listens use apply. "
          "Requires scope.render.recipient=mcp_client approved in REAPER. Round 0 is the baseline, "
@@ -572,8 +589,7 @@ REVIEW_TOOLS = [
          "values in range order), select_round (0 keeps original) or stop (cancel). Only REAPER users can enable auto-approval.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
              "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],
-                          "properties": {"round": ROUND, "values": {"type": "array", "minItems": 1,
-                                         "maxItems": BATCH, "items": {"type": "number"}}}}
+                          "properties": {"round": ROUND, "values": PROPOSAL_VALUES}}
          }, ["plan_id", "idempotency_key"], writes=True, maxProperties=4,
          **{"if": {"required": ["full"]}, "else": {"maxProperties": 3}}),
     tool("marine_changes_status", "Look up the original key in this project binding. Match plan_id before claiming success. "
@@ -803,6 +819,140 @@ def midi_results(data, refs, view, offset, limit, cursor):
 
 def packed(values):
     return ",".join(struct.pack(">d", v).hex() for v in values)
+
+
+# Per stdio binding. Keep only names and fingerprints, never events or approval state.
+# No lookup grants authority. The host still verifies the original plan and every value.
+_index_lock = threading.Lock()
+
+
+def _remember(bridge, table, key, value):
+    if not hasattr(bridge, "__dict__"):
+        return
+    with _index_lock:
+        entries = vars(bridge).setdefault(table, {})
+        entries.pop(key, None)
+        entries[key] = value
+        if len(entries) > 320:  # 64 pending previews plus 256 requests
+            del entries[next(iter(entries))]
+
+
+def _note_read(bridge, data):
+    def observe(page):
+        item = page.get("item", {})
+        if "_note_stamp" not in item:
+            return page
+        item = dict(item)
+        stamp = item.pop("_note_stamp")
+        if isinstance(stamp, str) and re.fullmatch("[a-f0-9]{32}", stamp):
+            key = (item["item_ref"], item["note_snapshot"])
+            _remember(bridge, "_note_stamps", key, (item["item_version"], stamp))
+        return {**page, "item": item}
+
+    if "results" in data:
+        return {**data, "results": [observe(page) for page in data["results"]]}
+    return observe(data)
+
+
+def _note_refusal(bridge, data, args):
+    """Compare facts from the failing action, never a later query of a moving target."""
+    stamps = getattr(bridge, "_note_stamps", {})
+    proof = data.get("_note_check")
+    if proof:
+        data = dict(data)
+        del data["_note_check"]
+        original = stamps.get((data.get("item_ref"), proof["snapshot"]))
+        if not original or original[0] != proof["version"]:
+            return data
+        before, after = original[1], proof["stamp"]
+    elif data.get("error") == "STALE_NOTE" and (data.get("path") or [])[-1:] == ["note_ref"]:
+        # A client mixed two generations. This comparison covers those two reads only.
+        _, i, _, j, _ = data["path"]
+        op = args["operations"][i]
+        target = op["edits"][j]["note_ref"]
+        original = stamps.get((op["item_ref"], "m" + target[1:17]))
+        other = stamps.get((op["item_ref"], op["note_snapshot"]))
+        if not original or not other or other[0] != op["item_version"]:
+            return data
+        before, after = original[1], other[1]
+    else:
+        return data
+    if before == after or data.get("state") != "rejected" or data.get("writes_performed") != 0:
+        return data
+    same = before[:16] == after[:16]
+    return {**data, "details": {**(data.get("details") or {}), "selection_only_changed": same,
+                               "content_changed": not same, "compared": "item_at_refusal" if proof else "two_reads"}}
+
+
+def _index_note_plan(bridge, args, data):
+    """Only index a one-to-one match between the submitted edits and the preview."""
+    plan = data.get("plan_id")
+    ranges = (data.get("scope") or {}).get("ranges")
+    if (not ranges or data.get("state") != "previewed" or data.get("writes_performed") != 0
+            or not isinstance(plan, str) or not re.fullmatch(PLAN["pattern"], plan)
+            or data.get("project_ref") != args["project_ref"]):
+        return
+    expected = []
+    for i, op in enumerate(args["operations"], 1):
+        if op["op"] == "item.edit_notes":
+            for j, edit in enumerate(op["edits"], 1):
+                for unit in TRIAL_UNITS:
+                    if unit + "_range" in edit:
+                        expected.append((i, j, edit["note_ref"], unit, *edit[unit + "_range"]))
+        elif "delta_db_range" in op:
+            expected.append((i, None, None, "delta_db", *op["delta_db_range"]))
+        elif "range_normalized" in op:
+            expected.append((i, None, None, "normalized", *op["range_normalized"]))
+    if not any(row[2] for row in expected) or len(expected) != len(ranges) or len(ranges) > BATCH:
+        return
+    fields = ("operation_index", "edit_index", "note_ref", "unit", "min", "max")
+    for slot, (row, spec) in enumerate(zip(ranges, expected), 1):
+        if not isinstance(row, dict) or row.get("slot") != slot or tuple(row.get(k) for k in fields) != spec:
+            return
+    keys = tuple((row[2], row[3]) if row[2] else ("slots", str(i)) for i, row in enumerate(expected, 1))
+    if len(set(keys)) == len(keys):
+        _remember(bridge, "_note_plans", plan, keys)
+
+
+def _named_values(bridge, plan, values):
+    """A default is scoped to its own unit. No truncation, inference or silent unused keys."""
+    keys = getattr(bridge, "_note_plans", {}).get(plan)
+
+    def reject(reason, *path):
+        return {"error": "BAD_VALUES", "state": "rejected", "writes_performed": 0, "proposal_only": True,
+                "path": ["proposal", "values", *path], "reason": reason,
+                "next_step": "This proposal was not sent. Use this client's note preview or supply the array "
+                             "in scope.ranges order. Keep the plan and original key for an active task."}
+
+    if not keys:
+        return reject("No matching ranged note preview in this client.")
+    by_note = values.get("notes", {})
+    other = values.get("slots", {})
+    for note, edits in by_note.items():
+        for unit in edits:
+            if (note, unit) not in keys or note == "slots":
+                return reject("No such ranged note and unit in this plan.", "notes", note, unit)
+    for slot in other:
+        if ("slots", slot) not in keys:
+            return reject("Only non-note slots in this plan can be set by number.", "slots", slot)
+    output, used = [], set()
+    for note, unit in keys:
+        if note == "slots":
+            if unit not in other:
+                return reject("Missing a non-note slot.", "slots", unit)
+            value = other[unit]
+        elif unit in by_note.get(note, {}):
+            value = by_note[note][unit]
+        elif unit in values:
+            value = values[unit]
+            used.add(unit)
+        else:
+            return reject("Missing the group value or a note override for this range.", "notes", note, unit)
+        output.append(value)
+    for unit in values:
+        if unit not in ("notes", "slots") and unit not in used:
+            return reject("No remaining note range takes this group value.", unit)
+    return output
 
 
 def listen(bridge, args, *, single=False):
@@ -1274,6 +1424,8 @@ def preview(bridge, ref, args):
                 data["reason"] = "Use db for volume, pan for pan, and fx_raw or display for FX."
     if "observed_revision" in args and "revision" in data:
         data["revision_changed"] = args["observed_revision"] != data["revision"]
+    if "error" not in data and "scope" in args:
+        _index_note_plan(bridge, args, data)
     return data
 
 
@@ -1393,7 +1545,12 @@ def _request(bridge, name, args, full, deadline=None):
             task = f"{args['plan_id']} {key}"
             if "proposal" in extra:
                 p = args["proposal"]
-                cmd = f"propose {task} {int(p['round'])} {packed(p['values'])}"
+                values = p["values"]
+                if isinstance(values, dict):
+                    values = _named_values(bridge, args["plan_id"], values)
+                    if isinstance(values, dict):
+                        return values
+                cmd = f"propose {task} {int(p['round'])} {packed(values)}"
             elif "select_round" in extra:
                 cmd = f"select {task} {int(args['select_round'])}"
             elif args["stop"] is True:
@@ -1702,7 +1859,12 @@ ERROR_NEXT_STEPS = {
     "DENSE_RANGE_TOO_LARGE": f"Choose a window containing at most {DENSE_POINTS} existing points.",
     "ENVELOPE_TOO_LARGE": "Check total points after replacement. The entire base envelope must fit 65536 points.",
     "INVALID_POINT": "Use strictly increasing times inside [start_ms,end_ms), also distinct and in range after conversion to seconds. Use nonzero tension only with bezier.",
-    "STALE_NOTE": "Read marine_timeline_get for the same item_ref with view=notes and note_refs=true. Check the target and use a fresh item_version, note_snapshot and note_ref.",
+    "STALE_NOTE": "Read marine_timeline_get for the same item_ref. For selection-based edits use view=selected_notes. "
+                  "Otherwise use view=notes and note_refs=true. Check the original subset and refresh item_version, "
+                  "note_snapshot and note_ref only if the edit still applies.",
+    "UNSUPPORTED_RENDER_OPERATION": "Check the operations in this positioned scope.render. Use item.edit_notes for "
+                                    "referenced notes or item.replace_midi for a complete note list. "
+                                    "For other unsupported edits preview without scope.render. No audition is then produced.",
     "STALE_BEND": "Read marine_timeline_get for the same item_ref with view=pitch_bend. Check the target and use a fresh item_version, bend_snapshot and bend_ref.",
     "AMBIGUOUS_BEND": "The target or result would be indistinguishable from another point at this source position.",
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
@@ -1813,6 +1975,8 @@ def _error_next_step(data):
         if data.get("error") == "SOURCE_UNAVAILABLE" and data.get("track_ref"):
             hint = ("Read marine_timeline_get with view=items and this track_ref. Match the item_ref or start_ms, "
                     "then check the source in REAPER. Relink media before retrying. Do not delete the item.")
+        if data.get("error") == "ITEM_CHANGED" and "selection_only_changed" in (data.get("details") or {}):
+            hint = ERROR_NEXT_STEPS["STALE_NOTE"]
         # A stale reference may surface after earlier steps have already run.
         state = data.get("state")
         if state in ("partial", "unknown") and data.get("error") != "FIRST_SAVE_UNVERIFIED":
@@ -1843,6 +2007,11 @@ def invoke(bridge, name, args, *, deadline=None):
         data = exc.diagnostic(args)
         if name == "marine_changes_preview":
             data.update(state="rejected", writes_performed=0)
+    if isinstance(data, dict) and name == "marine_timeline_get" and "error" not in data and (
+            args.get("note_refs") or args.get("view") == "selected_notes"):
+        data = _note_read(bridge, data)
+    if isinstance(data, dict) and data.get("error") in ("ITEM_CHANGED", "STALE_NOTE"):
+        data = _note_refusal(bridge, data, args)
     if (name in ("marine_changes_apply", "marine_changes_status") and
             isinstance(data, dict) and data.get("state") == "rendering"):
         # Give clients a useful back-off without adding a polling policy to the
@@ -2069,6 +2238,11 @@ def _argument_error(name, args, err):
     """Select only the requested variant. Never serialize validator messages or input values."""
     path = list(err.absolute_path)
     item = err.instance
+    if name == "marine_changes_apply" and path == ["proposal", "values"] and err.validator == "anyOf":
+        choice = 1 if isinstance(item, dict) else 0
+        err = next(e for e in err.context if e.schema_path[0] == choice)
+        path = list(err.absolute_path)
+        item = err.instance
     if (name == PREVIEW and err.validator == "anyOf" and path[:1] == ["operations"]
             and isinstance(item, dict)):
         tag = item.get("op")

@@ -23,7 +23,42 @@ local function capture(take,info,bend,guard)
   local bound=string.pack("dddd",qn,finish,origin,limit)
   local hash=fold(fold(fold(fold(5381,info.item_ref),info.item_version),guid),bound)
   if bend then hash=fold(hash,result.project_ref) end
-  return raw,"m"..digest(hash,raw),guid,origin,limit
+  return raw,"m"..digest(hash,raw),guid,origin,limit,bound
+end
+-- Diagnostics only. Never use these fingerprints to accept an old reference.
+-- Keep the whole item, source mapping, CC selection and all other MIDI flags.
+-- A selected inline note has a lowercase 'e' in the chunk and bit 0 in the stream.
+local function noteEvidence(info,chunk,source)
+  local raw,guid,bound=source[1],source[3],source[6]
+  if #chunk+#raw>512*1024 then return end
+  local normalized=chunk:gsub("\n%s*SEL [^\n]*",""):gsub("\n([ \t]*)e(m? %-?%d+ [89]%x )","\n%1E%2")
+  local content=fnv(fold(fold(fold(5381,info.item_ref),guid),bound),normalized)
+  local selection,start,pos=5381,1,1
+  while pos<=#raw do
+    local _,flags,msg,nextPos=string.unpack("i4Bs4",raw,pos)
+    if flags&1~=0 and #msg==3 and msg:byte()>=128 and msg:byte()<160 then
+      content=fnv(content,raw:sub(start,pos+3))
+      content=fnv(content,string.char(flags&0xfe))
+      selection=fold(selection,string.pack("I4",pos))
+      start=pos+5
+    end
+    pos=nextPos
+  end
+  return digest(content,raw:sub(start))..string.format("%016x",selection)
+end
+local function staleNote(code,it,info,chunk,version,snapshot)
+  local failure={error=code,item_ref=info.item_ref}
+  -- A failed optional observation must not change the refusal or its meaning.
+  if snapshot and info.kind=="midi" and #chunk<=512*1024 then
+    local ok,stamp=pcall(function()
+      local take=r.GetActiveTake(it)
+      return noteEvidence(info,chunk,{capture(take,info,false)})
+    end)
+    if ok and stamp then
+      failure._note_check={snapshot=snapshot,version=version,stamp=stamp}
+    end
+  end
+  error(failure,0)
 end
 -- Keep confirmation and both receipts bounded. The comparison code covers
 -- every requested target and value, including changes between the examples.
@@ -696,5 +731,6 @@ local function editBends(info,raw,data,insert,origin,limit,chunkSize,controls)
   return raw,{bends_updated=changed,bends_inserted=added,event_summary=text},brief
 end
 return {capture=capture,read=rawEvents,fnv=fnv,references=references,edits=edits,controllers=controllers,
+        evidence=noteEvidence,stale=staleNote,
         bendPoints=bendPoints,wholeNotes=wholeNotes,exact=exact,
         insertedCC=insertedCC,bends=bends,editBends=editBends}

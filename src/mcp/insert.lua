@@ -231,8 +231,12 @@ local function planEdit(spec)
   check(kind and not seen[id],"DUPLICATE_OPERATION")
   seen[id]=true
   local it=findItem(id)
-  local before,chunkSize,controls=itemInfo(it)
-  check(before.item_version==version,"ITEM_CHANGED")
+  local before,chunkSize,controls,chunk=itemInfo(it)
+  if before.item_version~=version then
+    local stale=data:match("^notes,(m%x+),")
+    if stale then noteIO.stale("ITEM_CHANGED",it,before,chunk,version,stale) end
+    check(false,"ITEM_CHANGED")
+  end
   check(not before.locked and r.CountTakes(it)==1 and r.GetMediaItemInfo_Value(it,"I_GROUPID")==0,
         "PROTECTED_ITEM")
   local take=r.GetActiveTake(it)
@@ -358,7 +362,7 @@ local function planEdit(spec)
         check(stamp==snapshot,"STALE_BEND")
         expected,step.counts,step.briefEvent=noteIO.editBends(before,raw,edits,insert,origin,limit,chunkSize,controls)
       else
-        check(stamp==snapshot,"STALE_NOTE")
+        if stamp~=snapshot then noteIO.stale("STALE_NOTE",it,before,chunk,version,snapshot) end
         local slots,description=noteRanges(ranges,edits,relative and 54 or 36,snapshot)
         local timing,chosen
         expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots)
