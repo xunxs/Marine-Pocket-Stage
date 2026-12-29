@@ -1546,6 +1546,22 @@ def _proposal_refusal(bridge, data, plan, key):
     return result
 
 
+def _comparison_options(data):
+    scope = data.get("scope") or {}
+    done, limit = data.get("round", 0), scope.get("max_rounds")
+    hint = "Keep this client, plan_id and idempotency_key. "
+    # A retried proposal can return a historical round, not the current one.
+    if (scope.get("ranges") and not scope.get("fixed_candidate")
+            and type(done) is int and type(limit) is int and 0 <= done < limit <= ROUND["maximum"]):
+        hint += f"If this is the latest result, you can try proposal.round={done+1}. "
+    hint += "select_round=0 keeps the original. "
+    if data["state"] == "candidate" and scope.get("delivery") == "apply_selected":
+        hint += "Selecting a completed trial writes it. "
+    elif scope.get("delivery") == "compare_only":
+        hint += "Comparison only. "
+    return hint + "stop=true cancels."
+
+
 def _request(bridge, name, args, full, deadline=None):
     ref = args.get("project_ref")
     if name == "marine_project_get":
@@ -1678,8 +1694,7 @@ def _request(bridge, name, args, full, deadline=None):
             if data.get("pending_round") == 1:
                 data = dict(data, next_step="Round 1 is queued. Check marine_changes_status with this idempotency_key.")
             elif data.get("state") in ("authorized", "candidate"):
-                data = dict(data, next_step="Keep this client, plan_id and idempotency_key through selection or stop. "
-                            "select_round=0 keeps the original.")
+                data = dict(data, next_step=_comparison_options(data))
         return data
     if name == "marine_changes_preview":
         return preview(bridge, ref, args)
@@ -1970,7 +1985,7 @@ ERROR_NEXT_STEPS = {
     "AMBIGUOUS_BEND": "The target or result would be indistinguishable from another point at this source position.",
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
-    "NOTE_OVERLAP": "Check exact PPQ endpoints at this channel and pitch and adjust the intended edits.",
+    "NOTE_OVERLAP": "Check start times and lengths. Notes of the same pitch on one channel must not overlap.",
     "TOO_MANY_RANGES": f"Use at most {BATCH} variable values per proposal across the plan. Fixed edits take no slots.",
     "INVALID_VELOCITY": "Check each snapshot velocity plus velocity_delta or both velocity_delta_range endpoints. "
                         "Every result must be 1–127.",
@@ -2511,10 +2526,16 @@ def _argument_error(name, args, err):
 def _preview_guidance(data, args):
     """Only give repair hints for a known refusal. A preview has no execution key."""
     path = data.get("path") or []
-    if data["error"] in ("MIDI_RESOLUTION", "INVALID_NOTE"):
+    if data["error"] in ("MIDI_RESOLUTION", "INVALID_NOTE", "NOTE_OVERLAP"):
         index = data.get("operation_index", 1 if len(args.get("operations", ())) == 1 else None)
         if isinstance(index, int) and 1 <= index <= len(args.get("operations", ())):
             op = args["operations"][index-1]
+            if data["error"] == "NOTE_OVERLAP":
+                if (op.get("op") in ("item.insert_midi", "item.replace_midi")
+                        and any("start_ms" in note for note in op["notes"])):
+                    return {**data, "next_step": "Check item-relative start_ms and duration_ms. Notes of the same "
+                            "pitch on one channel must not overlap. No notes were trimmed."}
+                return data
             if op.get("op") in ("item.insert_midi", "item.replace_midi"):
                 return {**data, "next_step": "Check item-relative start and end times. Both must fit the item "
                         "and round to distinct source pulses. Use a complete pair per note: tick + duration "

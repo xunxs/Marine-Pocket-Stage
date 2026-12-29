@@ -294,6 +294,7 @@ def check(host):
     host.query("@tick")
     one = status(request)
     assert one["state"] == "candidate" and one["round"] == 1 and one["writes_performed"] == 0
+    assert "proposal.round=2" in one["next_step"] and "writes" in one["next_step"], one
     assert [v["value"] for v in one["scope"]["ranges"]] == first["values"]
     assert call(request, proposal=first) == one
     assert call(request, proposal=wrong)["error"] == "ROUND_CONFLICT"
@@ -348,6 +349,7 @@ def check(host):
         host.query("@tick")
         if not direct:
             assert status(task)["state"] == "authorized"
+            assert "proposal.round=1" in status(task)["next_step"]
             invalid = call(task, proposal=dict(round=1, values=[0, 50]))
             assert invalid["task_state"] == "authorized" and invalid["next_round"] == 1
             assert call(task, proposal=first)["state"] == "rendering"
@@ -366,6 +368,7 @@ def check(host):
     assert status(fixed)["state"] == "not_found" and call(fixed)["state"] == "rendering"
     host.query("@tick")
     host.query("@tick")
+    assert "proposal" not in status(fixed)["next_step"] and "select_round=0" in status(fixed)["next_step"]
     assert status(fixed)["state"] == "candidate" and call(fixed, select_round=0)["state"] == "compared"
     assert host.jobs[-1] == "1 -" and not g.sets
     print("AUTO with or without first proposal, active retry, drift at choice and fixed patch OK")

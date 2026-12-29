@@ -37,6 +37,13 @@ def insert(*notes, **fields):
                 **(fields or dict(start_ms=500, duration_ms=4500)))
 
 
+def overlap_hint(change):
+    overlap = json.loads(query("batch " + wire(change)))
+    assert overlap["error"] == "NOTE_OVERLAP", overlap
+    hint = server._preview_guidance(server._error_next_step(overlap), {"operations": [change]})["next_step"]
+    assert "start_ms" in hint and "duration_ms" in hint and "PPQ" not in hint, hint
+
+
 def contract():
     page = seed()
     op = replace(page, ms(), tick(3000))
@@ -73,6 +80,7 @@ def contract():
         rejected("batch " + bad + suffix, code)
     for notes in ((ms(), ms(1600)), (ms(), tick(2999)), (tick(), ms(1624.99))):
         rejected("batch " + wire(replace(page, *notes)), "NOTE_OVERLAP")
+    overlap_hint(replace(page, ms(), ms(1600)))
     rejected("batch " + wire(replace(page, ms(4250.1, 250))), "INVALID_NOTE")
     rejected("batch " + wire(replace(page, ms(0, .01))), "MIDI_RESOLUTION")
     tiny = replace(page, ms(0, .01))
@@ -315,6 +323,8 @@ def new_sources():
         assert json.loads(query(commit))["state"] == "applied"
         assert g.physical() == stream((0, 0, "933c46"), (119, 0, "833c00"), (119, 0, "933c46"),
                                       (239, 0, "833c00"), (2880, 0, "b07b00"))
+    g.empty(960)
+    overlap_hint(insert(ms(), ms(1600)))
     for clip in (insert(ms()), insert(tick()), insert(ms(), start_tick=960, length_ticks=5760),
                  insert(tick(), start_tick=960, length_ticks=5760)):
         g.empty(960)
