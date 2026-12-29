@@ -107,7 +107,7 @@ local function parseNotes(data,step)
   end
   -- Before insertion there is no take. Bind the project mapping of both
   -- edges and every requested ms endpoint, including interior tempo edits.
-  if step.timed and not step.it then
+  if (step.timed or scope) and not step.it then
     local function mapping()
       local start=r.TimeMap2_timeToQN(proj,step.start)
       local stop=r.TimeMap2_timeToQN(proj,step.start+step.length)
@@ -116,7 +116,11 @@ local function parseNotes(data,step)
         math.abs(r.TimeMap2_QNToTime(proj,stop)-step.start-step.length)<1e-8,"MIDI_UNAVAILABLE")
       local hash=noteIO.fnv(5381,string.pack("dd",start,stop))
       for _,n in ipairs(notes) do
-        if n.ms then hash=noteIO.fnv(hash,string.pack("dd",ticks(n.ms),ticks(n.ms+n.duration))) end
+        if n.ms then hash=noteIO.fnv(hash,string.pack("dd",ticks(n.ms),ticks(n.ms+n.duration)))
+        elseif scope then
+          hash=noteIO.fnv(hash,string.pack("dd",r.TimeMap2_QNToTime(proj,start+n.pos/960),
+            r.TimeMap2_QNToTime(proj,start+n.finish/960)))
+        end
       end
       return hash
     end
@@ -158,6 +162,16 @@ local function sourceTiming(take,step,tail,verify)
   if step.it then
     check(r.GetMediaItemInfo_Value(step.it,"D_POSITION")*1000==step.before.start_ms and
       r.GetMediaItemInfo_Value(step.it,"D_LENGTH")*1000==step.before.length_ms,"ITEM_CHANGED")
+  elseif scope then
+    -- Configured resolution and actual source mapping must agree, including
+    -- when a short item's native end marker is beyond the visible edge.
+    check(math.abs(ppq(0))<1e-5 and math.abs(ppq(960)-newTakes.grid)<1e-5,"MIDI_AUDITION_CHANGED")
+    local function at(tick)
+      local p=noteIO.exact(take,step.qn+tick/960)
+      hash=noteIO.fnv(hash,string.pack("i8d",p,seconds(p)))
+    end
+    for _,e in ipairs(step.cc or {}) do at(e.tick) end
+    for _,e in ipairs(step.bends or {}) do at(e.at) end
   end
   for _,n in ipairs(step.notes) do
     local a,b
@@ -227,7 +241,7 @@ local function midiPacket(take,step,raw)
   end
   if step.timed or scope then check(tail,"UNSUPPORTED_MIDI_SOURCE") end
   local timing=sourceTiming(take,step,tail)
-  if step.it or step.timed then
+  if step.it or step.timed or scope then
     step.checkTiming=function()
       check(sourceTiming(take,step,tail,true)==timing,"PLAN_CHANGED")
     end
@@ -683,8 +697,20 @@ local function planInsert(spec)
     check(hex,"INVALID_MIDI")
     step.name=decode(hex)
     step.notes=parseNotes(data,step)
+    if scope then
+      if not newTakes then
+        newTakes={grid=newMidiGrid()}
+        check(newTakes.grid,"MIDI_UNAVAILABLE")
+        depend(newTakes.grid)
+      end
+      newTakes[#newTakes+1]=step
+      -- Bind the complete request, not merely the item's visible edges.
+      depend(noteIO.fnv(5381,spec))
+      if proposing then noteImage=noteIO.fnv(noteImage,spec) end
+    end
     item.op,item.name,item.note_count="item.insert_midi",step.name,#step.notes
     detail=string.format("插入 MIDI %s · %d 音符",encode(step.name),#step.notes)..options
+    if scope then detail=detail..string.format(" · 新片段 %d PPQ",newTakes.grid) end
     if step.timed then detail=detail.." · 新片段按源精度核对音符起止" end
     if insert then
       step.bends=noteIO.bendPoints(insert,len)

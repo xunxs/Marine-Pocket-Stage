@@ -136,7 +136,7 @@ struct Offline {
     HWND dialog=nullptr;
     ULONGLONG nextCheck=0,dialogSince=0;
     bool loading=false;
-    unsigned frames=0,start=0,number=0,preRoll=0;
+    unsigned frames=0,start=0,number=0,preRoll=0,newTakes=0;
     std::string position,track,reply,values,source,midi;
     bool share=false;
     ULONGLONG deadlineAt=0;
@@ -190,6 +190,7 @@ struct Offline {
     }
     bool open(const Plan &p){
         const auto &ops=p.ops;
+        int newGrid=0;
         if(usesMix(p))source="in_mix";
         else if(p.evidence.find("_deckp")!=p.evidence.npos)source="project";
         if(!saveCopy && ops.rfind("y,tone,",0)!=0)return false;
@@ -219,6 +220,17 @@ struct Offline {
                           !preRoll || preRoll>4000 || preRoll>start))return false;
             position=spec.substr(2,i-2);track=spec.substr(i+1,j-i-1);
             share=spec.back()=='1';frames=ms*48;
+            while(in>>spec)if(spec.rfind("M,",0)==0)++newTakes;
+            if(newTakes){
+                // Match this one host preference in the disposable profile.
+                // Never copy the host INI or accept a setting from a client.
+                auto at=p.evidence.find("_ppq");
+                if(newTakes>32 || at==p.evidence.npos)return false;
+                auto end=p.evidence.data()+p.evidence.size();
+                auto parsed=std::from_chars(p.evidence.data()+at+4,end,newGrid);
+                if(parsed.ec!=std::errc{} || newGrid<=0 ||
+                   (parsed.ptr!=end && std::string_view(parsed.ptr,end-parsed.ptr)!="_rack"))return false;
+            }
         }
         wchar_t modulePath[32768];
         DWORD len=GetModuleFileNameW(nullptr,modulePath,std::size(modulePath));
@@ -259,7 +271,9 @@ struct Offline {
         std::ofstream ini(cfg);
         const bool synth=ops.rfind("y,tone,",0)==0;
         auto stock=(exe.parent_path()/"Plugins"/"FX").u8string();
-        ini<<"[reaper]\nofflineinact=0\nvstpath64="<<(synth ? stock : vstPaths(profile,stock))
+        ini<<"[reaper]\n";
+        if(newTakes)ini<<"miditicksperbeat="<<newGrid<<"\n";
+        ini<<"offlineinact=0\nvstpath64="<<(synth ? stock : vstPaths(profile,stock))
            <<"\nvstfullstate=49989\nwnd_state=0\nwnd_x=-5100\nwnd_y=-3300\n"
              "[audioconfig]\nmode=4\nwaveout_srate=48000\nwaveout_nch_out=2\n";
         ini.close();
@@ -293,6 +307,7 @@ struct Offline {
                 midi="_midi"+reply.substr(6,16);
                 reply.erase(0,23); // private evidence, never part of a client reply
             }
+            if(round && newTakes && midi.empty())return false;
             auto prefix=std::to_string(number);
             std::ofstream request(root/"next.tmp",std::ios::binary);
             request<<session<<" 0 "<<(!output.empty() ? "commit " : round ? "trial " : "begin ")<<p.evidence<<midi<<" ";
@@ -436,7 +451,17 @@ struct Offline {
         }
         if(!output.empty())return "INVALID_RENDER";
         std::vector<float> raw(2*frames);
-        if(size!=std::streamoff(raw.size()*4) || !file.read((char*)raw.data(),size))return "INVALID_RENDER";
+        const size_t prefix=number ? newTakes*32 : 0;
+        if(size!=std::streamoff(prefix+raw.size()*4))return "INVALID_RENDER";
+        if(prefix){
+            // Two private readbacks per clip (empty and heard), in order.
+            // Retain it with this round only. Never interpret it as PCM.
+            std::string facts(prefix,' ');
+            if(!file.read(facts.data(),prefix) ||
+               facts.find_first_not_of("0123456789abcdef")!=facts.npos)return "INVALID_RENDER";
+            midi+="_takes"+facts;
+        }
+        if(!file.read((char*)raw.data(),raw.size()*4))return "INVALID_RENDER";
         file.close();
         std::error_code ec;fs::remove(path,ec);
         for(auto v:raw)if(!std::isfinite(v) || std::abs(v)>1e12)return "INVALID_SAMPLES";

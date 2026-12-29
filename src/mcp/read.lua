@@ -84,6 +84,14 @@ local function fold(hash,value)
 end
 local proof,pcm,briefRead,briefTitles
 local renderScanMs,replyLimit=300,512*1024
+-- A new take has no PPQ map to inspect at preview time. Only advertise
+-- and plan its audition if the host can supply the native creation grid.
+local function newMidiGrid()
+  if not r.get_config_var_string then return end
+  local read,ok,s=pcall(r.get_config_var_string,"miditicksperbeat")
+  local n=read and ok and type(s)=="string" and s:match("^%d+$") and tonumber(s)
+  if n and n>0 and n<=0x7fffffff then return math.tointeger(n) end
+end
 local function read()
   local a={}
   for part in request:gmatch("%S+") do a[#a+1]=part end
@@ -161,6 +169,7 @@ local function read()
     result.features[#result.features+1]="midi.relative_notes"
     result.features[#result.features+1]="midi.relative_velocity_trials"
     result.features[#result.features+1]="midi.audition_replace"
+    if newMidiGrid() then result.features[#result.features+1]="midi.audition_insert" end
     result.features[#result.features+1]="midi.millisecond_notes"
     result.features[#result.features+1]="scope.first_proposal"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end

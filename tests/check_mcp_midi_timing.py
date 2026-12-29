@@ -240,7 +240,7 @@ def grids():
     print("PPQ 480/960/3840, ties later and both sides, step and ramp tempo, stale/inconsistent maps OK")
 
 
-def new_sources():
+def setup_new_sources():
     # Extend the same tempo map to a freshly allocated take at an arbitrary
     # project position. Its native resolution is known only after creation.
     lua.execute(r"""
@@ -297,6 +297,10 @@ def new_sources():
       return getNote(t,i)
     end
     """)
+
+
+def new_sources():
+    setup_new_sources()
     for ppq in (480, 960, 3840):
         g.empty(ppq)
         op = insert(ms(1250.125, 250.125), tick(0, 120), start_ms=625.125, duration_ms=2345.875,

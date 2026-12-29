@@ -115,7 +115,13 @@ local function appendFx(t,step)
           plugin_ref=step.entry and step.entry.row.plugin_ref,
           fx_ref=step.dst.actual.."_fx_"..step.guid:gsub("[{}%-]","")}
 end
-local function fillMidi(take,step)
+-- Fresh GUIDs cannot match across projects. Bind the actual source timing,
+-- take settings and complete event stream, including the source end marker.
+local function takeImage(step,raw)
+  local hash=noteIO.fnv(step.sourceTiming,step.initialValues..string.pack("d",step.playback))
+  return string.format("%016x",noteIO.fnv(hash,raw))
+end
+local function fillMidi(take,step,verify)
   -- A replacement must use the exact destination prepared for this
   -- write. Only a newly created source first becomes available here.
   local raw,packet=step.raw,step.expected
@@ -135,12 +141,23 @@ local function fillMidi(take,step)
         math.abs(ticks-r.MIDI_GetPPQPosFromProjQN(take,step.qn+length))<1e-5,"ITEM_CHANGED")
     end
     step.expected=raw
-    packet=midiPacket(take,step,raw)
+    packet,step.sourceTiming=midiPacket(take,step,raw)
   end
   check(packet and raw,"PLAN_CHANGED")
   local expectedNotes={}
   for _,n in ipairs(step.notes) do
     expectedNotes[table.concat({n.a,n.b,n.ch,n.pitch,n.vel},",")]=true
+  end
+  -- Timing conversion may be expensive. A newly created take is still
+  -- editable during those host calls, even if the event bytes did not move.
+  if step.creating then
+    pools=nil
+    verify(step)
+    if scope then
+      local empty=takeImage(step,raw)
+      if renderCopy then step.emptyImage=empty
+      else check(step.emptyImage==empty,"MIDI_AUDITION_CHANGED") end
+    end
   end
   check(noteIO.read(take)==raw,"ITEM_CHANGED")
   step.rawWritten=r.MIDI_SetAllEvts(take,packet)
@@ -166,7 +183,7 @@ local function setMidiOptions(take,step,verify)
     check(r.GetMediaItemTakeInfo_Value(take,"D_PITCH")==step.pitch,"TRANSPOSE_FAILED")
     if step.cc then
       -- The pitch setter can hand over the take, including to a new
-      -- non-active pool peer. Invalidate the index only at this boundary.
+      -- non-active pool peer.
       pools=nil
       verify(step)
     end
@@ -184,6 +201,7 @@ local function setMidiOptions(take,step,verify)
     local packet=noteIO.controllers(take,step.qn,step.expected,step.cc)
     r.MIDI_DisableSort(take)
     local ok,written=pcall(function()
+      pools=nil
       verify(step)
       return r.MIDI_SetAllEvts(take,packet)
     end)
@@ -227,6 +245,13 @@ local function creationValues(it,take)
   local channel=r.GetMediaItemTakeInfo_Value(take,"I_CHANMODE")
   local values=string.pack("dddddddddddd",get("D_POSITION"),get("D_LENGTH"),
     volume,mute,snap,fadeIn,fadeOut,autoIn,autoOut,gain,pan,channel)
+  -- A fresh item on a fixed-lane track can play a different lane in the
+  -- disposable project. Its GUID is local, but its audible lane must match.
+  local tr=r.GetMediaItemTrack(it)
+  if r.GetMediaTrackInfo_Value(tr,"I_FREEMODE")==2 then
+    values=values..string.pack("ddd",r.GetMediaTrackInfo_Value(tr,"I_NUMFIXEDLANES"),
+      get("I_FIXEDLANE"),get("C_LANEPLAYS"))
+  end
   -- Non-neutral first observations may be valid defaults or a handover
   -- before the create call returned. Keep them in either case on failure.
   return values,volume==1 and mute==0 and gain==1 and pan==0 and channel==0 and snap==0
@@ -250,6 +275,7 @@ local function editSettings(step)
 end
 local function midiOwner(step)
   local it,take=step.it or step.item,step.take
+  if step.item then check(valid(step.dst),"STALE_TARGET") end
   check(r.ValidatePtr2(proj,it,"MediaItem*") and r.GetMediaItemTrack(it)==step.dst.t
     and itemRef(it)==step.itemId and r.CountTakes(it)==1 and r.GetActiveTake(it)==take
     and r.GetMediaItemInfo_Value(it,"C_LOCK")&1==0 and r.GetMediaItemInfo_Value(it,"I_GROUPID")==0
@@ -263,6 +289,7 @@ local function midiOwner(step)
   if step.post then check(itemVersion(it)==step.post,"ITEM_CHANGED") end
   if step.before then editSettings(step) end
   if step.checkTiming then step.checkTiming() end
+  if step.item then protect(step.dst.t) end
 end
 -- Recheck the result of the previous setter before the next one, including
 -- while unwinding a partially completed edit. Metadata alone has no pool.
@@ -275,7 +302,9 @@ local function verifyMidi(step)
   midiOwner(step)
   check(r.GetMediaItemTakeInfo_Value(step.take,"D_PITCH")==step.playback,"TRANSPOSE_FAILED")
   if step.pool then
-    check(noteIO.read(step.take)==step.expected,step.cc and "CC_READBACK_FAILED" or "MIDI_READBACK_FAILED")
+    -- A mixed source may differ in its notes even when it also carries CC.
+    check(noteIO.read(step.take)==step.expected,step.item and scope and "MIDI_AUDITION_CHANGED"
+      or step.cc and "CC_READBACK_FAILED" or "MIDI_READBACK_FAILED")
   end
   if step.initialValues then
     local ok,name=r.GetSetMediaItemTakeInfo_String(step.take,"P_NAME","",false)
@@ -398,19 +427,23 @@ function audioEdit.insertClip(step)
 end
 local function insertClip(t,step)
   local count=r.CountTrackMediaItems(t)
+  local existing={}
+  if not step.notes or scope then
+    clipSpace(step.dst,step.start,step.start+step.length,nil,true)
+    for i=0,count-1 do existing[r.GetTrackMediaItem(t,i)]=true end
+  end
   if step.notes then
     if step.checkProject then step.checkProject() end
+    if scope then check(newMidiGrid()==newTakes.grid,"MIDI_AUDITION_CHANGED") end
+    live(step.dst)
     uncertain=true
     step.item=r.CreateNewMIDIItemInProj(t,step.start,step.start+step.length,false)
   else
-    clipSpace(step.dst,step.start,step.start+step.length,nil,true)
-    local existing={}
-    for i=0,count-1 do existing[r.GetTrackMediaItem(t,i)]=true end
     uncertain=true
     step.item=r.AddMediaItemToTrack(t)
-    check(not existing[step.item],"ITEM_INSERT_FAILED")
   end
   local it=step.item
+  check(not existing[it],"ITEM_INSERT_FAILED")
   if r.CountTrackMediaItems(t)==count then uncertain=false end
   check(it and r.CountTrackMediaItems(t)==count+1 and r.GetMediaItemTrack(it)==t,"ITEM_INSERT_FAILED")
   remember(step)
@@ -433,7 +466,10 @@ local function insertClip(t,step)
     step.neutral=step.neutral and step.playback==0
     step.creating={settings=creationSettings(it),name=initial,loop=r.GetMediaItemInfo_Value(it,"B_LOOPSRC")}
     midiOwner(step)
-    fillMidi(take,step)
+    fillMidi(take,step,verifyMidi)
+    -- The note setter may have pooled this source with an item on another
+    -- track. Stop before touching pitch or disabling sort for a CC write.
+    if step.pitch or step.cc and not step.bends then pools=nil end
     verifyMidi(step)
     if step.pitch or step.cc then
       setMidiOptions(take,step,verifyMidi)
@@ -457,6 +493,14 @@ local function insertClip(t,step)
   end
   r.UpdateItemInProject(it)
   if step.notes then verifyMidi(step) end
+  if scope then
+    local image=takeImage(step,step.expected)
+    if renderCopy then
+      renderCopy.takes=(renderCopy.takes or "")..step.emptyImage..image
+    else
+      check(step.heard==image,"MIDI_AUDITION_CHANGED")
+    end
+  end
   return {op="item.insert_midi",track_ref=step.dst.actual,
           item_ref=itemRef(it),item_version=itemVersion(it),name=name,start_seconds=step.start,length_seconds=step.length,
           note_count=step.notes and #step.notes,transpose_semitones=step.pitch,cc_changes=step.cc and #step.cc,
@@ -901,6 +945,8 @@ local function reverse(step)
     if step.notes then
       if not step.neutral or not step.expected or not (step.post or step.creating) then return false end
       verifyMidi(step)
+      -- Another step may have started recording or writing automation.
+      protect(t)
     else audioEdit.ownClip(step) end
     return r.ValidatePtr2(proj,step.item,"MediaItem*") and r.GetMediaItemTrack(step.item)==t
       and r.DeleteTrackMediaItem(t,step.item) and not r.ValidatePtr2(proj,step.item,"MediaItem*")
@@ -962,7 +1008,7 @@ local function reverse(step)
   r.DeleteTrack(t)
   return r.CountTracks(proj)==step.oldCount and not r.ValidatePtr2(proj,t,"MediaTrack*")
 end
-local function run()
+local function writeBatch()
   for i,step in ipairs(steps) do
     result.failed_step=i
     -- An earlier setter can add a dormant pooled take elsewhere without
@@ -987,6 +1033,8 @@ local function run()
       check(r.GetParentTrack(o.t)==(o.folder and o.folder.t or nil),"FOLDER_READBACK_FAILED")
     end
   end
+end
+local function verifyBatch()
   for _,o in pairs(objects) do
     if not o.removed then
       local t=live(o)
@@ -1004,6 +1052,7 @@ local function run()
     elseif step.audio then
       audioEdit.check(step,true)
     elseif step.takeGuid then
+      if scope and step.item then clipSpace(step.dst,step.start,step.start+step.length,step.item,true) end
       verifyMidi(step)
     elseif step.kind=="main" then
       verifyMain(step)
@@ -1074,7 +1123,10 @@ if not renderCopy then writer.finishStripUndo(proj) end
 r.Undo_BeginBlock2(proj)
 local locked=pcall(r.PreventUIRefresh,1)
 local ok,failure=false,nil
-if locked then ok,failure=pcall(run) end
+if locked then
+  ok,failure=pcall(writeBatch)
+  if ok then ok,failure=pcall(verifyBatch) end
+end
 local restored,remaining=array(),array()
 if not ok then
   pools=nil
@@ -1102,6 +1154,18 @@ local released=not locked or pcall(r.PreventUIRefresh,-1)
 local ended=pcall(r.Undo_EndBlock2,proj,title,-1)
 pcall(r.TrackList_AdjustWindows,false)
 pcall(r.UpdateArrange)
+if ok and newTakes then
+  -- Closing the undo block can trigger later edits. The block is closed:
+  -- do not compensate over a new owner, and never publish stale audio.
+  -- Check the entire selection, including co-requested gain and FX values
+  -- that were already satisfied when this particular proposal was applied.
+  ok,failure=pcall(verifyBatch)
+  if not ok then
+    for i=#journal,1,-1 do remaining[#remaining+1]=i end
+  elseif renderCopy then
+    renderCopy.verifyTakes=verifyBatch
+  end
+end
 -- A channel expansion belongs to its send. Folder balancing belongs to
 -- track creation. Retain the physical journal for recovery diagnostics.
 local touched,operations={},0
@@ -1149,4 +1213,5 @@ if not released or not ended or uncertain then
   result.error=result.error or "COMPLETION_UNVERIFIED"
   result.writes_performed=nil
 end
+if renderCopy and newTakes and result.state~="applied" then renderCopy.takes=nil end
 return result

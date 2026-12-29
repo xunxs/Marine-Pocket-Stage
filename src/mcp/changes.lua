@@ -75,12 +75,12 @@ if #a-first>=operationLimit then
 end
 -- Envelope steps may precede the event steps in the same request.
 local eventBatch,envelopeBatch=false,false
-local noteImage
+local noteImage,newTakes
 local satisfiedEnvelopes={}
 for i=first,#a do
   if a[i]:match("^[aA],") then envelopeBatch=true end
   local event=a[i]:match("^e,[%w_]+,%x+,(%a+),")
-  if native and scope and (event=="notes" or a[i]:match("^E,")) then noteImage=5381 end
+  if native and scope and (event=="notes" or a[i]:match("^[ME],")) then noteImage=5381 end
   if event=="notes" or event=="bend" or a[i]:match("^[ME],") then eventBatch=true end
 end
 local objects,byTrack,known={},{},{}
@@ -1232,7 +1232,7 @@ for k=first,#a do
   local uid,up,ud=spec:match("^u,([%w_]+),([%w_]+),(%x+)$")
   local gid,gain=spec:match("^[gG],([%w_]+),([%x,]+)$")
   if native then
-    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,m%x+,") or spec:match("^E,"),
+    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,m%x+,") or spec:match("^[ME],"),
       "UNSUPPORTED_RENDER_OPERATION")
   elseif scope and scope.render then check(nid or (gid and gains<4),"RENDER_REQUIRES_GAINS") end
   if spec:match("^d,") then
@@ -1261,7 +1261,7 @@ for k=first,#a do
     check(not scope,"UNSUPPORTED_SCOPE_OPERATION")
     planSample(i,spec)
   elseif spec:match("^[xwM],") then
-    check(not scope,"UNSUPPORTED_SCOPE_OPERATION")
+    check(not scope or native and spec:match("^M,"),"UNSUPPORTED_SCOPE_OPERATION")
     planInsert(spec)
   elseif gid then
     if native and native.position=="post_fx" and native.track_ref==gid then
@@ -1471,6 +1471,18 @@ if monitor and monitor.note then table.insert(notes,1,monitor.note) end
 -- The plan binds ranges. A trial additionally binds its resolved timing and
 -- exact expected MIDI on the original, the renderer and the final selection.
 if noteImage and proposing and not initial then
+  -- A new take only exists after insertion in the disposable renderer.
+  -- Its private readback travels with the selected round, never with the
+  -- proposal. A missing or truncated result cannot authorize a write.
+  if newTakes and not renderCopy and (op=="choose" or expected:find("_midi",1,true)) then
+    local pinned,actual=expected:match("^(.+_midi%x+)_takes(%x+)$")
+    if not pinned or #actual~=32*#newTakes then return reject("PLAN_CHANGED") end
+    expected=pinned
+    for i,step in ipairs(newTakes) do
+      step.emptyImage=actual:sub(32*i-31,32*i-16)
+      step.heard=actual:sub(32*i-15,32*i)
+    end
+  end
   -- Different requests may quantize to identical source bytes.
   local image=string.format("%016x",noteIO.fnv(noteImage,table.concat(values,",")))
   local original,stamp=expected:match("^(.-)_midi(%x+)$")
@@ -1508,6 +1520,7 @@ if native then
       check(now.state==monitor.state and now.match==monitor.match,"SOURCE_CHANGED")
       tag=tag.."_deckb"..now.state..(now.match and "_matched" or "")
     elseif choice=="p" then tag=tag.."_deckp" end
+    if newTakes then tag=tag.."_ppq"..newTakes.grid end
     -- Private dependency marker for the host, never a caller-provided path.
     if needsRack then tag=tag.."_rack" end
     if checking and expected:match("^([^_]+)_")==evidence and expected~=evidence.."_"..tag then

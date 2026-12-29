@@ -81,6 +81,11 @@ local function reloadMix(n,request,copy)
   local _,loaded=r.EnumProjects(-1,"")
   requireOK(loaded:gsub("\\","/")==file and r.GetPlayState()==0,"COPY_REOPEN_FAILED")
   requireOK(evaluate(request,copy)==expected,"COPY_RELOAD_CHANGED")
+  if copy.verifyTakes then
+    -- The original item pointers no longer exist. Use the same complete
+    -- item and route comparison that guarded the wet reload.
+    copy.verifyTakes=function() requireOK(evaluate(request,copy)==expected,"COPY_RELOAD_CHANGED") end
+  end
   return file
 end
 
@@ -400,6 +405,7 @@ local function run(n,request)
     requireOK(target:sub(1,#root)==root and tonumber(suffix)==(w.track_number or 0),"RENDER_TARGET_MISMATCH")
     requireOK(not r.file_exists(target),"OUTPUT_EXISTS")
   end
+  if copy.verifyTakes then requireOK(pcall(copy.verifyTakes),"COPY_READBACK_FAILED") end
   local finish=w.source=="in_mix" and attachMix(request)
   r.Main_OnCommand(42230,0)
   if finish then finish() end
@@ -423,6 +429,7 @@ local function run(n,request)
   local pcm=samples(target,w.duration_ms*48,false,lead*48)
   if staged then requireOK(os.remove(staged),"COPY_CLEANUP_FAILED") end
   os.remove(target)
+  if copy.takes then return copy.takes..pcm end
   return pcm
 end
 
