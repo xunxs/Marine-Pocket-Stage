@@ -11,7 +11,7 @@ PROFILE = HERE.parents[1]
 PYTHON = HERE / ".venv/Scripts/python.exe"
 # The release, clean setup and isolated connection test use the same install set.
 CLIENT_FILES = (
-    "server.py", "bridge.py", "marine_schema.py", "marine_preview.py", "marine_errors.py", "marine_waveform.py",
+    "server.py", "bridge.py", "marine_schema.py", "marine_preview.py", "marine_errors.py", "marine_waveform.py", "marine_recheck.py",
     "probe.py", "setup_client.py", "requirements.txt", "Setup_MCP.cmd", "Check_MCP.cmd",
 )
 

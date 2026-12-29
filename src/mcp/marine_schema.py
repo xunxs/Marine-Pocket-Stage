@@ -20,7 +20,7 @@ LENGTH = {"type": "integer", "minimum": 20, "maximum": 4000}
 ROUND = {"type": "integer", "minimum": 1, "maximum": 20}
 LOCAL = {"type": "string", "pattern": "^local_[a-zA-Z0-9_]{1,40}$"}
 KEY = {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$",
-       "description": "One key per plan. Reuse the first apply key for every round, listen, selection, stop and status."}
+       "description": "Reuse the first apply key throughout this plan."}
 PLAN = {"type": "string", "pattern": "^plan_[a-f0-9]{32}$"}
 NAME = {"type": "string", "minLength": 1, "maxLength": 128}
 COLOR = {"type": "string", "pattern": "^[0-9a-fA-F]{6}$"}
@@ -618,48 +618,36 @@ WAVEFORM = fields([], {
     "frames_per_bin": {"type": "integer", "minimum": 1, "maximum": CLIP_FRAMES},
     "bins": {"type": "integer", "minimum": 1, "maximum": MAX_WAVE_BINS, "default": WAVE_BINS},
     "include_wav": {"type": "boolean", "default": False},
-}, description="Approved mcp_client audio only. {} summarizes the clip instead of sending WAV. "
-               "Copy timeline project_seconds into an array for windows from each nearest frame + offset_frames. "
-               f"Default 48 frames/bin there, 1 for exact PCM16. Up to {MAX_WAVE_BINS} bins total. include_wav=true returns both.")
+}, description="Approved mcp_client only. {} summarizes without WAV. For MIDI project_seconds use nearest "
+               f"frame + offset_frames, 48 frames/bin by default or 1 for PCM16. Max {MAX_WAVE_BINS} bins total. include_wav adds WAV.")
 BATCH_CHECK = fields(["plan_id"], {"plan_id": PLAN, "idempotency_key": {"type": "string", "pattern": KEY["pattern"]}})
 DIFFERENCES = fields(["batch", "operation"], {
     "batch": {"type": "integer", "minimum": 1, "maximum": 16},
     "operation": {"type": "integer", "minimum": 1, "maximum": BATCH},
     "limit": {"type": "integer", "minimum": 1, "maximum": 64, "default": 16}, "cursor": CURSOR})
 REVIEW_TOOLS = [
-    tool("marine_audio_listen", "Fetch a WAV from an active comparison. Optional wait_ms waits for rendering, never approval. "
-         "For single listens use apply. "
-         "Requires scope.render.recipient=mcp_client approved in REAPER. Round 0 is the baseline. "
-         "Replay any completed round. For matching gain on round 0, set paired_round to the candidate number (default latest).", {
+    tool("marine_audio_listen", "Get WAV for any completed round in an active comparison with approved recipient=mcp_client. "
+         "For baseline (0), paired_round matches a candidate's gain (default latest). "
+         "wait_ms waits for rendering only. Use apply for single listens.", {
              "plan_id": PLAN, "idempotency_key": KEY, "round": {**ROUND, "minimum": 0}, "wait_ms": WAIT_MS,
              "paired_round": {**ROUND, "minimum": 0}, "waveform": WAVEFORM,
          }, ["plan_id", "idempotency_key", "round"]),
-    tool("marine_changes_apply", "Submit within 600s of preview. ASK has its own 120s deadline. Keep this client, plan and key. "
-         "If a reply is lost, query marine_changes_status with the original key and match plan_id before continuing. "
-         "Check marine_changes_status (optional wait_ms) for awaiting_confirmation, running (including plug-in loading) or rendering. "
-         "When a rendering response includes retry_after_ms, wait at least that long before polling again. "
-         "For listen, follow next_step. Only apply can return its authorized WAV. Optional waveform only on a single shared listen. "
-         "File plans finish as exported. "
-         "in_mix requires local approval even in AUTO. Keep the approved source for every round. "
-         "With scope.ranges, include proposal round 1 on the first apply or submit it after authorization. "
-         "pending_round means it is queued. Wait for candidate before choosing. "
-         "Use the same idempotency_key and just one of proposal (ordered array or named note values), "
-         "select_round (0 keeps original) or stop (cancelled with cancel_reason). Only REAPER users can enable auto-approval.", {
+    tool("marine_changes_apply", "Submit within 600s. ASK lasts 120s. Only local users enable AUTO. in_mix always needs approval. "
+         "Keep this client and source. If interrupted check marine_changes_status by key and match plan_id. "
+         "Single shared listen returns WAV or waveform here. Exports finish as exported. "
+         "Optionally send proposal (round 1 allowed on first apply), select_round (0 keeps original), or stop. "
+         "pending_round is queued. Wait for candidate before selecting.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
              "waveform": WAVEFORM,
              "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],
                           "properties": {"round": ROUND, "values": PROPOSAL_VALUES}}
          }, ["plan_id", "idempotency_key"], writes=True, maxProperties=4,
          **{"if": {"required": ["full"]}, "else": {"maxProperties": 3}}),
-    tool("marine_changes_status", "Look up the original key in this project binding. Match plan_id before claiming success. "
-         "An applied receipt is historical, even after undo. Re-read affected objects for current values. "
-         "Use full=true with the same key for details, including local_refs. "
-         "Optional wait_ms waits from the first pending read for a state, phase or round change. "
-         "While rendering, wait the remaining retry_after_ms before polling again. status_elapsed_ms measures this lookup. "
-         "not_found means no matching key in this binding. Never replay unknown or partially completed work. "
-         "Or use batches with each plan_id and original key (omit key only for an unsubmitted preview). "
-         "Returns outcomes and fresh checks against retained envelope and item.edit_notes readbacks. "
-         "Use differences with 1-based batch and operation for changed rows only.", {
+    tool("marine_changes_status", "Use original key, match plan_id. full adds details and local_refs. "
+         "wait_ms waits for state, phase or round changes. Respect retry_after_ms. "
+         "History survives undo. Never replay missing or partial work. "
+         "Or pass batches of plans with keys (omit key for unsubmitted previews) for history and fresh envelope "
+         "and item.edit_notes checks. Expand differences by 1-based batch and operation.", {
              "idempotency_key": KEY, "wait_ms": WAIT_MS, "batches": array(BATCH_CHECK, 16),
              "differences": DIFFERENCES
          }, oneOf=exclusive("idempotency_key", "batches"),

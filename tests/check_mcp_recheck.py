@@ -15,6 +15,7 @@ from mcp.client.stdio import stdio_client
 
 from check_mcp_first_round import DRIVER, Host, ROOT
 from check_mcp_relative_notes import g, lua, operation, patch, project, rename, seed, server, timeline, track
+from marine_recheck import _batch_outcomes
 
 PREVIEW, APPLY, STATUS = server.PREVIEW, "marine_changes_apply", "marine_changes_status"
 
@@ -188,9 +189,9 @@ def conflicts(host):
     # one remaining physical step is not fully restored.
     mixed = dict(state="partial", writes_performed=2, write_steps=3, journal_operations=[2, 2, 3], skipped=[1],
                  remaining_steps=[1], restored_steps=[3, 2])
-    assert server._batch_outcomes(mixed, 4) == dict(skipped=[1], remaining=[2], restored=[3], not_executed=[4])
-    assert server._batch_outcomes(dict(mixed, journal_operations=[]), 4) == dict(unknown=[1, 2, 3, 4])
-    assert server._batch_outcomes(dict(mixed, state="unknown"), 4) == dict(unknown=[1, 2, 3, 4])
+    assert _batch_outcomes(mixed, 4) == dict(skipped=[1], remaining=[2], restored=[3], not_executed=[4])
+    assert _batch_outcomes(dict(mixed, journal_operations=[]), 4) == dict(unknown=[1, 2, 3, 4])
+    assert _batch_outcomes(dict(mixed, state="unknown"), 4) == dict(unknown=[1, 2, 3, 4])
     page = fixtures()
     skipped = host.submit("skipped", patch(page, velocity_delta=0), lane(0, 10))
     b, = host.check(skipped)["batches"]
