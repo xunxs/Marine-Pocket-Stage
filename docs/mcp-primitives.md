@@ -401,6 +401,16 @@ asyncio.run(main())
 - `fnv1a64-ppq-v1` 按 `MIDI_GetAllEvts` 原顺序累加所有时间差。对入窗记录依次拼接小端有符号 64 位绝对 PPQ、完整标志字节（含事件选择、静音和形状）、小端无符号 32 位消息长度及原消息字节。初值 `cbf29ce484222325`，每字节先异或再乘十六进制 `100000001b3`，保留低 64 位，输出 16 位小写十六进制。摘要有碰撞可能，只用于变化核对。
 - 缩小窗口仍需读取整个源。每页累计处理最多 4 MiB 原始事件，单源超限报 `MIDI_SOURCE_TOO_LARGE`。累计超限或检查时已用满 300 毫秒的行报 `MIDI_PAGE_BUDGET`，可减少每页片段数重试。单次宿主读取无法中途打断。无活动 take、非 MIDI、缺失或歧义的行不计入实核数。
 
+## 直接读取选中的 MIDI 音符
+
+当 `marine_project_get(full=true)` 的 `features` 含 `midi.selected_notes` 时，READ 即可用 `marine_timeline_get` 回答“我在钢琴卷帘里选中的这些音符，力度和起音分别是多少”。只传 `project_ref` 和 `view="selected_notes"`，无需先查片段或逐页筛选全段。
+
+- 省略目标时，读取[活动 MIDI 编辑器](https://www.reaper.fm/sdk/reascript/reascripthelp.html#MIDIEditor_EnumTakes)中可编辑的 take，活动项排在最前。看 `scope.active_item_ref`、`failed_count` 和每行 `results[].item`、`notes`、`total`、`offset`。范围由编辑器的可编辑列表和源音符的选择标记决定，不受编排窗口的片段选择或当前缩放范围限制。
+- 也可给出一个 `item_ref` 或 1–16 个 `item_refs`，只读指定片段活动 take 的音符选择，无需打开编辑器。单片段在顶层返回 `item`、`notes`、`total`，多片段按请求顺序返回 `results`。成功的 `total=0` 表示没有匹配的选中音符。批量的失败行只给出 `item_ref` 和 `reason`，不能把失败视为空选择。
+- 自动包含原始 PPQ、工程秒与 QN、通道、静音、`item.item_version`、`item.note_snapshot` 及可唯一识别的 `note_ref`。重叠或无法确定的音符会标记 `ambiguous=true`，不提供可编辑引用。要改动时按片段使用[音符局部编辑](#midi-音符局部编辑)。选择不会授予修改权限，也不会让已读引用跟随之后的编辑器焦点。
+- 可加 `channel` 或 `[start_ppq,end_ppq)` 筛选起点。遵循下节的共享页长、轮流分配和续页规则。选择、活动源、目标次序或工程快照变化时，丢弃旧页重新核对。编辑器和显式列表采用下节批量预算，单个 `item_ref` 的状态块与原始 MIDI 合计上限为 4 MiB，采集限时 250 毫秒。
+- 无活动编辑器报 `NO_ACTIVE_MIDI_EDITOR`，无法在绑定工程核对编辑器及其活动源时报 `MIDI_EDITOR_UNAVAILABLE`，超过 16 个可编辑 take 报 `MIDI_EDITOR_LIMIT`。核实目标后可改用显式引用。旧宿主缺少此能力时检查配套版本。
+
 ## 批量读取 MIDI 源事件
 
 `marine_project_get(full=true)` 的 `features` 有 `midi.batch` 时，可在 `marine_timeline_get` 用 1–16 个有序、不重复的 `item_refs` 代替 `item_ref`。例如传 `project_ref`、`view="notes"`、`item_refs=[A,B]`、`full=true`。要取得局部编辑引用再加 `note_refs=true`。同组换用 `view="cc"` 时去掉音符专用参数。音符可以共用同一个原始 PPQ 窗和通道筛选。单项、弯音和摘要调用不变。READ 即可查询。

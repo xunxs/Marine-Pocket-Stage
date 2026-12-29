@@ -426,6 +426,9 @@ TOOLS = [
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": ENVELOPE_DEFAULT}, "cursor": CURSOR
          }, ["project_ref", "lane", "start_ms", "end_ms"], **LANE_RULE),
     tool("marine_timeline_get", "Page items by track, markers/regions, tempo or MIDI by item_ref. Item times in ms. "
+         "For selected MIDI notes use view=selected_notes alone with project_ref. Reads editable takes in the "
+         "active MIDI editor, active first. Or specify item_ref or item_refs independently of the editor. "
+         "Includes project timing, item.note_snapshot and note_ref unless ambiguous. Check total for empty selections. "
          f"Notes or cc also accept item_refs (1–{MAX_MIDI_ITEMS}) instead. Ordered results share limit round-robin. "
          "Check failed_count and each item/offset/total or item_ref/reason. Continue the same list with next_cursor. "
          "full=true adds audio source timing, rate, preserve_pitch, fades and stretch marker count. "
@@ -436,16 +439,16 @@ TOOLS = [
          "bend_snapshot and unique bend_ref with value14 (8192 center, receiver range unknown). "
          "midi_digest checks item_refs in order. Compare digest per active take, all source records or "
          "[start_ppq,end_ppq), endpoints separately. Sum page_checked across pages. Inspect reason on misses.", {
-             "project_ref": PROJECT, "view": {"enum": ["items", "markers", "notes", "cc", "tempo", "pitch_bend", "midi_digest"], "default": "items"},
+             "project_ref": PROJECT, "view": {"enum": ["items", "markers", "notes", "selected_notes", "cc", "tempo", "pitch_bend", "midi_digest"], "default": "items"},
              "item_refs": {**array(DEFS["item"], MAX_DIGEST_ITEMS), "uniqueItems": True},
              "channel": {"type": "integer", "minimum": 1, "maximum": 16},
              **{k: {"type": "integer", "minimum": -(2**53-1), "maximum": 2**53-1} for k in ("start_ppq", "end_ppq")},
-             "note_refs": {"type": "boolean", "description": "Notes only. Include item.note_snapshot, note_ref "
+             "note_refs": {"type": "boolean", "description": "Optional for notes, always true for selected_notes. Include item.note_snapshot, note_ref "
                            "when unambiguous, exact PPQ endpoints, channel, selection and mute for item.edit_notes."},
              "track_ref": TRACK, "item_ref": DEFS["item"],
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
-         }, ["project_ref"], **{"if": {"properties": {"view": {"enum": ["notes", "cc"]}}},
+         }, ["project_ref"], **{"if": {"properties": {"view": {"enum": ["notes", "selected_notes", "cc"]}}},
                                 "then": {"properties": {"item_refs": {"maxItems": MAX_MIDI_ITEMS}}}}),
     tool("marine_routing_get", "Read direct sends/receives by track_refs or one exact track_name. "
          "For a one-call check use track_name=Kick, destination_name=Bass, destination_pair_first=3. "
@@ -616,11 +619,21 @@ def paged(bridge, ref, args, command, limit, filter_key):
 def midi_list_page(bridge, ref, args, view, scope, full):
     """One host call. Bind continuation to the ordered request, host stamp and position."""
     digest = view == "midi_digest"
-    refs = args["item_refs"]
-    if (not 1 <= len(refs) <= (MAX_DIGEST_ITEMS if digest else MAX_MIDI_ITEMS) or len(set(refs)) != len(refs)
-            or any(not re.fullmatch(DEFS["item"]["pattern"], item) for item in refs)):
+    selected = view == "selected_notes"
+    single = selected and "item_ref" in args
+    editor = selected and not single and "item_refs" not in args
+    refs = [args["item_ref"]] if single else args.get("item_refs", [])
+
+    def valid_refs(values):
+        return (isinstance(values, list) and 1 <= len(values) <= (MAX_DIGEST_ITEMS if digest else MAX_MIDI_ITEMS)
+                and all(isinstance(item, str) and re.fullmatch(DEFS["item"]["pattern"], item) for item in values)
+                and len(set(values)) == len(values))
+
+    if not editor and not valid_refs(refs):
         return {"error": "BAD_TARGETS"}
     key = " ".join([ref, view, scope, *refs])
+    if single:
+        key += " single"
 
     def cursor(version, index):
         tag = hashlib.sha256(f"{key} {version} {index}".encode()).hexdigest()[:16]
@@ -638,12 +651,16 @@ def midi_list_page(bridge, ref, args, view, scope, full):
         targets = refs[offset:offset + limit]
         cmd = f"timeline midi_digest {version}" + (scope or " - -") + " " + " ".join(targets)
     else:
-        wire = "timed_" + view if full else view
-        cmd = f"timeline {wire} list,{','.join(refs)} {offset} {limit} {version}" + scope
+        wire = "timed_" + view if full and not selected else view
+        target = "editor" if editor else refs[0] if single else "list," + ",".join(refs)
+        cmd = f"timeline {wire} {target} {offset} {limit} {version}" + scope
     if len(cmd) + 33 > MAX_REQUEST:
         return {"error": "BATCH_TOO_LARGE"}
     data = bridge.query(cmd, ref)
     if "error" in data:
+        if selected and data["error"] == "BAD_QUERY":
+            return {"error": "MIDI_SELECTION_UNAVAILABLE",
+                    "next_step": "Check midi.selected_notes in full=true project features and use matching host and service builds."}
         return data
     stamp = data.pop("page_version", None)
     if (not isinstance(data.get("revision"), str) or not data["revision"]
@@ -651,7 +668,24 @@ def midi_list_page(bridge, ref, args, view, scope, full):
             or (offset and stamp != version)):
         return {"error": "INVALID_RESPONSE"}
     if not digest:
-        return midi_results(data, refs, args["view"], offset, limit, lambda pos: cursor(stamp, pos))
+        if editor:
+            refs = data.pop("editor_item_refs", None)
+            if not valid_refs(refs) or any(not item.startswith("t_" + ref[2:14] + "_") for item in refs):
+                return {"error": "INVALID_RESPONSE"}
+        result = midi_results(data, refs, args["view"], offset, limit, lambda pos: cursor(stamp, pos))
+        if selected and "error" not in result:
+            if editor:
+                result["scope"] = dict(source="active_midi_editor", editable_only=True, active_item_ref=refs[0])
+            else:
+                result["scope"] = dict(source="active_take")
+            if single:
+                row = result.pop("results")[0]
+                if "reason" in row:
+                    return {"error": row["reason"]}
+                result.pop("failed_count")
+                row.pop("offset")
+                result.update(row)
+        return result
     rows = data.get("midi_digest")
     expected = {"source": "active_take", "algorithm": "fnv1a64-ppq-v1",
                 **{k: args[k] for k in ("start_ppq", "end_ppq") if k in args}}
@@ -673,6 +707,33 @@ def midi_list_page(bridge, ref, args, view, scope, full):
     return data
 
 
+def selected_page(info, events):
+    """An unknown selection, unbound edit identity or unprojected note is not a selected-notes page."""
+    snapshot = info.get("note_snapshot")
+    if info.get("kind") != "midi" or not isinstance(snapshot, str) or not re.fullmatch("m[0-9a-f]{16}", snapshot):
+        return False
+    seen = set()
+    for event in events:
+        if (event.get("selected") is not True or type(event.get("muted")) is not bool
+                or any(type(event.get(k)) not in (int, float) or not math.isfinite(event[k])
+                       for k in ("start_ppq", "end_ppq", "project_seconds", "project_end_seconds",
+                                 "project_qn", "project_end_qn"))
+                or any(type(event.get(k)) is not int or not low <= event[k] <= high
+                       for k, low, high in (("channel", 1, 16), ("pitch", 0, 127), ("velocity", 1, 127)))):
+            return False
+        if event.get("ambiguous") is True and "note_ref" not in event:
+            continue
+        start = event["start_ppq"]
+        if "ambiguous" in event or not 0 <= start <= 0xffffffff or start % 1:
+            return False
+        identity = int(start) * 65536 + (event["channel"] - 1) * 256 + event["pitch"]
+        expected = f"n{snapshot[1:]}_{identity:012x}"
+        if event.get("note_ref") != expected or expected in seen:
+            return False
+        seen.add(expected)
+    return True
+
+
 def midi_results(data, refs, view, offset, limit, cursor):
     """The logical position of event j of item i is j * len(refs) + i (zero based)."""
     invalid = {"error": "INVALID_RESPONSE"}
@@ -682,6 +743,7 @@ def midi_results(data, refs, view, offset, limit, cursor):
         return invalid
     failed = returned = available = 0
     last, following = -1, None
+    selected = view == "selected_notes"
     for i, (row, target) in enumerate(zip(rows, refs)):
         if not isinstance(row, dict):
             return invalid
@@ -691,12 +753,12 @@ def midi_results(data, refs, view, offset, limit, cursor):
                 return invalid
             failed += 1
             continue
-        info, events, total = row.get("item"), row.get(view), row.get("total")
+        info, events, total = row.get("item"), row.get("notes" if selected else view), row.get("total")
         if (not isinstance(info, dict) or info.get("item_ref") != target
                 or info.get("track_ref") != target.split("_i_")[0]
                 or not isinstance(info.get("item_version"), str) or not re.fullmatch(VERSION["pattern"], info["item_version"])
                 or not isinstance(events, list) or not all(isinstance(e, dict) for e in events)
-                or type(total) is not int or total < 0):
+                or type(total) is not int or total < 0 or (selected and not selected_page(info, events))):
             return invalid
         start = min(total, (offset + count - 1 - i) // count)
         end = start + len(events)
@@ -1307,25 +1369,29 @@ def _request(bridge, name, args, full, deadline=None):
         return paged(bridge, ref, args, cmd + " {offset} {limit} {version}", int(args.get("limit", ENVELOPE_DEFAULT)), cmd)
     if name == "marine_timeline_get":
         view = args.get("view", "items")
+        selected = view == "selected_notes"
         many = "item_refs" in args
-        if many and view not in ("notes", "cc", "midi_digest") or view == "midi_digest" and not many:
+        if many and view not in ("notes", "selected_notes", "cc", "midi_digest") or view == "midi_digest" and not many:
             return {"error": "BAD_TARGETS"}
-        if ("item_ref" in args) != (not many and view in ("notes", "cc", "pitch_bend")):
+        if selected:
+            if "item_ref" in args and many or args.get("note_refs", True) is not True:
+                return {"error": "BAD_TARGETS"}
+        elif ("item_ref" in args) != (not many and view in ("notes", "cc", "pitch_bend")):
             return {"error": "BAD_TARGETS"}
-        if "track_ref" in args and view != "items" or "note_refs" in args and view != "notes":
+        if "track_ref" in args and view != "items" or "note_refs" in args and view not in ("notes", "selected_notes"):
             return {"error": "BAD_TARGETS"}
         scope = ""
         if {"channel", "start_ppq", "end_ppq"} & args.keys():
-            if view not in ("notes", "pitch_bend", "midi_digest") or (view == "midi_digest" and "channel" in args):
+            if view not in ("notes", "selected_notes", "pitch_bend", "midi_digest") or (view == "midi_digest" and "channel" in args):
                 return {"error": "BAD_TARGETS"}
             if (("start_ppq" in args) != ("end_ppq" in args)
                     or ("start_ppq" in args and args["start_ppq"] >= args["end_ppq"])):
                 return {"error": "INVALID_PPQ_WINDOW"}
             keys = ("start_ppq", "end_ppq") if view == "midi_digest" else ("start_ppq", "end_ppq", "channel")
             scope = " " + " ".join(str(int(args[k])) if k in args else "-" for k in keys)
-        if args.get("note_refs"):
+        if args.get("note_refs") and not selected:
             view = "note_refs"
-        if many:
+        if many or selected:
             return midi_list_page(bridge, ref, args, view, scope, full)
         target = args.get("track_ref") or args.get("item_ref") or "-"
         cmd = f"timeline {view} {target}"
@@ -1567,6 +1633,9 @@ def _connection(track):
 
 
 ERROR_NEXT_STEPS = {
+    "NO_ACTIVE_MIDI_EDITOR": "Focus the intended MIDI editor in this project or supply item_ref or item_refs to read confirmed targets.",
+    "MIDI_EDITOR_UNAVAILABLE": "Cannot verify this editor and its editable takes in the bound project. Check focus and active takes or give explicit item_refs.",
+    "MIDI_EDITOR_LIMIT": f"More than {MAX_MIDI_ITEMS} editable takes. Use confirmed item_refs in groups of at most {MAX_MIDI_ITEMS}.",
     "ENVELOPE_RANGE_TOO_LARGE": f"Use dense=true on envelope.write or envelope.clear for up to {DENSE_POINTS} existing points.",
     "DENSE_RANGE_TOO_LARGE": f"Choose a window containing at most {DENSE_POINTS} existing points.",
     "ENVELOPE_TOO_LARGE": "Check total points after replacement. The entire base envelope must fit 65536 points.",

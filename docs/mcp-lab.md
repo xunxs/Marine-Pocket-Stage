@@ -455,6 +455,7 @@ if ((Get-FileHash -LiteralPath $deck).Hash -ne $theme.sha256) { throw 'Theme ZIP
 & $py tests/check_mcp_deck.py
 & $py tests/check_mcp_context.py
 & $py tests/check_mcp_midi_batch.py
+& $py tests/check_mcp_selected_notes.py
 & $py tests/check_mcp_midi_time.py
 & $py tests/check_mcp_fx_latency.py
 & $py tests/check_mcp_probe.py

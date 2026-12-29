@@ -44,6 +44,8 @@ Refresh when current UI state matters, even at the same `revision`. Selection, f
 
 ## Read several MIDI clips
 
+To read just the selected notes, call `marine_timeline_get` with `project_ref` and `view="selected_notes"` (feature `midi.selected_notes`). This reads up to 16 editable takes in the active MIDI editor, active first. Explicit `item_ref` or `item_refs` work without an open editor. Timing, `item.note_snapshot` and unambiguous `note_ref` values are included automatically. Check `failed_count` for editor and list results. A successful `total=0` means no selected notes matched. If the selection changes, start again.
+
 With the `midi.batch` feature, call `marine_timeline_get` with `project_ref`, 1–16 distinct `item_refs` and `view="notes"` or `"cc"`. Use `full=true` for source PPQ, project seconds/QN, and each event’s `channel`, `muted` and `selected` state. This works for single items too. Compact events omit false mute flags and notes can omit channel 1. A missing selection flag means unknown. Request `note_refs=true` for edit identities. Notes also support channel and PPQ filters. READ is sufficient.
 
 Check `failed_count` even on a successful call. Each entry in `results` follows request order and has `item`, `offset`, `total` and the event array, or just `item_ref` and `reason`. An empty match has a version and zero total. The page shares 64 events by default, up to 128, round-robin. Pass `next_cursor` as `cursor` with the original ordered list, view and filters. Append by item offset. Restart the group on a stale cursor or changed revision. For large or slow clips, retry individually using `item_ref` and check the revision before combining results.

@@ -195,11 +195,15 @@ if op=="timeline" then
     requireThat(timed=="notes" or timed=="note_refs" or timed=="cc" or timed=="pitch_bend","BAD_QUERY")
     view=timed
   end
+  local selection=view=="selected_notes"
+  if selection then timed=true end
+  local expand=view=="note_refs" or selection
+  local field=expand and "notes" or view
   local hash=fold(fold(5381,view),id)
   local filtered=a[9]~=nil
   local lo,hi,channel
   if filtered then
-    requireThat((view=="notes" or view=="note_refs" or view=="pitch_bend") and a[11],"BAD_QUERY")
+    requireThat((field=="notes" or view=="pitch_bend") and a[11],"BAD_QUERY")
     local function integer(value,max)
       if value=="-" then return nil end
       local x=tonumber(value)
@@ -210,7 +214,48 @@ if op=="timeline" then
     requireThat((not channel or channel>=1) and (lo and hi and lo<hi or not lo and not hi and channel),"BAD_QUERY")
     hash=fold(hash,table.concat(a," ",9,11))
   end
-  local field=view=="note_refs" and "notes" or view
+  -- The focused editor can belong to another project. Resolve only editable
+  -- takes, active first. Never substitute arrange selection or the last editor.
+  local function editorItems()
+    requireThat(r.MIDIEditor_GetActive and r.MIDIEditor_GetTake and r.MIDIEditor_EnumTakes
+      and r.MIDIEditor_GetMode and r.ValidatePtr2,"MIDI_EDITOR_UNAVAILABLE")
+    local editor=r.MIDIEditor_GetActive()
+    requireThat(editor,"NO_ACTIVE_MIDI_EDITOR")
+    local mode=r.MIDIEditor_GetMode(editor)
+    requireThat(mode==0 or mode==1,"MIDI_EDITOR_UNAVAILABLE")
+    local active=r.MIDIEditor_GetTake(editor)
+    local targets,takes=array(),{}
+    for i=0,16 do
+      local take=r.MIDIEditor_EnumTakes(editor,i,true)
+      if not take then break end
+      requireThat(i<16,"MIDI_EDITOR_LIMIT")
+      requireThat((i>0 or take==active) and r.ValidatePtr2(proj,take,"MediaItem_Take*")
+        and r.TakeIsMIDI(take),"MIDI_EDITOR_UNAVAILABLE")
+      local it=r.GetMediaItemTake_Item(take)
+      requireThat(it and r.ValidatePtr2(proj,it,"MediaItem*") and r.GetActiveTake(it)==take
+        and r.ValidatePtr2(proj,r.GetMediaItemTrack(it),"MediaTrack*"),"MIDI_EDITOR_UNAVAILABLE")
+      local target=itemRef(it)
+      requireThat(not takes[target],"AMBIGUOUS_ITEM")
+      targets[i+1],takes[target]=target,take
+    end
+    requireThat(#targets>0,"MIDI_EDITOR_UNAVAILABLE")
+    return editor,targets,takes
+  end
+  -- Selection and editor membership can change without a project revision.
+  -- Walk selected indices only, including those outside the requested page.
+  local function selectedIndices(take,count,guard,visit)
+    requireThat(r.MIDI_EnumSelNotes and type(count)=="number" and count>=0 and count%1==0,"MIDI_UNAVAILABLE")
+    local index,n,stamp=-1,0,5381
+    while true do
+      if n%256==0 then guard() end
+      local j=r.MIDI_EnumSelNotes(take,index)
+      if j==-1 then break end
+      requireThat(type(j)=="number" and j%1==0 and j>index and j<count,"MIDI_UNAVAILABLE")
+      if visit then visit(j) end
+      index,n,stamp=j,n+1,fold(stamp,string.pack("j",j))
+    end
+    return string.format("%016x",stamp)
+  end
   -- Project only the endpoints that will be returned. Never walk loop repeats.
   local function projectEvent(take,row)
     local p=row.start_ppq or row.ppq
@@ -239,10 +284,10 @@ if op=="timeline" then
       guard()
       requireThat(#info.name<=1024,"ITEM_UNAVAILABLE")
     end
-    local out,total,snapshot=array(),0
+    local out,total,snapshot,recheck=array(),0
     -- Bind even unfiltered lists and CC to the active source. Read this
     -- before a potentially long scan. Expanded notes capture it once below.
-    if guard and view~="note_refs" then snapshot=select(2,noteIO.capture(take,info,false,guard)) end
+    if guard and not expand then snapshot=select(2,noteIO.capture(take,info,false,guard)) end
     page.item,page[field]=info,out
     if view=="cc" then
       eachCC(take,info,function(event,_,_,ppq,selected,mute)
@@ -263,12 +308,14 @@ if op=="timeline" then
         noteIO.bends(take,info,out,include,tick)
         snapshot=info.bend_snapshot
       else
-        local expand=view=="note_refs"
-        local last=filtered and info.note_count or math.min(info.note_count,offset+limit)
-        for j=filtered and 0 or offset,last-1 do
-          if guard and j%256==0 then guard() end
+        local function visit(j)
+          if selection and not filtered then
+            total=total+1
+            if total<=offset or total>offset+limit then return end
+          end
           local ok,selected,mute,s,e,ch,p,v=r.MIDI_GetNote(take,j)
           requireThat(ok,"MIDI_UNAVAILABLE")
+          requireThat(not selection or selected==true,"SNAPSHOT_CHANGED")
           if not filtered or include(s,ch+1) then
             local row={tick=tick(s),duration=tick(e)-tick(s),pitch=p,velocity=v,
                        channel=ch~=0 and ch+1 or nil,muted=mute or nil}
@@ -279,10 +326,31 @@ if op=="timeline" then
             out[#out+1]=row
           end
         end
-        if not filtered then total=info.note_count end
+        local indices
+        if selection then
+          indices=selectedIndices(take,info.note_count,guard,visit)
+        else
+          local last=filtered and info.note_count or math.min(info.note_count,offset+limit)
+          for j=filtered and 0 or offset,last-1 do
+            if guard and j%256==0 then guard() end
+            visit(j)
+          end
+          if not filtered then total=info.note_count end
+        end
         if expand then
-          noteIO.references(take,info,out,guard)
+          local raw,guid=noteIO.references(take,info,out,guard)
           snapshot=info.note_snapshot
+          if selection then
+            snapshot=snapshot..indices
+            recheck=function(checkTime)
+              checkTime()
+              requireThat(r.ValidatePtr2(proj,it,"MediaItem*") and r.ValidatePtr2(proj,take,"MediaItem_Take*")
+                and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
+              local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
+              requireThat(ok and current==guid and selectedIndices(take,info.note_count,checkTime)==indices
+                and noteIO.read(take)==raw,"SNAPSHOT_CHANGED")
+            end
+          end
         end
       end
     end
@@ -299,18 +367,33 @@ if op=="timeline" then
       end
     end
     page.total=total
-    return snapshot,take
+    return snapshot,take,recheck
   end
   result.tracks=nil
-  if id:sub(1,5)=="list," then
+  local list=id:sub(1,5)=="list,"
+  if list or selection then
     requireThat(field=="notes" or field=="cc","BAD_QUERY")
-    local targets,seen={},{}
-    for target in id:sub(6):gmatch("[^,]+") do
-      requireThat(not seen[target] and #targets<16,"BAD_TARGETS")
-      targets[#targets+1],seen[target]=target,true
+    local targets,editor,editable
+    if list then
+      local seen={}
+      targets={}
+      for target in id:sub(6):gmatch("[^,]+") do
+        requireThat(not seen[target] and #targets<16,"BAD_TARGETS")
+        targets[#targets+1],seen[target]=target,true
+      end
+      requireThat(#targets>0 and table.concat(targets,",")==id:sub(6),"BAD_TARGETS")
+    elseif id=="editor" then
+      local ok
+      ok,editor,targets,editable=pcall(editorItems)
+      requireThat(ok,type(editor)=="table" and editor.error or "MIDI_EDITOR_UNAVAILABLE")
+      hash=fold(hash,table.concat(targets,","))
+      result.editor_item_refs=targets
+    else
+      requireThat(id:match("^t_%x+_%x+_i_%x+$"),"BAD_TARGETS")
+      targets={id}
     end
     local n=#targets
-    requireThat(n>0 and table.concat(targets,",")==id:sub(6),"BAD_TARGETS")
+    local single=not list and not editor
     -- Leave time for projection, tempo validation and encoding under the 300 ms budget.
     local function pageGuard(seconds)
       local now=r.time_precise()
@@ -323,19 +406,22 @@ if op=="timeline" then
       local start,bytes=pageGuard(.25),0
       local function guard(size)
         bytes=bytes+(size or 0)
-        requireThat(bytes<=256*1024,"MIDI_SOURCE_TOO_LARGE")
-        requireThat(pageGuard(.25)-start<.05,"MIDI_ITEM_BUDGET")
+        requireThat(bytes<=(single and 4*1024*1024 or 256*1024),"MIDI_SOURCE_TOO_LARGE")
+        requireThat(pageGuard(.25)-start<(single and .25 or .05),"MIDI_ITEM_BUDGET")
       end
-      local stamp,take=midiPage(row,target,skip,limit,guard)
+      local stamp,take,recheck=midiPage(row,target,skip,limit,guard)
+      requireThat(not editor or editable[target]==take,"SNAPSHOT_CHANGED")
       guard()
       row.offset=math.min(skip,row.total)
-      return stamp,take
+      return stamp,take,recheck
     end
     -- Logical slot j*n+i holds event j of item i (both zero based). Empty
     -- slots cost nothing. Keep the original item order even halfway through a round.
-    local rows,takes,stamps=array(),{},{}
+    local rows,takes,stamps,checks=array(),{},{},{}
     local function failed(i,err)
-      rows[i]={item_ref=targets[i],reason=type(err)=="table" and err.error or "MIDI_UNAVAILABLE"}
+      local reason=type(err)=="table" and err.error or "MIDI_UNAVAILABLE"
+      requireThat(not selection or reason~="SNAPSHOT_CHANGED",reason)
+      rows[i]={item_ref=targets[i],reason=reason}
     end
     local function project(take,event)
       pageGuard(.27)
@@ -343,8 +429,8 @@ if op=="timeline" then
     end
     for i,target in ipairs(targets) do
       rows[i]={}
-      local ok,stamp,take=pcall(inspect,rows[i],target,(offset+n-i)//n)
-      if ok then stamps[i],takes[i]=stamp,take else failed(i,stamp) end
+      local ok,stamp,take,check=pcall(inspect,rows[i],target,(offset+n-i)//n)
+      if ok then stamps[i],takes[i],checks[i]=stamp,take,check else failed(i,stamp) end
     end
     local used,remaining={},limit
     for j=1,limit do
@@ -379,6 +465,19 @@ if op=="timeline" then
       end
     end
     if more or token~="-" then hash=fold(hash,tempoIO.read(pageGuard)) end
+    if selection then
+      for i,row in ipairs(rows) do
+        if row.item then checks[i](pageGuard) end
+      end
+      if editor then
+        local ok,current,refs,takes=pcall(editorItems)
+        requireThat(ok and current==editor and #refs==n,"SNAPSHOT_CHANGED")
+        for i,target in ipairs(targets) do
+          requireThat(refs[i]==target and takes[target]==editable[target],"SNAPSHOT_CHANGED")
+        end
+      end
+      pageGuard()
+    end
     requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
     local tag="i"..string.format("%016x",hash)
     requireThat(token==tag or (offset==0 and token=="-"),"STALE_CURSOR")

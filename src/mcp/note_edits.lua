@@ -121,7 +121,7 @@ local function locate(raw,wanted)
   end
 end
 local function references(take,info,rows,guard)
-  local raw,snapshot=capture(take,info,false,guard)
+  local raw,snapshot,guid=capture(take,info,false,guard)
   info.note_snapshot=snapshot
   local wanted={}
   for _,row in ipairs(rows) do
@@ -138,6 +138,7 @@ local function references(take,info,rows,guard)
       row.note_ref="n"..snapshot:sub(2).."_"..string.format("%012x",key)
     else row.ambiguous=true end
   end
+  return raw,guid
 end
 -- Splice by physical byte position. Leave contiguous unmodified runs intact,
 -- including equal-time neighbors and any following CCBZ. Only new/moved
