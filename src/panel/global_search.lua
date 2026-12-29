@@ -580,7 +580,7 @@ function work:globalEntryButton(mx,my,clicked,down)
   local open=s and s.open
   local t2x=28+px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!",2)+9
   local endX=t2x+px_w("MARINE // POCKET STAGE",1)
-  if not fit.shortTitle then endX=endX+8+px_w("V5.2P5",1) end
+  if not fit.shortTitle then endX=endX+8+px_w("V5.2P6",1) end
   local bx,by,bw,bh=endX+14,4,80,19
   if self.singlePage then
     bw=min(bw,fit.bw//2-105-endX-8)
