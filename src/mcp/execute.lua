@@ -556,6 +556,7 @@ local function editItem(step)
     check(not step.raw or noteIO.read(take)==step.raw,"ITEM_CHANGED")
   end
   check(itemVersion(it)==step.before.item_version,"ITEM_CHANGED")
+  if step.counts then protect(step.dst.t) end
   remember(step)
   if step.notes then
     fillMidi(take,step)
@@ -617,7 +618,12 @@ local function revertItem(step)
     if current~=(step.rawWritten and step.expected or step.raw) then return false end
     -- The saved post-edit version only describes the first rollback stage.
     step.post=nil
-    if current~=step.raw and not r.MIDI_SetAllEvts(take,step.raw) then return false end
+    if current~=step.raw then
+      -- The original permission can change while a later step is failing.
+      -- A readback of unchanged bytes above needs no recovery write.
+      protect(step.dst.t)
+      if not r.MIDI_SetAllEvts(take,step.raw) then return false end
+    end
   end
   if step.pitch and step.pitched then
     checkEditStage(step,step.raw)

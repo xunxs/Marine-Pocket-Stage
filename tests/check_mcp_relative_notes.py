@@ -40,9 +40,15 @@ function r.GetProjectName() return "Fixture" end
 function r.GetAppVersion() return "Model" end
 function r.GetProjectLength() return 5 end
 function r.GetTrackGUID() return string.rep("B",32) end
-function r.GetMediaTrackInfo_Value(t,k) return k=="IP_TRACKNUMBER" and 1 or 0 end
+function r.GetMediaTrackInfo_Value(t,k)
+  if k=="I_AUTOMODE" then return automation or 0 end
+  return k=="IP_TRACKNUMBER" and 1 or 0
+end
 function r.GetSetMediaTrackInfo_String(t,k,v,set)
   if not set then return true,t.name end
+  if fault=="armed" then automation=3;return false end
+  if fault=="global" then override=4;return false end
+  if fault=="record" then recording=4;return false end
   if fault=="rename" then return false end
   if fault=="takeover" and v=="Later" then
     it.raw=it.raw:gsub("\x93\x3c.","\x93\x3c\x17")
@@ -114,7 +120,10 @@ end
 function r.MIDI_CountEvts(t) return true,#t.notes,2 end
 function r.MIDI_GetNote(t,i) return true,table.unpack(t.notes[i+1]) end
 function physical() return (it.raw:gsub(".",function(c) return string.format("%02x",c:byte()) end)) end
+function r.GetPlayState() return recording or 0 end
+function r.GetGlobalAutomationOverride() return override or -1 end
 function seed(ppq,hex)
+  automation,recording,override=nil,nil,nil
   res,takeGuid,fault,remap,version,ramp=ppq,"take",nil,nil,nil,nil
   it={D_POSITION=.5,D_LENGTH=4.5,D_VOL=1,D_PLAYRATE=1,GUID=string.rep("C",32),P_NAME="Grid"}
   track.name,sets="Keys",0
@@ -348,6 +357,14 @@ def check_model():
         else:
             assert g.physical() == original and g.sets == {"before": 0, "rename": 2, "refuse": 1}[mode]
         print(mode, state, result["error"], "restored", result["restored_steps"], "remaining", result["remaining_steps"])
+    for mode in ("armed", "global", "record"):
+        seed()
+        commit, _ = prepare(wire(op, rename))
+        g.fault = mode
+        result = json.loads(query(commit))
+        assert result["state"] == "partial" and 1 in result["remaining_steps"] and g.sets == 1, (mode, result)
+    print("No raw MIDI restorer after track or global automation takeover or recording")
+    seed()
 
 
 async def stdio(demand):
