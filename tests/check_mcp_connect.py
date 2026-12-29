@@ -11,6 +11,7 @@ import tomllib
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from check_mcp import host, compile_host, ROOT
+from setup_client import CLIENT_FILES
 
 
 def command(folder, args):
@@ -38,8 +39,7 @@ async def check(entry, expected=None):
 def exercise(profile, qa, proc):
     assert profile.parent.name.startswith("MCP-qa-")
     folder = profile / "Scripts/MarineMCP"
-    for filename in ("server.py", "bridge.py", "setup_client.py", "probe.py", "requirements.txt",
-                     "Setup_MCP.cmd", "Check_MCP.cmd"):
+    for filename in CLIENT_FILES:
         shutil.copyfile(ROOT / "src/mcp" / filename, folder / filename)
     root = profile.parent
     shutil.copyfile(ROOT / "src/mcp/full/Setup_MCP.cmd", root / "Setup_MCP.cmd")

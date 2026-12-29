@@ -4,6 +4,7 @@ from build_panel import ROOT, SCRIPT, assemble
 from release_zip import BASE
 from release_versions import MCP_VERSION
 from src.mcp.build_lab import HERE, assembled_actions
+from src.mcp.setup_client import CLIENT_FILES
 
 PREFIX = f"MARINE_MCP_{MCP_VERSION}_"
 FULL = ROOT / "src/mcp/full"
@@ -22,8 +23,7 @@ def contents(theme, *, stamp=None):
     for name, lua in assembled_actions().items():
         assert "--@@" not in lua
         files[MCP + name] = lua.encode()
-    for name in ("server.py", "bridge.py", "probe.py", "setup_client.py", "requirements.txt",
-                 "Setup_MCP.cmd", "Check_MCP.cmd"):
+    for name in CLIENT_FILES:
         data = (HERE / name).read_bytes()
         files[MCP + name] = windows_text(data) if name.endswith(".cmd") else data
     files["MCP.txt"] = windows_text((ROOT / "docs/mcp.md").read_text("utf8").encode("utf-8-sig"))

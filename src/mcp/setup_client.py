@@ -9,6 +9,11 @@ import venv
 HERE = Path(__file__).resolve().parent
 PROFILE = HERE.parents[1]
 PYTHON = HERE / ".venv/Scripts/python.exe"
+# The release, clean setup and isolated connection test use the same install set.
+CLIENT_FILES = (
+    "server.py", "bridge.py", "marine_schema.py", "marine_preview.py", "marine_errors.py",
+    "probe.py", "setup_client.py", "requirements.txt", "Setup_MCP.cmd", "Check_MCP.cmd",
+)
 
 
 def launch(profile, python, server, *, on_demand=True):
@@ -30,10 +35,9 @@ def write_configs(folder, name, entry):
 def main():
     if sys.platform != "win32" or struct.calcsize("P") != 8 or sys.version_info[:2] < (3, 11):
         sys.exit("Install 64-bit Python (tested with 3.12) and retry.")
-    if HERE.name != "MarineMCP" or HERE.parent.name != "Scripts" or not all(p.is_file() for p in (
-        PROFILE / "UserPlugins/reaper_marine_read.dll", HERE / "Read.lua", HERE / "Render.lua",
-        HERE / "server.py", HERE / "bridge.py", HERE / "requirements.txt"
-    )):
+    if (HERE.name != "MarineMCP" or HERE.parent.name != "Scripts"
+            or not (PROFILE / "UserPlugins/reaper_marine_read.dll").is_file()
+            or not all((HERE / name).is_file() for name in (*CLIENT_FILES, "Read.lua", "Render.lua"))):
         sys.exit("Install the complete MarineMCP folder and DLL in the same REAPER profile first.")
     if len(sys.argv) != 1:
         sys.exit("Run Setup_MCP.cmd without arguments.")

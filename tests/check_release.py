@@ -117,7 +117,7 @@ def mixed(tmp, paths):
     check_copy(full, ref, folder)
     profile = folder / "Profile"
     check_copy(full, ref, profile, profile=True)
-    for key in (MCP+"server.py", MCP+"Read.lua", MCP+"Render.lua", MCP+"probe.py",
+    for key in (MCP+"server.py", MCP+"marine_preview.py", MCP+"Read.lua", MCP+"Render.lua", MCP+"probe.py",
                 MCP+"MARINE_BUILD.json", BASE+"MARINE_BUILD.json",
                 EXTENSION, BASE+SCRIPT, "Profile/UserPlugins/reaper_marine_deck.dll"):
         path = folder / key
