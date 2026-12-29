@@ -117,6 +117,7 @@ def assembled_actions():
     source = (HERE / "read.lua").read_text("utf8")
     for tag, path in (("READ_MODEL", "../panel/read_model.lua"), ("FX", "fx.lua"),
                       ("FX_STATE", "fx_state.lua"), ("SAMPLER", "sampler.lua"),
+                      ("MARKERS", "markers.lua"),
                       ("AUDIO", "audio.lua"), ("STATE_CLOCK", "state_clock.lua"), ("TEMPORARY", "temporary.lua"),
                       ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("NOTE_EDITS", "note_edits.lua"),
                       ("CONTEXT", "context.lua"), ("ENVELOPES", "envelopes.lua"), ("RECEIPTS", "receipts.lua"),

@@ -152,6 +152,7 @@ local function read()
     if want("receives") then row.receives=r.GetTrackNumSends(t,-1) end
     return row
   end
+--@@MARKERS@@
 --@@AUDIO@@
   -- Only the host can supply a root. Older extensions reject this query.
   local function sampleRoot()

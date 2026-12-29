@@ -526,20 +526,8 @@ if op=="timeline" then
     result.tempo_version,result.initial=version,initial
     total=#points
     for j=offset+1,math.min(total,offset+limit) do out[#out+1]=points[j] end
-  elseif view=="markers" and id=="-" then
-    local _,m,n=r.CountProjectMarkers(proj)
-    total=m+n
-    for j=0,total-1 do
-      local ok,region,s,e,name,index=r.EnumProjectMarkers3(proj,j)
-      requireThat(ok~=0,"MARKER_UNAVAILABLE")
-      if total>limit or token~="-" then
-        hash=fold(fold(hash,string.pack("jBdd",index,region and 1 or 0,s,region and e or 0)),name)
-      end
-      if j>=offset and #out<limit then
-        out[#out+1]={number=index,name=label(name),kind=region and "region" or "marker",
-                     start_ms=s*1000,end_ms=region and e*1000 or nil}
-      end
-    end
+  elseif view=="markers" then
+    total,hash=markerIO.page(id,offset,limit,out,hash)
   else requireThat(false,"BAD_QUERY") end
   if result.item and (total>limit or token~="-") then
     hash=fold(fold(hash,result.item.item_version),tempoIO.read())
