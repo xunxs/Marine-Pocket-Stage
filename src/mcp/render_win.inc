@@ -145,7 +145,7 @@ struct Offline {
         stems.release();
         bool clean=true;
         if(job)CloseHandle(job); // kill-on-close, including host exit
-        if(process){WaitForSingleObject(process,500);CloseHandle(process);}
+        if(process){clean=WaitForSingleObject(process,500)==WAIT_OBJECT_0;CloseHandle(process);}
         if(!root.empty()){
             std::error_code ec;
             auto parent=fs::canonical(fs::path(entryPath).parent_path(),ec);

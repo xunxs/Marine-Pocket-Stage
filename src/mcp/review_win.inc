@@ -4,6 +4,7 @@ struct Plan {
     std::string ops, evidence, key, result;
     ULONGLONG until;
     bool listenOnce=false; // Only the explicit, zero-edit audition entry point.
+    bool metricsOnly=false; // A one-shot measurement never opens a playback or download slot.
 };
 static bool reviewed=false;
 // A host-only choice for this open project binding. A reconnect can start
@@ -40,6 +41,7 @@ static std::string linked(const std::string &id,const Plan &p){
     std::string projectField=p.result.find("\"project_ref\":")==std::string::npos ?
         "\"project_ref\":\"p_"+session+"\"," : "";
     if(p.listenOnce)projectField+=R"("listen_once":true,)";
+    if(p.metricsOnly)projectField+=R"("metrics_only":true,)";
     if(id==waiting && offline.loading)projectField+=R"("phase":"loading_snapshot",)";
     if(p.ops.rfind("y,stems,",0)==0 && p.result.find("\"files_created\":")==p.result.npos){
         StemDelivery requested;
@@ -50,9 +52,13 @@ static std::string linked(const std::string &id,const Plan &p){
 }
 static void dismiss(){
     HWND w=reviewWindow;
+    auto *measurement=!waiting.empty() && plans.at(waiting).metricsOnly ? &plans.at(waiting) : nullptr;
     reviewWindow=approveButton=clockLabel=nullptr;
     waiting.clear();
-    task={};audition.stop();audition={};offline.close();
+    task={};audition.stop();audition={};
+    const bool clean=offline.close();
+    if(measurement)measurement->result=extend(measurement->result,
+        clean ? R"("cleanup_pending":false)" : R"("cleanup_pending":true)");
     if(clientProcess)CloseHandle(clientProcess);
     clientProcess=nullptr;
     if(w)DestroyWindow(w);
@@ -198,6 +204,9 @@ static void countdown(){
             }
             if(state!="ready"){cancel(state.c_str(),"rejected");return;}
             auto &p=plans.at(waiting);
+            // currentAudio() rechecked the original and the approved source.
+            // Finish here even if the client stopped polling or lost its reply.
+            if(p.metricsOnly){finishComparison(p);return;}
             auto result=extend(offline.reply,audition.summary);
             if(offline.number)candidate(p,result,offline.values);
             else{
@@ -384,7 +393,8 @@ static bool reviewMessage(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         return true;
     }
     if(msg==WM_COMMAND && (LOWORD(wp)==4 || LOWORD(wp)==5)){
-        if(!executing && task.active && stillValid())audition.listen(LOWORD(wp)==5);
+        if(!executing && task.active && stillValid() && !plans.at(waiting).metricsOnly)
+            audition.listen(LOWORD(wp)==5);
         return true;
     }
     if(msg==WM_COMMAND && LOWORD(wp)==2 && HIWORD(wp)==BN_CLICKED &&
@@ -571,13 +581,20 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(verb=="clip" || verb=="clipbin" || verb=="cliponce")return clip(args,caller,verb!="clip",verb=="cliponce");
     if(verb=="measure")return invokeLua(cmd);
     if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
-    if(verb=="batch" || verb=="audition"){
+    if(verb=="batch" || verb=="audition" || verb=="measureonce"){
         // The regular Lua verifier checks the render target, window and
         // compare-only scope. This variant must never carry an edit.
-        const bool single=verb=="audition";
+        const bool metricsOnly=verb=="measureonce",single=metricsOnly || verb=="audition";
         if(single && (args.rfind("q,0,",0)!=0 || args.find(" r,")==std::string::npos ||
            args.find_first_of(" \t\r\n",args.find(" r,")+1)!=std::string::npos ||
            args.find_first_of(" \t\r\n")!=args.find(" r,")))return failure("BAD_SCOPE");
+        // An older extension rejects the verb, an older Action rejects the
+        // render marker. Neither may silently offer local playback or sharing.
+        if(args.find(" r,")!=args.npos){
+            std::string header,render;
+            std::istringstream(args)>>header>>render;
+            if(metricsOnly!=(render.rfind("r,",0)==0 && render.back()=='m'))return failure("BAD_SCOPE");
+        }
         if(!reviewed)return invokeLua(single ? "batch "+args : cmd);
         std::string summary,evidence;
         auto res=invokeLua("prepare "+args);
@@ -594,7 +611,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(plans.size()-keys.size()>=64)return failure("TOO_MANY_PREVIEWS");
         auto id="plan_"+nonce();
         if(id.size()!=37 || plans.count(id))return failure("PLAN_UNAVAILABLE");
-        Plan plan{args,evidence,"","",now+ttl*1000,single};
+        Plan plan{args,evidence,"","",now+ttl*1000,single,metricsOnly};
         if(usesRack(plan) && !rackMatches())return failure("RACK_OUTPUT_UNAVAILABLE");
         plans.emplace(id,std::move(plan));
         auto mode=autoApprove && !usesMix(plans.at(id)) ? "automatic" : "required";

@@ -36,10 +36,10 @@ if a[first] and a[first]:sub(1,2)=="q," then
     scope.render=window(start,length)
     if a[first+1] and a[first+1]:sub(1,2)=="r," then
       first=first+1
-      local pos,id,share=a[first]:match("^r,([%a_]+),([%w_%-]+),([01])$")
+      local pos,id,share=a[first]:match("^r,([%a_]+),([%w_%-]+),([01m])$")
       if not pos then
         local lead
-        pos,id,lead,share=a[first]:match("^r,([%a_]+),([%w_%-]+),(%d+),([01])$")
+        pos,id,lead,share=a[first]:match("^r,([%a_]+),([%w_%-]+),(%d+),([01m])$")
         if pos then
           lead=tonumber(lead)
           requireThat(lead>0 and lead<=4000 and lead<=scope.render.start_ms,"BAD_WINDOW")
@@ -51,7 +51,7 @@ if a[first] and a[first]:sub(1,2)=="q," then
       native=scope.render
       native.position=pos
       native.track_ref=id~="-" and id or nil
-      native.recipient=share=="1" and "mcp_client" or "local"
+      native.recipient=share=="1" and "mcp_client" or share=="m" and "metrics_only" or "local"
       pcm=nil
     end
     result.window=scope.render
@@ -63,6 +63,7 @@ if a[first] and a[first]:sub(1,2)=="q," then
 end
 requireThat(scope or not (proposing or op=="begin"),"BAD_SCOPE")
 local listenOnly=native and scope.max_rounds==0 and scope.delivery=="compare_only" and #a==first-1
+requireThat(not native or native.recipient~="metrics_only" or listenOnly,"BAD_SCOPE")
 requireThat(listenOnly or ((not scope or scope.max_rounds>0) and #a>=first and #a-first<80),"BAD_BATCH_SIZE")
 if #a-first>=32 then
   for i=first,#a do requireThat(a[i]:sub(1,2)=="n,","BAD_BATCH_SIZE") end
@@ -1359,7 +1360,9 @@ if scope then
   check(listenOnly or scope.fixed_candidate or #scope.ranges>0,"EMPTY_SCOPE")
   check(not scope.render or native or gains>0,"RENDER_REQUIRES_GAINS")
   check(not proposing or #values==#scope.ranges,"BAD_VALUES")
-  if listenOnly then
+  if listenOnly and native.recipient=="metrics_only" then
+    table.insert(notes,1,string.format("单次测量，授权后有效 %d 秒。测完自动结束，禁止写回。",scope.duration_seconds))
+  elseif listenOnly then
     table.insert(notes,1,string.format("单次试听，授权后有效 %d 秒。仅比较，禁止写回。",scope.duration_seconds))
   elseif scope.fixed_candidate then
     table.insert(notes,1,string.format("原版与固定候选各渲染一次，%d 秒。%s",scope.duration_seconds,
@@ -1375,7 +1378,8 @@ if scope then
     if native.pre_roll_ms then
       notes[2]=notes[2]..string.format("本机提前渲染 %d ms 预热，预热段不计入指标、不试听、不发送。",native.pre_roll_ms)
     end
-    table.insert(notes,3,native.recipient=="mcp_client" and
+    table.insert(notes,3,native.recipient=="metrics_only" and "只返回指标，不播放、不发送音频。" or
+      native.recipient=="mcp_client" and
       (listenOnly and "允许向本次 MCP 客户端发送此片段的 WAV。客户端可能转发给远程模型。" or
        "允许向本次 MCP 客户端发送此片段的基线与候选 WAV 用于听评。客户端可能转发给远程模型。") or
       "只返回指标，音频仅在本机试听。")

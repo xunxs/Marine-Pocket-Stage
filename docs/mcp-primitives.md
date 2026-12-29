@@ -119,10 +119,19 @@
 
 - `master` 取主控。单轨或总线可选 `post_fx`（整条 FX 链后、推子前）或 `post_fader`（推子后），同时给出 `track_ref`。乐器后面还有效果器时，`post_fx` 包含这些处理。时长 20 至 4000 ms。
 - 从音符中途起渲可能重新触发乐器。若音符在 500 ms 开始，可用 `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` 从 470 ms 起渲，只取 510 至 574 ms。按音符起点和前段声音对效果器的影响选择预热时长。默认 0，最多为 4000 和 `start_ms` 中较小的值。预热不计入指标和交付。
-- 默认 `recipient:"local"`，只回传指标。授权后在 REAPER 的任务窗口点 **播放片段**，听完点 **结束试听**。请先调低监听音量。要把片段发给客户端，预览前在 `listen` 里写 `"recipient":"mcp_client"`。客户端可能将音频交给云端服务。
-- 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。`confirmation` 反映预览时的设置，实际以提交时的宿主权限为准。已弹出的确认窗不会因切到 AUTO 自动获批。临时 B 始终要在本机确认。若审批或渲染仍在进行，按 `next_step` 用原计划原键继续。丢答先查原键状态。READ 只能预览。
-- 只需指标时，保留本机接收。到 `authorized` 后读 `audio.baseline`，可由原客户端用原计划和原键向 `marine_changes_apply` 加传 `"select_round":0` 收尾，无需播放。若还要在本机听，请先听完，收尾会停止播放。
-- 授权分享后，用原计划和原键继续执行。普通 `apply` 取片并关闭任务时会附上 WAV。显式提交 `select_round:0` 只结束任务，不取音频。查状态、重放及 `marine_audio_listen` 均不能再次领取这份片段。结束后丢失的 WAV 需重新预览。拿到指标或收到文件都不能证明模型已经听过音频。
+- 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。`confirmation` 反映预览时的设置，实际以提交时的宿主权限为准。已弹出的确认窗不会因切到 AUTO 自动获批。临时 B 始终要在本机确认。若审批或渲染仍在进行，按 `next_step` 继续。丢答先查原键状态。READ 只能预览。
+
+在预览前用 `listen.recipient` 选择需要的结果。
+
+| 取值 | 授权后的行为 |
+| --- | --- |
+| `local`（默认） | 在 `authorized` 读 `audio.baseline`。调低监听音量，在 REAPER 点 **播放片段**，听完点 **结束试听**。原客户端也可用原计划、原键加 `"select_round":0` 停止播放并结束。 |
+| `metrics_only` | 只测指标，不提供播放或 WAV。宿主测完自动结束，无需选轮。成功时 `state="compared"`、`metrics_only=true`、`selected_round=0`、`writes_performed=0`，读 `audio.baseline`。 |
+| `mcp_client` | 允许把 WAV 发给客户端，客户端可能转发到云端。用原计划和原键继续执行，普通 `apply` 取片并结束，显式 `select_round:0` 只结束。查状态、重放及 `marine_audio_listen` 均不能再领取。丢失的 WAV 需重新预览。 |
+
+例如只量主控开头两秒，将上例中的 `listen` 改为 `{"position":"master","start_ms":0,"duration_ms":2000,"recipient":"metrics_only"}`。`metrics_only` 只用于单次 `listen`。审批或渲染未完成时，按 `retry_after_ms` 提示用原键查 `marine_changes_status`，完成后仍能查回指标。若 `cleanup_pending=true`，渲染进程退出或临时目录清理尚未确认，请在本机核对。
+
+仅取消客户端等待无法确认宿主已停止。需要停止时由原客户端用原计划、原键和 `stop:true` 提交。拿到指标或收到文件都不能证明模型已经听过音频。
 
 核对时间时，片段第 0 帧对应 `audio.start_ms`。第 `i` 帧的工程秒数为 `audio.start_ms / 1000 + i / audio.sample_rate_hz`。预热已裁掉，插件报告的 `pdc_samples` 也不能直接当作起音偏移。整窗峰值和 RMS 无法定位某一帧。
 

@@ -187,12 +187,14 @@ RENDER = fields(WINDOW, {**WINDOW, "source": SOURCE,
                         "not": {"required": ["track_ref"]}},
                        {"required": ["position", "track_ref"],
                         "properties": {"position": {"enum": ["post_fx", "post_fader"]}}}])
-LISTEN = fields(["position", *WINDOW], RENDER["properties"], oneOf=RENDER["oneOf"][1:],
-                description="One clip. Apply the preview normally. Local playback stays in REAPER. "
-                            "With recipient=mcp_client, apply returns the approved WAV and closes the task.")
+LISTEN_RECIPIENTS = {"local": "0", "mcp_client": "1", "metrics_only": "m"}
+LISTEN = fields(["position", *WINDOW], {**RENDER["properties"],
+                "recipient": {"enum": list(LISTEN_RECIPIENTS), "default": "local"}}, oneOf=RENDER["oneOf"][1:],
+                description="Apply normally. local keeps playback available in REAPER. metrics_only closes automatically "
+                            "with audio.baseline, no playback or WAV. mcp_client returns the approved WAV and closes.")
 TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
 MEASURE_HELP = ("Only pre_fx here. For post_fx (before fader), post_fader or master use marine_changes_preview "
-                "with listen or scope.render. Rendering requires authorization.")
+                "with listen (recipient=metrics_only for levels alone) or scope.render. Rendering requires authorization.")
 SCOPE_FIELDS = ["max_rounds", "duration_seconds", "delivery"]
 SCOPE = fields([], {
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
@@ -527,7 +529,7 @@ TOOLS = [
          "Ranges need scope. Only apply_selected writes fixed edits. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. For one clip provide listen instead of operations and scope. "
-         "WAV only with explicit recipient=mcp_client and approval. "
+         "listen.recipient=metrics_only closes automatically. WAV only with explicit recipient=mcp_client and approval. "
          "source applies to listen, scope.render with position and project.render.", {
              **PLAN_FIELDS, "scope": SCOPE, "listen": LISTEN,
              "operations": array({"type": "object", "anyOf": list(OPERATIONS.values())}, RENAMES, 0),
@@ -544,7 +546,8 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Normalized FX values require continuous controls. Use display text for named options. "
     "replace_midi replaces all notes, edit_notes patches (including shift_ms, velocity_delta). "
     "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
-    "Ranges need scope. For one clip use listen instead of operations and scope. WAV requires recipient=mcp_client and approval. "
+    "Ranges need scope. Use listen alone for one clip. listen.recipient=metrics_only closes automatically without playback. "
+    "WAV requires recipient=mcp_client and approval. "
     "source applies to listen, scope.render with position and project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
         "operations": array({"type": "object", "required": ["op"], "additionalProperties": True,
@@ -981,7 +984,8 @@ def preview(bridge, ref, args):
                                                    max_rounds=0, duration_seconds=120))
     if len(args["operations"]) > BATCH and any(op["op"] != "track.rename" for op in args["operations"]):
         return {"error": "BAD_BATCH_SIZE", "state": "rejected", "writes_performed": 0}
-    parts = ["audition" if single else "batch"]
+    metrics_only = single and args["listen"].get("recipient") == "metrics_only"
+    parts = ["measureonce" if metrics_only else "audition" if single else "batch"]
     requested_source = None
     suffix = ""
     dense_bytes = 0
@@ -1003,6 +1007,10 @@ def preview(bridge, ref, args):
                         "path": ["scope", "render", "position"] if "position" not in w else ["scope", "max_rounds"],
                         "reason": "Note comparisons need a positioned render and at least one candidate. " + TAP_HELP}
             q = {"max_rounds": 1, "duration_seconds": 120, "delivery": "compare_only", **q}
+        recipient = w.get("recipient", "local")
+        if not metrics_only and recipient not in RENDER["properties"]["recipient"]["enum"]:
+            return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
+                    "path": ["listen", "recipient"] if single else ["scope", "render", "recipient"]}
         if "source" in q or ("source" in w and (w["source"] not in SOURCE["enum"] or w.get("position") not in POSITIONS)):
             return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                     "path": ["listen", "source"] if single else ["scope", "render", "source"],
@@ -1025,7 +1033,7 @@ def preview(bridge, ref, args):
                         "reason": "Cannot start before project time zero",
                         "next_step": "Reduce pre_roll_ms to at most start_ms, or omit it."}
             warm = f"{lead}," if lead else ""
-            parts.append(f"r,{w['position']},{w.get('track_ref', '-')},{warm}{int(w.get('recipient') == 'mcp_client')}")
+            parts.append(f"r,{w['position']},{w.get('track_ref', '-')},{warm}{LISTEN_RECIPIENTS[recipient]}")
     for i, op in enumerate(args["operations"], 1):
         if (op["op"] == "project.render" and ("source" in op or requested_source is not None)
                 and (len(args["operations"]) != 1 or "scope" in args)):
@@ -1231,11 +1239,21 @@ def preview(bridge, ref, args):
     data = bridge.query(command, ref)
     if requested_source:
         data = _source_receipt(data, requested_source, "scope" if "scope" in args else "export")
-    elif single and data.get("error") == "BAD_QUERY":
+    elif single and (data.get("error") == "BAD_QUERY" or
+                     (metrics_only and data.get("error") in ("BAD_SCOPE", "BAD_RENDER_TARGET"))):
         data["next_step"] = "Check that the MARINE extension and MCP service are from the same build."
     elif data.get("error") == "DECK_COMPARE_ACTIVE" and any(op["op"] in ("project.save_first", "project.save_copy")
                                                             for op in args["operations"]):
         data.setdefault("next_step", "Temporary B is active. Saves do not accept source. Wait for the user to finish comparing.")
+    if metrics_only and "error" not in data:
+        window, scope = data.get("window"), data.get("scope")
+        if (data.get("state") != "previewed" or data.get("writes_performed") != 0 or data.get("changes")
+                or ("plan_id" in data and data.get("listen_once") is not True)
+                or not isinstance(scope, dict) or scope.get("max_rounds") != 0 or scope.get("delivery") != "compare_only"
+                or not isinstance(window, dict) or scope.get("render") != window
+                or any(window.get(k) != w.get(k) for k in ("recipient", "position", "track_ref", "start_ms", "duration_ms", "source"))
+                or window.get("pre_roll_ms", 0) != w.get("pre_roll_ms", 0)):
+            data = {"error": "INVALID_RESPONSE", "next_step": "Verify the measurement preview with matching MARINE builds."}
     if "error" in data:
         # The binding is checked again after exchange. Even NOT_BOUND may mean a lost reply.
         uncertain = data["error"] in ("NOT_BOUND", "BINDING_CHANGED", "HOST_BUSY", "HOST_UNAVAILABLE",
@@ -1391,6 +1409,8 @@ def _request(bridge, name, args, full, deadline=None):
             data = {**data, "next_step": "Different key. " + _RECOVER_PLAN}
         if "error" in data and "state" not in data:
             data["state"] = "unknown"
+        if data.get("metrics_only") is True and "error" not in data:
+            return _measurement_reply(args, data)
         if not apply and data.get("listen_once") is True and "error" not in data:
             if data.get("state") == "authorized":
                 target = data.get("scope", {}).get("render", {})
@@ -1901,17 +1921,61 @@ _LOCAL_LISTEN = ("Metrics in audio.baseline. No WAV sent. Use 播放片段 in RE
                  "For metrics only, the same client can close via marine_changes_apply with the original "
                  "plan_id, idempotency_key and select_round=0.")
 _CONTINUE_LISTEN = "Continue this listen with marine_changes_apply using only the same plan_id and idempotency_key."
+_WAIT_MEASUREMENT = "REAPER will finish automatically. Check marine_changes_status with the original idempotency_key."
 _LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz", "source")
+_LISTEN_WINDOW = Draft202012Validator(definition("listen"))
+
+
+def _measurement_reply(args, data):
+    """A measurement cannot transition to a playable or downloadable authorization."""
+    plan, key = data.get("plan_id"), args["idempotency_key"]
+    invalid = dict(state="unknown", error="INVALID_RESPONSE", idempotency_key=key, next_step=_RECOVER_PLAN)
+    if "plan_id" in args:
+        invalid["plan_id"] = args["plan_id"]
+    if (data.get("listen_once") is not True or data.get("idempotency_key") != key
+            or not isinstance(plan, str) or not re.fullmatch(PLAN["pattern"], plan) or args.get("plan_id", plan) != plan
+            or not isinstance(data.get("project_ref"), str) or not re.fullmatch(PROJECT["pattern"], data["project_ref"])
+            or data.get("writes_performed") != 0 or "closed_now" in data or "pcm16" in data):
+        return invalid
+    if data.get("state") in ("awaiting_confirmation", "rendering"):
+        return invalid if "audio" in data else {**data, "next_step": _WAIT_MEASUREMENT}
+    audio = data.get("audio")
+    if (data.get("state") != "compared" or data.get("selected_round") != 0
+            or type(data.get("cleanup_pending")) is not bool or not isinstance(audio, dict)
+            or audio.get("model") != "reaper_offline"
+            or audio.get("sample_rate_hz") != 48000 or audio.get("channels") != 2
+            or audio.keys() - {*_LISTEN_POINT, "model", "baseline"}):
+        return invalid
+    window = {k: audio[k] for k in LISTEN["properties"] if k in audio}
+    baseline = audio.get("baseline")
+    if (not _LISTEN_WINDOW.is_valid(window) or window.get("pre_roll_ms", 0) > window["start_ms"]
+            or not isinstance(baseline, dict) or baseline.get("valid") is not True
+            or baseline.get("state") not in ("measured", "silent") or baseline.get("frames") != 48*window["duration_ms"]
+            or baseline.keys() != {"valid", "state", "frames", "sample_peak_dbfs", "rms_dbfs", "lr_correlation"}):
+        return invalid
+    for field in ("sample_peak_dbfs", "rms_dbfs", "lr_correlation"):
+        value = baseline[field]
+        if value is None and (baseline["state"] == "silent" or field == "lr_correlation"):
+            continue
+        if baseline["state"] == "silent" or type(value) not in (int, float) or not math.isfinite(value):
+            return invalid
+    if baseline["lr_correlation"] is not None and abs(baseline["lr_correlation"]) > 1:
+        return invalid
+    if data["cleanup_pending"]:
+        return {**data, "next_step": "Measurement complete. Check temporary render cleanup locally before continuing."}
+    return data
 
 
 async def _deliver_listen(bridge, args, data):
     """Only a normal apply of a host-marked one-shot plan may collect and close it."""
     plan, key = args["plan_id"], args["idempotency_key"]
     project = data.get("project_ref")
+    metrics_only = data.get("metrics_only") is True
 
     def matches(row):
         return (row.get("listen_once") is True and row.get("plan_id") == plan
                 and row.get("idempotency_key") == key and row.get("project_ref") == project
+                and row.get("metrics_only", False) is metrics_only
                 and isinstance(project, str) and re.fullmatch(PROJECT["pattern"], project))
 
     def unknown(code="INVALID_RESPONSE"):
@@ -1933,7 +1997,7 @@ async def _deliver_listen(bridge, args, data):
             return unknown()
         due = time.perf_counter() + max(250, retry) / 1000
         if due >= deadline:
-            return {**data, "next_step": _CONTINUE_LISTEN}
+            return {**data, "next_step": _WAIT_MEASUREMENT if metrics_only else _CONTINUE_LISTEN}
         while (delay := due - time.perf_counter()) > 0:
             await asyncio.sleep(delay)
         await checkpoint_if_cancelled()
@@ -1942,9 +2006,11 @@ async def _deliver_listen(bridge, args, data):
         if not data.get("plan_id") and "error" in data:
             return unknown(data["error"])
     if state == "compared":
+        if metrics_only:
+            return _measurement_reply(args, data)
         # A lost reply cannot resurrect a WAV after the host released it.
         return {**data, "next_step": "Closed. No cached WAV. For another clip request a fresh listen."}
-    if state != "authorized":
+    if state != "authorized" or metrics_only:
         return unknown()
     scope, audio = data.get("scope"), data.get("audio")
     if (not isinstance(scope, dict) or scope.get("max_rounds") != 0 or scope.get("delivery") != "compare_only"
@@ -2080,6 +2146,8 @@ def _argument_error(name, args, err):
         reason = "Provide operations with optional scope, or listen alone."
     if name == PREVIEW and path == ["listen", "position"]:
         reason += ". " + TAP_HELP
+    if name == PREVIEW and path in (["listen", "recipient"], ["scope", "render", "recipient"]):
+        reason = "Use local or mcp_client. Only a standalone listen also accepts metrics_only."
     if name == PREVIEW and path == ["scope", "render"] and isinstance(value, dict) and "source" in value and "position" not in value:
         path.append("position")
         reason = "source requires position. " + TAP_HELP

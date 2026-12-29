@@ -78,7 +78,9 @@ For two seconds from the master, pass this to `marine_changes_preview` with your
 {"project_ref":"<project_ref>","listen":{"position":"master","start_ms":0,"duration_ms":2000}}
 ```
 
-Submit the plan in ASK or AUTO as above. By default the WAV stays in REAPER. Use **播放片段** to play locally and **结束试听** to close. For metrics alone, read `audio.baseline` at `authorized`. The same client can close with `marine_changes_apply`, the original plan and key, and `"select_round":0`. Closing stops playback.
+Submit the plan in ASK or AUTO as above. By default the WAV stays in REAPER. Use **播放片段** to play locally and **结束试听** to close. The same client can close with `marine_changes_apply`, the original plan and key, and `"select_round":0`. Closing stops playback.
+
+For levels alone, put `"recipient":"metrics_only"` inside `listen` before review. After approval REAPER measures and closes automatically without playback or WAV delivery. Read `audio.baseline` at `state="compared"`. If still pending, check `marine_changes_status` with the original key. The same key retrieves the completed measurement. If `cleanup_pending` is true, check locally whether the render process exited and its temporary directory was removed.
 
 For a track, use `post_fx` or `post_fader` with its `track_ref`. The first taps the full track FX chain before the fader, including any effects after the instrument. Starting mid-note may retrigger MIDI. For a note at 500 ms, `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` renders from 470 ms and keeps only 510–574 ms. Choose warm-up for the material, up to `min(start_ms, 4000)` ms. Frame `i` maps to project seconds `audio.start_ms / 1000 + i / audio.sample_rate_hz`, starting at zero. Plugin PDC alone cannot locate the sound.
 
