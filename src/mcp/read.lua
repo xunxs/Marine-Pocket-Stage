@@ -181,6 +181,12 @@ local function read()
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
     result.features[#result.features+1]="midi.audition_notes"
     result.features[#result.features+1]="midi.selected_notes"
+    result.features[#result.features+1]="midi.selected_items"
+    result.features[#result.features+1]="fx.param_suggestions"
+    if markerIO.supported() then
+      result.features[#result.features+1]="timeline.marker_state"
+      result.features[#result.features+1]="scope.region"
+    end
     result.features[#result.features+1]="midi.relative_notes"
     result.features[#result.features+1]="midi.relative_velocity_trials"
     result.features[#result.features+1]="midi.shared_ranges"

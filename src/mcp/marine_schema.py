@@ -205,7 +205,19 @@ LAYER = fields(["wave", "hz"], {
     "decay_ms": {"type": "number", "minimum": 1, "maximum": 4000},
     "gain_db": {"type": "number", "minimum": -96, "maximum": 0},
     "pan": {"type": "number", "minimum": -1, "maximum": 1}})
-RENDER = fields(WINDOW, {**WINDOW, "source": SOURCE,
+REGION_TOKEN = r"rg_[a-f0-9]{32}_[a-f0-9]{32}_[esu]_[a-f0-9]{16}"
+REGION_HELP = ("Use start_ms + duration_ms, or region_ref from view=markers or 'selected' for the only "
+               "selected region. Position required for regions. Audible window 20–4000 ms.")
+REGION_WINDOW = {
+    "region_ref": {"type": "string", "pattern": "^(?:selected|" + REGION_TOKEN + ")$", "description": REGION_HELP},
+    "within_ms": {**array(START, 2, 2), "description": "Optional [from,to) ms relative to the region start."},
+    **{k: {"type": "integer", "minimum": 0, "maximum": 4000,
+          "description": "Audible context around the region or excerpt."} for k in ("before_ms", "after_ms")},
+}
+WINDOW_RULE = {"if": {"required": ["region_ref"]},
+               "then": {"required": ["position"], "not": {"anyOf": exclusive(*WINDOW)}},
+               "else": {"required": list(WINDOW), "not": {"anyOf": exclusive("within_ms", "before_ms", "after_ms")}}}
+RENDER = fields([], {**WINDOW, **REGION_WINDOW, "source": SOURCE,
                          "position": {"enum": POSITIONS,
                                       "description": "post_fx is after the full track FX chain and before the fader."},
                          "track_ref": ref("track"),
@@ -213,14 +225,15 @@ RENDER = fields(WINDOW, {**WINDOW, "source": SOURCE,
                                          "description": "Local warm-up, excluded from metrics and WAV. Requires position. "
                                                         "Cannot exceed start_ms. Starting mid-note may retrigger MIDI."},
                          "recipient": {"enum": ["local", "mcp_client"], "default": "local"}},
+                **WINDOW_RULE,
                 oneOf=[{"not": {"anyOf": exclusive("position", "track_ref", "recipient", "pre_roll_ms", "source")}},
                        {"required": ["position"], "properties": {"position": {"const": "master"}},
                         "not": {"required": ["track_ref"]}},
                        {"required": ["position", "track_ref"],
                         "properties": {"position": {"enum": ["post_fx", "post_fader"]}}}])
 LISTEN_RECIPIENTS = {"local": "0", "mcp_client": "1", "metrics_only": "m"}
-LISTEN = fields(["position", *WINDOW], {**RENDER["properties"],
-                "recipient": {"enum": list(LISTEN_RECIPIENTS), "default": "local"}}, oneOf=RENDER["oneOf"][1:],
+LISTEN = fields(["position"], {**RENDER["properties"],
+                "recipient": {"enum": list(LISTEN_RECIPIENTS), "default": "local"}}, **WINDOW_RULE, oneOf=RENDER["oneOf"][1:],
                 description="Preview listen alone. Apply needs authorization and never edits. local keeps playback in REAPER. "
                             "metrics_only closes with audio.baseline, no playback or WAV. mcp_client returns the approved WAV and closes.")
 TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
@@ -423,7 +436,7 @@ def definition(name):
         body = LISTEN
     elif name == "scope":
         body = {**SCOPE, "description": f"{WRITE_HELP} {AUDITION_HELP} Supports {AUDITION_OPS}. "
-                f"Set start_ms and duration_ms. {TAP_HELP} "
+                f"{REGION_HELP} {TAP_HELP} "
                 "Without position, render only sums dry gains. Without render, ranges check values only. "
                 "With ranges, first apply may include proposal round 1. See $defs.proposal_values for ordered or named values. "
                 f"trial_budget.by_operation follows operations order. {TRIAL_COST} "
@@ -507,6 +520,7 @@ TOOLS = [
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": ENVELOPE_DEFAULT}, "cursor": CURSOR
          }, ["project_ref", "lane", "start_ms", "end_ms"], **LANE_RULE),
     tool("marine_timeline_get", "Items (ms) by track, markers/regions, tempo or MIDI. "
+         "view=markers reads annotations as data only. Use region_ref for listen or scope.render. "
          "view=selected_notes + project_ref reads editable takes in the active MIDI editor, active first. "
          'For edits and auditions see marine_project_get definitions=["item.edit_notes","scope"]. '
          "item_ref or item_refs bypass the editor. Check total. item_ref returns notes, others results[].notes. "
@@ -528,9 +542,13 @@ TOOLS = [
                            "True (automatic for selected_notes) adds channel, muted, selected, start_ppq, end_ppq, "
                            "item.note_snapshot and note_ref. ambiguous=true omits note_ref. Selection changes invalidate refs."},
              "track_ref": TRACK, "item_ref": DEFS["item"],
+             "selected_only": {"const": True, "description": "markers only. Returned refs depend on selection."},
+             "visible_only": {"const": True, "description": "markers only. Omit to include hidden entries."},
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
-         }, ["project_ref"], **{"if": {"properties": {"view": {"enum": ["notes", "selected_notes", "cc"]}}},
+         }, ["project_ref"], dependentSchemas={k: {"required": ["view"], "properties": {"view": {"const": "markers"}}}
+                                               for k in ("selected_only", "visible_only")},
+         **{"if": {"properties": {"view": {"enum": ["notes", "selected_notes", "cc"]}}},
                                 "then": {"properties": {"item_refs": {"maxItems": MAX_MIDI_ITEMS}}}}),
     tool("marine_routing_get", "Read direct sends/receives by track_refs or one exact track_name. "
          "For a one-call check use track_name=Kick, destination_name=Bass, destination_pair_first=3. "
@@ -614,6 +632,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "replace_midi replaces all notes. edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
     "Edit bends by ref or insert. 14 bits do not specify pitch. "
     f"{AUDITION_HELP} Ranges need scope. {TRIAL_COST} {LISTEN_HELP} "
+    "listen or positioned scope.render accepts region_ref, including 'selected'. "
     "source on listen, positioned scope.render or project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
         "operations": array({"type": "object", "required": ["op"], "additionalProperties": True,

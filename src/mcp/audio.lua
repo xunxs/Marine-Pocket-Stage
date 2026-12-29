@@ -58,6 +58,39 @@ local function window(start,length)
   pcm={string.format("@pcm %d %d",start,length)}
   return {start_ms=start,end_ms=start+length,duration_ms=length,position="pre_fx",sample_rate_hz=48000,channels=2}
 end
+-- The host resolves the reference before the client can ask for a plan.
+-- Repeat the very same mapping inside prepare, approval, trial and choose.
+-- Round both edges inward on the existing ms grid (ignore sub-ns RPP noise).
+local function regionWindow(spec)
+  local id,lo,hi,before,after=spec:match("^([%w_]+),([%d%-]+),([%d%-]+),(%d+),(%d+)$")
+  requireThat(id and ((lo=="-" and hi=="-") or (lo:match("^%d+$") and hi:match("^%d+$"))),"BAD_QUERY")
+  local row=markerIO.resolve(id)
+  local first=math.ceil(row.start_seconds*1000-5e-7)
+  local last=math.floor(row.end_seconds*1000+5e-7)
+  local span=last-first
+  local left,right=tonumber(lo) or 0,tonumber(hi) or span
+  before,after=tonumber(before),tonumber(after)
+  local start,finish=first+left-before,first+right+after
+  if left<0 or right<=left or right>span or (hi~="-" and right>86400000) or before>4000 or after>4000
+      or start<0 or start>86400000 or finish-start<20 or finish-start>4000 then
+    error({error="BAD_REGION_WINDOW",details={region_usable_ms=math.max(0,span),
+      start_ms=start,duration_ms=finish-start,min_duration_ms=20,max_duration_ms=4000}},0)
+  end
+  row.start_ms,row.end_ms=row.start_seconds*1000,row.end_seconds*1000
+  row.start_seconds,row.end_seconds=nil,nil
+  row.before_ms,row.after_ms=before,after
+  if lo~="-" then
+    local excerpt=array()
+    excerpt[1],excerpt[2]=left,right
+    row.within_ms=excerpt
+  end
+  return row,start,finish-start
+end
+if op=="timeline" and a[4]=="region_window" then
+  requireThat(a[5] and not a[6],"BAD_QUERY")
+  result.region,result.start_ms,result.duration_ms=regionWindow(a[5])
+  return result
+end
 local function mediaReason(t,w)
   if w.position~="pre_fx" then return "POSITION_UNAVAILABLE" end
   local start,finish=w.start_ms/1000,(w.start_ms+w.duration_ms)/1000

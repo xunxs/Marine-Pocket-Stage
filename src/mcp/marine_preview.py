@@ -7,7 +7,7 @@ from bridge import MAX_REQUEST, MIDI_REQUEST
 from marine_schema import (
     AUDIO_OPTIONS, AUDITION_DEFAULTS, BATCH, BATCH_HELP, CONTROL_AUDITIONS, LENGTH, LISTEN_RECIPIENTS,
     MAX_CC, MAX_NOTES, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_TRIAL_VARIABLES, MIDI_MS, NAME_BYTES,
-    NOTE_AUDITIONS, NOTE_FIELDS, PLAN,
+    NOTE_AUDITIONS, NOTE_FIELDS, PLAN, REGION_HELP, REGION_TOKEN, REGION_WINDOW,
     POSITIONS, RENDER, SEND_MODES, SHAPES, SOURCE, SOURCE_BUILD, SOURCE_CODES, SOURCE_HELP, START,
     TAP_HELP, TRIAL_UNITS,
 )
@@ -435,6 +435,49 @@ def _source_receipt(data, requested, kind):
     return data
 
 
+def _region_spec(w):
+    bounds = ",".join(str(int(x)) for x in w["within_ms"]) if "within_ms" in w else "-,-"
+    return f"{w['region_ref']},{bounds},{int(w.get('before_ms', 0))},{int(w.get('after_ms', 0))}"
+
+
+def _resolve_region(bridge, ref, w, single):
+    """One internal read. Pin the exact region *and* the transport's absolute ms window.
+
+    Selection is live UI state, not a project revision. An old or incomplete
+    reader must never turn this into an unguarded absolute audition.
+    """
+    target = w.get("region_ref")
+    path = ["listen"] if single else ["scope", "render"]
+
+    def fail(reason, field="region_ref"):
+        return dict(error="INVALID_ARGUMENTS", reason=reason, path=path+[field])
+
+    if (not isinstance(target, str) or (target != "selected" and not re.fullmatch(REGION_TOKEN, target))
+            or "start_ms" in w or "duration_ms" in w):
+        return fail(REGION_HELP)
+    if w.get("position") not in POSITIONS:
+        return fail(TAP_HELP, "position")
+    if "within_ms" in w and w["within_ms"][0] >= w["within_ms"][1]:
+        return fail("Use [from,to) relative to this region with from < to.", "within_ms")
+    d = bridge.query("timeline region_window " + _region_spec(w), ref)
+    if d.get("error") == "BAD_QUERY":
+        return {"error": "MARKER_STATE_UNAVAILABLE"}
+    if "error" in d:
+        return {**d, "path": path + ["within_ms" if d["error"] == "BAD_REGION_WINDOW" else "region_ref"]}
+    region = d.get("region")
+    token = region.get("region_ref") if isinstance(region, dict) else None
+    start, length = d.get("start_ms"), d.get("duration_ms")
+    if (d.get("project_ref") != ref or not isinstance(token, str) or not re.fullmatch(REGION_TOKEN, token)
+            or not token.startswith("rg_" + ref[2:] + "_")
+            or ("_u_" not in token if target == "selected" else token != target)
+            or type(start) is not int or not 0 <= start <= START["maximum"]
+            or type(length) is not int or not LENGTH["minimum"] <= length <= LENGTH["maximum"]
+            or region.get("within_ms") != w.get("within_ms")
+            or any(region.get(k) != w.get(k, 0) for k in ("before_ms", "after_ms"))):
+        return {"error": "INVALID_RESPONSE"}
+    return d
+
+
 def _append_scope(parts, args, single, metrics_only):
     """Return the requested window, or a refusal before any bridge query."""
     suffix = ""
@@ -462,6 +505,8 @@ def _append_scope(parts, args, single, metrics_only):
         return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                 "path": ["scope", "render", "position"] if w else ["scope", "render"],
                 "reason": "Missing " + missing + ". " + TAP_HELP}
+    if "region_ref" in w:
+        suffix = ",region," + _region_spec(w) + suffix
     parts.append(f"q,{int(q['max_rounds'])},{int(q['duration_seconds'])},"
                  f"{int(q['delivery'] == 'apply_selected')},{int(w.get('start_ms', 0))},{int(w.get('duration_ms', 0))}{suffix}")
     if "position" in w:
@@ -681,11 +726,28 @@ def preview(bridge, ref, args):
         args = dict(args, operations=[], scope=dict(render=args["listen"], delivery="compare_only",
                                                    max_rounds=0, duration_seconds=120))
     metrics_only = single and args["listen"].get("recipient") == "metrics_only"
+    w = args.get("scope", {}).get("render", {})
+    resolved = None
+    if REGION_WINDOW.keys() & w.keys():
+        resolved = _resolve_region(bridge, ref, w, single)
+        if "error" in resolved:
+            return {**resolved, "preview_only": True, "state": "rejected", "writes_performed": 0}
+        w = dict(w, region_ref=resolved["region"]["region_ref"],
+                 start_ms=resolved["start_ms"], duration_ms=resolved["duration_ms"])
+        args = dict(args, scope=dict(args["scope"], render=w))
     encoded = _encode_plan(args, single, metrics_only)
     if isinstance(encoded, dict):
         return encoded
     command, requested_source = encoded
     data = bridge.query(command, ref)
+    if resolved and "error" not in data:
+        output = data.get("window")
+        if (not isinstance(output, dict) or data.get("region") != resolved["region"]
+                or data.get("scope", {}).get("render") != output
+                or any(output.get(k) != w.get(k) for k in ("position", "track_ref", "start_ms", "duration_ms", "source"))
+                or output.get("recipient") != w.get("recipient", "local")
+                or output.get("pre_roll_ms", 0) != w.get("pre_roll_ms", 0)):
+            data = {"error": "INVALID_RESPONSE"}
     if requested_source:
         data = _source_receipt(data, requested_source, "scope" if "scope" in args else "export")
     elif single and (data.get("error") == "BAD_QUERY" or
@@ -695,7 +757,6 @@ def preview(bridge, ref, args):
                                                             for op in args["operations"]):
         data.setdefault("next_step", "Temporary B is active. Saves do not accept source. Wait for the user to finish comparing.")
     if metrics_only and "error" not in data:
-        w = args["listen"]
         window, scope = data.get("window"), data.get("scope")
         if (data.get("state") != "previewed" or data.get("writes_performed") != 0 or data.get("changes")
                 or ("plan_id" in data and data.get("listen_once") is not True)

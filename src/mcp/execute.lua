@@ -1011,6 +1011,7 @@ end
 local function writeBatch()
   for i,step in ipairs(steps) do
     result.failed_step=i
+    if result.region and not renderCopy then markerIO.resolve(result.region.region_ref,true) end
     -- An earlier setter can add a dormant pooled take elsewhere without
     -- changing the target's chunk or the project revision.
     if i>1 and step.pool then pools=nil end
@@ -1115,6 +1116,7 @@ local function verifyBatch()
     confirmColor(t,step,step.color)
   end
   sampler.guard()
+  if result.region and not renderCopy then markerIO.resolve(result.region.region_ref,true) end
   result.failed_step=nil
 end
 check(r.Undo_BeginBlock2 and r.Undo_EndBlock2 and r.PreventUIRefresh,"UNDO_UNAVAILABLE")

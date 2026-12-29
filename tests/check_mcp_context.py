@@ -48,6 +48,7 @@ function bulk(n,m)
   for i=1,m do selectedItems[i]=item(voice,i) end
 end
 r.MarineRead_Sample=false
+r.get_config_var_string=false  -- No default MIDI grid supplied by this read-only host.
 function r.GetProjectName() return "Demo" end
 function r.IsProjectDirty() return 0 end
 function r.GetPlayState() return transport end

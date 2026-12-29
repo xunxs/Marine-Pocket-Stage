@@ -4,14 +4,14 @@ import re
 from marine_schema import (
     AUDITION_OPS, BATCH_HELP, DENSE_POINTS, FX_NAMES_PAGE, FX_PAGE, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
     MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, PREVIEW,
-    SOURCE_HELP, TAP_HELP, TRIAL_COST,
+    REGION_HELP, REGION_WINDOW, SOURCE_HELP, TAP_HELP, TRIAL_COST,
 )
 from marine_preview import _render_targets_error, _step_error
 
 
 _RECOVER_PLAN = ("Do not replay. Query marine_changes_status with the original key, compare plan_id, "
                  "then re-read affected objects and any output files.")
-_AUDITION_TAP = "To audition, set scope.render with start_ms, duration_ms and position. " + TAP_HELP
+_AUDITION_TAP = "To audition, set scope.render with position and start_ms + duration_ms or region_ref. " + TAP_HELP
 _DISPLAY_REASON = {
     "BAD_DISPLAY_VALUE": "Use a number in a supported unit matching the control, e.g. 3 ms or 0.003 secs.",
     "DISPLAY_UNIT_UNAVAILABLE": "Cannot verify this unit. Check display_unit if present (dB and dBTP differ).",
@@ -78,8 +78,14 @@ ERROR_NEXT_STEPS = {
     "SEND_IDENTITY_CHANGED": "Read marine_routing_get for both tracks. Check the mapping and any remaining changes before a new preview.",
     "SEND_CONTROLLED": "Inspect the send volume envelope and automation modes in REAPER. Leave existing automation intact.",
     "SEND_BELOW_RESOLUTION": "REAPER cannot preserve this send level change as a separate undo step.",
-    "STALE_REGION": "Read marine_timeline_get with view=markers. Verify the region still exists before previewing removal again.",
-    "REGION_CHANGED": "Read marine_timeline_get with view=markers. Check the region number, name and range before previewing removal again.",
+    "STALE_REGION": "Read marine_timeline_get with view=markers. Check the original region still exists before previewing again.",
+    "REGION_CHANGED": "Read marine_timeline_get with view=markers. Check the region number, name and range before previewing again.",
+    "MARKER_STATE_UNAVAILABLE": "Marker state is unknown. Check timeline.marker_state in full project features and matching builds.",
+    "MARKER_UNAVAILABLE": "REAPER could not read the marker list reliably. Do not infer an empty selection.",
+    "REGION_SELECTION_CHANGED": "The region selection changed. Check view=markers with selected_only=true before a fresh preview.",
+    "NO_SELECTED_REGION": "Select a region in REAPER or use its region_ref from view=markers. A point marker has no duration.",
+    "AMBIGUOUS_REGION": "Check view=markers with selected_only=true. Specify one region_ref if the intended region is clear.",
+    "BAD_REGION_WINDOW": "Use the region or within_ms=[from,to] relative to its start. Include before_ms and after_ms in the 20–4000 ms limit. The audible start must be at or after zero.",
     "TEMPO_CHANGED": "Read marine_timeline_get with view=tempo. Review the tempo map and preview with the current tempo_version only if the edit still applies.",
     "PLAN_CHANGED": "Review the affected targets and preview remaining changes again. Do not resubmit the old plan.",
     "RACK_OUTPUT_UNAVAILABLE": "The MIX+ output JSFX is missing or differs from this build. Check the Pocket Stage and MCP versions and the installed Rack Output before rendering again.",
@@ -303,7 +309,17 @@ def _argument_error(name, args, err):
     if name == PREVIEW and not path and err.validator in ("oneOf", "not"):
         path = ["listen"] if "listen" in args else ["operations"]
         reason = "Provide operations with optional scope, or listen alone."
-    if name == PREVIEW and path == ["listen", "position"]:
+    if name == PREVIEW and path in (["listen"], ["scope", "render"]) and isinstance(value, dict):
+        if "region_ref" in value and "position" not in value:
+            path.append("position")
+            reason = TAP_HELP
+        elif ("region_ref" not in value and REGION_WINDOW.keys() & value.keys()
+              or "region_ref" in value and ("start_ms" in value or "duration_ms" in value)):
+            path.append("region_ref")
+            reason = REGION_HELP
+    if name == PREVIEW and path[-1:] == ["region_ref"]:
+        reason = REGION_HELP
+    if name == PREVIEW and path == ["listen", "position"] and TAP_HELP not in reason:
         reason += ". " + TAP_HELP
     if name == PREVIEW and path == ["scope"] and err.validator == "anyOf":
         operations = args.get("operations")
@@ -318,6 +334,12 @@ def _argument_error(name, args, err):
     if name == PREVIEW and path == ["scope", "render"] and isinstance(value, dict) and "source" in value and "position" not in value:
         path.append("position")
         reason = "source requires position. " + TAP_HELP
+    if name == "marine_timeline_get":
+        for flag in ("selected_only", "visible_only"):
+            if flag in args and (args.get("view") != "markers" or args[flag] is not True):
+                path = [flag]
+                reason = "Use selected_only=true or visible_only=true with view=markers."
+                break
     if name == "marine_audio_measure" and path == ["position"]:
         reason = MEASURE_HELP
     elif name == "marine_fx_list" and "names_only" in args and (

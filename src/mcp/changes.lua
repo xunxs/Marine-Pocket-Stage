@@ -30,7 +30,8 @@ if a[first] and (a[first]:find("^q,") or a[first]:find("^y,render,") or a[first]
   if choice then a[first]=a[first]:sub(1,-3) end
 end
 if a[first] and a[first]:sub(1,2)=="q," then
-  local rounds,seconds,write,start,length=a[first]:match("^q,(%d+),(%d+),([01]),(%d+),(%d+)$")
+  local header,range=a[first]:match("^(q,[%d,]+),region,(.+)$")
+  local rounds,seconds,write,start,length=(header or a[first]):match("^q,(%d+),(%d+),([01]),(%d+),(%d+)$")
   rounds,seconds=tonumber(rounds),tonumber(seconds)
   requireThat(rounds and rounds>=0 and rounds<=20 and seconds>=5 and seconds<=600 and
     (op~="choose" or write=="1") and op~="commit","BAD_SCOPE")
@@ -61,7 +62,14 @@ if a[first] and a[first]:sub(1,2)=="q," then
     result.window=scope.render
   end
   result.scope=scope
-  requireThat(not choice or native,"BAD_SCOPE")
+  requireThat(not (choice or range) or native,"BAD_SCOPE")
+  if range then
+    -- Never let a later phase resolve the word "selected" to another object.
+    requireThat(range:match("^rg_"),"BAD_SCOPE")
+    local region,at,ms=regionWindow(range)
+    requireThat(at==native.start_ms and ms==native.duration_ms,"REGION_CHANGED")
+    result.region=region
+  end
   if scope.render and not native then reader.audioSource(proj,nil,false) end
   first=first+1
 end
@@ -537,6 +545,7 @@ local function inspectRender(native)
     error(err,0)
   end
 end
+if result.region then depend(result.region.region_ref) end
 if native then inspectRender(native) end
 if native and eventBatch then depend(renderTempo()) end
 local function add(kind,item,detail,step)
@@ -1521,6 +1530,12 @@ if scope then
     local point=native.position=="master" and "完整母带（含总线及母带 FX）" or
       (caption(objects[native.track_ref])..(native.position=="post_fx" and "  FX 后、推子前" or "  推子后"))
     table.insert(notes,2,string.format("本机临时工程副本 · %s · %d 至 %d ms · 48 kHz 双声道。",point,native.start_ms,native.end_ms))
+    if result.region then
+      local region=result.region
+      notes[2]=notes[2]..string.format("区域 %d%s，含前 %d ms、后 %d ms 留白。",region.number,
+        region.within_ms and " 片段" or "",region.before_ms,region.after_ms)
+      if scope.delivery=="apply_selected" then notes[2]=notes[2].."区域仅限试听，写入对象见改动清单。" end
+    end
     if native.pre_roll_ms then
       notes[2]=notes[2]..string.format("本机提前渲染 %d ms 预热，预热段不计入指标、不试听、不发送。",native.pre_roll_ms)
     end
@@ -1607,6 +1622,9 @@ if steps[1] and steps[1].kind=="file" and changes[1].op=="media.synthesize" then
   else evidence=evidence.."_"..string.format("%016x",fold(5381,exporting)) end
 end
 if checking and evidence~=expected then return reject("PLAN_CHANGED") end
+-- Selection and annotations may change while reading plug-ins without a
+-- project revision. Verify again before delivering a plan or starting work.
+if result.region then markerIO.resolve(result.region.region_ref) end
 if initial then return {state="proposal_checked",writes_performed=0} end
 if op=="commit" and steps[1] and steps[1].kind=="file" then
   result.state="file_ready"
