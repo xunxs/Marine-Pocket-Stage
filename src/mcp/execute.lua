@@ -1213,5 +1213,16 @@ if not released or not ended or uncertain then
   result.error=result.error or "COMPLETION_UNVERIFIED"
   result.writes_performed=nil
 end
+if readback and result.state~="unknown" then
+  if not ok then
+    -- Physical journal positions can diverge from request order, even
+    -- without any skipped operations (e.g. a send expands its destination).
+    result.journal_operations=array()
+    for i,s in ipairs(journal) do result.journal_operations[i]=s.operation or 0 end
+  end
+  -- An optional comparison must never jeopardize an existing write receipt.
+  local saved,data=pcall(receiptImage,ok,steps,satisfiedNotes,satisfiedEnvelopes,journal,restored)
+  if saved then readback=data end
+end
 if renderCopy and newTakes and result.state~="applied" then renderCopy.takes=nil end
 return result

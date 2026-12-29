@@ -67,6 +67,16 @@ local envIO=(function()
     requireThat(ok and shapes[s],"ENVELOPE_UNAVAILABLE")
     return sample(t,v,s,b,sel),t,v,s,b
   end
+  local function present(x,t,v,s,b)
+    local row=x.row
+    local value=r.ScaleFromEnvelopeMode(x.mode,v)
+    if row.unit=="db" then value=value<=0 and -150 or 20*math.log(value,10) end
+    -- Shorten milliseconds only when the exact native time survives.
+    local ms=t*1000
+    local short=tonumber(tostring(ms))
+    if short/1000==t and short>=row.start_ms and short<row.end_ms then ms=short end
+    return {time_ms=ms,value=value,shape=shapes[s],tension=b}
+  end
   local function points(x,offset,limit)
     local e,row=x.env,x.row
     local out,n,inside,outside=array(),0,{},{}
@@ -78,19 +88,13 @@ local envIO=(function()
       local raw,t,v,s,b=get(e,i)
       if t>=lo and t<hi then
         if n>=offset and n<offset+limit then
-          local value=r.ScaleFromEnvelopeMode(x.mode,v)
-          if row.unit=="db" then value=value<=0 and -150 or 20*math.log(value,10) end
-          -- Prefer the short millisecond form only if it denotes this
-          -- exact sample. Close neighbours must survive a read/write cycle.
-          local ms=t*1000
-          local short=tonumber(tostring(ms))
-          if short/1000==t and short>=row.start_ms and short<row.end_ms then ms=short end
-          out[#out+1]={time_ms=ms,value=value,shape=shapes[s],tension=b,
-                       display=x.format and x.format(value)}
+          local point=present(x,t,v,s,b)
+          point.display=x.format and x.format(point.value)
+          out[#out+1]=point
         end
         n=n+1
         inside[n],indices[n]=raw,i
-      elseif op~="envelope" then
+      elseif op~="envelope" and op~="recheck" then
         outside[#outside+1]=raw
       end
     end
@@ -364,7 +368,7 @@ local envIO=(function()
   end
   local function active(env) return chunk(env):find("\nACT 1",1,true)~=nil end
   return {resolve=resolve,points=points,parse=parse,write=write,restore=restore,active=active,
-          rebind=rebind,verify=verify,guard=guard,same=same,curve=curve}
+          rebind=rebind,verify=verify,guard=guard,same=same,curve=curve,present=present}
 end)()
 if op=="envelope" then
   local offset,limit,version=tonumber(a[5]),tonumber(a[6]),a[7]

@@ -538,7 +538,8 @@ local function planEdit(spec)
   end
   if edits or step.notes or step.cc then
     step.pool=checkMidiSource(it,take)
-    local raw,stamp,guid,origin,limit=noteIO.capture(take,before,event=="bend")
+    local raw,stamp,guid,origin,limit,bounds=noteIO.capture(take,before,event=="bend")
+    if readback and event=="notes" then step.noteBounds=bounds end
     depend(stamp)
     step.takeGuid=guid
     -- Keep buffers only for the current write. A trial may edit its own

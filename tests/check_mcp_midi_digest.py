@@ -77,6 +77,7 @@ function r.MIDI_GetAllEvts(t)
 end
 function r.GetProjectName() return "BC01" end
 function r.GetAppVersion() return "mock" end
+function r.get_config_var_string(k) assert(k=="miditicksperbeat"); return true,"960" end
 function r.TimeMap_GetTimeSigAtTime() return 4,4,120 end
 function r.GetPlayState() return 0 end
 r.IsProjectDirty,r.GetCursorPosition,r.TimeMap2_timeToQN,r.GetProjectLength=

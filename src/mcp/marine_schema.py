@@ -621,6 +621,11 @@ WAVEFORM = fields([], {
 }, description="Approved mcp_client audio only. {} summarizes the clip instead of sending WAV. "
                "Copy timeline project_seconds into an array for windows from each nearest frame + offset_frames. "
                f"Default 48 frames/bin there, 1 for exact PCM16. Up to {MAX_WAVE_BINS} bins total. include_wav=true returns both.")
+BATCH_CHECK = fields(["plan_id"], {"plan_id": PLAN, "idempotency_key": {"type": "string", "pattern": KEY["pattern"]}})
+DIFFERENCES = fields(["batch", "operation"], {
+    "batch": {"type": "integer", "minimum": 1, "maximum": 16},
+    "operation": {"type": "integer", "minimum": 1, "maximum": BATCH},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 64, "default": 16}, "cursor": CURSOR})
 REVIEW_TOOLS = [
     tool("marine_audio_listen", "Fetch a WAV from an active comparison. Optional wait_ms waits for rendering, never approval. "
          "For single listens use apply. "
@@ -651,9 +656,14 @@ REVIEW_TOOLS = [
          "Use full=true with the same key for details, including local_refs. "
          "Optional wait_ms waits from the first pending read for a state, phase or round change. "
          "While rendering, wait the remaining retry_after_ms before polling again. status_elapsed_ms measures this lookup. "
-         "not_found means no matching key in this binding. Never replay unknown or partially completed work.", {
-             "idempotency_key": KEY, "wait_ms": WAIT_MS
-         }, ["idempotency_key"]),
+         "not_found means no matching key in this binding. Never replay unknown or partially completed work. "
+         "Or use batches with each plan_id and original key (omit key only for an unsubmitted preview). "
+         "Returns outcomes and fresh checks against retained envelope and item.edit_notes readbacks. "
+         "Use differences with 1-based batch and operation for changed rows only.", {
+             "idempotency_key": KEY, "wait_ms": WAIT_MS, "batches": array(BATCH_CHECK, 16),
+             "differences": DIFFERENCES
+         }, oneOf=exclusive("idempotency_key", "batches"),
+         dependentRequired={"wait_ms": ["idempotency_key"], "differences": ["batches"]}),
 ]
 
 

@@ -10,7 +10,26 @@
 - 精确查一对声道时，`marine_routing_get` 返回连接结论和匹配的发送。检查父轨、主发送和其他路由时用 `full:true`。
 - 预览保留变更、非空警告和跳过项。较大的纯建轨批次默认返回 `changes_count` 与 `operation_counts`，文字清单按需读取。短写入会直接返回最终状态，较长写入仍按状态查询。写入成功从精简 `verified` 取新引用，并查看 `verified_count` 与 `operation_counts`。用原请求键调用 `marine_changes_status` 并传 `full:true` 查看完整回执，包括 `local_refs`。不要为查详情重提写入。错误保留原信息。
 
-同一批里有两个同名旋钮时，按 `verified[].parameter.param_ref` 区分它们。包络回执保留 `target`、`active` 和区间内的 `point_count`，完整回执通常带逐点结果。密集长段或回包接近上限时，按 `curve` 和同一目标的分页读回核对。片段编辑保留起点、长度、静音与移调读数，速度图写入返回新的 `tempo_version`。
+同一批里有两个同名旋钮时，按 `verified[].parameter.param_ref` 区分它们。包络回执保留 `target`、`active` 和区间内的 `point_count`，完整回执通常带逐点结果。密集长段可[批量核对写入结果](#批量核对写入结果)，也可按 `curve` 和同一目标的分页读回核对。片段编辑保留起点、长度、静音与移调读数，速度图写入返回新的 `tempo_version`。
+
+### 批量核对写入结果
+
+`features` 含 `changes.recheck` 时，可用一次 `marine_changes_status` 查询同一绑定内的 1–16 份计划。比如同一声像包络分两批写入 4,096 和 3,831 点，传入各自的真实计划与原键即可。尚未提交的预览只传 `plan_id`。批量查询不带顶层 `idempotency_key` 或 `wait_ms`。
+
+```json
+{
+  "batches": [
+    {"plan_id":"plan_11111111111111111111111111111111","idempotency_key":"pan-a"},
+    {"plan_id":"plan_22222222222222222222222222222222","idempotency_key":"pan-b"}
+  ]
+}
+```
+
+- 按输入顺序看各批的历史 `state` 和 `outcomes`。请求序号从 1 开始，`applied` 已写入、`skipped` 当时已满足、`restored` 已恢复、`remaining` 尚未证实恢复、`not_executed` 未执行、`unknown` 未知。底层 `restored_steps` 和 `remaining_steps` 另计。如有 `unknown_batches`，这些批次的历史也未确认。
+- 当前结果看 `checks`。每个 `operation_index` 标为 `match`、`different` 或 `unknown`，依次表示与当时回读一致、有差异或无法核对。恢复项比较恢复后的原值。`envelope.write`、`envelope.clear` 核对窗口内原生点及启用状态。`item.edit_notes` 核对活动 take 的源事件、片段版本和快照边界。音符使用源 PPQ，不推断播放听感。手调或撤销后，历史仍可为 `applied`。
+- 只想看第二批第一项的差异时，在同一请求顶层加 `"differences":{"batch":2,"operation":1,"limit":16}`。该项的 `difference_count` 是差异总数，`differences` 列出 `receipt` 和 `current`，新增或移除时只有一侧。点按时间、音符按起点和通道及音高配对。移动会列成一增一减。其他 MIDI 事件仅标记变化。默认每页 16 条，最多 64 条，把该项的 `next_cursor` 传入 `differences.cursor` 续页。
+
+宿主只在当前绑定内保留最近 16 份可核对数据，每份编码后最多 448 KiB，仍受原回包上限约束。超限、资料失效、对象无法辨认、核对期间发生变化或未支持的操作都可能返回 `unknown`。这时按原键查历史并直接读取工程对象。查询不会重放或补写。每批独立授权和撤销，不提供跨批原子快照或整体撤销。
 
 ## 工程状态与分页
 

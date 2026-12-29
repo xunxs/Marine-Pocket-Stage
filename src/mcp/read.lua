@@ -84,6 +84,7 @@ local function fold(hash,value)
 end
 local proof,pcm,briefRead,briefTitles
 local sharedReplyBytes=0
+local readback
 local renderScanMs,replyLimit=300,512*1024
 -- A new take has no PPQ map to inspect at preview time. Only advertise
 -- and plan its audition if the host can supply the native creation grid.
@@ -97,6 +98,9 @@ local function read()
   local a={}
   for part in request:gmatch("%S+") do a[#a+1]=part end
   local key,ticks,op=a[1],tonumber(a[2]),a[3]
+  if (op=="commit" or op=="choose") and a[#a]=="@capture" then
+    a[#a],readback=nil,true
+  end
   local proj=r.EnumProjects(-1,"")
   local revision="r"..r.GetProjectStateChangeCount(proj)
   local count=r.CountTracks(proj)
@@ -175,6 +179,7 @@ local function read()
     result.features[#result.features+1]="midi.millisecond_notes"
     result.features[#result.features+1]="scope.first_proposal"
     if rawget(r,"MarineRead_Replay") then result.features[#result.features+1]="audio.round_replay" end
+    result.features[#result.features+1]="changes.recheck"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
     result.track_count=count
     result.playing=(state&1)~=0
@@ -262,6 +267,7 @@ local function read()
 --@@CONTEXT@@
     end
 --@@ENVELOPES@@
+--@@RECEIPTS@@
     if op=="preview" or op=="batch" or op=="prepare" or op=="verify" or op=="commit"
       or op=="begin" or op=="trial" or op=="choose" then
       -- Keep planner and transaction locals separate from the assembled read queries.
@@ -425,6 +431,10 @@ local function reply()
     end
   end
   local body=encode(data)
+  if data.journal_operations and #body+135>replyLimit then
+    data.journal_operations=nil
+    body=encode(data)
+  end
   if briefRead and #body>512*1024 then
     briefRead()
     body=encode(data)
@@ -479,6 +489,8 @@ elseif sharedReplyBytes>0 and data.state=="previewed" and #value+sharedReplyByte
   value=encode({error="RESULT_TOO_LARGE",state="rejected",writes_performed=0,
     preview_only=phase~="verify",details={phase="render_preflight",resource="shared_note_results",
       estimated_bytes=#value+sharedReplyBytes,limit=replyLimit}})
+elseif type(readback)=="string" and #readback+#value+11<=replyLimit then
+  value="@readback "..readback.."\n"..value
 elseif pcm and not data.error and (phase=="measure" or phase=="begin" or phase=="trial") then
   value=table.concat(pcm," ").."\n"..value
 elseif phase=="commit" and data.state=="file_ready" and data.window and data.window.targets then

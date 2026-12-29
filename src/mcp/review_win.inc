@@ -6,6 +6,8 @@ struct Plan {
     bool listenOnce=false; // Only the explicit, zero-edit audition entry point.
     bool metricsOnly=false; // A one-shot measurement never opens a playback or download slot.
     bool sharesAudio=false; // Part of the immutable preview, even after the operation text is released.
+    unsigned requested=0;
+    std::string readback;
 };
 static bool reviewed=false;
 // A host-only choice for this open project binding. A reconnect can start
@@ -15,6 +17,8 @@ static bool autoApprove=false;
 
 static std::map<std::string,Plan> plans;
 static std::map<std::string,std::string> keys;
+// Private post-write images are optional. Evict images only, never receipts or keys.
+static std::vector<std::string> recentImages;
 static std::string waiting;
 static HWND reviewWindow,approveButton,clockLabel;
 static HANDLE clientProcess;
@@ -83,7 +87,37 @@ static void finishComparison(Plan &p){
 }
 static void clearReview(){
     autoApprove=false;
-    dismiss();plans.clear();keys.clear();reviewed=false;
+    dismiss();plans.clear();keys.clear();recentImages.clear();reviewed=false;
+}
+static bool keepEvents(std::string_view ops){
+    while(!ops.empty()){
+        auto end=ops.find(' ');
+        auto op=ops.substr(0,end);
+        if(op.substr(0,2)=="A," || op.substr(0,2)=="a,")return true;
+        if(op.substr(0,2)=="e,"){
+            auto item=op.find(',',2);
+            if(item!=op.npos && op.find(",notes,",item+1)==item+17)return true;
+        }
+        if(end==ops.npos)break;
+        ops.remove_prefix(end+1);
+    }
+    return false;
+}
+static std::string writePlan(Plan &p,const std::string &cmd){
+    if(!keepEvents(p.ops))return invokeLua(cmd);
+    auto body=invokeLua(cmd+" @capture");
+    if(body.rfind("@readback ",0)!=0)return body;
+    auto end=body.find('\n');
+    if(end==body.npos)return failure("COMPLETION_UNVERIFIED","unknown");
+    if(end>10 && end-10<=448*1024){
+        if(recentImages.size()==16){
+            std::string().swap(plans.at(keys.at(recentImages.front())).readback);
+            recentImages.erase(recentImages.begin());
+        }
+        recentImages.push_back(p.key);
+        p.readback=body.substr(10,end-10);
+    }
+    return body.substr(end+1);
 }
 static void finishStems(std::string base){
     auto &p=plans.at(waiting);
@@ -435,7 +469,7 @@ static void executeReviewed(){
         }
     }
     dismiss(); // consume before invoking the fixed Action, including re-entrant messages
-    p.result=invokeLua("commit "+p.evidence+" "+p.ops);
+    p.result=writePlan(p,"commit "+p.evidence+" "+p.ops);
     if(loading){
         std::lock_guard<std::mutex> lock(gate);
         loadingQuery.clear();loadingReply.clear();
@@ -590,7 +624,7 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         if(!write && offline.process)trial=extend(trial,audio);
         dismiss(); // consume before entering the existing transaction
         if(write){
-            p.result=invokeLua("choose "+evidence+" "+values+" "+p.ops);
+            p.result=writePlan(p,"choose "+evidence+" "+values+" "+p.ops);
             if(p.result.find("\"state\":")==std::string::npos)p.result=failure("COMPLETION_UNVERIFIED","unknown");
         }else{
             const std::string candidate=R"("state":"candidate")";
@@ -707,7 +741,9 @@ static std::string handle(const std::string &cmd,ULONG caller){
         std::string header,render;
         std::istringstream(args)>>header>>render;
         bool share=header.rfind("q,",0)==0 && render.rfind("r,",0)==0 && render.back()=='1';
-        Plan plan{args,evidence,"","",now+ttl*1000,single,metricsOnly,share};
+        unsigned count=1+std::count(args.begin(),args.end(),' ');
+        if(args.rfind("q,",0)==0)count-=args.find(" r,")==args.npos ? 1 : 2;
+        Plan plan{args,evidence,"","",now+ttl*1000,single,metricsOnly,share,count,{}};
         if(usesRack(plan) && !rackMatches())return failure("RACK_OUTPUT_UNAVAILABLE");
         plans.emplace(id,std::move(plan));
         auto mode=autoApprove && !usesMix(plans.at(id)) ? "automatic" : "required";
@@ -715,6 +751,32 @@ static std::string handle(const std::string &cmd,ULONG caller){
         return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl)+",\"review_seconds\":"+std::to_string(reviewSeconds));
     }
     if(verb=="propose" || verb=="select" || verb=="stop")return advance(verb,args,caller);
+    if(verb=="recheck"){
+        if(!reviewed)return failure("READ_ONLY","unknown");
+        std::string id,key,version,extra;
+        unsigned op,offset,limit;
+        std::istringstream input(args);
+        if(!(input>>id>>key>>op>>offset>>limit>>version) || input>>extra || !token(id) ||
+           (key!="-" && (key.front()!='k' || !token(key.substr(1)))) ||
+           !token(version) || op>80 || limit>64)return failure("BAD_QUERY","unknown");
+        auto it=plans.find(id);
+        if(it==plans.end())return failure("UNKNOWN_REQUEST","unknown");
+        const auto &p=it->second;
+        const auto requested="\"_requested\":"+std::to_string(p.requested);
+        if(key=="-" && p.key.empty()){
+            return "{\"state\":\"not_submitted\",\"project_ref\":\"p_"+session+"\",\"plan_id\":\""+id+
+                   "\",\"writes_performed\":0,"+requested+"}";
+        }
+        if(p.key.empty() || key!="k"+p.key)return failure("IDEMPOTENCY_CONFLICT","unknown");
+        auto body=linked(id,p);
+        if(body.size()+requested.size()+2>512*1024)return body;
+        if(p.readback.empty())return extend(body,requested);
+        auto check=invokeLua("recheck "+std::to_string(op)+" "+std::to_string(offset)+" "+
+                             std::to_string(limit)+" "+version+" "+p.readback);
+        if(check.empty() || check.front()!='{' || check.back()!='}' ||
+           body.size()+check.size()+128>512*1024)return extend(body,requested);
+        return extend(body,requested+",\"_check\":"+check);
+    }
     if(verb!="apply" && verb!="applylisten" && verb!="status")return "{\"error\":\"BAD_QUERY\"}";
     if(!reviewed)return failure("READ_ONLY",verb=="status" ? "unknown" : "rejected");
     if(verb=="status"){
