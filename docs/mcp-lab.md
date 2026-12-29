@@ -415,7 +415,7 @@ result = await run_listen_adjust(
 - `track.set_gain` 三选一。固定目标用 `target_db`，固定增量用 `delta_db`，试调区间用 `delta_db_range`。实际变化限 −12 至 +6 dB，试调相对授权时的基准。原阶段的增量试验仍按当时输入解读。现行[推子契约](mcp-primitives.md#推子与测量位置)还要求初值和整个许可区间内的线性增益都大于 1.05×10⁻¹³ 且不超过 4。已有音量包络的启用状态、点和自动化项都会检查。
 - 连续参数的 `fx.set_param` 可把固定 `value_normalized` 换成 `range_normalized`，边界在 0 到 1 之间。继续使用阶段 4 的引用、控制保护与回读。范围必须从小到大。固定改名等操作可以同批列入。
 - 数值试调需要至少一个范围。省略 `render` 时只验证候选改动。未指定位置的干声比较限 1 至 4 条轨道的推子，可附固定改名。原生分轨和母带渲染可试调推子、已有 FX 参数和[局部音符编辑](mcp-primitives.md#先试听音符编辑)，可附固定的改名与 FX 旁通。暂不允许渲染任务增轨、创建发送或改变拓扑。
-- 含 `item.edit_notes` 并指定 `scope.render.position` 的固定改动自动生成候选，无须提案。默认只比较，授权中明确允许写回并选定候选才提交。下表的提案示例用于带范围的任务。只取电平用 `listen.recipient="metrics_only"`，测完自动结束。
+- 含 `item.edit_notes`、`item.replace_midi` 或 `item.insert_midi` 且指定 `scope.render.position` 的固定改动自动生成候选，无须提案。默认只比较，授权中明确允许写回并选定候选才提交。下表的提案示例用于带范围的任务。只取电平用 `listen.recipient="metrics_only"`，测完自动结束。
 - 试调的 `max_rounds` 为 1 至 20，只听原生基线时为 0。`duration_seconds` 为 5 至 600。预览有效期为 600 秒。任务时限从获准开始计算。渲染状态返回 `retry_after_ms` 时，至少等待该时间再轮询。宿主绑定计划、申请进程和幂等键，禁止在后续轮次增加目标、扩大范围或变更交付方式。
 
 | 调用 | 宿主行为 |
@@ -432,7 +432,7 @@ result = await run_listen_adjust(
 
 [共享 Lua](../src/panel/read_model.lua) 统一轨道名称、GUID、属性、发送声道与位置、FX 容器树及 Rack 命名规则。掌机创建发送和 MCP 预览共用录音与自动化保护、声道扩展计算、重复发送判断和回路搜索。掌机的 FX Rack 与 [FX 查询](../src/mcp/fx.lua) 共用参数身份、包络、调制、链接和容器映射检查。[共享写入函数](../src/panel/write_model.lua) 负责追加轨道、设置名称和声道、创建和配置发送及切换 FX 旁通。各入口自行管理确认和撤销范围。[掌机构建器](../build_panel.py) 和 [实验构建器](../src/mcp/build_lab.py) 直接装配这份源码。界面状态和缓存各自独立。改布局、皮肤和手势无需改 MCP。改共享规则时重建两个入口并跑回归。新增对外字段仍需更新契约和测试。
 
-[stdio 适配器](../src/mcp/server.py) 处理工具发现、输入和分页。[管道客户端](../src/mcp/bridge.py) 验证配置、管道服务进程和会话变化。[可选扩展](../src/mcp/host_win.cpp) 仅在手动绑定后创建限当前用户的本机消息管道和工作线程，一次只处理一个请求。消息窗口将工作投递到 REAPER 主线程，调用固定的 [Read.lua](../src/mcp/read.lua)。请求不能指定脚本、动作编号或宿主 API。只有测试构建提供定时对照动作。
+[stdio 适配器](../src/mcp/server.py) 负责分派和分页。[工具定义](../src/mcp/marine_schema.py)、[预览编码](../src/mcp/marine_preview.py)和[错误提示](../src/mcp/marine_errors.py)由两种目录共用。[管道客户端](../src/mcp/bridge.py) 验证配置、管道服务进程和会话变化。[可选扩展](../src/mcp/host_win.cpp) 仅在手动绑定后创建限当前用户的本机消息管道和工作线程，一次只处理一个请求。消息窗口将工作投递到 REAPER 主线程，调用固定的 [Read.lua](../src/mcp/read.lua)。请求不能指定脚本、动作编号或宿主 API。只有测试构建提供定时对照动作。
 
 工程标签切走并被观察到，或收到新建、重新载入工程通知后，旧绑定失效。加载其他标签也可能触发保守失效。静默切走又切回、期间没有查询或通知时，按原绑定核对。退出客户端会取消该进程等待中的确认，宿主绑定持续到手动断开或宿主退出。会话文件随正常断开清理。进程被强制结束时可能残留已失效的文件，重启并重新绑定即可。
 

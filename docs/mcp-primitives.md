@@ -559,6 +559,7 @@ asyncio.run(main())
 
 - **固定改动**。照常提交计划和请求键。获得授权后，宿主自动渲染原版和第 1 轮，`scope.fixed_candidate=true`。不用再提供变量或空提案。默认 `compare_only`、1 轮、120 秒。`candidate` 表示可比较，工程内容尚未写入。
 - **允许写回**。预览前在 `scope` 中明确设置 `"delivery":"apply_selected"`。授权后，只有用该任务的 `marine_changes_apply` 选定已完成的非零轮次，才会一次写入该轮和固定改动。`select_round:0` 保留原版并结束。`stop:true` 终止任务。仅比较的任务不能中途升级成写入。
+
 ### 多颗音，共用一组试调值
 
 例如三颗音的原力度为 96、74、87。要保留相互之间的力度差，把三颗音的实际引用一起放进同一片段的 `edits`。给上面的 `scope` 加 `"max_rounds":2` 就能听两种不同的提案。
@@ -584,7 +585,11 @@ asyncio.run(main())
 {"round":2,"values":{"shift_ms":-10.8,"velocity_delta":-8,"notes":{"<第二颗>":{"velocity_delta":-4}}}}
 ```
 
-这一轮从原版算得 88、70、79。也可以只在 `notes` 里逐音指定。每个已获准的变量都须有值，遗漏、错引用、未使用的字段都会拒绝。`velocity_delta_range` 是相对快照的整数增量，两个端点都要保持实际力度在 1–127。`velocity_range` 是绝对力度，与增量二选一。每项均可独立设置固定值或范围。每批至多 32 个变量，预检会校验范围并试算下限。
+这一轮从原版算得 88、70、79。也可以只在 `notes` 里逐音指定。每个已获准的变量都须有值，遗漏、错引用、未使用的字段都会拒绝。`velocity_delta_range` 是相对快照的整数增量，两个端点都要保持实际力度在 1–127。`velocity_range` 是绝对力度，与增量二选一。每项均可独立设置固定值或范围。预检会校验范围并试算下限。
+
+完整工程回执的 `limits.preview_operations` 限制操作数，`limits.trial_variables` 限制试调变量数。固定值不占变量。即使共用同一组值，16 颗音各试起音和力度仍占 32 个变量。只调一种时还余 16 个。预览的 `trial_budget` 给出 `limit`、`requested`、`remaining` 和与操作顺序一致的 `by_operation`。
+
+成功时按 `scope.ranges` 统计。发生 `TOO_MANY_RANGES` 时按请求统计，后续目标可能尚未校验。`first_excess.slot`、`operation_index` 从 1 起算，`path` 和音符 `target_path` 的数组下标从 0 起算。模型可调整试调目标、改用固定值或另选方案。工具不会擅自拆成几次不同的试听。
 
 - 仍可给 `values` 传数字数组，按 `scope.ranges` 的顺序填写，跳过固定项。混合计划使用命名值时，推子和 FX 的范围按原槽号给出，例如 `"slots":{"7":-2}`。按需模式下，`marine_project_get` 的 `definitions=["scope"]` 可查 `$defs.proposal_values`。
 - `scope.ranges` 保留每个变量的音符引用、单位和来源。试听成功后可按项核对 `value` 与 `actual_shift_ms`、`actual_velocity` 或 `actual_velocity_delta`。独立固定的移位和力度记录在 `scope.fixed_note_results`，最多 32 条，超出数量见 `fixed_note_results_omitted`。这些值对应本轮结果，`candidate` 仍未写入工程。
@@ -593,6 +598,26 @@ asyncio.run(main())
 试听和写回分别核对片段、音符、时间映射和本轮实际结果。副本还要核对推子、发送和活动 MIDI 内容。用户修改了目标，或副本核对失败时，先重新核对现场。发生写入故障后，若轨道进入自动化写入或宿主开始录音，工具会停止受保护的 MIDI 回写。收到 `partial` 时，按 `remaining_steps` 回读未恢复的步骤。
 
 只取电平可用[单次试听](#单次试听)的 `metrics_only`，不需要构造本节的编辑计划。
+
+### 按轮试听
+
+要取已授权发送的 WAV，可直接向 `marine_audio_listen` 传 `plan_id`、`idempotency_key`、`round` 和可选的 `wait_ms`（整数 0 至 10000）。默认立即查询。正数仅等待指定比较的音频，不等用户确认。收到 `RENDER_PENDING`，按 `retry_after_ms` 等待后再取同一轮。遇到身份不符、授权失效或音频不完整，先核对任务，勿重新提交提案。
+
+用 Python 时可选用安装包的 `probe.py`。下例假设已有连接、当前完整工程回执、上面的双轮范围和试调值。需要 WAV 时须在 `scope.render` 中明确给出 `recipient="mcp_client"`。每一步都取决于调用者的判断。
+
+```python
+from probe import audition
+a = await audition(client, project, operations=[edit], scope=scope)
+# 看过 a.preview 并决定申请授权后
+first, pair = await a.hear(values1, clips="pair")
+# 若已收到 candidate，可比较 pair[0].wav 和 pair[1].wav
+# 想换方案时才试第二轮
+second, latest = await a.hear(values2, clips="latest")
+# 确认选哪一轮后，才执行下一句
+result = await a.select(chosen_round)
+```
+
+固定候选用 `a.hear(clips="pair")`，只看回执可省略 `clips`。等待预算用尽时可能返回待处理状态和空字典。此时用 `a.hear(clips="pair")` 继续等原来的提案，或用 `a.status()` 查询。连接异常时保留 `a.plan_id`、`a.idempotency_key`，先核实现场。选 0 保留原版，放弃任务用 `a.stop()`。原来的 MCP 调用仍可独立使用。
 
 ## 用毫秒新建或整段替换
 
@@ -612,7 +637,11 @@ asyncio.run(main())
 }
 ```
 
-`timing_example` 显示首个毫秒音符的请求和实际起止精度。新建时须等真实源创建后才能核实，若量化后两端重合，将拒绝并按写入保护处理。新建片段本身不支持副本试听。可在项目详情查 `midi.millisecond_notes`、`midi.audition_replace`、`midi.relative_velocity_trials` 和 `scope.first_proposal`。
+`timing_example` 显示首个毫秒音符的请求和实际起止精度。新建时须等真实源创建后才能核实，若量化后两端重合，将拒绝并按写入保护处理。可在项目详情查 `midi.millisecond_notes`、`midi.audition_replace`、`midi.audition_insert`、`midi.relative_velocity_trials` 和 `scope.first_proposal`。
+
+若要先听新片段，按原有 `item.insert_midi` 指定目标轨的空白时段，给计划添加[带取音位置的渲染窗口](#先试听音符编辑)，让窗口覆盖想听的部分。片段的音符、CC、弯音和移调随本次计划固定，可以同时试调推子或已有 FX。默认只在副本创建片段。只有预先允许写回且明确选定了候选，才会在原轨创建片段。
+
+副本按原工程的新建 MIDI 分辨率工作。写回时核对真实源的空白状态、时间映射、事件和播放设置。若出现 `MIDI_AUDITION_CHANGED` 或 `partial`，检查目标轨、撤销记录和 `remaining_steps`。已被接手的片段可能保留在轨道上，勿直接重建。
 
 ## MIDI 控制器和片段移调
 
