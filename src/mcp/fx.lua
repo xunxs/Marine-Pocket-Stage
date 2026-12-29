@@ -200,8 +200,11 @@ local function fxDisplay(t,n,k,v)
 end
 -- Ask the plug-in about hypothetical values. Never move a live knob to probe it.
 -- Match explicit unit labels only. A bare number doesn't establish a scale.
-local displayUnits={["分贝"]="db",["分貝"]="db",["毫秒"]="ms",["秒"]="s",
-  ["赫兹"]="hz",["赫茲"]="hz",["千赫兹"]="khz",["千赫茲"]="khz",["％"]="%"}
+local displayUnits={
+  [""]="",db="db",dbtp="dbtp",["分贝"]="db",["分貝"]="db",
+  ms="ms",["毫秒"]="ms",s="s",sec="s",secs="s",["秒"]="s",
+  hz="hz",["赫兹"]="hz",["赫茲"]="hz",khz="khz",["千赫兹"]="khz",["千赫茲"]="khz",
+  ["%"]="%",["％"]="%",[":1"]="ratio",cents="cents",["8n"]="8n"}
 local function numericDisplay(text)
   if not text then return end
   -- Match typographic spaces and the Unicode minus on both sides of numeric
@@ -210,68 +213,95 @@ local function numericDisplay(text)
     text=text:gsub("\u{202F}"," "):gsub("\u{00A0}"," "):gsub("\u{2009}"," "):gsub("\u{2212}","-")
   end
   text=text:lower()
-  local value,unit=text:match("^%s*([+%-]?%d+%.?%d*)%s*(.-)%s*$")
-  -- A floor such as "-inf 分贝" still names its unit, but is never a numeric target.
-  unit=unit or text:match("^%s*[+%-]?inf%s+(%S+)%s*$")
-  if not unit then return end
-  local v=tonumber(value)
-  unit=unit:gsub("%s+","")
-  unit=displayUnits[unit] or unit
-  if unit=="khz" then return v and v*1000,"hz" end
-  if unit=="s" or unit=="sec" then return v and v*1000,"ms" end
-  if unit==":1" then return v,"ratio" end
-  if unit=="" or unit=="hz" or unit=="ms" or unit=="db" or unit=="dbtp" or
-      unit=="%" or unit=="cents" or unit=="8n" then
-    return v,unit
+  local value,unit=text:match("^%s*([+%-]?%d+%.?%d*)%s*(%S*)%s*$")
+  local exponent
+  unit=displayUnits[unit]
+  if not unit then
+    value,exponent,unit=text:match("^%s*([+%-]?%d+%.?%d*)e([+%-]?%d+)%s*(%S*)%s*$")
+    -- A floor such as "-inf 分贝" names its unit but is never a numeric target.
+    unit=displayUnits[unit or text:match("^%s*[+%-]?inf%s+(%S+)%s*$")]
+    if not unit then return end
   end
+  if unit=="s" or unit=="khz" then
+    -- Shift decimal digits before conversion. Multiplying a binary float can
+    -- put the same displayed value one ULP away from its ms or Hz equivalent.
+    unit=unit=="s" and "ms" or "hz"
+    exponent=exponent and tonumber(exponent)+3 or 3
+  end
+  if not value then return nil,unit end
+  -- Beyond 15 significant digits, or below the normal double range, distinct
+  -- displayed decimals can round to the same number and falsely match.
+  if #value>15 and #(value:gsub("%D",""):gsub("^0+",""):gsub("0+$",""))>15 then return end
+  local v=tonumber(exponent and value.."e"..exponent or value)
+  local magnitude=v and math.abs(v)
+  if not v or magnitude==math.huge or (magnitude<2^-1022 and value:find("[1-9]")) then return end
+  return v+0.0,unit -- keep endpoint differences out of integer arithmetic
 end
 local function resolveNumeric(text,format,lo,hi)
   local goal,unit=numericDisplay(text)
   requireThat(goal and math.abs(goal)<1e12,"BAD_DISPLAY_VALUE")
-  local function at(x)
-    local v,u=numericDisplay(format(x))
-    requireThat(v and u==unit,"DISPLAY_UNIT_UNAVAILABLE")
-    return v
+  local function at(x,endpoint)
+    local display=format(x)
+    local v,u=numericDisplay(display)
+    requireThat(u==unit and (v or endpoint),"DISPLAY_UNIT_UNAVAILABLE")
+    return v,display
   end
   -- Plug-ins commonly show -inf/+inf at the exact endpoints. Walk inward
   -- until the host gives us a numeric display instead of guessing a fixed
   -- epsilon that may still land on the same sentinel label.
   local function finiteEndpoint(edge,other)
-    local v,u=numericDisplay(format(edge))
-    if v and u==unit then return edge,v,u end
+    local v,s=at(edge,true)
+    if v then return edge,v,s end
     local span=other-edge
     for i=0,32 do
       local x=edge+span*2^(i-32)
-      v,u=numericDisplay(format(x))
-      if v and u==unit then return x,v,u end
+      v,s=at(x,true)
+      if v then return x,v,s end
     end
   end
-  local loValue,loDisplay,loUnit=finiteEndpoint(lo,hi)
-  local hiValue,hiDisplay,hiUnit=finiteEndpoint(hi,lo)
-  requireThat(loValue and hiValue and loUnit==unit and hiUnit==unit,"DISPLAY_UNIT_UNAVAILABLE")
-  lo,hi=loValue,hiValue
-  local left,right=loDisplay,hiDisplay
+  local a,left,lowText=finiteEndpoint(lo,hi)
+  local b,right,highText=finiteEndpoint(hi,lo)
+  requireThat(a and b,"DISPLAY_UNIT_UNAVAILABLE")
+  requireThat(a<b and left~=right,"DISPLAY_NOT_MONOTONIC")
   local sign=right>left and 1 or -1
+  local function between(v,first,last)
+    requireThat((first<=v and v<=last) or (last<=v and v<=first),"DISPLAY_NOT_MONOTONIC")
+  end
   local last=left
-  for i=1,16 do
-    local v=at(lo+(hi-lo)*i/16)
-    requireThat((v-last)*sign>=0 and left~=right,"DISPLAY_NOT_MONOTONIC")
+  for i=1,15 do
+    local v=at(a+(b-a)*i/16)
+    between(v,last,right)
     last=v
   end
   if (goal-left)*sign<0 or (goal-right)*sign>0 then
-    error({error="DISPLAY_OUT_OF_RANGE",unit=unit,min=math.min(left,right),max=math.max(left,right)},0)
+    error({error="DISPLAY_OUT_OF_RANGE",unit=unit,min=math.min(left,right),max=math.max(left,right),
+           nearest=(goal-left)*sign<0 and lowText or highText},0)
   end
-  local function boundary(upper)
-    local a,b=lo,hi
-    for _=1,27 do
-      local x=(a+b)/2
-      local diff=(at(x)-goal)*sign
-      if diff<0 or (upper and diff==0) then a=x else b=x end
+  -- Find one exact match before refining either edge of a rounded plateau.
+  -- Share the initial probes, and keep searching past 27 for narrow displays.
+  local function edge(hit,other,limit,depth)
+    for _=depth+1,27 do
+      local x=(hit+other)/2
+      local v=at(x)
+      between(v,goal,limit)
+      if v==goal then hit=x else other,limit=x,v end
     end
-    return (a+b)/2
+    return hit
   end
-  local x=goal==left and lo or goal==right and hi or (boundary(false)+boundary(true))/2
-  if at(x)~=goal then error({error="DISPLAY_NOT_REPRESENTABLE",nearest=format(x)},0) end
+  local function center()
+    for i=1,64 do
+      local x=(a+b)/2
+      if x==a or x==b then break end
+      local v,s=at(x)
+      between(v,left,right)
+      if v==goal then return (edge(x,a,left,i)+edge(x,b,right,i))/2 end
+      if (v-goal)*sign<0 then a,left,lowText=x,v,s else b,right,highText=x,v,s end
+    end
+    local nearest=math.abs(left-goal)<=math.abs(right-goal) and lowText or highText
+    error({error="DISPLAY_NOT_REPRESENTABLE",nearest=nearest},0)
+  end
+  local x=goal==left and a or goal==right and b or center()
+  requireThat(at(x)==goal,"DISPLAY_NOT_MONOTONIC")
   return x
 end
 -- Automatable parameters can still be commands. Veto these in either
