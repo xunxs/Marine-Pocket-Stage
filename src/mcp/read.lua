@@ -172,6 +172,7 @@ local function read()
     if newMidiGrid() then result.features[#result.features+1]="midi.audition_insert" end
     result.features[#result.features+1]="midi.millisecond_notes"
     result.features[#result.features+1]="scope.first_proposal"
+    if rawget(r,"MarineRead_Replay") then result.features[#result.features+1]="audio.round_replay" end
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
     result.track_count=count
     result.playing=(state&1)~=0

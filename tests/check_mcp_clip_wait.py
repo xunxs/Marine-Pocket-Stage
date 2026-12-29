@@ -2,7 +2,7 @@
 import asyncio
 from pathlib import Path
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -73,7 +73,20 @@ async def edges():
     assert await check(wav(paired=2)) == {"error": "INVALID_RESPONSE"}
     meta, clip = await check(PENDING, PENDING, wav(), expected=(0, 2, 4))
     assert meta["round"] == meta["paired_round"] == 1 and clip.type == "audio"
-    print("Clip readiness, bounded backoff, cancellation, revocation and mismatched samples OK")
+    host = Mock()
+    baseline = dict(TASK, round=0, paired_round=1)
+    host.query.return_value = dict(wav(paired=2), round=0)
+    assert server.listen(host, baseline)["error"] == "INVALID_RESPONSE"
+    host.query.assert_called_once_with(f"clipbin {TASK['plan_id']} Key 0 0 1")
+    host.query.reset_mock()
+    for pair in (True, -1, 21):
+        assert server.listen(host, dict(baseline, paired_round=pair))["error"] == "INVALID_ARGUMENTS"
+    assert server.listen(host, dict(TASK, paired_round=1))["error"] == "INVALID_ARGUMENTS"
+    host.query.assert_not_called()
+    host.query.return_value = {"error": "BAD_QUERY"}
+    assert server.listen(host, baseline)["error"] == "BAD_QUERY"
+    host.query.assert_called_once()  # Never fall back to a different pair.
+    print("Clip readiness, replay pairing, bounded backoff, cancellation, revocation and mismatched samples OK")
 
 
 async def sdk(light):

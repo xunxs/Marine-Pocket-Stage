@@ -102,7 +102,7 @@
 
 `UNKNOWN_REQUEST` 与 `not_found` 表示当前连接未找到该键。核实计划是否已提交、是否沿用了原键和原连接。若曾提交而回执丢失，先核对记录和工程现场，勿换键重提。
 
-沿用比较接口时，空操作要求 `max_rounds:0`、`delivery:"compare_only"` 和明确的 `scope.render.position`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可复取基线和最新完成轮，按 `paired_round` 与 `monitor_gain_db` 核对配对。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
+沿用比较接口时，空操作要求 `max_rounds:0`、`delivery:"compare_only"` 和明确的 `scope.render.position`。指标在 `authorized` 回执中。获准发送 WAV 后，任务结束前可[回听基线和任一已完成轮](#按轮试听)。可显式选此前完成的轮次，选 0 保留原状并结束，放弃用 `stop:true`。换窗、改预热或换授权外插件时，另行预览并按当前权限确认。
 
 输出文件只创建不覆盖，收到 `OUTPUT_EXISTS` 就换一个 `stem` 并重新预览。连续参数的 `value_display` 如果遇到 `DISPLAY_UNIT_UNAVAILABLE`、非单调或不可表示，读取 `marine_fx_list` 的 `value_normalized` 后改用归一化值重试。
 
@@ -603,6 +603,10 @@ asyncio.run(main())
 
 要取已授权发送的 WAV，可直接向 `marine_audio_listen` 传 `plan_id`、`idempotency_key`、`round` 和可选的 `wait_ms`（整数 0 至 10000）。默认立即查询。正数仅等待指定比较的音频，不等用户确认。收到 `RENDER_PENDING`，按 `retry_after_ms` 等待后再取同一轮。遇到身份不符、授权失效或音频不完整，先核对任务，勿重新提交提案。
 
+支持 `audio.round_replay` 的宿主在本轮任务内保留已完成的声音。第二轮完成后，仍可用原计划和原键传 `"round":1` 取第一轮。取原版时传 `"round":0,"paired_round":1` 可配对第一轮的监听增益。省略配对号时跟随最新完成轮，配对号 0 则只看原版本身的峰值。比较两段回执的 `monitor_gain_db`，不同衰减下的 WAV 电平不能直接相比。回听不会重新渲染、消耗新轮次或写回。任务结束后释放试听缓存，不可凭历史回执重新取音。
+
+人也可以停止走带，在掌机顶部 **MCP** 菜单里回听原版和各轮，或在任务窗用左右箭头切换。菜单会显示来源、取音点、时间及监听增益。回听使用系统默认音频输出，各轮按当前共同峰值留出相同余量。打开菜单后如任务已变，请重新打开。**停止回听** 只停声音，**终止任务** 才取消比较。只在本机听无需授予发送 WAV 权限。
+
 用 Python 时可选用安装包的 `probe.py`。下例假设已有连接、当前完整工程回执、上面的双轮范围和试调值。需要 WAV 时须在 `scope.render` 中明确给出 `recipient="mcp_client"`。每一步都取决于调用者的判断。
 
 ```python
@@ -613,6 +617,8 @@ first, pair = await a.hear(values1, clips="pair")
 # 若已收到 candidate，可比较 pair[0].wav 和 pair[1].wav
 # 想换方案时才试第二轮
 second, latest = await a.hear(values2, clips="latest")
+# 此时想再听第一轮和匹配的原版，可任选
+# earlier = await a.replay(1, pair=True)
 # 确认选哪一轮后，才执行下一句
 result = await a.select(chosen_round)
 ```

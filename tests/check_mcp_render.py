@@ -195,6 +195,7 @@ async def exercise(profile, qa, proc):
         heard = await listen(args,0,.0625)
         assert abs(base["sample_peak_dbfs"]-heard)<.005
         delta = 0
+        expected = {}
         for n in (1,2):
             # The decoded audio determines the next move. Never accumulate deltas.
             delta = max(-6,min(3,round(delta + max(-2,min(2,-27-heard)),1)))
@@ -203,11 +204,13 @@ async def exercise(profile, qa, proc):
             assert sent["state"]=="rendering"
             data = await ready(args,"candidate")
             assert await call("changes_apply", **args,proposal=proposal) == data
-            heard = await listen(args,n,.0625*10**(delta/20))
+            expected[n] = .0625*10**(delta/20)
+            heard = await listen(args,n,expected[n])
             assert abs(data["audio"]["candidate"]["sample_peak_dbfs"]-heard)<.005
             print("round",n,"delta",delta,"WAV peak",round(heard,4))
         assert abs(heard+27)<.06
-        await call("audio_listen","ROUND_UNAVAILABLE",**args,round=1)
+        await listen(args,1,expected[1])
+        await call("audio_listen","ROUND_UNAVAILABLE",**args,round=3)
         await finish(args,hwnd,1)
         assert qa("state")==before, (before,qa("state"))
         print("MCP WAV -> proposal -> fresh render -> WAV, replay, compare and unchanged live project OK")

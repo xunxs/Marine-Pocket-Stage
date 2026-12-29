@@ -218,15 +218,20 @@ def listen(bridge, args, *, single=False):
         return {"error": "INVALID_ARGUMENTS", "path": ["source"], "reason": "The approved plan fixes the source."}
     pcm = bytearray()
     n = int(args["round"])
+    pair_with = args.get("paired_round")
+    if pair_with is not None and (single or n != 0 or type(pair_with) is not int or not 0 <= pair_with <= ROUND["maximum"]):
+        return {"error": "INVALID_ARGUMENTS", "path": ["paired_round"],
+                "reason": "Only round 0 needs a paired_round. Each candidate uses its own original monitor gain."}
+    suffix = f" {pair_with}" if pair_with is not None else ""
     prefix = f"{args['plan_id']} {args['idempotency_key']} {n}"
     binary = True
     first = None
     for part in range(4):
         verb = "cliponce" if single else "clipbin" if binary else "clip"
-        data = bridge.query(f"{verb} {prefix} {part}")
+        data = bridge.query(f"{verb} {prefix} {part}{suffix}")
         # Only an older host's unrecognized verb may fall back. Never retry
         # an authorization, timeout or framing failure.
-        if not single and part == 0 and data == {"error": "BAD_QUERY"}:
+        if not single and pair_with is None and part == 0 and data == {"error": "BAD_QUERY"}:
             binary = False
             data = bridge.query(f"clip {prefix} 0")
         if "error" in data:
@@ -245,6 +250,7 @@ def listen(bridge, args, *, single=False):
         if binary:
             pair = data.get("paired_round")
             if (type(pair) is not int or not 0 <= pair <= ROUND["maximum"] or (n and pair != n) or
+                    (pair_with is not None and pair != pair_with) or
                     not isinstance(payload, bytes) or data.pop("round", None) != n or
                     data.pop("offset_frames", None) != len(pcm)//4):
                 return {"error": "INVALID_RESPONSE"}

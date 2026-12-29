@@ -352,7 +352,7 @@ result = await run_listen_adjust(
 
 1. 在受控绑定中首次调用 `marine_changes_apply`，携带计划和幂等键。逐批模式下宿主会在确认窗列出临时副本、范围、接收者、轮次、时限和写回权限。完全授权模式下使用本次工程的许可。没有有效授权时不会创建副本。
 2. 通过 `marine_changes_status` 等待 `awaiting_confirmation`、`rendering` 结束。出现 `authorized` 后读取 `audio.baseline`。如已明确获准，调用 `marine_audio_listen`，传入同一个 `plan_id`、`idempotency_key` 和 `round: 0` 获取原始基线 WAV。
-3. 同一计划提交 `proposal` 后等待 `candidate`，核对 `round`。用相应轮号读取新 WAV，模型决定下一组数值。只保留基线和最新完成候选的音频。重试完成轮次复用结果，选择先前轮次可取回对应指标。渲染进行中取音频返回 `RENDER_PENDING`。
+3. 同一计划提交 `proposal` 后等待 `candidate`，核对 `round`。用相应轮号读取新 WAV，模型决定下一组数值。激活的比较任务在内存暂存基线与已完成轮的音频。按每轮最多 4 秒、双声道、48 kHz 和 20 轮计，候选浮点缓存至多 30,720,000 字节。任务结束即清空。重试完成轮次复用结果，选择先前轮次可取回对应指标。渲染进行中取音频返回 `RENDER_PENDING`。
 4. 使用 `select_round` 结束。只有预先获准 `apply_selected` 且明确选中已完成的候选，才会尝试写回。选第 0 轮始终保留原工程，返回 `compared`。只听基线可用空 `operations`、`max_rounds: 0` 和 `compare_only`。用 `stop` 取消会返回 `cancelled`。适配层按 `retry_after_ms` 等待，最后一个候选也会交给模型听评。如果此时仍要求继续，适配层取消任务，不代选。
 5. 默认 `recipient` 为 `local`，只允许宿主 A/B 和结构化指标。只有预先指定 `mcp_client` 且用户在 REAPER 内批准的任务才能发送片段。该桥接进程需保持连接。发送的是 48 kHz 双声道 PCM16 WAV，去除工程元数据和路径。同一 `paired_round` 的 A/B 使用相同的 `monitor_gain_db`，指标按原浮点信号计算。客户端可能将收到的音频交给远程模型，任务结束不能撤回已经交付的音频。
 6. 指定测量位置后，可用 `scope.render.pre_roll_ms` 在副本中提前渲染，默认 0，最多 4000 ms，不能超过起点。预热段从指标和试听中排除。比较时保持预热、测量位置与时间窗一致。见[测量与传输验收](mcp-quality.md)。

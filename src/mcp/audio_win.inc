@@ -19,6 +19,7 @@ static void installAudio(Host *h){
 using Samples=std::vector<double>;
 static constexpr int rate=48000;
 struct Audition {
+    static constexpr int localScale=28000; // Existing local playback headroom.
     std::vector<Samples> stems;
     Samples baseline,candidate;
     double baselinePeak=0,candidatePeak=0;
@@ -29,11 +30,9 @@ struct Audition {
         if(!wav.empty())PlaySoundW(nullptr,nullptr,0);
         wav.clear();
     }
-    void listen(bool second){
-        const auto &data=second ? candidate : baseline;
-        if(data.empty() || playState()!=0)return;
+    template<class T> bool listen(const std::vector<T> &data,double peak){
+        if(data.empty() || playState()!=0)return false;
         stop();
-        const double peak=monitorPeak();
         wav.resize(44+data.size()*2);
         auto put=[this](int i,DWORD x){memcpy(wav.data()+i,&x,4);};
         memcpy(wav.data(),"RIFF",4);put(4,wav.size()-8);
@@ -41,10 +40,12 @@ struct Audition {
         put(24,rate);put(28,rate*4);put(32,0x00100004);
         memcpy(wav.data()+36,"data",4);put(40,data.size()*2);
         for(size_t i=0;i<data.size();++i){
-            short v=short(data[i]/peak*28000);
+            short v=short(data[i]/peak*localScale);
             memcpy(wav.data()+44+2*i,&v,2);
         }
-        PlaySoundW((LPCWSTR)wav.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT);
+        if(PlaySoundW((LPCWSTR)wav.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT))return true;
+        wav.clear();
+        return false;
     }
 };
 static Audition audition;

@@ -111,18 +111,23 @@ struct StemDelivery{
     const char *bind(std::string,std::string){std::abort();}
     bool staged=false;
 };
+static double played=0;
+static const int uiThread=1;
+int GetCurrentThreadId(){return uiThread;}
 struct Audition{
+    static constexpr int localScale=28000;
     std::vector<double> baseline,candidate;
     std::string summary;
     void stop(){}
-    void listen(bool){std::abort();}
+    double baselinePeak=0;
+    template<class T> bool listen(const std::vector<T>&data,double peak){played=data.at(0)/peak;return true;}
     double monitorPeak(){return 1;}
 } audition;
 struct Offline{
     bool process=false,loading=false,ready=false,share=false;
     unsigned number=0,published=0;
     fs::path root,output;
-    std::string reply,values,midi;
+    std::string reply,values,midi,position="post_fx",source;
     StemDelivery stems;
     std::vector<int> tones;
     std::string point(){return "";}
@@ -132,12 +137,13 @@ struct Offline{
     std::string read(){
         if(!ready)return "";
         ready=loading=false;
-        (number ? audition.candidate : audition.baseline).push_back(.1);
+        (number ? audition.candidate : audition.baseline).assign(2,(number+1)/10.);
         audition.summary=R"("audio":{"baseline":{},"candidate":{}})";
         return "ready";
     }
 } offline;
 #include "review_win.inc"
+#include "replay_win.inc"
 
 bool Offline::queue(Plan &p,unsigned round,const std::string &v,const std::string &result){
     assert(!ready && reply.empty() && (!round || process));
@@ -155,7 +161,25 @@ int main(){
     reviewed=true;
     std::string cmd;
     while(std::getline(std::cin,cmd)){
-        if(cmd=="@read")reviewed=false;
+        if(cmd=="@play"){
+            auto menu=std::string(localReplay(""));
+            assert(menu.find(".2 post_fx ")!=menu.npos);
+            auto stamp=menu.substr(0,menu.find(' '));
+            auto play=[&](std::string n){return std::string(localReplay((stamp+" "+n).c_str()));};
+            assert(play("1")=="ok" && std::abs(played-.2)<1e-6 && task.focus==1);
+            reviewMessage(reviewWindow,WM_COMMAND,8,&ui);
+            assert(std::abs(played-.3)<1e-6 && task.focus==2);
+            reviewMessage(reviewWindow,WM_COMMAND,7,&ui);
+            assert(std::abs(played-.2)<1e-6 && task.focus==1);
+            assert(play("0")=="ok" && std::abs(played-.1)<1e-6 && task.focus==1);
+            assert(play("stop")=="ok" && play("3")=="unavailable");
+            assert(std::string(localReplay("0.1 1"))=="changed");
+            transport=1;
+            assert(play("1")=="transport" && std::abs(played-.1)<1e-6);
+            transport=0;
+        }
+        else if(cmd=="@closed"){assert(!*localReplay("") && task.rounds.empty());}
+        else if(cmd=="@read")reviewed=false;
         else if(cmd=="@review")reviewed=true;
         else if(cmd=="@auto")autoApprove=true;
         else if(cmd=="@ask")autoApprove=false;
@@ -263,6 +287,7 @@ def check(host):
     host.query("@review")
     plain = server.invoke(host, server.PREVIEW, dict(project_ref=project, operations=[rename]))
     fixed_write = dict(plan_id=plain["plan_id"], idempotency_key="noSlots")
+    assert host.query(f"applylisten {fixed_write['plan_id']} noSlots")["error"] == "WAVEFORM_REQUIRES_SHARED_LISTEN"
     assert call(fixed_write, proposal=first)["error"] == "NO_PROPOSAL_SLOTS"
     assert status(fixed_write)["state"] == "not_found" and "commit" not in host.phases
     assert call(request, select_round=1)["error"] == call(request, stop=True)["error"] == "UNKNOWN_REQUEST"
@@ -300,11 +325,13 @@ def check(host):
     assert call(request, proposal=wrong)["error"] == "ROUND_CONFLICT"
     assert call(request, proposal=second)["round"] == 2
     host.query("@tick")
+    host.query("@play")
     assert call(request, proposal=first) == one and status(request)["round"] == 2
     assert host.jobs == ["0 ", "1 " + server.packed(first["values"]), "2 " + server.packed(second["values"])]
     assert not g.blocks and not g.sets
     # Drop the selection reply. Recover by status, then stress historical replay.
     lose_reply(request, select_round=1)
+    host.query("@closed")
     done = status(request)
     assert done["state"] == "applied" and done["selected_round"] == done["writes_performed"] == 1
     assert g.physical() == packet(960, 2616, 120, 70) and g.blocks == g.sets == 1
@@ -411,7 +438,8 @@ if __name__ == "__main__":
     assert __debug__
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
-        shutil.copyfile(ROOT/"src/mcp/review_win.inc", path/"review_win.inc")
+        for source in ("review_win.inc", "replay_win.inc"):
+            shutil.copyfile(ROOT/"src/mcp"/source, path/source)
         for name in ("review_ui_win.inc", "render_win.inc"):
             (path/name).touch()
         (path/"driver.cpp").write_text(DRIVER, encoding="utf8")

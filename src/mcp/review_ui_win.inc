@@ -96,8 +96,10 @@ struct ReviewUI {
         }
         int y=footer();
         place(13,body,17,y,mode==Status ? 290 : compact() ? 188 : 222,y+34);
-        place(4,key,230,y,329,y+34);
-        place(5,key,338,y,447,y+34);
+        place(4,key,224,y,306,y+34);
+        place(7,key,314,y,347,y+34);
+        place(5,key,351,y,435,y+34);
+        place(8,key,439,y,472,y+34);
         int primary=right-(compact() ? 114 : 166);
         if(running || mode==Status)place(2,key,primary,y,right,y+34);
         else place(2,key,primary-(compact() ? 98 : 119),y,primary-10,y+34);

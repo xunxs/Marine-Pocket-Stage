@@ -1447,6 +1447,9 @@ if scope then
     table.insert(notes,1,string.format("一次授权，最多 %d 轮，%d 秒。%s",scope.max_rounds,scope.duration_seconds,
       scope.delivery=="apply_selected" and "允许客户端选中一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"))
   end
+  if scope.render and scope.max_rounds>1 then
+    notes[1]=notes[1].." 任务中可回听原版与各轮，结束即释放本机试听缓存。"
+  end
   if native then
     local point=native.position=="master" and "完整母带（含总线及母带 FX）" or
       (caption(objects[native.track_ref])..(native.position=="post_fx" and "  FX 后、推子前" or "  推子后"))

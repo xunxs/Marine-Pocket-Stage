@@ -40,6 +40,20 @@ do
       end
       if choice>1 then r.Main_OnCommand(({0,read,review,auto})[choice],0) end
     end
+    -- Only inspect the live comparison when the menu opens. The host checks
+    -- the task stamp again on click. A replay never selects a version to apply.
+    local function replayMenu(mode)
+      if (mode~=3 and mode~=4) or not r.MarineRead_Replay or folder<=0 or stop<=0 then return "" end
+      local token,count,tap,start,ms,source,gain=r.MarineRead_Replay(""):match(
+        "^(%d+%.(%d+)) ([%a_]+) (%d+) (%d+) ([%a_]+) (%-?%d+)$")
+      local title=({pre_fx="FX 前估算",post_fx="FX 后",post_fader="推子后",master="母带"})[tap]
+      if not title or tonumber(count)>20 then return "" end
+      local rows={string.format("#回听  ·  %s  ·  %s  ·  %d–%d ms  ·  监听 %.1f dB",
+        source=="in_mix" and "IN MIX B" or "工程",title,start,start+ms,gain/10),"播放原版"}
+      for n=1,tonumber(count) do rows[#rows+1]="播放第 "..n.." 轮" end
+      rows[#rows+1]="停止回听"
+      return "||"..table.concat(rows,"|"),token,tonumber(count)
+    end
     function fit:mcp(x,mx,my,click,now)
       local w=self.portrait and 74 or 68
       x=x+68-w
@@ -71,10 +85,21 @@ do
           menu=menu.."|"..(shared and "查看或更换额外采样目录..." or "选择额外采样目录...")..
             "|"..(shared and "" or "#").."停止共享额外采样目录"
         else menu=menu.."|#绑定已保存的工程后可选择额外采样目录" end
-        menu=menu.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
+        local rounds,stamp,count=replayMenu(mode)
+        menu=menu..rounds.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
         if mode==4 then menu=menu.."|#切回逐批确认会终止正在执行的自动任务" end
         if mode==5 then menu=menu.."|#原绑定已失效，请重新选择模式" end
-        change(mode,GFX.showmenu(menu))
+        local choice=GFX.showmenu(menu)
+        if stamp and choice>=10 and choice<=11+count then
+          local n=choice-10
+          local action=n>count and "stop" or tostring(n)
+          local ok=current()==mode and r.MarineRead_Replay(stamp.." "..action)
+          if ok=="ok" then
+            work:notice(n>count and "REPLAY STOPPED" or n==0 and "MCP / ORIGINAL" or "MCP / ROUND "..n)
+          else
+            work:notice(ok=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK")
+          end
+        else change(mode,choice) end
         self.mcpPoll=nil
       end
       return hot and (mode==4 and "MCP AUTO / THIS PROJECT" or mode==5 and "MCP / REBIND PROJECT" or "MCP / PROJECT ACCESS")

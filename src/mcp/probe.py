@@ -253,8 +253,11 @@ class _Audition:
             data = await self._call(wait_ms=wait_ms)
         return data
 
-    async def _clip(self, number, paired):
-        reply = await self._client.call_tool("marine_audio_listen", dict(self._task, round=number))
+    async def _clip(self, number, paired, *, pin=False):
+        request = dict(self._task, round=number)
+        if pin:
+            request["paired_round"] = paired
+        reply = await self._client.call_tool("marine_audio_listen", request)
         info = _result(reply)
         wav = [item.data for item in reply.content if item.type == "audio" and item.mimeType == "audio/wav"]
         gain = info.get("monitor_gain_db")
@@ -307,6 +310,25 @@ class _Audition:
             if clips == "pair" and result[0].info["monitor_gain_db"] != result[latest].info["monitor_gain_db"]:
                 raise RuntimeError("Mismatched monitor gain.")
             return data, result
+
+    async def replay(self, number, *, pair=False):
+        """Fetch {round: Clip} again without proposing, selecting or changing the latest round.
+
+        pair=True includes the baseline at this candidate's original monitor gain.
+        """
+        with self._exclusive():
+            if self._render.get("recipient") != "mcp_client":
+                raise ValueError("WAVs require explicit recipient=mcp_client and approval.")
+            latest = self._last.get("round", 0)
+            if (self._last.get("state") not in self._ready or type(number) is not int
+                    or not 0 <= number <= latest or type(pair) is not bool or (pair and not number)):
+                raise ValueError("Use a completed round, or 0 for the baseline alone.")
+            clips = {number: await self._clip(number, number or latest)}
+            if pair:
+                clips[0] = await self._clip(0, number, pin=True)
+                if clips[0].info["monitor_gain_db"] != clips[number].info["monitor_gain_db"]:
+                    raise RuntimeError("Mismatched monitor gain.")
+            return clips
 
     async def status(self):
         """Read the original key without fetching audio or submitting any action."""

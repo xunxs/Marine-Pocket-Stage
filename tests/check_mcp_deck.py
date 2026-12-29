@@ -12,7 +12,14 @@ import build_panel
 MOCK = """
 local r=reaper
 local ids={READ=53000,EXAMPLE=53001,STATUS=53002,REVIEW=53003,AUTO=53004}
-if H.folders then ids.SAMPLE_FOLDER=53005;ids.SAMPLE_STOP=53006 end
+if H.folders then
+  ids.SAMPLE_FOLDER=53005;ids.SAMPLE_STOP=53006
+  function r.MarineRead_Replay(choice)
+    if choice=="" then return H.gallery or "" end
+    H.played=choice
+    return H.response or "ok"
+  end
+end
 H.mode=1
 H.theme="MarinePocketStage_Night.ReaperThemeZip"
 function r.GetLastColorThemeFile() return H.theme end
@@ -80,6 +87,19 @@ def exercise(script, size, enabled=True, wheel=False, folders=False):
         h.shared = True  # Test only the menu state reported by a host.
         pick(8, 4)
         assert h.action == 53006 and "查看或更换额外采样目录" in h.menu
+        h.gallery = "9.2 post_fx 500 2500 project -14"
+        pick(0, 4)
+        assert "500–3000 ms" in h.menu and "监听 -1.4 dB" in h.menu and not h.played
+        for row, choice in ((10, "0"), (11, "1"), (12, "2"), (13, "stop")):
+            pick(row, 4)
+            assert h.played == "9.2 " + choice and h.action == 53006
+        h.response = "changed"  # Popup was open across a task switch.
+        h.gallery = "10.20 post_fader 0 4000 in_mix -33"
+        pick(30, 4)
+        assert "IN MIX B" in h.menu and "播放第 20 轮" in h.menu and h.played == "10.20 20"
+        h.gallery = ""
+        pick(11, 4)
+        assert "回听" not in h.menu and h.played == "10.20 20" and h.action == 53006
     else:
         assert h.action == 53001 and "仅支持 Media" in h.menu
     h.mode = 5
@@ -104,3 +124,4 @@ if __name__ == "__main__":
         exercise(script, None, wheel=True)
         exercise(script, (926, 260), False)
         exercise(script, (926, 260), folders=True)
+        exercise(script, (340, 720), folders=True)

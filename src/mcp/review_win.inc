@@ -5,6 +5,7 @@ struct Plan {
     ULONGLONG until;
     bool listenOnce=false; // Only the explicit, zero-edit audition entry point.
     bool metricsOnly=false; // A one-shot measurement never opens a playback or download slot.
+    bool sharesAudio=false; // Part of the immutable preview, even after the operation text is released.
 };
 static bool reviewed=false;
 // A host-only choice for this open project binding. A reconnect can start
@@ -19,15 +20,24 @@ static HWND reviewWindow,approveButton,clockLabel;
 static HANDLE clientProcess;
 #include "render_win.inc"
 #include "review_ui_win.inc"
-struct Round { std::string values,reply,audio,midi; };
+struct Round {
+    std::string values,reply,audio,midi;
+    // The renderer's original float format. At most 20 x 4 seconds of stereo
+    // in one live task (30,720,000 bytes). Never persisted in status history.
+    std::vector<float> samples;
+    double peak;
+};
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
     bool write=false,active=false;
     std::string first; // Explicit proposal (or "-" for a fixed patch), until the baseline is ready.
     std::vector<Round> rounds;
+    unsigned focus=0; // Local playback only. Never a selection for writeback.
+    double localPeak=1;
 };
 static Task task;
+static uint64_t gallery=0; // Invalidate a menu left open across reviews.
 static constexpr int ttl=600,reviewSeconds=120;
 static std::string failure(const char *code,const char *state="rejected"){
     auto s=std::string("{\"error\":\"")+code+"\",\"state\":\""+state+"\"";
@@ -101,15 +111,26 @@ static bool stillValid(){
     else if(GetTickCount64()>=plans.at(waiting).until)cancel("PLAN_EXPIRED","expired");
     return !waiting.empty();
 }
+static void showRound(unsigned index){
+    task.focus=index;
+    reviewUI.label(5,L"试听第 "+std::to_wstring(index)+L" 轮");
+    EnableWindow(GetDlgItem(reviewWindow,5),TRUE);
+    if(task.rounds.size()>1){
+        for(int id:{7,8})ShowWindow(GetDlgItem(reviewWindow,id),SW_SHOWNOACTIVATE);
+        EnableWindow(GetDlgItem(reviewWindow,7),index>1);
+        EnableWindow(GetDlgItem(reviewWindow,8),index<task.rounds.size());
+    }
+}
 static void candidate(Plan &p,const std::string &trial,const std::string &values){
     auto round=task.rounds.size()+1;
     p.result=extend(trial,"\"round\":"+std::to_string(round));
-    task.rounds.push_back({values,linked(waiting,p),audition.summary,offline.midi});
+    const auto &pcm=audition.candidate;
+    task.rounds.push_back({values,linked(waiting,p),audition.summary,offline.midi,
+                           {pcm.begin(),pcm.end()},audition.monitorPeak()});
     audition.stop();
-    if(!audition.candidate.empty()){
-        auto b=GetDlgItem(reviewWindow,5);
-        SetWindowTextW(b,(L"试听第 "+std::to_wstring(round)+L" 轮").c_str());
-        EnableWindow(b,TRUE);
+    if(!pcm.empty()){
+        task.localPeak=std::max(task.localPeak,task.rounds.back().peak);
+        showRound(unsigned(round));
     }
 }
 static void queueTrial(Plan &p,unsigned round,const std::string &values,const std::string &trial){
@@ -176,7 +197,7 @@ static void deliverStems(const std::string &state){
 // A ready worker result is still private. Reuse the same non-writing proof
 // used for approval, so a newer audition, FX edit or temporary solo cannot
 // publish a stale file. A selection or loop alone is not an audio dependency.
-static bool currentAudio(){
+static bool currentAudio(const Round *replay=nullptr){
     if(!stillValid())return false;
     auto &p=plans.at(waiting);
     if(usesRack(p) && !rackMatches()){cancel("RACK_OUTPUT_UNAVAILABLE","rejected");return false;}
@@ -184,13 +205,29 @@ static bool currentAudio(){
     const auto phase=file ? "commit " : offline.number ? "trial " : "begin ";
     const auto expected=file ? R"("state":"file_ready")" :
                      offline.number ? R"("state":"candidate")" : R"("state":"authorized")";
-    auto checked=invokeLua(phase+p.evidence+offline.midi+" "+(offline.number ? offline.values+" " : "")+p.ops);
+    // A stored round has its own proposal and copy readback, including new
+    // MIDI take identities. Never prove it with the latest round's evidence.
+    const auto &midi=replay ? replay->midi : offline.midi;
+    const auto &values=replay ? replay->values : offline.values;
+    auto checked=invokeLua(phase+p.evidence+midi+" "+(offline.number ? values+" " : "")+p.ops);
     if(!stillValid())return false;
     if(checked.find(expected)==checked.npos){
         cancel(file && checked.find(R"("error":"OUTPUT_EXISTS")")!=checked.npos ?
                "OUTPUT_EXISTS" : "SOURCE_CHANGED","rejected");
         return false;
     }
+    return true;
+}
+// Human playback is independent of remote WAV permission and explicit
+// selection. Check the exact same live review and source before any replay.
+static bool playReview(unsigned index){
+    if(!task.active || !stillValid() || plans.at(waiting).metricsOnly || playState()!=0 ||
+       !offline.reply.empty() || index>task.rounds.size() || audition.baseline.empty())return false;
+    const Round *take=index ? &task.rounds[index-1] : nullptr;
+    if(offline.process && !currentAudio(take))return false;
+    if(!take)return audition.listen(audition.baseline,std::max(task.localPeak,audition.monitorPeak()));
+    if(!audition.listen(take->samples,task.localPeak))return false;
+    showRound(index);
     return true;
 }
 static void countdown(){
@@ -265,6 +302,7 @@ static bool showReview(const std::string &id,ULONG caller,const std::string &sum
     clientProcess=OpenProcess(SYNCHRONIZE,FALSE,caller);
     if(!clientProcess)return false;
     waiting=id;task.owner=caller;task.first=first;
+    ++gallery;
     bool scoped=plans.at(id).ops.rfind("q,",0)==0;
     bool output=plans.at(id).ops.rfind("y,",0)==0;
     if(plans.at(id).ops.rfind("y,first,",0)==0){
@@ -289,17 +327,15 @@ static bool showReview(const std::string &id,ULONG caller,const std::string &sum
     if(!edit || GetWindowTextLengthW(edit)!=int(text.size()))return false;
     clockLabel=reviewUI.child(L"STATIC",L"",13);
     if(scoped){
-        for(int i=0;i<2;i++){
+        for(int i:{4,5,7,8}){
             // The comparison is between rounds. Both can use the same IN MIX B.
-            auto b=reviewUI.child(L"BUTTON",i ? L"试听候选" : L"试听基线",4+i);
+            auto b=reviewUI.child(L"BUTTON",i==4 ? L"试听基线" : i==5 ? L"试听候选" : i==7 ? L"‹" : L"›",i);
             if(!b)return false;
             ShowWindow(b,SW_HIDE);
         }
     }
     if(!reviewUI.child(L"BUTTON",L"拒绝",2))return false;
-    std::string headerOp,renderOp;
-    std::istringstream(plans.at(id).ops)>>headerOp>>renderOp;
-    bool share=scoped && renderOp.rfind("r,",0)==0 && renderOp.back()=='1';
+    const bool share=plans.at(id).sharesAudio;
     approveButton=reviewUI.child(L"BUTTON",share ? L"授权并允许发送音频" :
                         scoped ? L"授权此范围" : output ? L"生成本地文件" : L"应用这批修改",3);
     if(!approveButton || !clockLabel || !SetTimer(reviewWindow,1,180,nullptr))return false;
@@ -413,9 +449,16 @@ static bool reviewMessage(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         if(!executing){executing=true;countdown();executing=false;}
         return true;
     }
-    if(msg==WM_COMMAND && (LOWORD(wp)==4 || LOWORD(wp)==5)){
-        if(!executing && task.active && stillValid() && !plans.at(waiting).metricsOnly)
-            audition.listen(LOWORD(wp)==5);
+    const int id=LOWORD(wp);
+    if(msg==WM_COMMAND && (id==4 || id==5 || id==7 || id==8)){
+        if(!executing && HIWORD(wp)==BN_CLICKED && lp && HWND(lp)==GetDlgItem(w,id)){
+            unsigned n=id==4 ? 0 : id==7 ? task.focus-1 : id==8 ? task.focus+1 : task.focus;
+            if(id==4 || n){
+                executing=true;
+                playReview(n);
+                executing=false;
+            }
+        }
         return true;
     }
     if(msg==WM_COMMAND && LOWORD(wp)==2 && HIWORD(wp)==BN_CLICKED &&
@@ -566,36 +609,45 @@ static std::string clip(const std::string &args,ULONG caller,bool binary,bool si
     std::istringstream in(args);
     std::string id,key,extra;
     unsigned round,part;
-    if(!(in>>id>>key>>round>>part) || in>>extra || part>=(binary?2u:4u))return failure("BAD_QUERY");
+    if(!(in>>id>>key>>round>>part) || part>=(binary?2u:4u))return failure("BAD_QUERY");
+    unsigned paired=round ? round : unsigned(task.rounds.size());
+    if(in>>extra){
+        if(single || !binary || round || extra.size()>2 || extra.find_first_not_of("0123456789")!=extra.npos)
+            return failure("BAD_QUERY");
+        paired=unsigned(std::stoi(extra));
+        if(in>>extra)return failure("BAD_QUERY");
+    }
     if(!reviewed || !stillValid() || !task.active || waiting!=id || task.owner!=caller ||
        plans.at(id).key!=key || !offline.share || plans.at(id).listenOnce!=single)return failure("AUDIO_NOT_AUTHORIZED");
     if(!offline.reply.empty())return failure("RENDER_PENDING");
-    if(round && round!=task.rounds.size())return failure("ROUND_UNAVAILABLE");
+    if(paired>task.rounds.size())return failure("ROUND_UNAVAILABLE");
     // A one-shot WAV stays private in the adapter until select 0 checks the
     // complete clip. Normal multi-part fetches have no such final handshake.
-    if(!single && !currentAudio())return linked(id,plans.at(id));
-    auto &s=round ? audition.candidate : audition.baseline;
+    const Round *take=paired ? &task.rounds[paired-1] : nullptr;
+    if(!single && !currentAudio(take))return linked(id,plans.at(id));
+    const auto size=round ? take->samples.size() : audition.baseline.size();
     const size_t count=rate*2*(binary?2:1);
     size_t start=part*count;
-    if(start>=s.size())return failure("ROUND_UNAVAILABLE");
+    if(start>=size)return failure("ROUND_UNAVAILABLE");
 #ifdef MARINE_BENCH
     auto begin=std::chrono::steady_clock::now();
 #endif
-    const double peak=audition.monitorPeak();
+    const double peak=take ? take->peak : std::max(1.,audition.baselinePeak);
     std::string payload;
     const char *alphabet="0123456789abcdef";
-    auto end=std::min(s.size(),start+count);
+    auto end=std::min(size,start+count);
     payload.reserve((binary?2:4)*(end-start));
     for(size_t i=start;i<end;i++){
-        auto v=uint16_t(int16_t(std::lround(32767*s[i]/peak)));
+        const double sample=round ? take->samples[i] : audition.baseline[i];
+        auto v=uint16_t(int16_t(std::lround(32767*sample/peak)));
         if(binary){
             payload+=char(v&255);
             payload+=char(v>>8);
         }else for(int shift:{4,0,12,8})payload+=alphabet[(v>>shift)&15];
     }
     auto header=R"({"project_ref":"p_)"+session+"\","+offline.point()+
-        R"(,"paired_round":)"+std::to_string(task.rounds.size())+
-        R"(,"frames":)"+std::to_string(s.size()/2)+R"(,"monitor_gain_db":)"+
+        R"(,"paired_round":)"+std::to_string(paired)+
+        R"(,"frames":)"+std::to_string(size/2)+R"(,"monitor_gain_db":)"+
         std::to_string(-20*std::log10(peak));
 #ifdef MARINE_BENCH
     auto elapsed=std::chrono::steady_clock::now()-begin;
@@ -652,7 +704,10 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(plans.size()-keys.size()>=64)return failure("TOO_MANY_PREVIEWS");
         auto id="plan_"+nonce();
         if(id.size()!=37 || plans.count(id))return failure("PLAN_UNAVAILABLE");
-        Plan plan{args,evidence,"","",now+ttl*1000,single,metricsOnly};
+        std::string header,render;
+        std::istringstream(args)>>header>>render;
+        bool share=header.rfind("q,",0)==0 && render.rfind("r,",0)==0 && render.back()=='1';
+        Plan plan{args,evidence,"","",now+ttl*1000,single,metricsOnly,share};
         if(usesRack(plan) && !rackMatches())return failure("RACK_OUTPUT_UNAVAILABLE");
         plans.emplace(id,std::move(plan));
         auto mode=autoApprove && !usesMix(plans.at(id)) ? "automatic" : "required";
@@ -660,7 +715,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
         return extend(res,"\"plan_id\":\""+id+"\",\"confirmation\":\""+mode+"\",\"expires_in_seconds\":"+std::to_string(ttl)+",\"review_seconds\":"+std::to_string(reviewSeconds));
     }
     if(verb=="propose" || verb=="select" || verb=="stop")return advance(verb,args,caller);
-    if(verb!="apply" && verb!="status")return "{\"error\":\"BAD_QUERY\"}";
+    if(verb!="apply" && verb!="applylisten" && verb!="status")return "{\"error\":\"BAD_QUERY\"}";
     if(!reviewed)return failure("READ_ONLY",verb=="status" ? "unknown" : "rejected");
     if(verb=="status"){
         if(!waiting.empty())stillValid();
@@ -674,6 +729,12 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(sep==std::string::npos || !token(id))return failure("BAD_QUERY");
     auto key=args.substr(sep+1);
     if(!token(key))return failure("BAD_QUERY");
+    if(verb=="applylisten"){
+        const auto it=plans.find(id);
+        if(it==plans.end())return failure("PLAN_NOT_FOUND","expired");
+        const auto &p=it->second;
+        if(!p.listenOnce || p.metricsOnly || !p.sharesAudio)return failure("WAVEFORM_REQUIRES_SHARED_LISTEN");
+    }
     return submit(id,key,caller,"");
 }
 static std::string submit(const std::string &id,const std::string &key,ULONG caller,const std::string &first){

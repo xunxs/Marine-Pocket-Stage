@@ -98,6 +98,23 @@ class Audition(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reqs[6]["proposal"], dict(round=2, values=[-3]))
         self.assertTrue(all(0 < reqs[i]["wait_ms"] <= 10000 for i in (2, 3, 7)))
 
+    async def test_replay_previous_pair_does_not_move_latest_or_write(self):
+        await self.start()
+        self.call.side_effect = [self.reply("candidate", round=1), self.reply("candidate", round=2),
+                                 self.clip(1, 1), self.clip(0, 1), self.reply("compared", selected_round=2)]
+        await self.a.hear([-4])
+        await self.a.hear([-2])
+        self.assertEqual(set(await self.a.replay(1, pair=True)), {0, 1})
+        for unavailable in (True, -1, 3):
+            with self.assertRaises(ValueError):
+                await self.a.replay(unavailable)
+        await self.a.select(2)
+        with self.assertRaises(ValueError):
+            await self.a.replay(1)
+        steps = self.trace(PREVIEW, APPLY, APPLY, LISTEN, LISTEN, APPLY)
+        self.assertEqual((steps[3]["round"], steps[4]["round"], steps[4]["paired_round"]), (1, 0, 1))
+        self.assertNotIn("paired_round", steps[3])
+
     async def test_retry_after_is_a_deadline(self):
         # A Windows event loop may resume a timer just before its due time.
         await self.start()

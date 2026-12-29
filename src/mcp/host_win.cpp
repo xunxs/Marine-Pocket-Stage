@@ -329,6 +329,7 @@ static std::string invokeLua(const std::string &command){
 }
 
 #include "review_win.inc"
+#include "replay_win.inc"
 #include "sample_picker_win.inc"
 
 static Measurement measurement;
@@ -597,6 +598,8 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"APIdef_MarineRead_Sample",sample::def},
     {"API_MarineRead_InMix",(void*)inMix},{"APIvararg_MarineRead_InMix",(void*)inMixArgs},
     {"APIdef_MarineRead_InMix",inMixDef},
+    {"API_MarineRead_Replay",(void*)localReplay},{"APIvararg_MarineRead_Replay",(void*)localReplayArgs},
+    {"APIdef_MarineRead_Replay",localReplayDef},
     {"hookcommand",(void*)command},{"toggleaction",(void*)state},
     {"projectconfig",&observer}
 };
