@@ -245,6 +245,8 @@ local function planEdit(spec)
   -- timestamp even when both names read right-to-left and contain digits.
   local summary=eventBatch and track..string.format(" · ms=%.3f / ",before.start_ms)..title
     or track.." / "..title..string.format(" · %.3f ms",before.start_ms)
+  local patch,ranges=data:match("^(notes,.-),vary,([%xsv]+)$")
+  if patch then data=patch end
   local event,snapshot,edits=data:match("^(%a+),(m%x+),(%x+)$")
   local insert,relative
   if not event then
@@ -254,6 +256,8 @@ local function planEdit(spec)
     event,snapshot,insert,edits=data:match("^(bend),(m%x+),pb,(%x+),([%x%-]+)$")
     if edits=="-" then edits="" end
   end
+  check(not (ranges or scope) or kind=="e" and event=="notes" and snapshot and native and scope,
+    "UNSUPPORTED_SCOPE_OPERATION")
   if kind=="e" and snapshot then
     if event=="bend" then
       check(#snapshot==17 and #edits%38==0 and not edits:find("-",1,true)
@@ -355,14 +359,18 @@ local function planEdit(spec)
         expected,step.counts,step.briefEvent=noteIO.editBends(before,raw,edits,insert,origin,limit,chunkSize,controls)
       else
         check(stamp==snapshot,"STALE_NOTE")
+        local slots,description=noteRanges(ranges,edits,relative and 54 or 36,snapshot)
         local timing
-        expected,step.counts,step.briefEvent,timing,step.checkTiming=noteIO.edits(take,before,raw,edits,relative)
+        expected,step.counts,step.briefEvent,timing,step.checkTiming=noteIO.edits(take,before,raw,edits,relative,slots)
+        if slots and not proposing then
+          summary=summary.."\n"..description.."\n按区间下限预检，实际值逐轮核验"
+        end
         if timing then depend(timing) end
       end
-      if raw==expected then
+      if raw==expected and (not ranges or proposing) then
         -- Even a zero delta refers to a particular source. A later step
         -- must not silently replace an already-satisfied target.
-        if relative and writing then
+        if (relative or scope) and writing then
           step.expected,step.post,step.itemId=raw,version,id
           step.playback,step.operation=before.transpose_semitones,result.operation_index
           satisfiedNotes[#satisfiedNotes+1]=step
@@ -380,7 +388,7 @@ local function planEdit(spec)
         summary=summary..string.format(" · 音符修改 %d，插入 %d，移除 %d",
           item.notes_updated,item.notes_inserted,item.notes_removed)
       end
-      summary=summary.." · "..item.event_summary
+      summary=summary.." · "..(item.event_summary or "区间下限与原值相同")
     elseif step.notes then
       item.event_summary,step.briefEvent=noteIO.wholeNotes(item,spec,step.notes,raw)
       step.counts={event_summary=item.event_summary}

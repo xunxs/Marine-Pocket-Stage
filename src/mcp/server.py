@@ -91,21 +91,26 @@ def ref(name):
 NOTE_FIELDS = {k: {"type": "integer", "minimum": lo, "maximum": hi} for k, lo, hi in
                (("tick", 0, 99999999), ("duration", 1, 100000000), ("pitch", 0, 127), ("velocity", 1, 127))}
 NOTE_CHANNEL = {"type": "integer", "minimum": 1, "maximum": 16}
+NOTE_SHIFT = {"type": "number", "minimum": -START["maximum"], "maximum": START["maximum"]}
 NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"const": True},
     "note_ref": {"type": "string", "pattern": "^n[a-f0-9]{16}_[a-f0-9]{12}$", "maxLength": 30},
-    "shift_ms": {"type": "number", "minimum": -START["maximum"], "maximum": START["maximum"],
+    "shift_ms": {**NOTE_SHIFT,
                  "description": "Move onset by signed project ms instead of tick. Nearest source PPQ, ties later. "
                                 "Keep source PPQ length unless duration is given."},
     "velocity_delta": {"type": "integer", "minimum": -126, "maximum": 126,
                        "description": "Add to snapshot velocity instead of setting velocity. Result must be 1–127."},
+    "shift_ms_range": array(NOTE_SHIFT, 2, 2),
+    "velocity_range": array(NOTE_FIELDS["velocity"], 2, 2),
     "channel": NOTE_CHANNEL,
     "selected": {"type": "boolean"}, "muted": {"type": "boolean"}},
     oneOf=[{"required": ["insert", *NOTE_FIELDS],
-            "not": {"anyOf": exclusive("note_ref", "remove", "shift_ms", "velocity_delta")}},
+            "not": {"anyOf": exclusive("note_ref", "remove", "shift_ms", "velocity_delta", "shift_ms_range", "velocity_range")}},
            {"required": ["note_ref", "remove"], "maxProperties": 2},
            {"required": ["note_ref"], "minProperties": 2, "not": {"anyOf": [
                *exclusive("insert", "remove"), {"required": ["tick", "shift_ms"]},
-               {"required": ["velocity", "velocity_delta"]}]}}])
+               {"required": ["velocity", "velocity_delta"]},
+               {"required": ["shift_ms_range"], "anyOf": exclusive("tick", "shift_ms")},
+               {"required": ["velocity_range"], "anyOf": exclusive("velocity", "velocity_delta")}]}}])
 CC = fields(["tick", "controller", "value"], {
     "tick": TICK, "channel": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1},
     "controller": {"type": "integer", "minimum": 0, "maximum": 119},
@@ -322,7 +327,9 @@ OPERATIONS = {
         description="Replace all notes across all channels. New notes are unselected and unmuted. Keep CC."),
     "item.edit_notes": operation({**ITEM_ID, "note_snapshot": {"type": "string", "maxLength": 17,
         "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("note_edits")},
-        description="One snapshot from view=notes with note_refs=true. Patch specified fields or remove by note_ref. "
+        description="One snapshot from view=selected_notes or notes with note_refs=true. Update or remove by note_ref. "
+                    "To audition first add scope.render with position. Fixed edits render one candidate automatically. "
+                    "Optional shift_ms_range or velocity_range on existing notes opens trial slots instead. "
                     "For midi.relative_notes combine shift_ms and velocity_delta on existing notes. "
                     "For insert=true supply tick, duration, pitch, velocity (default channel 1, unmuted, unselected)."),
     "item.edit_pitch_bend": operation({**ITEM_ID, "bend_snapshot": {"type": "string", "maxLength": 17,
@@ -1126,12 +1133,23 @@ def preview(bridge, ref, args):
             parts.append(f"e,{op['item_ref']},{op['item_version']},bend,{snapshot},{extra}" + ("".join(edits) or "-"))
         elif op["op"] == "item.edit_notes":
             snapshot = op["note_snapshot"]
-            edits = []
+            edits, slots = [], []
             relative = any("shift_ms" in e or "velocity_delta" in e for e in op["edits"])
             for j, edit in enumerate(op["edits"]):
                 target = edit.get("note_ref")
                 if target and target[1:17] != snapshot[1:]:
                     return _step_error(i, "STALE_NOTE", "edits", j, "note_ref")
+                for field, code in (("shift_ms_range", "s"), ("velocity_range", "v")):
+                    if field not in edit:
+                        continue
+                    if "scope" not in args:
+                        return _step_error(i, "SCOPE_REQUIRED", "edits", j, field,
+                                           reason="Note trial slots need a positioned scope.render. " + TAP_HELP)
+                    lo, hi = edit[field]
+                    if lo >= hi:
+                        return _step_error(i, "INVALID_RANGE", "edits", j, field,
+                                           reason="Supply a strictly increasing [min, max] pair.")
+                    slots.append(f"{j+1:04x}{code}" + struct.pack(">dd", lo, hi).hex())
                 # Two value bits, two presence bits, then insert and remove.
                 flags = (edit.get("selected", False) + 2 * edit.get("muted", False)
                          + 4 * ("selected" in edit) + 8 * ("muted" in edit)
@@ -1145,7 +1163,8 @@ def preview(bridge, ref, args):
                 edits.append((target[18:] if target else "0"*12) + struct.pack(">IIBBBB", *values, flags).hex() + extra)
             # An explicit non-hex token keeps older Actions from parsing a wider row as several edits.
             parts.append(f"e,{op['item_ref']},{op['item_version']},notes,{snapshot},"
-                         + ("rel," if relative else "") + "".join(edits))
+                         + ("rel," if relative else "") + "".join(edits)
+                         + (",vary," + "".join(slots) if slots else ""))
         elif op["op"] == "item.edit":
             changes = [str(int(op[k])) if k in op else "-" for k in ("start_ms", "length_ms", "muted")]
             changes.extend([packed([op["gain_db"]]) if "gain_db" in op else "-", name_arg(op.get("name", ""))])
@@ -1664,6 +1683,7 @@ ERROR_NEXT_STEPS = {
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
     "NOTE_OVERLAP": "Check exact PPQ endpoints at this channel and pitch and adjust the intended edits.",
+    "TOO_MANY_RANGES": f"Use at most {BATCH} variable values per proposal across the plan. Fixed edits take no slots.",
     "INVALID_VELOCITY": "Check the snapshot velocity plus velocity_delta for each note. The result must be 1–127.",
     "DECK_COMPARE_ACTIVE": "Temporary B is active. " + SOURCE_HELP + " Saves do not accept source.",
     "DECK_COMPARE_REQUIRED": "in_mix needs an active temporary B. Ask the user to check B in REAPER. Never substitute project.",
@@ -2034,7 +2054,13 @@ def _argument_error(name, args, err):
             else:
                 reason = "Use a single stem or targets. With targets, put stem, position and any track_ref inside each target."
         elif path[-2:-1] == ["edits"]:
-            if ("insert" in value or "remove" in value) and ("shift_ms" in value or "velocity_delta" in value):
+            if "shift_ms_range" in value and {"insert", "remove", "tick", "shift_ms"} & value.keys():
+                reason = "Use shift_ms_range alone for onset trials on an existing note."
+                path.append("shift_ms_range")
+            elif "velocity_range" in value and {"insert", "remove", "velocity", "velocity_delta"} & value.keys():
+                reason = "Use velocity_range alone for velocity trials on an existing note."
+                path.append("velocity_range")
+            elif ("insert" in value or "remove" in value) and ("shift_ms" in value or "velocity_delta" in value):
                 reason = "Use shift_ms and velocity_delta only to update existing notes by note_ref."
                 path.append("shift_ms" if "shift_ms" in value else "velocity_delta")
             elif "tick" in value and "shift_ms" in value:

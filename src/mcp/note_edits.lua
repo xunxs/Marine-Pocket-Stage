@@ -241,7 +241,7 @@ local function shift(take,info,pos,ms,length)
   check((ms>0 and actual>old or ms<0 and actual<old) and finish>actual,"MIDI_UNAVAILABLE")
   return at,(actual-old)*1000,string.pack("ddI4dd",old,ppq,at,actual,finish)
 end
-local function edits(take,info,raw,data,relative)
+local function edits(take,info,raw,data,relative,slots)
   local list,wanted={},{}
   local width,hasRelative=relative and 54 or 36,false
   for i=1,#data,width do
@@ -271,6 +271,19 @@ local function edits(take,info,raw,data,relative)
         e.delta=delta
       else check(delta==0,"INVALID_NOTE") end
       if flags>=64 then hasRelative=true end
+    end
+    local params=slots and slots[#list+1]
+    if params then
+      check(not insert and not remove,"INVALID_RANGE")
+      if params.velocity then
+        check(not e.vel and not e.delta,"INVALID_RANGE")
+        e.vel=params.velocity.value or params.velocity.min
+      end
+      if params.shift_ms then
+        check(not e.tick and not e.shift,"INVALID_RANGE")
+        e.offset=params.shift_ms
+        e.shift=e.offset.value or e.offset.min
+      end
     end
     if insert then
       check(not remove and key==0 and e.tick and e.duration and e.pitch and e.vel,"INVALID_NOTE")
@@ -305,11 +318,23 @@ local function edits(take,info,raw,data,relative)
       local a=e.tick and exact(take,start+e.tick/960) or on.at
       local length=e.duration and exact(take,start+e.duration/960)-exact(take,start) or off.at-on.at
       local actual=e.shift
+      -- The plan binds both ends of each timing range and the tempo map.
+      -- Recheck the chosen value itself at each write, including rollback.
+      if e.offset then
+        for _,ms in ipairs({e.offset.min,e.offset.max}) do
+          if ms~=0 then
+            local at,_,proof=shift(take,info,on.at,ms,length)
+            check(at+length<=endPPQ+1e-5,"INVALID_NOTE")
+            timing[#timing+1]={pos=on.at,ms=ms,length=length,proof=proof}
+            hash=fnv(hash,proof)
+          end
+        end
+      end
       if e.shift and e.shift~=0 then
         local proof
         a,actual,proof=shift(take,info,on.at,e.shift,length)
         timing[#timing+1]={pos=on.at,ms=e.shift,length=length,proof=proof}
-        hash=fnv(hash,proof)
+        if not e.offset then hash=fnv(hash,proof) end
       end
       local b=a+length
       -- An existing release may have rounded up at the visible edge.

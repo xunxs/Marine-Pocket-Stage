@@ -513,6 +513,7 @@ local function inspectRender(native)
   end
 end
 if native then inspectRender(native) end
+if native and eventBatch then depend(renderTempo()) end
 local function add(kind,item,detail,step)
   step.kind,step.operation=kind,result.operation_index
   steps[#steps+1]=step
@@ -642,6 +643,7 @@ local function bounded(i,bits,unit,min,max)
   lo,hi=unpackValue(lo),unpackValue(hi)
   check(min<=lo and lo<hi and hi<=max,"INVALID_RANGE")
   local slot=#scope.ranges+1
+  check(slot<=32,"TOO_MANY_RANGES")
   local range={slot=slot,operation_index=i,unit=unit,min=lo,max=hi}
   scope.ranges[slot]=range
   local value=proposing and unpackValue(values[slot]) or lo
@@ -654,6 +656,40 @@ local function describeRange(range)
     return tonumber(short)==v and short or string.format("%.17g",v)
   end
   return string.format("变量 %d  [%s, %s]",range.slot,fmt(range.min),fmt(range.max))
+end
+-- Ranges address existing edits, never free-form operations. The local
+-- approval binds each slot to the original item, onset, channel and pitch.
+local function noteRanges(raw,edits,width,snapshot)
+  if not raw then return end
+  check(native and scope and #raw%37==0,"INVALID_RANGE")
+  local rows,lines,previous={},{},0
+  for pos=1,#raw,37 do
+    local index=tonumber(raw:sub(pos,pos+3),16)
+    local kind=raw:sub(pos+4,pos+4)
+    local shift=kind=="s"
+    check(index and index>0 and index*width<=#edits and (shift or kind=="v"),"INVALID_RANGE")
+    local order=2*index+(shift and 0 or 1)
+    check(order>previous,"INVALID_RANGE")
+    previous=order
+    local bits=raw:sub(pos+5,pos+20)..","..raw:sub(pos+21,pos+36)
+    local unit=shift and "shift_ms" or "velocity"
+    local value,range=bounded(result.operation_index,bits,unit,shift and -86400000 or 1,shift and 86400000 or 127)
+    if not shift then
+      check(math.tointeger(range.min) and math.tointeger(range.max),"INVALID_RANGE")
+      value=math.tointeger(value)
+      check(value,"BAD_VALUES")
+    end
+    local start=(index-1)*width+1
+    local id=edits:sub(start,start+11)
+    local key=tonumber(id,16)
+    range.edit_index,range.note_ref=index,"n"..snapshot:sub(2).."_"..id
+    if proposing then range.value=value end
+    rows[index]=rows[index] or {}
+    rows[index][unit]=range
+    lines[#lines+1]=string.format("第 %d 项 · 通道 %d PPQ %d 音高 %d · %s %s",
+      index,((key>>8)&15)+1,key>>16,key&255,shift and "相对起音 ms" or "力度",describeRange(range))
+  end
+  return rows,table.concat(lines,"\n")
 end
 -- REAPER 7.86 writes small faders with 14 decimal places. At or below
 -- this observed boundary the restored value is zero, even after native Undo.
