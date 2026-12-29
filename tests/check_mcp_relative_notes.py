@@ -248,6 +248,11 @@ def check_model():
             else:
                 apply(patch(page, shift_ms=delta))
             assert g.physical() == packet(128, expected, 4)
+        # Still inside the 10 ns inverse tolerance at 960 PPQ.
+        lua.execute("reaper.MIDI_GetPPQPosFromProjTime=function(t,s) return inverse(t,s)-2^-16 end")
+        page = seed(960, 960, 4)
+        apply(patch(page, shift_ms=250/960))
+        assert g.physical() == packet(960, 961, 4)
     finally:
         lua.execute("reaper.MIDI_GetPPQPosFromProjTime=inverse")
     for old, delta in ((1, 126), (127, -126)):

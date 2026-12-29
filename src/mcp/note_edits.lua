@@ -240,13 +240,10 @@ local function shift(take,info,pos,ms,length)
   -- pulse a few ulps too early. Resolve that boundary in project time.
   -- Keep genuinely distinct positions on their respective sides.
   local lower=math.floor(ppq)
-  local at=math.floor(ppq+.5)
-  if math.abs(ppq-lower-.5)<1e-5 then
-    local middle=finite(r.MIDI_GetProjTimeFromPPQPos(take,lower+.5))
-    local epsilon=math.max(1,math.abs(old),math.abs(target))*2^-49
-    at=target>=middle-epsilon and lower+1 or lower
-    check(at<=0xffffffff,"INVALID_NOTE")
-  end
+  local middle=finite(r.MIDI_GetProjTimeFromPPQPos(take,lower+.5))
+  local epsilon=math.max(1,math.abs(old),math.abs(target))*2^-49
+  local at=target>=middle-epsilon and lower+1 or lower
+  check(at>=0 and at<=0xffffffff,"INVALID_NOTE")
   check(ms>0 and at>pos or ms<0 and at<pos,"MIDI_RESOLUTION")
   local actual=finite(r.MIDI_GetProjTimeFromPPQPos(take,at))
   local finish=finite(r.MIDI_GetProjTimeFromPPQPos(take,at+length))
