@@ -526,7 +526,8 @@ TOOLS = [
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
          "For track.set_gain measure that track post_fader or master. post_fx taps BEFORE its fader. "
          "track.set_gain accepts one of target_db (fixed level), delta_db (relative change), delta_db_range (trial slot). "
-         "Ranges need scope. Only apply_selected writes fixed edits. "
+         "Ranges need scope. With item.edit_notes, add positioned scope.render to audition first. "
+         "Fixed comparisons render automatically. Only apply_selected can write a comparison. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. For one clip provide listen instead of operations and scope. "
          "listen.recipient=metrics_only closes automatically. WAV only with explicit recipient=mcp_client and approval. "
@@ -544,9 +545,10 @@ LIGHT_PREVIEW = tool(PREVIEW,
     'Submit known formats directly. Query marine_project_get definitions=["track.rename"] or any ops, "listen", "scope". '
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values require continuous controls. Use display text for named options. "
-    "replace_midi replaces all notes, edit_notes patches (including shift_ms, velocity_delta). "
+    "replace_midi replaces all notes, edit_notes patches (shift_ms, velocity_delta). "
+    "Add positioned scope.render to hear note edits first. Fixed edits auto-render, compare only by default. "
     "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
-    "Ranges need scope. Use listen alone for one clip. listen.recipient=metrics_only closes automatically without playback. "
+    "Ranges need scope. Use listen alone for one clip. listen.recipient=metrics_only returns levels and closes. "
     "WAV requires recipient=mcp_client and approval. "
     "source applies to listen, scope.render with position and project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
@@ -1412,7 +1414,7 @@ def _request(bridge, name, args, full, deadline=None):
             data = {**data, "next_step": "Different key. " + _RECOVER_PLAN}
         if "error" in data and "state" not in data:
             data["state"] = "unknown"
-        if data.get("metrics_only") is True and "error" not in data:
+        if data.get("metrics_only") is True:
             return _measurement_reply(args, data)
         if not apply and data.get("listen_once") is True and "error" not in data:
             if data.get("state") == "authorized":
@@ -1944,6 +1946,11 @@ def _measurement_reply(args, data):
             or type(data.get("writes_performed")) is not int or data["writes_performed"] != 0
             or "closed_now" in data or "pcm16" in data):
         return invalid
+    if "error" in data:
+        if (data.get("state") not in ("rejected", "cancelled", "expired", "unknown")
+                or "audio" in data or "selected_round" in data or type(data.get("cleanup_pending", False)) is not bool):
+            return invalid
+        return data
     if data.get("state") in ("awaiting_confirmation", "rendering"):
         if "audio" in data or "selected_round" in data:
             return invalid
@@ -2155,6 +2162,14 @@ def _argument_error(name, args, err):
         reason = "Provide operations with optional scope, or listen alone."
     if name == PREVIEW and path == ["listen", "position"]:
         reason += ". " + TAP_HELP
+    if name == PREVIEW and path == ["scope"] and err.validator == "anyOf":
+        operations = args.get("operations")
+        if isinstance(operations, list) and any(isinstance(op, dict) and op.get("op") == "item.edit_notes"
+                                                for op in operations):
+            path += ["render", "position"]
+            reason = "To hear a note edit first, set scope.render with start_ms, duration_ms and position. " + TAP_HELP
+        else:
+            reason = "A trial scope needs max_rounds, duration_seconds and delivery. For one clip use listen alone."
     if name == PREVIEW and path in (["listen", "recipient"], ["scope", "render", "recipient"]):
         reason = "Use local or mcp_client. Only a standalone listen also accepts metrics_only."
     if name == PREVIEW and path == ["scope", "render"] and isinstance(value, dict) and "source" in value and "position" not in value:

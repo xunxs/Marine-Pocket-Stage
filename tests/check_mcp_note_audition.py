@@ -103,6 +103,10 @@ def run():
     assert preview([note], dict(scope, max_rounds=0))["error"] == "INVALID_ARGUMENTS"
     dry = dict(write, duration_seconds=60, render=dict(start_ms=0, duration_ms=500))
     assert preview([note], dry)["path"] == ["scope", "render", "position"]
+    for incomplete in ({}, dict(render=dict(start_ms=0, duration_ms=1000))):
+        args = dict(project_ref=project, operations=[note], scope=incomplete)
+        refusal = server._argument_error(server.PREVIEW, args, next(schema.iter_errors(args)))
+        assert refusal["path"] == ["scope", "render", "position"] and "post_fx" in refusal["reason"]
     for ops in ([], [rename]):
         assert not schema.is_valid(dict(project_ref=project, operations=ops, scope=scope))
     print("Fixed note comparison, protected baseline and stale source rejection OK")
@@ -161,6 +165,15 @@ def run():
     assert failed["failed_step"] == 2 and not failed["remaining_steps"] and g.sets == 2
     assert g.physical() == packet(960, 2640, 120)
     print("Conflicting fields, missing authorization and compensation of a selected round OK")
+    page = seed()
+    bounds = [10.000000000000002, 10.000000000000004]
+    cmd, proof, data = plan(patch(page, shift_ms_range=bounds), options=write)
+    slot, = data["scope"]["ranges"]
+    assert [slot["min"], slot["max"]] == bounds
+    for value in bounds:
+        _, reply = propose(f"{proof} {server.packed([value])} {cmd}")
+        assert reply["scope"]["ranges"][0]["value"] == value
+    print("Narrow timing intervals round-trip at their approved precision OK")
 
 
 if __name__ == "__main__":

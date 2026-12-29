@@ -127,6 +127,10 @@ async def guards():
     assert "cleanup" in pending["next_step"] and pending["audio"] == AUDIO
     failed = dict(PENDING, state="rejected", error="SOURCE_CHANGED", cleanup_pending=True)
     assert "cleanup" in server._error_next_step(failed)["next_step"]
+    for row in (dict(failed, audio=AUDIO), dict(failed, idempotency_key="another"), dict(failed, state="compared")):
+        host.query.return_value = row.copy()
+        status = server.invoke(host, "marine_changes_status", dict(idempotency_key="listen1"))
+        assert status["error"] == "INVALID_RESPONSE" and "audio" not in status
 
 
 def action():
