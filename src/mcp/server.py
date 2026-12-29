@@ -999,6 +999,12 @@ async def _deliver_listen(bridge, args, data):
     if ("waveform" in args and matches(data) and not metrics_only and "error" not in data
             and data.get("state") in ("awaiting_confirmation", "rendering", "authorized")):
         _remember(bridge, "_listen_views", (plan, key), args["waveform"])
+    elif "waveform" not in args:
+        # Pin this call's view before waiting. A concurrent retry may ask
+        # for a different window or a WAV but cannot widen this reply.
+        view = _listen_views(bridge).get((plan, key))
+        if view is not None:
+            args = dict(args, waveform=view)
 
     # Do not hold a pipe or an approval lock between reads. After a bounded
     # wait the normal plan, status, cancellation and expiry rules still apply.
@@ -1046,9 +1052,6 @@ async def _deliver_listen(bridge, args, data):
     if target.get("recipient") != "mcp_client":
         return unknown()
     await checkpoint_if_cancelled()
-    view = _listen_views(bridge).get((plan, key))
-    if view is not None:
-        args = dict(args, waveform=view)
     fetched = await asyncio.to_thread(listen, bridge, dict(args, round=0), single=True)
     if not isinstance(fetched, tuple):
         return unknown(fetched.get("error", "INVALID_RESPONSE"))

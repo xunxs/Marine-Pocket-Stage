@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 import wave
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -94,7 +95,27 @@ def verify(view, raw=PCM):
                                             lo + channel.index(peak) if peak else None, round(rms, 3)]
 
 
+async def overlapping_replies():
+    host = Host()
+    paused, resume = asyncio.Event(), asyncio.Event()
+
+    async def pause_first():
+        if not paused.is_set():
+            paused.set()
+            await resume.wait()
+
+    with patch.object(server, "checkpoint_if_cancelled", pause_first):
+        reading = asyncio.create_task(server._deliver_listen(host, dict(REQUEST, waveform=EXACT), READY))
+        await asyncio.wait_for(paused.wait(), timeout=3)
+        pending = dict(IDENTITY, state="rendering", retry_after_ms=10000)
+        await server._deliver_listen(host, dict(REQUEST, waveform={"include_wav": True}), pending)
+        resume.set()
+        receipt, clip = await reading
+        assert clip is None and len(receipt["waveform"]["windows"]) == len(EXACT["project_seconds"])
+
+
 async def edges():
+    await overlapping_replies()
     args = dict(TASK, waveform={})
     for fault in ("partial", "changed", {"source": "other"}, {"pre_roll_ms": 301}, {"start_ms": -1},
                   {"error": "AUDIO_NOT_AUTHORIZED"}, {"waveform": {}},
