@@ -656,7 +656,7 @@ local function unpackValue(bits)
   check(v==v and math.abs(v)<math.huge,"BAD_VALUES")
   return v
 end
-local function bounded(i,bits,unit,min,max)
+local function bounded(i,bits,unit,min,max,editIndex,noteRef)
   local lo,hi=bits:match("^(%x+),(%x+)$")
   if not lo then return unpackValue(bits) end
   check(scope,"SCOPE_REQUIRED")
@@ -664,7 +664,7 @@ local function bounded(i,bits,unit,min,max)
   check(min<=lo and lo<hi and hi<=max,"INVALID_RANGE")
   local slot=#scope.ranges+1
   check(slot<=32,"TOO_MANY_RANGES")
-  local range={slot=slot,operation_index=i,unit=unit,min=lo,max=hi}
+  local range={slot=slot,operation_index=i,unit=unit,min=lo,max=hi,edit_index=editIndex,note_ref=noteRef}
   scope.ranges[slot]=range
   local value=proposing and unpackValue(values[slot]) or lo
   if value<lo or value>hi then error({error="SCOPE_EXCEEDED",allowed=range},0) end
@@ -686,30 +686,75 @@ local function noteRanges(raw,edits,width,snapshot)
   for pos=1,#raw,37 do
     local index=tonumber(raw:sub(pos,pos+3),16)
     local kind=raw:sub(pos+4,pos+4)
-    local shift=kind=="s"
-    check(index and index>0 and index*width<=#edits and (shift or kind=="v"),"INVALID_RANGE")
+    local shift,delta=kind=="s",kind=="d"
+    check(index and index>0 and index*width<=#edits and (shift or delta or kind=="v"),"INVALID_RANGE")
+    -- Both velocity units occupy the same position. Reject duplicate,
+    -- reordered or conflicting ranges even on the private wire.
     local order=2*index+(shift and 0 or 1)
     check(order>previous,"INVALID_RANGE")
     previous=order
     local bits=raw:sub(pos+5,pos+20)..","..raw:sub(pos+21,pos+36)
-    local unit=shift and "shift_ms" or "velocity"
-    local value,range=bounded(result.operation_index,bits,unit,shift and -86400000 or 1,shift and 86400000 or 127)
-    if not shift then
-      check(math.tointeger(range.min) and math.tointeger(range.max),"INVALID_RANGE")
-      value=math.tointeger(value)
-      check(value,"BAD_VALUES")
-    end
     local start=(index-1)*width+1
     local id=edits:sub(start,start+11)
     local key=tonumber(id,16)
-    range.edit_index,range.note_ref=index,"n"..snapshot:sub(2).."_"..id
+    local unit=shift and "shift_ms" or delta and "velocity_delta" or "velocity"
+    local value,range=bounded(result.operation_index,bits,unit,shift and -86400000 or delta and -126 or 1,
+      shift and 86400000 or delta and 126 or 127,index,"n"..snapshot:sub(2).."_"..id)
+    if not shift then
+      range.min,range.max=math.tointeger(range.min),math.tointeger(range.max)
+      check(range.min and range.max,"INVALID_RANGE")
+      value=math.tointeger(value)
+      if not value then error({error="BAD_VALUES",allowed=range},0) end
+    end
     if proposing then range.value=value end
     rows[index]=rows[index] or {}
     rows[index][unit]=range
     lines[#lines+1]=string.format("第 %d 项 · 通道 %d PPQ %d 音高 %d · %s %s",
-      index,((key>>8)&15)+1,key>>16,key&255,shift and "相对起音 ms" or "力度",describeRange(range))
+      index,((key>>8)&15)+1,key>>16,key&255,
+      shift and "相对起音 ms" or delta and "力度增量（相对原值）" or "目标力度",describeRange(range))
   end
   return rows,table.concat(lines,"\n")
+end
+-- Keep one source and one resolved value per authorized slot, including
+-- no-ops. A fixed companion shares the same note's slot. Standalone fixed
+-- note edits have no slots, so cap their extra detail across the whole task.
+local function noteReport(slots,edits,width,snapshot)
+  if not scope then return end
+  return function(index,e,a,b,actual,source,velocity)
+    local params=slots and slots[index]
+    local shift=params and params.shift_ms
+    local level=params and (params.velocity_delta or params.velocity)
+    local row=shift or level
+    if not proposing then
+      if shift then shift.source_start_ppq=e.on.at end
+      if level then level.source_velocity=source end
+      return
+    end
+    if not row then
+      local rows=scope.fixed_note_results or array()
+      if #rows>=32 then
+        scope.fixed_note_results_omitted=(scope.fixed_note_results_omitted or 0)+1
+        return
+      end
+      scope.fixed_note_results=rows
+      local start=(index-1)*width+1
+      row={operation_index=result.operation_index,edit_index=index,
+           note_ref="n"..snapshot:sub(2).."_"..edits:sub(start,start+11)}
+      rows[#rows+1]=row
+    end
+    if e.shift then
+      local out=shift or row
+      if not shift then out.shift_ms=e.shift end
+      out.source_start_ppq,out.start_ppq,out.end_ppq=e.on.at,a,b
+      out.actual_shift_ms=actual
+    end
+    if e.delta or e.vel then
+      local out=level or row
+      if not level then out.velocity_delta,out.velocity=e.delta,e.vel end
+      out.source_velocity,out.actual_velocity=source,velocity
+      if e.delta then out.actual_velocity_delta=velocity-source end
+    end
+  end
 end
 -- REAPER 7.86 writes small faders with 14 decimal places. At or below
 -- this observed boundary the restored value is zero, even after native Undo.
@@ -1414,7 +1459,8 @@ if monitor and monitor.note then table.insert(notes,1,monitor.note) end
 -- The plan binds ranges. A trial additionally binds its resolved timing and
 -- exact expected MIDI on the original, the renderer and the final selection.
 if noteImage and proposing then
-  local image=string.format("%016x",noteImage)
+  -- Different requests may quantize to identical source bytes.
+  local image=string.format("%016x",noteIO.fnv(noteImage,table.concat(values,",")))
   local original,stamp=expected:match("^(.-)_midi(%x+)$")
   if op=="trial" and not renderCopy and not stamp then
     proof=image

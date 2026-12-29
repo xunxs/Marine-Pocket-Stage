@@ -285,7 +285,7 @@ local function shift(take,info,pos,ms,length)
   check((ms>0 and actual>old or ms<0 and actual<old) and finish>actual,"MIDI_UNAVAILABLE")
   return at,(actual-old)*1000,string.pack("ddI4dd",old,ppq,at,actual,finish)
 end
-local function edits(take,info,raw,data,relative,slots)
+local function edits(take,info,raw,data,relative,slots,report)
   local list,wanted={},{}
   local width,hasRelative=relative and 54 or 36,false
   for i=1,#data,width do
@@ -319,9 +319,12 @@ local function edits(take,info,raw,data,relative,slots)
     local params=slots and slots[#list+1]
     if params then
       check(not insert and not remove,"INVALID_RANGE")
-      if params.velocity then
+      if params.velocity or params.velocity_delta then
         check(not e.vel and not e.delta,"INVALID_RANGE")
-        e.vel=params.velocity.value or params.velocity.min
+        if params.velocity_delta then
+          e.deltaRange=params.velocity_delta
+          e.delta=e.deltaRange.value or e.deltaRange.min
+        else e.vel=params.velocity.value or params.velocity.min end
       end
       if params.shift_ms then
         check(not e.tick and not e.shift,"INVALID_RANGE")
@@ -388,8 +391,15 @@ local function edits(take,info,raw,data,relative,slots)
       check(a>=0 and b>a and b<=endPPQ+tolerance,"INVALID_NOTE")
       local ch=e.ch or on and on.msg:byte(1)&15 or 0
       local pitch=e.pitch or on.msg:byte(2)
-      local velocity=e.vel or on.msg:byte(3)+(e.delta or 0)
+      -- Every trial starts from this snapshot's note-on byte. Approval
+      -- covers the entire interval, even if the reviewed minimum is safe.
+      local source=on and on.msg:byte(3)
+      if e.deltaRange and (source+e.deltaRange.min<1 or source+e.deltaRange.max>127) then
+        error({error="INVALID_VELOCITY",edit_index=index,note_ref=e.deltaRange.note_ref,source_velocity=source},0)
+      end
+      local velocity=e.vel or source+(e.delta or 0)
       check(velocity>=1 and velocity<=127,"INVALID_VELOCITY")
+      if report and on and (e.shift or e.delta or e.vel) then report(index,e,a,b,actual,source,velocity) end
       local changed=false
       local function endpoint(old,at,status,v,before)
         local flags=((old and old.flags or 0)&~((e.flags>>2)&3))|(e.flags&3)

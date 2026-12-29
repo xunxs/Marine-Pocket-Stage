@@ -249,6 +249,8 @@ local function planEdit(spec)
   -- timestamp even when both names read right-to-left and contain digits.
   local summary=eventBatch and track..string.format(" · ms=%.3f / ",before.start_ms)..title
     or track.." / "..title..string.format(" · %.3f ms",before.start_ms)
+  -- 'd' (velocity delta) is already a hex character. noteRanges validates
+  -- all three tags at their fixed positions.
   local patch,ranges=data:match("^(notes,.-),vary,([%xsv]+)$")
   if patch then data=patch end
   local event,snapshot,edits=data:match("^(%a+),(m%x+),(%x+)$")
@@ -363,9 +365,14 @@ local function planEdit(spec)
         expected,step.counts,step.briefEvent=noteIO.editBends(before,raw,edits,insert,origin,limit,chunkSize,controls)
       else
         if stamp~=snapshot then noteIO.stale("STALE_NOTE",it,before,chunk,version,snapshot) end
-        local slots,description=noteRanges(ranges,edits,relative and 54 or 36,snapshot)
+        local width=relative and 54 or 36
+        local slots,description=noteRanges(ranges,edits,width,snapshot)
+        -- Bind the ordered note identities, fixed fields and range units
+        -- even when a different request could yield the same MIDI bytes.
+        if scope then depend(noteIO.fnv(5381,spec)) end
         local timing,chosen
-        expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots)
+        local report=noteReport(slots,edits,width,snapshot)
+        expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots,report)
         if noteImage and proposing then
           -- Include every resolved image, even when the chosen value would
           -- be a no-op. This stays private to the host and its worker.

@@ -398,6 +398,18 @@ if data.error and (phase=="preview" or phase=="batch" or phase=="prepare" or pha
   if data.state=="rejected" then data.writes_performed=0 end
 end
 local function reply()
+  -- A failed selection may have been compensated or taken over. Preserve
+  -- the requests and source facts, never advertise a resolved candidate
+  -- as the current result of a failed write.
+  if data.error and data.scope and (phase=="trial" or phase=="choose") then
+    data.scope.fixed_note_results,data.scope.fixed_note_results_omitted=nil,nil
+    for _,slot in ipairs(data.scope.ranges) do
+      if slot.note_ref then
+        slot.actual_shift_ms,slot.start_ppq,slot.end_ppq=nil,nil,nil
+        slot.actual_velocity,slot.actual_velocity_delta=nil,nil
+      end
+    end
+  end
   local body=encode(data)
   if briefRead and #body>512*1024 then
     briefRead()
