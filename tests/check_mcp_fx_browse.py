@@ -43,7 +43,7 @@ def browse():
         schema.validate(args)
         data = invoke(api, "marine_fx_list", args)
         # The native transport rejects punctuation outside this command alphabet.
-        assert re.fullmatch(r"[0-9A-Za-z_ ,\-]+", api.env.request)
+        assert re.fullmatch(r"[0-9A-Za-z_ ,-]+", api.env.request)
         return data
 
     def rows(data):

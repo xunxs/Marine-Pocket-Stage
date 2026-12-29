@@ -398,7 +398,7 @@ end
 local function scanParams(t,n,count,offset,limit,term,hash)
   if term then hash=fold(hash,term) end
   local page={}
-  if limit<=64 and r.MarineRead_ParamPage and not (term and term:find("\0",1,true)) then
+  if r.MarineRead_ParamPage and limit<=64 and not (term and term:find("\0",1,true)) then
     local total,encoded=r.MarineRead_ParamPage(t,n.idx,count,offset,limit,term or "",
                                               string.format("%016x",hash),"")
     if total>=0 then
