@@ -94,6 +94,8 @@ async def guards():
     slow = dict(PENDING, state="rendering", retry_after_ms=10000)
     waiting = await server._deliver_listen(host, REQUEST, slow)
     assert "marine_changes_status" in waiting["next_step"] and not host.query.called
+    asked = await server._deliver_listen(host, REQUEST, dict(PENDING, retry_after_ms=10000))
+    assert "approval in REAPER" in asked["next_step"] and not host.query.called
     with patch.object(server, "checkpoint_if_cancelled", side_effect=asyncio.CancelledError()):
         try:
             await server._deliver_listen(host, REQUEST, PENDING)
@@ -112,6 +114,7 @@ async def guards():
         dict(baseline=dict(BASE, frames=1)), dict(baseline=dict(BASE, rms_dbfs=None)),
         dict(baseline=dict(BASE, state="silent")), dict(baseline=dict(BASE, sample_peak_dbfs=float("inf"))))]
     for row in (dict(DONE, writes_performed=1), dict(DONE, selected_round=1), dict(DONE, cleanup_pending=None),
+                dict(DONE, writes_performed=False), dict(DONE, selected_round=False), dict(PENDING, selected_round=0),
                 dict(READY, metrics_only=True), *(dict(DONE, audio=a) for a in invalid_audio)):
         host.query.return_value = row
         status = server.invoke(host, "marine_changes_status", dict(idempotency_key="listen1"))
@@ -122,6 +125,8 @@ async def guards():
         assert result["state"] == state and result["error"] == error and "audio" not in result
     pending = await server._deliver_listen(host, REQUEST, dict(DONE, cleanup_pending=True))
     assert "cleanup" in pending["next_step"] and pending["audio"] == AUDIO
+    failed = dict(PENDING, state="rejected", error="SOURCE_CHANGED", cleanup_pending=True)
+    assert "cleanup" in server._error_next_step(failed)["next_step"]
 
 
 def action():

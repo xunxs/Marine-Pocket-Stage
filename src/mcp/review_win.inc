@@ -339,7 +339,11 @@ static void executeReviewed(){
            (!rounds && !native) || rounds>20 || seconds<5 || seconds>600 || write>1){
             cancel("BAD_SCOPE","rejected");
         }else{
-            p.result=invokeLua("begin "+p.evidence+" "+p.ops);
+            // The Action can pump window messages. A close or cancellation
+            // during the source check already owns the terminal receipt.
+            auto result=invokeLua("begin "+p.evidence+" "+p.ops);
+            if(waiting.empty() || &plans.at(waiting)!=&p)return;
+            p.result=std::move(result);
             if(p.result.find("\"state\":\"authorized\"")==std::string::npos)dismiss();
             else if(stillValid()){
                 task.fixed=native && p.result.find(R"("fixed_candidate":true)")!=p.result.npos;

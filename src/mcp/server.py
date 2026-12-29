@@ -1819,6 +1819,8 @@ def _error_next_step(data):
         elif not data.get("plan_id") and state in (
                 "awaiting_confirmation", "running", "applied", "rendering", "authorized", "candidate", "compared", "exported"):
             hint = "Plan identity unconfirmed. " + _RECOVER_PLAN
+        if data.get("metrics_only") is True and data.get("cleanup_pending") is True and data.get("error"):
+            hint = ((hint + " ") if hint else "") + "Check temporary render cleanup locally before continuing."
         if hint and not data.get("next_step"):
             return {**data, "next_step": hint}
     return data
@@ -1917,11 +1919,12 @@ async def _wait_status(bridge, args, *, check_cancelled=None):
     return data if args.get("full") else _brief(data, name, args)
 
 
-_LOCAL_LISTEN = ("Metrics in audio.baseline. No WAV sent. Use 播放片段 in REAPER and 结束试听 when done. "
-                 "For metrics only, the same client can close via marine_changes_apply with the original "
-                 "plan_id, idempotency_key and select_round=0.")
+_LOCAL_LISTEN = ("Metrics in audio.baseline. No WAV sent. Use 播放片段 in REAPER and 结束试听 when done, "
+                 "or close with marine_changes_apply using the original plan_id, idempotency_key and select_round=0. "
+                 "For levels alone, request recipient=metrics_only next time.")
 _CONTINUE_LISTEN = "Continue this listen with marine_changes_apply using only the same plan_id and idempotency_key."
 _WAIT_MEASUREMENT = "REAPER will finish automatically. Check marine_changes_status with the original idempotency_key."
+_ASK_MEASUREMENT = "Await user approval in REAPER. Check marine_changes_status with the original idempotency_key."
 _LISTEN_POINT = ("position", "track_ref", "start_ms", "duration_ms", "pre_roll_ms", "channels", "sample_rate_hz", "source")
 _LISTEN_WINDOW = Draft202012Validator(definition("listen"))
 
@@ -1935,12 +1938,15 @@ def _measurement_reply(args, data):
     if (data.get("listen_once") is not True or data.get("idempotency_key") != key
             or not isinstance(plan, str) or not re.fullmatch(PLAN["pattern"], plan) or args.get("plan_id", plan) != plan
             or not isinstance(data.get("project_ref"), str) or not re.fullmatch(PROJECT["pattern"], data["project_ref"])
-            or data.get("writes_performed") != 0 or "closed_now" in data or "pcm16" in data):
+            or type(data.get("writes_performed")) is not int or data["writes_performed"] != 0
+            or "closed_now" in data or "pcm16" in data):
         return invalid
     if data.get("state") in ("awaiting_confirmation", "rendering"):
-        return invalid if "audio" in data else {**data, "next_step": _WAIT_MEASUREMENT}
+        if "audio" in data or "selected_round" in data:
+            return invalid
+        return {**data, "next_step": _ASK_MEASUREMENT if data["state"] == "awaiting_confirmation" else _WAIT_MEASUREMENT}
     audio = data.get("audio")
-    if (data.get("state") != "compared" or data.get("selected_round") != 0
+    if (data.get("state") != "compared" or type(data.get("selected_round")) is not int or data["selected_round"] != 0
             or type(data.get("cleanup_pending")) is not bool or not isinstance(audio, dict)
             or audio.get("model") != "reaper_offline"
             or audio.get("sample_rate_hz") != 48000 or audio.get("channels") != 2
@@ -1997,7 +2003,7 @@ async def _deliver_listen(bridge, args, data):
             return unknown()
         due = time.perf_counter() + max(250, retry) / 1000
         if due >= deadline:
-            return {**data, "next_step": _WAIT_MEASUREMENT if metrics_only else _CONTINUE_LISTEN}
+            return _measurement_reply(args, data) if metrics_only else {**data, "next_step": _CONTINUE_LISTEN}
         while (delay := due - time.perf_counter()) > 0:
             await asyncio.sleep(delay)
         await checkpoint_if_cancelled()
