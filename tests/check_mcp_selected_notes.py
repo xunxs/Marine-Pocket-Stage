@@ -289,6 +289,19 @@ def check_conflicts():
         h.lua.execute("inject=function() " + edit + " end")
         assert h.call(limit=1) == {"error": "SNAPSHOT_CHANGED"}, edit
         h.lua.execute("reset()")
+    # Keep the selected index but move its event during the first read.
+    h.lua.execute("""saved_all=reaper.MIDI_GetAllEvts
+        function reaper.MIDI_GetAllEvts(t)
+          local ok,raw=saved_all(t)
+          if t==takes[1] then
+            reaper.MIDI_GetAllEvts=saved_all
+            t.notes[137][7]=111
+            pack(t)
+          end
+          return ok,raw
+        end""")
+    assert h.call(item_ref=A) == {"error": "SNAPSHOT_CHANGED"}
+    h.lua.execute("reset()")
     print("No IPC on invalid targets. Binding, session, cursor, source, editor, take and selection drift guarded")
 
 

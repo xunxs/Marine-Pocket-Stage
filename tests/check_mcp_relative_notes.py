@@ -235,6 +235,21 @@ def check_model():
     rejected("batch " + wire(patch(page, shift_ms=-1.953125)), "MIDI_RESOLUTION")
     apply(patch(page, shift_ms=1.953125))
     assert g.physical() == packet(128, 129, 4)
+    # A slightly early inverse should not round exact half pulses down.
+    lua.execute("""inverse=reaper.MIDI_GetPPQPosFromProjTime
+        reaper.MIDI_GetPPQPosFromProjTime=function(t,s) return inverse(t,s)-2^-42 end""")
+    try:
+        page = seed(128, 128, 4)
+        rejected("batch " + wire(patch(page, shift_ms=-1.953125)), "MIDI_RESOLUTION")
+        for delta, expected in ((-1.953126, 127), (1.953124, 128), (1.953125, 129), (1.953126, 129)):
+            page = seed(128, 128, 4)
+            if expected == 128:
+                rejected("batch " + wire(patch(page, shift_ms=delta)), "MIDI_RESOLUTION")
+            else:
+                apply(patch(page, shift_ms=delta))
+            assert g.physical() == packet(128, expected, 4)
+    finally:
+        lua.execute("reaper.MIDI_GetPPQPosFromProjTime=inverse")
     for old, delta in ((1, 126), (127, -126)):
         page = seed(velocity=old)
         apply(patch(page, velocity_delta=delta))

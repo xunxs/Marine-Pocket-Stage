@@ -120,8 +120,10 @@ local function locate(raw,wanted)
     pos=nextPos
   end
 end
-local function references(take,info,rows,guard)
-  local raw,snapshot,guid=capture(take,info,false,guard)
+local function references(take,info,rows,guard,source)
+  local raw,snapshot,guid
+  if source then raw,snapshot,guid=table.unpack(source)
+  else raw,snapshot,guid=capture(take,info,false,guard) end
   info.note_snapshot=snapshot
   local wanted={}
   for _,row in ipairs(rows) do
@@ -234,7 +236,17 @@ local function shift(take,info,pos,ms,length)
   -- Validate the inverse before quantizing. A stale but monotonic map
   -- can give a plausible PPQ in the right direction on the wrong beat.
   check(math.abs(finite(r.MIDI_GetProjTimeFromPPQPos(take,ppq))-target)<1e-8,"MIDI_UNAVAILABLE")
+  -- A tempo conversion followed by the inverse can put an exact half
+  -- pulse a few ulps too early. Resolve that boundary in project time.
+  -- Keep genuinely distinct positions on their respective sides.
+  local lower=math.floor(ppq)
   local at=math.floor(ppq+.5)
+  if math.abs(ppq-lower-.5)<1e-5 then
+    local middle=finite(r.MIDI_GetProjTimeFromPPQPos(take,lower+.5))
+    local epsilon=math.max(1,math.abs(old),math.abs(target))*2^-49
+    at=target>=middle-epsilon and lower+1 or lower
+    check(at<=0xffffffff,"INVALID_NOTE")
+  end
   check(ms>0 and at>pos or ms<0 and at<pos,"MIDI_RESOLUTION")
   local actual=finite(r.MIDI_GetProjTimeFromPPQPos(take,at))
   local finish=finite(r.MIDI_GetProjTimeFromPPQPos(take,at+length))

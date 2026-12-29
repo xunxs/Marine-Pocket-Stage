@@ -326,8 +326,11 @@ if op=="timeline" then
             out[#out+1]=row
           end
         end
-        local indices
+        local indices,source
         if selection then
+          -- Bind the raw stream before filtering. The same selected index
+          -- can move in or out of the requested window without changing ids.
+          source={noteIO.capture(take,info,false,guard)}
           indices=selectedIndices(take,info.note_count,guard,visit)
         else
           local last=filtered and info.note_count or math.min(info.note_count,offset+limit)
@@ -338,7 +341,7 @@ if op=="timeline" then
           if not filtered then total=info.note_count end
         end
         if expand then
-          local raw,guid=noteIO.references(take,info,out,guard)
+          local raw,guid=noteIO.references(take,info,out,guard,source)
           snapshot=info.note_snapshot
           if selection then
             snapshot=snapshot..indices
