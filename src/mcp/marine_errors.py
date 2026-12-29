@@ -2,14 +2,25 @@
 import re
 
 from marine_schema import (
-    BATCH_HELP, DENSE_POINTS, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS, MEASURE_HELP, MEASURE_SOURCE,
-    MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, PREVIEW, SOURCE_HELP, TAP_HELP, TRIAL_COST,
+    AUDITION_OPS, BATCH_HELP, DENSE_POINTS, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
+    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, PREVIEW,
+    SOURCE_HELP, TAP_HELP, TRIAL_COST,
 )
 from marine_preview import _render_targets_error, _step_error
 
 
 _RECOVER_PLAN = ("Do not replay. Query marine_changes_status with the original key, compare plan_id, "
                  "then re-read affected objects and any output files.")
+_AUDITION_TAP = "To audition, set scope.render with start_ms, duration_ms and position. " + TAP_HELP
+_DISPLAY_REASON = {
+    "BAD_DISPLAY_VALUE": "Use a number in a supported unit matching the control, e.g. 3 ms or 0.003 secs.",
+    "DISPLAY_UNIT_UNAVAILABLE": "Cannot verify this unit. Check display_unit if present (dB and dBTP differ).",
+    "DISPLAY_NOT_MONOTONIC": "The display did not vary consistently across the range.",
+    "DISPLAY_NOT_REPRESENTABLE": "No exact display match. Treat nearest, if present, as a reading only.",
+    "DISPLAY_OUT_OF_RANGE": "Check the reported unit, min and max. No nearest value was substituted.",
+}
+_DISPLAY_FALLBACK = (" For writable continuous fx.set_param, use only a verified value_normalized. "
+                     "marine_fx_list with fx_ref and display_at can check positions. If unavailable, do not guess.")
 
 
 ERROR_NEXT_STEPS = {
@@ -25,9 +36,11 @@ ERROR_NEXT_STEPS = {
     "STALE_NOTE": "Read marine_timeline_get for the same item_ref. For selection-based edits use view=selected_notes. "
                   "Otherwise use view=notes and note_refs=true. Check the original subset and refresh item_version, "
                   "note_snapshot and note_ref only if the edit still applies.",
-    "UNSUPPORTED_RENDER_OPERATION": "Check the operations in this positioned scope.render. For notes use "
-                                    "item.edit_notes, item.replace_midi or item.insert_midi (check midi.audition_insert "
-                                    "in project features). Other edits may need a separate preview without audio.",
+    "UNSUPPORTED_RENDER_OPERATION": f"Check this comparison. Supported changes include {AUDITION_OPS}. "
+                                    "For insertion check midi.audition_insert in project features.",
+    "EMPTY_SCOPE": "A fixed comparison needs an FX, fader or note change. A rename alone cannot be auditioned. " + _AUDITION_TAP,
+    "RENDER_REQUIRES_GAINS": "Without position, render only sums dry gains for up to four tracks. " + _AUDITION_TAP,
+    "SCOPE_REQUIRED": "Ranges need scope. " + _AUDITION_TAP,
     "MIDI_AUDITION_CHANGED": "MIDI creation no longer matches the audition. Check the take, MIDI resolution and "
                              "any remaining steps before previewing again.",
     "STALE_BEND": "Read marine_timeline_get for the same item_ref with view=pitch_bend. Check the target and use a fresh item_version, bend_snapshot and bend_ref.",
@@ -80,7 +93,8 @@ ERROR_NEXT_STEPS = {
     "ENUM_UNAVAILABLE": "The plug-in did not expose a reliable list of distinct options. Set this parameter in REAPER.",
     "BUSY": "Check the active task with marine_changes_status using its original key. Wait, or stop your own task with marine_changes_apply using its original plan_id, idempotency_key and stop=true.",
     "PLAN_ALREADY_SUBMITTED": "This plan already has a key. Check marine_changes_status with the original key and match plan_id.",
-    "NO_PROPOSAL_SLOTS": "A proposal requires scope.ranges. Check the preview before applying a fixed plan without a proposal.",
+    "NO_PROPOSAL_SLOTS": "Only scope.ranges accepts a proposal. Apply renders scope.fixed_candidate automatically. "
+                         "Ordinary edits write on approved apply.",
     "RENDER_PENDING": "Check marine_changes_status with the original key and wait for the render to finish.",
     "RENDERER_DIALOG_BLOCKED": "Check details for the offline load dialog. Ask the user to check plug-in prompts and missing media in REAPER, then preview a new plan.",
     "DISCRETE_PARAM": "This stepped control is read-only for both value_display and value_normalized. Use a continuous control or ask the user to set the switch in REAPER.",
@@ -114,11 +128,7 @@ ERROR_NEXT_STEPS = {
     "SAMPLE_UNREADABLE": "Check that the WAV and its folders are readable and no writer holds the file open.",
     "SAMPLE_LIMIT": "Check the WAV size and total distinct media in this plan. Preview a smaller independent plan if needed.",
     "INVALID_KEY_RANGE": "Supply inclusive integer MIDI keys, 0 <= key_start <= key_end <= 127. Omitted endpoints keep their original values.",
-    "BAD_DISPLAY_VALUE": "Use a numeric display with a supported unit such as +3 dB, -1 dBTP, 2 kHz or 18 ms, or retry fx.set_param with value_normalized.",
-    "DISPLAY_UNIT_UNAVAILABLE": "Read marine_fx_list and match the display unit (dB and dBTP differ). Otherwise retry fx.set_param with a verified value_normalized.",
-    "DISPLAY_NOT_MONOTONIC": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
-    "DISPLAY_NOT_REPRESENTABLE": "Use marine_fx_list to read value_normalized and retry fx.set_param with the normalized value.",
-    "DISPLAY_OUT_OF_RANGE": "Read marine_fx_list for the parameter range, then retry with a value_normalized inside that range.",
+    **{code: reason + _DISPLAY_FALLBACK for code, reason in _DISPLAY_REASON.items()},
 }
 
 
@@ -300,9 +310,9 @@ def _argument_error(name, args, err):
         if isinstance(operations, list) and any(isinstance(op, dict) and op.get("op") in NOTE_AUDITIONS
                                                 for op in operations):
             path += ["render", "position"]
-            reason = "To hear a note edit first, set scope.render with start_ms, duration_ms and position. " + TAP_HELP
+            reason = _AUDITION_TAP
         else:
-            reason = "A trial scope needs max_rounds, duration_seconds and delivery. For one clip use listen alone."
+            reason = "Without a positioned audition, supply max_rounds, duration_seconds and delivery. " + _AUDITION_TAP
     if name == PREVIEW and path in (["listen", "recipient"], ["scope", "render", "recipient"]):
         reason = "Use local or mcp_client. Only a standalone listen also accepts metrics_only."
     if name == PREVIEW and path == ["scope", "render"] and isinstance(value, dict) and "source" in value and "position" not in value:
@@ -310,6 +320,15 @@ def _argument_error(name, args, err):
         reason = "source requires position. " + TAP_HELP
     if name == "marine_audio_measure" and path == ["position"]:
         reason = MEASURE_HELP
+    elif name == "marine_fx_list" and "names_only" in args and (
+            args["names_only"] is not True or "fx_ref" not in args or "display_at" in args or args.get("state") is True):
+        path = ["names_only"]
+        reason = "names_only=true requires fx_ref and excludes display_at and state=true."
+    elif name == "marine_fx_list" and "display_at" in args and "fx_ref" not in args:
+        path = ["display_at"]
+        reason = "display_at requires fx_ref for a single FX instance."
+    elif name == "marine_fx_list" and path[:1] == ["display_at"]:
+        reason = f"Use 1–{MAX_DISPLAY_AT} distinct normalized positions from 0 to 1."
     elif name == "marine_fx_list" and "search" in args and "fx_ref" not in args:
         reason = "Parameter search requires fx_ref. For plug-ins use installed.name_contains."
     elif name == "marine_fx_list" and "installed" in args and "latency" in args:
@@ -348,6 +367,17 @@ def _argument_error(name, args, err):
 def _preview_guidance(data, args):
     """Only give repair hints for a known refusal. A preview has no execution key."""
     path = data.get("path") or []
+    code = data["error"]
+    if code == "EMPTY_SCOPE" and data.get("next_step") == ERROR_NEXT_STEPS[code]:
+        if "position" in args.get("scope", {}).get("render", {}):
+            return {**data, "next_step": "No candidate was accepted. A rename alone has no audio. "
+                    "If FX, fader or note changes were requested, check for matching MARINE host and service builds."}
+    if code in _DISPLAY_REASON and data.get("next_step") == ERROR_NEXT_STEPS[code]:
+        ops = args.get("operations", ())
+        index = data.get("operation_index", 1 if len(ops) == 1 else None)
+        if type(index) is int and 1 <= index <= len(ops) and ops[index-1].get("op") == "envelope.write":
+            return {**data, "next_step": _DISPLAY_REASON[code] + " For FX envelopes, marine_envelope_get "
+                    "reports raw units. Use fx_raw only with verified raw point values."}
     if data["error"] in ("MIDI_RESOLUTION", "INVALID_NOTE", "NOTE_OVERLAP"):
         index = data.get("operation_index", 1 if len(args.get("operations", ())) == 1 else None)
         if isinstance(index, int) and 1 <= index <= len(args.get("operations", ())):

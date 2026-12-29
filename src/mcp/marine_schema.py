@@ -20,7 +20,7 @@ LENGTH = {"type": "integer", "minimum": 20, "maximum": 4000}
 ROUND = {"type": "integer", "minimum": 1, "maximum": 20}
 LOCAL = {"type": "string", "pattern": "^local_[a-zA-Z0-9_]{1,40}$"}
 KEY = {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$",
-       "description": "Reuse the first apply key throughout this plan."}
+       "description": "Reuse this plan's first apply key."}
 PLAN = {"type": "string", "pattern": "^plan_[a-f0-9]{32}$"}
 NAME = {"type": "string", "minLength": 1, "maxLength": 128}
 COLOR = {"type": "string", "pattern": "^[0-9a-fA-F]{6}$"}
@@ -36,9 +36,8 @@ LANE = {"lane": {"enum": ["volume", "pan", "fx"]}, "track_ref": TRACK, "fx_ref":
         "start_ms": START, "end_ms": START}
 WINDOW = {"start_ms": START, "duration_ms": LENGTH}
 SOURCE_CODES = {"project": "p", "in_mix": "b"}
-SOURCE_HELP = ("Confirm each plan's source. Use project (A, usual approval) or in_mix "
-               "(unapplied B with matching and alignment, possibly external). B is never written back to the project. "
-               "in_mix needs local approval even in AUTO and cannot fall back to A if B stops.")
+SOURCE_HELP = ("Choose project (A, usual approval) or in_mix (unapplied B with matching and alignment, "
+               "possibly external). B audio stays out of the project. in_mix needs local approval even in AUTO, no fallback to A.")
 SOURCE = {"enum": list(SOURCE_CODES), "description": "Optional unless temporary B is active. " + SOURCE_HELP}
 MEASURE_SOURCE = ("While temporary B is active, use source=project for A. For in_mix use marine_changes_preview "
                   "with listen and a rendered position. No pre_fx measurement of B.")
@@ -47,14 +46,15 @@ SOURCE_BUILD = ("Check the requested source and use matching MARINE extension an
 BATCH, RENAMES = 32, 80
 BATCH_HELP = f"Use up to {BATCH} operations per plan, or {RENAMES} for renames alone."
 MAX_TRIAL_VARIABLES = 32  # Independent of operation count. One group may span several variables.
-TRIAL_COST = (f"Up to {MAX_TRIAL_VARIABLES} trial variables per plan. Each range counts per target, "
-              "or once per note_refs row with shared_ranges=true. Fixed fields use none.")
+TRIAL_COST = (f"Max {MAX_TRIAL_VARIABLES} trial variables per plan. Count ranges per target or once per "
+              "shared_ranges=true note_refs row. Fixed fields use none.")
 MAX_NOTES, MAX_CC, MAX_TEMPO, MAX_POINTS = 8192, 4096, 256, 256
 DENSE_POINTS = 4096
 MAX_RENDER_MS = 1800000
 MAX_RENDER_TRACKS = 8
 MAX_FX_TRACKS, MAX_AUDIO_TRACKS, NAME_BYTES = 80, 4, 256
 MAX_PAGE, MAX_ROUTES, MAX_TIMELINE, FX_PAGE = 256, 512, 128, 64
+MAX_DISPLAY_AT = 8
 MAX_DIGEST_ITEMS = 1024
 MAX_MIDI_ITEMS = 16
 TRACKS_DEFAULT, TIMELINE_DEFAULT, FX_PAGE_DEFAULT = 64, 64, 32
@@ -85,7 +85,17 @@ NOTE_CHANNEL = {"type": "integer", "minimum": 1, "maximum": 16}
 MIDI_MS = {"start_ms": {**START, "type": "number"},
            "duration_ms": {"type": "number", "exclusiveMinimum": 0, "maximum": START["maximum"]}}
 NOTE_AUDITIONS = ("item.edit_notes", "item.replace_midi", "item.insert_midi")
-NOTE_LISTEN = "Add positioned scope.render to audition " + ", ".join(NOTE_AUDITIONS) + "."
+CONTROL_AUDITIONS = ("fx.set_param", "fx.set_bypass", "track.set_gain")
+AUDITION_DEFAULTS = {"max_rounds": 1, "duration_seconds": 120, "delivery": "compare_only"}
+AUDITION_OPS = ", ".join((*CONTROL_AUDITIONS, *NOTE_AUDITIONS))
+AUDITION_HELP = ("Use scope.render with position to audition "
+                 "(default {delivery}, {max_rounds} round, {duration_seconds}s). "
+                 "With all values fixed, apply renders original and round 1 without a proposal.").format(**AUDITION_DEFAULTS)
+WRITE_HELP = ("Without scope, approved apply writes edits. With scope, proposal only creates a candidate. "
+              "compare_only never writes. apply_selected writes only when select_round picks a completed candidate. "
+              "select_round=0 keeps the original.")
+LISTEN_HELP = ("listen alone requires approval and never edits. listen.recipient=metrics_only returns levels and closes. "
+               "WAV needs approved recipient=mcp_client.")
 
 
 def midi_timing(start, length):
@@ -211,16 +221,27 @@ RENDER = fields(WINDOW, {**WINDOW, "source": SOURCE,
 LISTEN_RECIPIENTS = {"local": "0", "mcp_client": "1", "metrics_only": "m"}
 LISTEN = fields(["position", *WINDOW], {**RENDER["properties"],
                 "recipient": {"enum": list(LISTEN_RECIPIENTS), "default": "local"}}, oneOf=RENDER["oneOf"][1:],
-                description="Apply normally. local keeps playback available in REAPER. metrics_only closes automatically "
-                            "with audio.baseline, no playback or WAV. mcp_client returns the approved WAV and closes.")
+                description="Preview listen alone. Apply needs authorization and never edits. local keeps playback in REAPER. "
+                            "metrics_only closes with audio.baseline, no playback or WAV. mcp_client returns the approved WAV and closes.")
 TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
 MEASURE_HELP = ("Only pre_fx here. For post_fx (before fader), post_fader or master use marine_changes_preview "
                 "with listen (recipient=metrics_only for levels alone) or scope.render. Rendering requires authorization.")
-SCOPE_FIELDS = ["max_rounds", "duration_seconds", "delivery"]
+SCOPE_FIELDS = list(AUDITION_DEFAULTS)
 SCOPE = fields([], {
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
     "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER},
     anyOf=[{"required": SCOPE_FIELDS}, {"required": ["render"], "properties": {"render": {"required": ["position"]}}}])
+
+
+def _op_filter(*names):
+    return {"properties": {"op": {"enum": list(names)}}}
+
+
+# Preserve the existing MIDI rule. A rename may accompany controls but cannot start an audition.
+AUDITION_BATCH = {"anyOf": [
+    {"contains": _op_filter(*NOTE_AUDITIONS)},
+    {"contains": _op_filter(*CONTROL_AUDITIONS), "items": _op_filter(*CONTROL_AUDITIONS, "track.rename")},
+]}
 
 # A single file and a group share the same time window. The group must name
 # every tap explicitly; never infer a master or choose a different track tap.
@@ -327,9 +348,13 @@ OPERATIONS = {
     "fx.set_param": operation({"fx_ref": ref("fx"), "param_ref": PARAM}, {
         "value_normalized": NORMAL, "range_normalized": array(NORMAL, 2, 2),
         "value_display": {"type": "string", "minLength": 1, "maxLength": 40,
-                          "description": "Match units, e.g. +3 dB, -1 dBTP or 2.0 :1. Use dB/ms/Hz even on Chinese displays. "
-                                         "For writable_enum use one option by name, e.g. Low Cut. Only continuous controls allow value_normalized."}},
-        oneOf=exclusive("value_normalized", "range_normalized", "value_display")),
+                          "description": "Match display_unit, e.g. +3 dB, -1 dBTP, 2.0 :1 or 3 ms (0.003 secs). "
+                                         "Time accepts ms, s, sec or secs. dB/ms/Hz also work on Chinese displays. "
+                                         "For writable_enum use one option by name. Only continuous controls allow "
+                                         "value_normalized or range_normalized. Check positions with marine_fx_list display_at."}},
+        oneOf=exclusive("value_normalized", "range_normalized", "value_display"),
+        description="To audition fixed values add scope.render with start_ms, duration_ms and position. "
+                    "Apply renders one candidate without a proposal. Default compare_only cannot write."),
     "item.insert_audio": operation({"track_ref": ref("target"), "start_ms": ref("ms"),
         "file": {**WAV_NAME,
                  "description": "Whole WAV relative to the saved project's Media folder, e.g. 鼓组/Kit A/Kick 01.wav. "
@@ -397,13 +422,13 @@ def definition(name):
     if name == "listen":
         body = LISTEN
     elif name == "scope":
-        body = {**SCOPE, "description": "For operations=[] use compare_only, max_rounds=0 and render with "
-                "start_ms, duration_ms and position. " + TAP_HELP + " Alternatively preview listen alone. "
-                f"{NOTE_LISTEN} Defaults: compare_only, 120 seconds, 1 round. "
-                "Fixed edits render round 1 automatically. With ranges the first apply can include proposal "
-                "round 1. See $defs.proposal_values for ordered or named values on apply. "
-                "Select 0 to keep original. Only apply_selected can write. "
-                "Preview trial_budget.by_operation follows operations order. " + TRIAL_COST}
+        body = {**SCOPE, "description": f"{WRITE_HELP} {AUDITION_HELP} Supports {AUDITION_OPS}. "
+                f"Set start_ms and duration_ms. {TAP_HELP} "
+                "Without position, render only sums dry gains. Without render, ranges check values only. "
+                "With ranges, first apply may include proposal round 1. See $defs.proposal_values for ordered or named values. "
+                f"trial_budget.by_operation follows operations order. {TRIAL_COST} "
+                "For operations=[] use max_rounds=0, duration_seconds, compare_only and a positioned render. "
+                f"{LISTEN_HELP}"}
     else:
         body = {"type": "object", **OPERATIONS[name]}
         if name in ("item.edit_notes", "track.set_gain", "fx.set_param"):
@@ -479,27 +504,27 @@ TOOLS = [
              "project_ref": PROJECT, **LANE,
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": ENVELOPE_DEFAULT}, "cursor": CURSOR
          }, ["project_ref", "lane", "start_ms", "end_ms"], **LANE_RULE),
-    tool("marine_timeline_get", "Page items by track, markers/regions, tempo or MIDI by item_ref. Item times in ms. "
-         "For selected MIDI notes use view=selected_notes alone with project_ref. Reads editable takes in the "
-         "active MIDI editor, active first. Or specify item_ref or item_refs independently of the editor. "
-         "Check total for empty selections. Single item_ref returns notes, editor or item_refs returns results[].notes. "
-         f"Notes or cc also accept item_refs (1–{MAX_MIDI_ITEMS}) instead. Ordered results share limit round-robin. "
-         "Check failed_count and each item/offset/total or item_ref/reason. Continue the same list with next_cursor. "
-         "full=true adds audio source timing, rate, preserve_pitch, fades and stretch marker count. "
-         "For notes, cc and pitch_bend, full=true shows channel, muted, selected, raw PPQ, take mapping, "
-         "project seconds/QN and 1-based bar/beat. Source events only, no loop expansion or audio/export alignment. "
-         "960 ticks/quarter, tempo absolute, MIDI clip-relative. Notes and pitch_bend can filter onsets by channel "
-         "and/or [start_ppq,end_ppq) in raw take PPQ. Pitch bend returns item.ppq_origin at clip start, ppq_per_qn, "
-         "bend_snapshot and unique bend_ref with value14 (8192 center, receiver range unknown). "
-         "midi_digest checks item_refs in order. Compare digest per active take, all source records or "
-         "[start_ppq,end_ppq), endpoints separately. Sum page_checked across pages. Inspect reason on misses.", {
+    tool("marine_timeline_get", "Items (ms) by track, markers/regions, tempo or MIDI. "
+         "view=selected_notes + project_ref reads editable takes in the active MIDI editor, active first. "
+         'For edits and auditions see marine_project_get definitions=["item.edit_notes","scope"]. '
+         "item_ref or item_refs bypass the editor. Check total. item_ref returns notes, others results[].notes. "
+         f"Notes/cc also accept 1–{MAX_MIDI_ITEMS} item_refs. Ordered results share limit round-robin. "
+         "Check failed_count, item/offset/total or item_ref/reason. Keep list with next_cursor. "
+         "full=true adds audio source timing, rate, preserve_pitch, fades, stretch marker count. "
+         "For notes/cc/pitch_bend it adds channel, muted, selected, raw PPQ, take mapping, project seconds/QN "
+         "and 1-based bar/beat. Source only, no loop expansion or audio/export alignment. "
+         "960 ticks/quarter, tempo absolute, MIDI clip-relative. Filter notes/pitch_bend onsets by channel "
+         "and/or [start_ppq,end_ppq) in raw take PPQ. Bends include item.ppq_origin (clip start), ppq_per_qn, "
+         "bend_snapshot, unique bend_ref and value14 (8192 center, receiver range unknown). "
+         "midi_digest checks ordered item_refs per active take, all source records or [start_ppq,end_ppq). "
+         "Compare endpoints separately. Sum page_checked. Check reason on misses.", {
              "project_ref": PROJECT, "view": {"enum": ["items", "markers", "notes", "selected_notes", "cc", "tempo", "pitch_bend", "midi_digest"], "default": "items"},
              "item_refs": {**array(DEFS["item"], MAX_DIGEST_ITEMS), "uniqueItems": True},
              "channel": {"type": "integer", "minimum": 1, "maximum": 16},
              **{k: {"type": "integer", "minimum": -(2**53-1), "maximum": 2**53-1} for k in ("start_ppq", "end_ppq")},
-             "note_refs": {"type": "boolean", "description": "Compact notes: tick, duration, pitch, velocity. Channel 1 and muted=false may be absent. "
+             "note_refs": {"type": "boolean", "description": "Compact notes give tick, duration, pitch, velocity. Channel 1 and muted=false may be omitted. "
                            "True (automatic for selected_notes) adds channel, muted, selected, start_ppq, end_ppq, "
-                           "item.note_snapshot and note_ref. ambiguous=true has no note_ref. Changing note selection invalidates refs."},
+                           "item.note_snapshot and note_ref. ambiguous=true omits note_ref. Selection changes invalidate refs."},
              "track_ref": TRACK, "item_ref": DEFS["item"],
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
              "cursor": CURSOR
@@ -519,26 +544,29 @@ TOOLS = [
          }, oneOf=[{"required": ["project_ref", "track_refs"]}, {"required": ["track_name"]}],
          dependentRequired={"destination_name": ["destination_pair_first"],
                        "destination_pair_first": ["destination_name"]}),
-    tool("marine_fx_list", "Read nested track FX with aliases, GUID-based references, offline and "
-         f"bypass states. Pass track_refs (up to {MAX_FX_TRACKS}) for unpaged trees OR fx_ref for one instance's "
-         "parameter page OR installed={} to search the local VST/VST3 catalog without loading. "
-         "With fx_ref, search filters names before paging (literal substring, ASCII case-insensitive). "
-         "Check matching names before using param_ref. For writable_enum use value_display only, full=true for options. "
-         "Use plugin_ref with fx.add. A stock sampler's fx_ref page includes sampler slots, "
-         "file evidence, MIDI key range and write restrictions. Read preset display with fx_ref. "
-         "Use state=true for observed stock FX state, including EQ band switches. Playback is not tested. "
-         "Include 'master' in track_refs for the read-only master tree (no parameter pages or edits).", {
+    tool("marine_fx_list", f"track_refs (max {MAX_FX_TRACKS}) returns unpaged FX trees with aliases, GUID refs, offline and bypass. "
+         "'master' is tree-only, read-only. installed={} searches local VST/VST3 without loading. "
+         "Use plugin_ref with fx.add. fx_ref reads preset and parameters. search filters names before paging "
+         "(literal substring, ASCII case-insensitive). Verify names before using param_ref. "
+         "writable_enum needs value_display, full=true lists options. Stock sampler pages show slots, "
+         "file evidence, key range and write limits. state=true adds stock FX observations "
+         "including EQ band switches. Playback untested.", {
              "project_ref": PROJECT, "track_refs": {**REFS, "maxItems": MAX_FX_TRACKS,
                  "items": {"anyOf": [TRACK, {"const": "master"}]}}, "fx_ref": FX, "installed": INSTALLED,
-             "latency": {"type": "boolean", "description": "With track_refs or fx_ref, read REAPER's pdc_samples "
-                         "per active FX and shared device rate and project rate setting when known. "
-                         "Missing means unknown. Do not sum nodes or infer onset or round-trip latency."},
+             "latency": {"type": "boolean", "description": "With track_refs or fx_ref, pdc_samples per active FX, "
+                         "shared device and project rates if known. Do not sum nodes or infer onset or round-trip latency."},
              "search": {**NAME, "pattern": r"\S"}, "state": {"type": "boolean"},
+             "names_only": {"const": True, "description": "Only parameter index and name, no param_ref."},
+             "display_at": {**array(NORMAL, MAX_DISPLAY_AT), "uniqueItems": True,
+                            "description": "Preview continuous controls. Each position returns value_normalized "
+                                           "and display or unavailable=true."},
              "limit": {"type": "integer", "minimum": 1, "maximum": FX_PAGE, "default": FX_PAGE_DEFAULT},
              "cursor": CURSOR
          }, ["project_ref"], oneOf=exclusive("track_refs", "fx_ref", "installed"),
-         dependentRequired={"search": ["fx_ref"], "state": ["fx_ref"]},
-         dependentSchemas={"track_refs": {"not": {"anyOf": exclusive("limit", "cursor")}},
+         dependentRequired={"search": ["fx_ref"], "state": ["fx_ref"], "display_at": ["fx_ref"]},
+         dependentSchemas={"names_only": {"required": ["fx_ref"], "not": {"required": ["display_at"]},
+                                          "properties": {"state": {"const": False}}},
+                           "track_refs": {"not": {"anyOf": exclusive("limit", "cursor")}},
                            "installed": {"not": {"required": ["latency"]}}}),
     tool("marine_audio_measure", "Measure track media before track FX and fader. Stereo 48 kHz, project "
          "milliseconds, sample peak and RMS in dBFS. No bus, instrument or live input inference. "
@@ -550,7 +578,7 @@ TOOLS = [
              "position": {"enum": ["pre_fx"]}, "source": {"const": "project", "description": MEASURE_SOURCE}, **WINDOW
          }, ["project_ref", "track_refs", "position", "start_ms", "duration_ms"]),
     tool(PREVIEW,
-         f"Preview only. Up to {BATCH} operations or {RENAMES} renames. Use local_ref for new tracks. "
+         f"Preview only. {WRITE_HELP} Up to {BATCH} operations or {RENAMES} renames. Use local_ref for new tracks. "
          f"Supported operations include {', '.join(OPERATIONS)}. "
          f"Names up to {NAME_BYTES} UTF-8 bytes. Encoded request {MAX_REQUEST//1024} KiB ({MIDI_REQUEST//1024} KiB with MIDI or dense envelope points), reply {MAX_REPLY//1024} KiB. "
          "Insert in free space. 960 ticks/quarter, notes and CC relative to clip. "
@@ -563,31 +591,26 @@ TOOLS = [
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
          "For track.set_gain measure that track post_fader or master. post_fx taps BEFORE its fader. "
          "track.set_gain accepts one of target_db (fixed level), delta_db (relative change), delta_db_range (trial slot). "
-         f"Ranges need scope. {TRIAL_COST} {NOTE_LISTEN} "
-         "Fixed comparisons render automatically. Only apply_selected can write a comparison. "
-         "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
-         "for real audio. For one clip provide listen instead of operations and scope. "
-         "listen.recipient=metrics_only closes automatically. WAV only with explicit recipient=mcp_client and approval. "
+         f"Ranges need scope. {TRIAL_COST} {AUDITION_HELP} Supports {AUDITION_OPS}. "
+         f"scope.render without position sums dry gains. {TAP_HELP} {LISTEN_HELP} "
          "source applies to listen, scope.render with position and project.render.", {
              **PLAN_FIELDS, "scope": SCOPE, "listen": LISTEN,
              "operations": array({"type": "object", "anyOf": list(OPERATIONS.values())}, RENAMES, 0),
          }, ["project_ref"], **PLAN_FORM, **{"$defs": DEFS,
-             "if": {"properties": {"operations": {"contains": {"properties": {"op": {"enum": list(NOTE_AUDITIONS)}}}}}},
+             "if": {"properties": {"operations": AUDITION_BATCH}},
              "else": {"properties": {"scope": {"required": SCOPE_FIELDS}}}}),
 ]
 
 # Only change what clients see. Keep the outer contract and leave unlisted fields open.
 LIGHT_PREVIEW = tool(PREVIEW,
-    f"Preview one mixed plan of up to {BATCH} operations or {RENAMES} renames. Use local_ref for earlier new tracks. "
-    'Submit known formats directly. Query marine_project_get definitions=["track.rename"] or any ops, "listen", "scope". '
+    f"Preview only. {WRITE_HELP} Max {BATCH} operations or {RENAMES} renames. local_ref for earlier new tracks. "
+    'Submit directly or see marine_project_get definitions=["fx.set_param","scope"] or other ops and "listen". '
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
-    "Normalized FX values require continuous controls. Use display text for named options. "
-    "replace_midi replaces all notes, edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
-    f"{NOTE_LISTEN} Fixed edits auto-render, compare only by default. "
-    "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
-    f"Ranges need scope. {TRIAL_COST} Use listen alone for one clip. listen.recipient=metrics_only returns levels and closes. "
-    "WAV requires recipient=mcp_client and approval. "
-    "source applies to listen, scope.render with position and project.render. " + SOURCE["description"], {
+    "Normalized FX values need continuous controls. Use value_display for named options. "
+    "replace_midi replaces all notes. edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
+    "Edit bends by ref or insert. 14 bits do not specify pitch. "
+    f"{AUDITION_HELP} Ranges need scope. {TRIAL_COST} {LISTEN_HELP} "
+    "source on listen, positioned scope.render or project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
         "operations": array({"type": "object", "required": ["op"], "additionalProperties": True,
                              "properties": {"op": {"enum": list(OPERATIONS)}}}, RENAMES, 0),
@@ -632,11 +655,10 @@ REVIEW_TOOLS = [
              "plan_id": PLAN, "idempotency_key": KEY, "round": {**ROUND, "minimum": 0}, "wait_ms": WAIT_MS,
              "paired_round": {**ROUND, "minimum": 0}, "waveform": WAVEFORM,
          }, ["plan_id", "idempotency_key", "round"]),
-    tool("marine_changes_apply", "Submit within 600s. ASK lasts 120s. Only local users enable AUTO. in_mix always needs approval. "
-         "Keep this client and source. If interrupted check marine_changes_status by key and match plan_id. "
-         "Single shared listen returns WAV or waveform here. Exports finish as exported. "
-         "Optionally send proposal (round 1 allowed on first apply), select_round (0 keeps original), or stop. "
-         "pending_round is queued. Wait for candidate before selecting.", {
+    tool("marine_changes_apply", f"{WRITE_HELP} Fixed auditions need no proposal. Ranges allow round 1 on first apply. "
+         "pending_round is queued. stop=true cancels. listen never edits. Approved mcp_client listen returns WAV or waveform here. "
+         "Exports finish as exported. Submit within 600s. ASK lasts 120s. Only local users enable AUTO. in_mix always needs approval. "
+         "Keep client and source. If interrupted check marine_changes_status by key and match plan_id.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
              "waveform": WAVEFORM,
              "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],

@@ -5,8 +5,9 @@ import threading
 
 from bridge import MAX_REQUEST, MIDI_REQUEST
 from marine_schema import (
-    AUDIO_OPTIONS, BATCH, BATCH_HELP, LENGTH, LISTEN_RECIPIENTS, MAX_CC, MAX_NOTES, MAX_RENDER_MS,
-    MAX_RENDER_TRACKS, MAX_TRIAL_VARIABLES, MIDI_MS, NAME_BYTES, NOTE_AUDITIONS, NOTE_FIELDS, PLAN,
+    AUDIO_OPTIONS, AUDITION_DEFAULTS, BATCH, BATCH_HELP, CONTROL_AUDITIONS, LENGTH, LISTEN_RECIPIENTS,
+    MAX_CC, MAX_NOTES, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_TRIAL_VARIABLES, MIDI_MS, NAME_BYTES,
+    NOTE_AUDITIONS, NOTE_FIELDS, PLAN,
     POSITIONS, RENDER, SEND_MODES, SHAPES, SOURCE, SOURCE_BUILD, SOURCE_CODES, SOURCE_HELP, START,
     TAP_HELP, TRIAL_UNITS,
 )
@@ -439,12 +440,13 @@ def _append_scope(parts, args, single, metrics_only):
     suffix = ""
     q = args["scope"]
     w = q.get("render", {})
-    if any(step["op"] in NOTE_AUDITIONS for step in args["operations"]):
+    tags = {step["op"] for step in args["operations"]} - {"track.rename"}
+    if not tags.isdisjoint(NOTE_AUDITIONS) or ("position" in w and tags and tags.issubset(CONTROL_AUDITIONS)):
         if "position" not in w or q.get("max_rounds") == 0:
             return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                     "path": ["scope", "render", "position"] if "position" not in w else ["scope", "max_rounds"],
-                    "reason": "Note comparisons need a positioned render and at least one candidate. " + TAP_HELP}
-        q = {"max_rounds": 1, "duration_seconds": 120, "delivery": "compare_only", **q}
+                    "reason": "Auditions need a positioned render and at least one candidate. " + TAP_HELP}
+        q = {**AUDITION_DEFAULTS, **q}
     recipient = w.get("recipient", "local")
     if not metrics_only and recipient not in RENDER["properties"]["recipient"]["enum"]:
         return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
