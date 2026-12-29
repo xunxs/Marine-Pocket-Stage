@@ -155,6 +155,7 @@ local function read()
       "midi.edit_pitch_bend","midi.insert_pitch_bend","midi.ppq_window","midi.digest","midi.note_channels","midi.project_time","midi.batch",
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
+    result.features[#result.features+1]="midi.audition_notes"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
     result.track_count=count
     result.playing=(state&1)~=0

@@ -370,8 +370,11 @@ local function planEdit(spec)
       local start=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
       expected=noteIO.controllers(take,start,raw,step.cc)
     end
-    -- No event buffers in a proposal, a receipt or a later request.
-    if op=="commit" then step.raw,step.expected=raw,expected end
+    -- Keep buffers only for the current write. A trial may edit its own
+    -- disposable copy, never the source project.
+    if op=="commit" or event=="notes" and (op=="choose" or renderCopy and op=="trial") then
+      step.raw,step.expected=raw,expected
+    end
   elseif before.kind=="midi" then
     -- Take-local settings do not require permission to rewrite events.
     -- Keep their identity guard even when all supplied CCs were unchanged.

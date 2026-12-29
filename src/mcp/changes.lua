@@ -12,8 +12,11 @@ end
 local values,scope,native={},nil,nil
 if proposing then
   local packed=a[first] or ""
-  for v in packed:gmatch("[^,]+") do values[#values+1]=v end
-  requireThat(table.concat(values,",")==packed,"BAD_VALUES")
+  -- Only the host's automatic fixed candidate has no variable values.
+  if packed~="-" then
+    for v in packed:gmatch("[^,]+") do values[#values+1]=v end
+    requireThat(#values>0 and table.concat(values,",")==packed,"BAD_VALUES")
+  end
   first=first+1
 end
 -- Only explicit source choices carry a suffix. Older Actions reject them.
@@ -1116,7 +1119,9 @@ for k=first,#a do
   local fid,param,bits=spec:match("^p,([%w_]+),([%w_]+),([%x,]+)$")
   local uid,up,ud=spec:match("^u,([%w_]+),([%w_]+),(%x+)$")
   local gid,gain=spec:match("^[gG],([%w_]+),([%x,]+)$")
-  if native then check(gid or fid or uid or bid or nid,"UNSUPPORTED_RENDER_OPERATION")
+  if native then
+    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,m%x+,"),
+      "UNSUPPORTED_RENDER_OPERATION")
   elseif scope and scope.render then check(nid or (gid and gains<4),"RENDER_REQUIRES_GAINS") end
   if spec:match("^d,") then
     planRemoval(spec)
@@ -1131,7 +1136,7 @@ for k=first,#a do
       error(why,0)
     end
   elseif spec:match("^[eE],") then
-    check(not scope,"UNSUPPORTED_SCOPE_OPERATION")
+    check(not scope or native,"UNSUPPORTED_SCOPE_OPERATION")
     local ok,why=pcall(planEdit,spec)
     if not ok then
       if type(why)=="table" then why.operation_index=i end
@@ -1309,11 +1314,20 @@ result.operation_index=nil
 check(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
 result.writes_performed=0
 if scope then
-  check(listenOnly or #scope.ranges>0,"EMPTY_SCOPE")
+  -- An ordinary note patch is already a complete candidate. It needs no
+  -- fabricated fader range or empty proposal from the client.
+  if native and eventBatch and #scope.ranges==0 then
+    scope.fixed_candidate=true
+    scope.max_rounds=1
+  end
+  check(listenOnly or scope.fixed_candidate or #scope.ranges>0,"EMPTY_SCOPE")
   check(not scope.render or native or gains>0,"RENDER_REQUIRES_GAINS")
   check(not proposing or #values==#scope.ranges,"BAD_VALUES")
   if listenOnly then
     table.insert(notes,1,string.format("单次试听，授权后有效 %d 秒。仅比较，禁止写回。",scope.duration_seconds))
+  elseif scope.fixed_candidate then
+    table.insert(notes,1,string.format("原版与固定候选各渲染一次，%d 秒。%s",scope.duration_seconds,
+      scope.delivery=="apply_selected" and "仅当客户端选定候选后才一次写入全部改动。" or "仅比较，禁止写回。"))
   else
     table.insert(notes,1,string.format("一次授权，最多 %d 轮，%d 秒。%s",scope.max_rounds,scope.duration_seconds,
       scope.delivery=="apply_selected" and "允许客户端选中一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"))
@@ -1400,13 +1414,14 @@ if op~="commit" and op~="choose" and not renderCopy then
   -- limit keep every change and point, and abbreviate duplicate prose.
   if op=="batch" and hasEvents then
     briefRead=function()
+      local headers=#notes-#steps-(#skipped>0 and 1 or 0)
       for i,entry in ipairs(steps) do
         if entry.briefEvent then
-          notes[i],changes[i].event_summary=entry.briefEvent()
+          notes[headers+i],changes[i].event_summary=entry.briefEvent()
         elseif entry.kind=="envelope" then
           local lane=changes[i].target
           local c=envIO.curve(#entry.after>0 and entry.after or changes[i].before or {})
-          notes[i]=string.format("#%d %s [%d,%d) ms %d→%d %s",entry.dst.row.number,lane.lane,
+          notes[headers+i]=string.format("#%d %s [%d,%d) ms %d→%d %s",entry.dst.row.number,lane.lane,
             lane.start_ms,lane.end_ms,#entry.x.indices,#entry.after,c.curve_id or changes[i].before_curve.curve_id)
         end
       end

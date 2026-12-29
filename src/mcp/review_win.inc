@@ -22,7 +22,7 @@ struct Round { std::string values,reply,audio; };
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
-    bool write=false,active=false;
+    bool write=false,active=false,fixed=false;
     std::vector<Round> rounds;
 };
 static Task task;
@@ -212,6 +212,16 @@ static void countdown(){
                 EnableWindow(GetDlgItem(reviewWindow,5),FALSE);
             }
             offline.reply.clear();
+            // A fixed note patch is fully specified at preview. Render it
+            // against the same frozen snapshot, without selecting a winner.
+            if(!offline.number && task.fixed){
+                auto trial=invokeLua("trial "+p.evidence+" - "+p.ops);
+                if(!stillValid())return;
+                if(trial.find(R"("state":"candidate")")==trial.npos){
+                    p.result=std::move(trial);dismiss();return;
+                }
+                if(!offline.queue(p,1,"-",trial)){cancel("RENDERER_UNAVAILABLE","rejected");return;}
+            }
         }
     }
     auto end=plans.at(waiting).until,now=GetTickCount64();
@@ -323,7 +333,9 @@ static void executeReviewed(){
             p.result=invokeLua("begin "+p.evidence+" "+p.ops);
             if(p.result.find("\"state\":\"authorized\"")==std::string::npos)dismiss();
             else if(stillValid()){
-                task.limit=rounds;task.write=write;task.active=true;
+                task.fixed=native && p.result.find(R"("fixed_candidate":true)")!=p.result.npos;
+                task.limit=task.fixed ? 1 : rounds;
+                task.write=write;task.active=true;
                 if(native && !offline.queue(p,0,"",p.result)){
                     cancel(usesMix(p) ? "DECK_SOURCE_UNAVAILABLE" : "RENDERER_UNAVAILABLE","rejected");
                     return;

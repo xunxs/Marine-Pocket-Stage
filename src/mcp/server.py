@@ -180,9 +180,11 @@ LISTEN = fields(["position", *WINDOW], RENDER["properties"], oneOf=RENDER["oneOf
 TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
 MEASURE_HELP = ("Only pre_fx here. For post_fx (before fader), post_fader or master use marine_changes_preview "
                 "with listen or scope.render. Rendering requires authorization.")
-SCOPE = fields(["max_rounds", "duration_seconds", "delivery"], {
+SCOPE_FIELDS = ["max_rounds", "duration_seconds", "delivery"]
+SCOPE = fields([], {
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
-    "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER})
+    "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER},
+    anyOf=[{"required": SCOPE_FIELDS}, {"required": ["render"], "properties": {"render": {"required": ["position"]}}}])
 
 # A single file and a group share the same time window. The group must name
 # every tap explicitly; never infer a master or choose a different track tap.
@@ -349,7 +351,9 @@ def definition(name):
         body = LISTEN
     elif name == "scope":
         body = {**SCOPE, "description": "For operations=[] use compare_only, max_rounds=0 and render with "
-                "start_ms, duration_ms and position. " + TAP_HELP + " Alternatively preview listen alone."}
+                "start_ms, duration_ms and position. " + TAP_HELP + " Alternatively preview listen alone. "
+                "With item.edit_notes use a positioned render. Defaults: compare_only, 120 seconds, 1 round. "
+                "Fixed edits render round 1 automatically. Select 0 to keep original. Only apply_selected can write."}
     else:
         body = {"type": "object", **OPERATIONS[name]}
     used = {}
@@ -508,7 +512,9 @@ TOOLS = [
          "source applies to listen, scope.render with position and project.render.", {
              **PLAN_FIELDS, "scope": SCOPE, "listen": LISTEN,
              "operations": array({"type": "object", "anyOf": list(OPERATIONS.values())}, RENAMES, 0),
-         }, ["project_ref"], **PLAN_FORM, **{"$defs": DEFS}),
+         }, ["project_ref"], **PLAN_FORM, **{"$defs": DEFS,
+             "if": {"properties": {"operations": {"contains": {"properties": {"op": {"const": "item.edit_notes"}}}}}},
+             "else": {"properties": {"scope": {"required": SCOPE_FIELDS}}}}),
 ]
 
 # Only change what clients see. Keep the outer contract and leave unlisted fields open.
@@ -912,6 +918,12 @@ def preview(bridge, ref, args):
     if "scope" in args:
         q = args["scope"]
         w = q.get("render", {})
+        if any(step["op"] == "item.edit_notes" for step in args["operations"]):
+            if "position" not in w or q.get("max_rounds") == 0:
+                return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
+                        "path": ["scope", "render", "position"] if "position" not in w else ["scope", "max_rounds"],
+                        "reason": "Note comparisons need a positioned render and at least one candidate. " + TAP_HELP}
+            q = {"max_rounds": 1, "duration_seconds": 120, "delivery": "compare_only", **q}
         if "source" in q or ("source" in w and (w["source"] not in SOURCE["enum"] or w.get("position") not in POSITIONS)):
             return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                     "path": ["listen", "source"] if single else ["scope", "render", "source"],
