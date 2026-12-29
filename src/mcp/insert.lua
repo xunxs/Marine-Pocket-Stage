@@ -55,28 +55,191 @@ local function inspectWav(step,name)
   depend(string.pack("ddd",step.length,step.rate,step.channels))
 end
 local noteCount,satisfiedNotes=0,{}
-local function parseNotes(data,len)
-  local extended=data:sub(1,3)=="nc,"
-  local width=extended and 22 or 20
-  if extended then data=data:sub(4) end
-  check(data:match("^%x+$") and #data%width==0 and len>0 and len<=100000000,"INVALID_MIDI")
+local function parseNotes(data,step)
+  local extended,timed=data:sub(1,3)=="nc,",data:sub(1,3)=="nm,"
+  local width=timed and 38 or extended and 22 or 20
+  if extended or timed then data=data:sub(4) end
+  local len=step.lengthTicks
+  check(data:match("^%x+$") and #data%width==0 and (len>0 or timed and len==0) and len<=100000000,"INVALID_MIDI")
+  if timed then check(r.MIDI_GetPPQPosFromProjTime and r.MIDI_GetProjTimeFromPPQPos,"MIDI_UNAVAILABLE") end
   noteCount=noteCount+#data//width
   check(noteCount<=8192,"MIDI_BATCH_TOO_LARGE")
   local notes,ends={},{}
+  local function ticks(ms)
+    local time=step.start+ms/1000
+    local qn=r.TimeMap2_timeToQN(proj,time)
+    if not step.it then
+      check(math.abs(r.TimeMap2_QNToTime(proj,qn)-time)<1e-8,"MIDI_UNAVAILABLE")
+    end
+    return (qn-step.qn)*960
+  end
   for j=1,#data,width do
     local function val(k,n) return tonumber(data:sub(j+k,j+k+n-1),16) end
-    local pos,dur,pitch,vel=val(0,8),val(8,8),val(16,2),val(18,2)
-    local ch=extended and val(20,2)-1 or 0
-    check(pos+dur<=len and dur>0 and pitch<128 and vel>0 and vel<128 and ch>=0 and ch<16,"INVALID_NOTE")
-    notes[#notes+1]={pos=pos,finish=pos+dur,pitch=pitch,vel=vel,ch=ch,order=j}
+    local n={order=j,index=#notes+1}
+    local pos,dur,ch,ms
+    if timed then
+      pos,dur=unpackValue(data:sub(j,j+15)),unpackValue(data:sub(j+16,j+31))
+      n.pitch,n.vel,ch=val(32,2),val(34,2),val(36,2)
+      ms,ch=ch>=128,ch&127
+    else
+      pos,dur,n.pitch,n.vel=val(0,8),val(8,8),val(16,2),val(18,2)
+      ch=extended and val(20,2) or 1
+    end
+    check(pos>=0 and dur>0 and n.pitch<128 and n.vel>0 and n.vel<128 and ch>=1 and ch<=16,"INVALID_NOTE")
+    n.ch=ch-1
+    if ms then
+      check(pos+dur<=step.length*1000+1e-7 and pos+dur<=86400000,"INVALID_NOTE")
+      n.ms,n.duration=pos,dur
+      n.pos,n.finish=ticks(pos),ticks(pos+dur)
+      check(n.pos>=-1e-5 and n.finish>n.pos,"MIDI_RESOLUTION")
+      step.timed=true
+    else
+      check(math.tointeger(pos) and math.tointeger(dur) and pos+dur<=len+(step.msBounds and 1e-7 or 0),"INVALID_NOTE")
+      n.pos,n.finish=pos,pos+dur
+    end
+    notes[#notes+1]=n
   end
   table.sort(notes,function(x,y) return x.pos<y.pos or x.pos==y.pos and x.order<y.order end)
   for _,n in ipairs(notes) do
     local lane=n.ch*128+n.pitch
-    check(n.pos>=(ends[lane] or 0),"NOTE_OVERLAP")
+    check(n.pos>=(ends[lane] or 0)-(timed and 1e-7 or 0),"NOTE_OVERLAP")
     ends[lane]=n.finish
   end
+  -- Before insertion there is no take. Bind the project mapping of both
+  -- edges and every requested ms endpoint, including interior tempo edits.
+  if step.timed and not step.it then
+    local function mapping()
+      local start=r.TimeMap2_timeToQN(proj,step.start)
+      local stop=r.TimeMap2_timeToQN(proj,step.start+step.length)
+      check(math.abs(start-step.qn)<1e-8 and math.abs((stop-start)*960-len)<1e-5 and
+        math.abs(r.TimeMap2_QNToTime(proj,start)-step.start)<1e-8 and
+        math.abs(r.TimeMap2_QNToTime(proj,stop)-step.start-step.length)<1e-8,"MIDI_UNAVAILABLE")
+      local hash=noteIO.fnv(5381,string.pack("dd",start,stop))
+      for _,n in ipairs(notes) do
+        if n.ms then hash=noteIO.fnv(hash,string.pack("dd",ticks(n.ms),ticks(n.ms+n.duration))) end
+      end
+      return hash
+    end
+    local proof=mapping()
+    depend(proof)
+    step.checkProject=function() check(mapping()==proof,"PLAN_CHANGED") end
+  end
   return notes
+end
+
+-- Resolve each absolute project-time endpoint independently. A tempo
+-- transition can change the source length of a note with fixed duration.
+local function sourceTiming(take,step,tail,verify)
+  local function ppq(tick) return r.MIDI_GetPPQPosFromProjQN(take,step.qn+tick/960) end
+  local function seconds(at)
+    check(r.MIDI_GetProjTimeFromPPQPos,"MIDI_UNAVAILABLE")
+    local time=r.MIDI_GetProjTimeFromPPQPos(take,at)
+    check(type(time)=="number" and math.abs(time)<math.huge,"MIDI_UNAVAILABLE")
+    return time
+  end
+  local hash,ends=5381,{}
+  local function endpoint(ms,tick)
+    local time=step.start+ms/1000
+    local pos=r.MIDI_GetPPQPosFromProjTime(take,time)
+    check(type(pos)=="number" and pos>=-1e-5 and pos<=0x7fffffff and
+      math.abs(pos-ppq(tick))<1e-5 and math.abs(seconds(pos)-time)<1e-8,"MIDI_UNAVAILABLE")
+    -- Compare against the half pulse in project time, as for shift_ms.
+    local lower=math.floor(pos)
+    local mid=seconds(lower+.5)
+    local at=time>=mid-math.max(1,math.abs(time))*2^-49 and lower+1 or lower
+    local actual=seconds(at)
+    check(math.abs(at-pos)<=.50001 and math.abs(r.MIDI_GetPPQPosFromProjTime(take,actual)-at)<1e-5,
+          "MIDI_UNAVAILABLE")
+    hash=noteIO.fnv(hash,string.pack("ddd",pos,mid,actual))
+    return at,actual
+  end
+  if step.checkProject then step.checkProject() end
+  if step.it then
+    check(r.GetMediaItemInfo_Value(step.it,"D_POSITION")*1000==step.before.start_ms and
+      r.GetMediaItemInfo_Value(step.it,"D_LENGTH")*1000==step.before.length_ms,"ITEM_CHANGED")
+  end
+  for _,n in ipairs(step.notes) do
+    local a,b
+    if n.ms then
+      local first,last
+      a,first=endpoint(n.ms,n.pos)
+      b,last=endpoint(n.ms+n.duration,n.finish)
+      check(b>a,"MIDI_RESOLUTION")
+      check(last>first,"MIDI_UNAVAILABLE")
+      if not verify and not step.example then
+        step.example={note_index=n.index,start_ms=n.ms,duration_ms=n.duration,
+          actual_start_ms=(first-step.start)*1000,actual_duration_ms=(last-first)*1000,start_ppq=a,end_ppq=b}
+      end
+    else
+      local finish=ppq(n.finish)
+      a,b=math.floor(ppq(n.pos)+.5),math.floor(finish+.5)
+      -- Preserve the legacy source-end convention for tick requests.
+      if tail and n.finish==step.lengthTicks and math.abs(tail-finish)<=.50001 then b=tail end
+      if scope then hash=noteIO.fnv(hash,string.pack("dd",seconds(a),seconds(b))) end
+    end
+    check(a>=0 and b>a and b<=0x7fffffff and (not tail or b<=tail),"MIDI_RESOLUTION")
+    local lane=n.ch*128+n.pitch
+    check(a>=(ends[lane] or 0),"NOTE_OVERLAP")
+    ends[lane]=b
+    if verify then check(n.a==a and n.b==b,"PLAN_CHANGED")
+    else n.a,n.b=a,b end
+  end
+  return hash
+end
+
+-- The same packed destination is checked on the original, in the
+-- disposable renderer and on selection. Remove all old note endpoints,
+-- without pairing ambiguous notes or reordering retained controllers.
+local function midiPacket(take,step,raw)
+  local events={}
+  local function push(time,rank,flags,msg)
+    events[#events+1]={time,rank,flags,msg,#events}
+  end
+  local at,pos,tail=0,1
+  while pos<=#raw do
+    local delta,flags,msg
+    delta,flags,msg,pos=string.unpack("i4Bs4",raw,pos)
+    if step.timed or scope then check(delta>=0,"UNSUPPORTED_MIDI_SOURCE") end
+    at=at+delta
+    if pos>#raw and msg==string.char(176,123,0) then tail=at end
+    local typ=(msg:byte() or 0)>>4
+    if typ~=8 and typ~=9 then push(at,1,flags,msg) end
+  end
+  if step.bends then
+    -- The new take supplies the PPQ map. Build one complete, ordered
+    -- image, so a successful return cannot hide coalesced or moved points.
+    local function point(tick,rank,flags,msg)
+      local pos=noteIO.exact(take,step.qn+tick/960)
+      check(pos>=0 and tail and pos<tail,"MIDI_RESOLUTION")
+      push(pos,rank,flags,msg)
+    end
+    for _,cc in ipairs(step.cc or {}) do
+      point(cc.tick,-2,0,string.char(175+cc.channel,cc.controller,cc.value))
+    end
+    for _,bend in ipairs(step.bends) do point(bend.at,-1,bend.flags,bend.msg) end
+  end
+  if step.timed or scope then check(tail,"UNSUPPORTED_MIDI_SOURCE") end
+  local timing=sourceTiming(take,step,tail)
+  if step.it or step.timed then
+    step.checkTiming=function()
+      check(sourceTiming(take,step,tail,true)==timing,"PLAN_CHANGED")
+    end
+  end
+  for _,n in ipairs(step.notes) do
+    push(n.a,2,0,string.char(0x90+n.ch,n.pitch,n.vel))
+    push(n.b,0,0,string.char(0x80+n.ch,n.pitch,0))
+  end
+  table.sort(events,function(x,y)
+    if x[1]~=y[1] then return x[1]<y[1] end
+    if x[2]~=y[2] then return x[2]<y[2] end
+    return x[5]<y[5]
+  end)
+  at=0
+  for i,event in ipairs(events) do
+    events[i]=string.pack("i4Bs4",event[1]-at,event[3],event[4])
+    at=event[1]
+  end
+  return table.concat(events),timing
 end
 
 -- One scan per preflight, including inactive takes. Retain only pool IDs
@@ -262,7 +425,8 @@ local function planEdit(spec)
     event,snapshot,insert,edits=data:match("^(bend),(m%x+),pb,(%x+),([%x%-]+)$")
     if edits=="-" then edits="" end
   end
-  check(not (ranges or scope) or kind=="e" and event=="notes" and snapshot and native and scope,
+  check(not (ranges or scope) or native and scope and
+    (kind=="e" and event=="notes" and snapshot or kind=="E" and not ranges),
     "UNSUPPORTED_SCOPE_OPERATION")
   if kind=="e" and snapshot then
     if event=="bend" then
@@ -282,8 +446,9 @@ local function planEdit(spec)
   elseif kind=="E" then
     check(before.kind=="midi" and not before.looped and before.note_count<=8192,
           "UNSUPPORTED_MIDI_SOURCE")
-    step.qn=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
-    step.notes=parseNotes(data,before.length_ticks)
+    step.start,step.length=before.start_ms/1000,before.length_ms/1000
+    step.qn,step.lengthTicks=r.TimeMap2_timeToQN(proj,step.start),before.length_ticks
+    step.notes=parseNotes(data,step)
     depend(step.qn);depend(before.length_ticks)
     item.op,item.note_count="item.replace_midi",#step.notes
     summary=summary..string.format(" · 替换全部音符 %d → %d，保留 CC",before.note_count,#step.notes)
@@ -357,7 +522,14 @@ local function planEdit(spec)
     step.takeGuid=guid
     -- Keep buffers only for the current write. A trial may edit its own
     -- disposable copy, never the source project.
-    local writing=op=="commit" or event=="notes" and (op=="choose" or renderCopy and op=="trial")
+    local writing=op=="commit" or (event=="notes" or step.notes) and (op=="choose" or renderCopy and op=="trial")
+    local function pinCandidate(expected,timing)
+      if noteImage and proposing then
+        -- Include even an unchanged destination. The host and its worker
+        -- must agree on the resolved timing and every byte before writing.
+        noteImage=noteIO.fnv(fold(noteImage,string.pack("i8I8",timing or 0,#expected)),expected)
+      end
+    end
     local expected
     if edits then
       if event=="bend" then
@@ -373,11 +545,7 @@ local function planEdit(spec)
         local timing,chosen
         local report=noteReport(slots,edits,width,snapshot)
         expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots,report)
-        if noteImage and proposing then
-          -- Include every resolved image, even when the chosen value would
-          -- be a no-op. This stays private to the host and its worker.
-          noteImage=noteIO.fnv(fold(noteImage,string.pack("i8I8",chosen or 0,#expected)),expected)
-        end
+        pinCandidate(expected,chosen)
         if slots and not proposing then
           summary=summary.."\n"..description.."\n按区间下限预检，实际值逐轮核验"
         end
@@ -406,8 +574,18 @@ local function planEdit(spec)
       end
       summary=summary.." · "..(item.event_summary or "区间下限与原值相同")
     elseif step.notes then
+      local timing
+      expected,timing=midiPacket(take,step,raw)
+      if step.timed or scope then depend(timing) end
+      pinCandidate(expected,timing)
       item.event_summary,step.briefEvent=noteIO.wholeNotes(item,spec,step.notes,raw)
-      step.counts={event_summary=item.event_summary}
+      if step.example then
+        local ex=step.example
+        item.timing_example=ex
+        item.event_summary=item.event_summary..string.format(" · 第 %d 音起点和时长 %.9g + %.9g ms，实际 %.9g + %.9g ms",
+          ex.note_index,ex.start_ms,ex.duration_ms,ex.actual_start_ms,ex.actual_duration_ms)
+      end
+      step.counts={event_summary=item.event_summary,timing_example=step.example}
       summary=summary.." · "..item.event_summary
     elseif step.cc then
       local start=r.TimeMap2_timeToQN(proj,before.start_ms/1000)
@@ -471,20 +649,36 @@ local function planInsert(spec)
     detail="插入 Media/"..item.file.." [SHA-256 "..item.sha256.."]"
   else
     local options
-    body,options=midiOptions(body,step,item,tonumber(body:match("^%d+,(%d+),")) or 0)
-    local tick,len,hex,data=body:match("^(%d+),(%d+),(%x+),(.+)$")
-    local insert
-    if not tick then tick,len,insert,hex,data=body:match("^(%d+),(%d+),pb,(%x+),(%x+),(.+)$") end
-    tick,len=tonumber(tick),tonumber(len)
-    check(tick and tick<=100000000 and len>0 and len<=100000000,"INVALID_MIDI")
-    step.name=decode(hex)
-    step.qn=tick/960
+    local tick,len,rest=body:match("^(%d+),(%d+),(.+)$")
+    if rest then
+      tick,len=tonumber(tick),tonumber(len)
+      check(tick<=100000000 and len>0 and len<=100000000,"INVALID_MIDI")
+      step.qn=tick/960
+      step.start=r.TimeMap2_QNToTime(proj,step.qn)
+      step.length=r.TimeMap2_QNToTime(proj,(tick+len)/960)-step.start
+    else
+      local start,duration
+      start,duration,rest=body:match("^ms,(%x+),(%x+),(.+)$")
+      check(rest,"INVALID_MIDI")
+      start,duration=unpackValue(start),unpackValue(duration)
+      check(start>=0 and duration>0 and start+duration<=86400000,"INVALID_ITEM_BOUNDS")
+      step.timed,step.msBounds=true,true
+      step.start,step.length=start/1000,duration/1000
+      step.qn=r.TimeMap2_timeToQN(proj,step.start)
+      len=(r.TimeMap2_timeToQN(proj,step.start+step.length)-step.qn)*960
+      check(len>0 and len<=100000000,"INVALID_MIDI")
+    end
     step.lengthTicks=len
-    step.start=r.TimeMap2_QNToTime(proj,step.qn)
-    step.length=r.TimeMap2_QNToTime(proj,(tick+len)/960)-step.start
-    step.notes=parseNotes(data,len)
+    rest,options=midiOptions(rest,step,item,len)
+    local hex,data=rest:match("^(%x+),(.+)$")
+    local insert
+    if not hex then insert,hex,data=rest:match("^pb,(%x+),(%x+),(.+)$") end
+    check(hex,"INVALID_MIDI")
+    step.name=decode(hex)
+    step.notes=parseNotes(data,step)
     item.op,item.name,item.note_count="item.insert_midi",step.name,#step.notes
     detail=string.format("插入 MIDI %s · %d 音符",encode(step.name),#step.notes)..options
+    if step.timed then detail=detail.." · 新片段按源精度核对音符起止" end
     if insert then
       step.bends=noteIO.bendPoints(insert,len)
       ccCount=ccCount+#step.bends

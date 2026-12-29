@@ -116,18 +116,17 @@ local function appendFx(t,step)
           fx_ref=step.dst.actual.."_fx_"..step.guid:gsub("[{}%-]","")}
 end
 local function fillMidi(take,step)
-  local function ppq(tick) return r.MIDI_GetPPQPosFromProjQN(take,step.qn+tick/960) end
-  -- One packed write, including the item's original end marker. Preserve
-  -- controllers, text, sysex and their relative order when replacing notes.
-  local raw=step.raw or noteIO.read(take)
-  local span=step.lengthTicks or step.before.length_ticks
+  -- A replacement must use the exact destination prepared for this
+  -- write. Only a newly created source first becomes available here.
+  local raw,packet=step.raw,step.expected
   if step.creating then
+    raw=noteIO.read(take)
     -- A newly returned source must still contain only its own end marker.
     -- Never treat another writer's initial notes as replaceable input.
     check(#raw==12,"ITEM_CHANGED")
     local ticks,flags,msg=string.unpack("i4Bs4",raw)
     check(ticks>0 and flags==0 and msg==string.char(176,123,0),"ITEM_CHANGED")
-    local endPos=ppq(span)
+    local endPos=r.MIDI_GetPPQPosFromProjQN(take,step.qn+step.lengthTicks/960)
     if math.abs(ticks-endPos)>.50001 then
       -- REAPER can make a sixteenth-note source for a shorter visible
       -- item. Require both the measured source length and its own PPQ map.
@@ -136,55 +135,14 @@ local function fillMidi(take,step)
         math.abs(ticks-r.MIDI_GetPPQPosFromProjQN(take,step.qn+length))<1e-5,"ITEM_CHANGED")
     end
     step.expected=raw
+    packet=midiPacket(take,step,raw)
   end
-  local events,expectedNotes={},{}
-  local function push(time,rank,flags,msg)
-    events[#events+1]={time,rank,flags,msg,#events}
-  end
-  local at,pos,tail=0,1
-  while pos<=#raw do
-    local delta,flags,msg
-    delta,flags,msg,pos=string.unpack("i4Bs4",raw,pos)
-    at=at+delta
-    if pos>#raw and msg==string.char(176,123,0) then tail=at end
-    local typ=(msg:byte() or 0)>>4
-    if typ~=8 and typ~=9 then push(at,1,flags,msg) end
-  end
-  if step.bends then
-    -- The new take supplies the PPQ map. Build one complete, ordered
-    -- image, so a successful return cannot hide coalesced or moved points.
-    local function point(tick,rank,flags,msg)
-      local pos=noteIO.exact(take,step.qn+tick/960)
-      check(pos>=0 and tail and pos<tail,"MIDI_RESOLUTION")
-      push(pos,rank,flags,msg)
-    end
-    for _,cc in ipairs(step.cc or {}) do
-      point(cc.tick,-2,0,string.char(175+cc.channel,cc.controller,cc.value))
-    end
-    for _,bend in ipairs(step.bends) do point(bend.at,-1,bend.flags,bend.msg) end
-  end
+  check(packet and raw,"PLAN_CHANGED")
+  local expectedNotes={}
   for _,n in ipairs(step.notes) do
-    local finish=ppq(n.finish)
-    local a,b=math.floor(ppq(n.pos)+.5),math.floor(finish+.5)
-    -- At a half-tick the two equivalent QN expressions can round in
-    -- opposite directions. Use the source's own integer boundary.
-    if tail and n.finish==span and math.abs(tail-finish)<=.50001 then b=tail end
-    check(a>=0 and b>a and (not tail or b<=tail),"MIDI_RESOLUTION")
-    push(a,2,0,string.char(0x90+n.ch,n.pitch,n.vel))
-    push(b,0,0,string.char(0x80+n.ch,n.pitch,0))
-    expectedNotes[table.concat({a,b,n.ch,n.pitch,n.vel},",")]=true
+    expectedNotes[table.concat({n.a,n.b,n.ch,n.pitch,n.vel},",")]=true
   end
-  table.sort(events,function(x,y)
-    if x[1]~=y[1] then return x[1]<y[1] end
-    if x[2]~=y[2] then return x[2]<y[2] end
-    return x[5]<y[5]
-  end)
-  at=0
-  for i,event in ipairs(events) do
-    events[i]=string.pack("i4Bs4",event[1]-at,event[3],event[4])
-    at=event[1]
-  end
-  local packet=table.concat(events)
+  check(noteIO.read(take)==raw,"ITEM_CHANGED")
   step.rawWritten=r.MIDI_SetAllEvts(take,packet)
   check(step.rawWritten,"MIDI_INSERT_FAILED")
   step.expected=packet
@@ -193,7 +151,8 @@ local function fillMidi(take,step)
   check(ok and count==#step.notes,"MIDI_READBACK_FAILED")
   for i=0,count-1 do
     local found,selected,mute,a,b,ch,p,v=r.MIDI_GetNote(take,i)
-    check(found and not selected and not mute,"MIDI_READBACK_FAILED")
+    check(found and selected==false and mute==false and math.tointeger(a) and math.tointeger(b)
+      and math.tointeger(ch) and math.tointeger(p) and math.tointeger(v),"MIDI_READBACK_FAILED")
     local key=string.format("%d,%d,%d,%d,%d",a,b,ch,p,v)
     check(expectedNotes[key],"MIDI_READBACK_FAILED")
     expectedNotes[key]=nil
@@ -440,6 +399,7 @@ end
 local function insertClip(t,step)
   local count=r.CountTrackMediaItems(t)
   if step.notes then
+    if step.checkProject then step.checkProject() end
     uncertain=true
     step.item=r.CreateNewMIDIItemInProj(t,step.start,step.start+step.length,false)
   else
@@ -500,7 +460,8 @@ local function insertClip(t,step)
   return {op="item.insert_midi",track_ref=step.dst.actual,
           item_ref=itemRef(it),item_version=itemVersion(it),name=name,start_seconds=step.start,length_seconds=step.length,
           note_count=step.notes and #step.notes,transpose_semitones=step.pitch,cc_changes=step.cc and #step.cc,
-          bends_inserted=step.bends and #step.bends,event_summary=step.counts and step.counts.event_summary}
+          bends_inserted=step.bends and #step.bends,event_summary=step.counts and step.counts.event_summary,
+          timing_example=step.example}
 end
 function audioEdit.check(step,bounds)
   local it,take,audio=step.it,step.take,step.audio

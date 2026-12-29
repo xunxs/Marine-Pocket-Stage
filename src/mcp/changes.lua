@@ -75,7 +75,7 @@ local satisfiedEnvelopes={}
 for i=first,#a do
   if a[i]:match("^[aA],") then envelopeBatch=true end
   local event=a[i]:match("^e,[%w_]+,%x+,(%a+),")
-  if native and scope and event=="notes" then noteImage=5381 end
+  if native and scope and (event=="notes" or a[i]:match("^E,")) then noteImage=5381 end
   if event=="notes" or event=="bend" or a[i]:match("^[ME],") then eventBatch=true end
 end
 local objects,byTrack,known={},{},{}
@@ -1221,7 +1221,7 @@ for k=first,#a do
   local uid,up,ud=spec:match("^u,([%w_]+),([%w_]+),(%x+)$")
   local gid,gain=spec:match("^[gG],([%w_]+),([%x,]+)$")
   if native then
-    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,m%x+,"),
+    check(gid or fid or uid or bid or nid or spec:match("^e,[%w_]+,%x+,notes,m%x+,") or spec:match("^E,"),
       "UNSUPPORTED_RENDER_OPERATION")
   elseif scope and scope.render then check(nid or (gid and gains<4),"RENDER_REQUIRES_GAINS") end
   if spec:match("^d,") then

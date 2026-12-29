@@ -92,6 +92,16 @@ def ref(name):
 NOTE_FIELDS = {k: {"type": "integer", "minimum": lo, "maximum": hi} for k, lo, hi in
                (("tick", 0, 99999999), ("duration", 1, 100000000), ("pitch", 0, 127), ("velocity", 1, 127))}
 NOTE_CHANNEL = {"type": "integer", "minimum": 1, "maximum": 16}
+MIDI_MS = {"start_ms": {**START, "type": "number"},
+           "duration_ms": {"type": "number", "exclusiveMinimum": 0, "maximum": START["maximum"]}}
+NOTE_AUDITIONS = ("item.edit_notes", "item.replace_midi")
+
+
+def midi_timing(start, length):
+    return [{"required": [start, length], "not": {"anyOf": exclusive(*MIDI_MS)}},
+            {"required": list(MIDI_MS), "not": {"anyOf": exclusive(start, length)}}]
+
+
 NOTE_SHIFT = {"type": "number", "minimum": -START["maximum"], "maximum": START["maximum"]}
 NOTE_DELTA = {"type": "integer", "minimum": -126, "maximum": 126}
 NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"const": True},
@@ -135,8 +145,11 @@ DEFS = {
     "ms": START,
     "stem": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$",
              "description": "New local basename without extension. No overwrite."},
-    "notes": {**array(fields(NOTE_FIELDS, {**NOTE_FIELDS, "channel": {**NOTE_CHANNEL, "default": 1}}), MAX_NOTES),
-              "description": "Default channel 1. No overlapping notes of equal pitch on the same channel."},
+    "notes": {**array(fields(["pitch", "velocity"], {**NOTE_FIELDS, **MIDI_MS,
+                        "channel": {**NOTE_CHANNEL, "default": 1}}, oneOf=midi_timing("tick", "duration")), MAX_NOTES),
+              "description": "Each note uses tick + duration (960 ticks/quarter) or start_ms + duration_ms "
+                             "(project ms relative to the item). Both ms endpoints round to the nearest source "
+                             "pulse, ties later. Default channel 1. No overlapping equal pitches on one channel."},
     "note_edits": array(NOTE_EDIT, MAX_NOTES),
     "bend_edits": array({"anyOf": [fields(BEND_INSERT, BEND_INSERT), fields(["bend_ref", "value14"], {
         "bend_ref": {"type": "string", "pattern": "^b[a-f0-9]{16}_[a-f0-9]{34}$", "maxLength": 52},
@@ -322,10 +335,12 @@ OPERATIONS = {
                  "description": "Whole WAV relative to the saved project's Media folder, e.g. 鼓组/Kit A/Kick 01.wav. "
                                 "Up to 8 subfolders, 80 characters per folder or stem, 256 UTF-8 bytes total. "
                                 "Use / or backslash. Check verified.file and sha256."}}),
-    "item.insert_midi": operation({"track_ref": ref("target"), "name": NAME, "start_tick": TICK,
-        "length_ticks": {**TICK, "minimum": 1}, "notes": ref("notes")},
-        {**MIDI_OPTIONS, "cc": {**ref("cc"), "items": {"properties": {"value": {"type": "integer"}}}},
-         "pitch_bend": ref("pitch_bend")}),
+    "item.insert_midi": operation({"track_ref": ref("target"), "name": NAME, "notes": ref("notes")},
+        {"start_tick": TICK, "length_ticks": {**TICK, "minimum": 1}, **MIDI_MS, **MIDI_OPTIONS,
+         "cc": {**ref("cc"), "items": {"properties": {"value": {"type": "integer"}}}},
+         "pitch_bend": ref("pitch_bend")}, oneOf=midi_timing("start_tick", "length_ticks"),
+        description="Place the item using project start_tick + length_ticks or start_ms + duration_ms. "
+                    "Notes use item-relative times. CC and bends keep item-relative ticks."),
     "item.edit": operation(ITEM_ID, {**MIDI_OPTIONS, **AUDIO_OPTIONS, "name": NAME, "start_ms": ref("ms"),
         "length_ms": {**START, "minimum": 1, "description": "Trim right, never extend."},
         "gain_db": {"type": "number", "minimum": -96, "maximum": 12}, "muted": {"type": "boolean"}},
@@ -334,7 +349,9 @@ OPERATIONS = {
                     "source_offset_ms + length_ms * play_rate must fit source_length_ms. start_ms and manual fades "
                     "use project ms. Fades retain shape, must fit together, 0 clears. Omitted fields stay unchanged."),
     "item.replace_midi": operation({**ITEM_ID, "notes": ref("notes")},
-        description="Replace all notes across all channels. New notes are unselected and unmuted. Keep CC."),
+        description="Replace all notes across all channels, including ambiguous originals, with an explicit list. "
+                    "New notes are unselected and unmuted. Keep CC. Add positioned scope.render to hear "
+                    "the full replacement in a copy before deciding whether to write."),
     "item.edit_notes": operation({**ITEM_ID, "note_snapshot": {"type": "string", "maxLength": 17,
         "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("note_edits")},
         description="One snapshot from view=selected_notes or notes with note_refs=true. Update or remove by note_ref. "
@@ -379,7 +396,7 @@ def definition(name):
     elif name == "scope":
         body = {**SCOPE, "description": "For operations=[] use compare_only, max_rounds=0 and render with "
                 "start_ms, duration_ms and position. " + TAP_HELP + " Alternatively preview listen alone. "
-                "With item.edit_notes use a positioned render. Defaults: compare_only, 120 seconds, 1 round. "
+                "With item.edit_notes or item.replace_midi use a positioned render. Defaults: compare_only, 120 seconds, 1 round. "
                 "Fixed edits render round 1 automatically. Select 0 to keep original. Only apply_selected can write."}
     else:
         body = {"type": "object", **OPERATIONS[name]}
@@ -536,7 +553,7 @@ TOOLS = [
          "Sends default to audio only, post_fader_post_pan; channel expansion needs opt-in. "
          "For track.set_gain measure that track post_fader or master. post_fx taps BEFORE its fader. "
          "track.set_gain accepts one of target_db (fixed level), delta_db (relative change), delta_db_range (trial slot). "
-         "Ranges need scope. With item.edit_notes, add positioned scope.render to audition first. "
+         "Ranges need scope. With item.edit_notes or item.replace_midi add positioned scope.render to audition first. "
          "Fixed comparisons render automatically. Only apply_selected can write a comparison. "
          "scope.render without position sums dry gains. Use master or track_ref with post_fx/post_fader "
          "for real audio. For one clip provide listen instead of operations and scope. "
@@ -545,7 +562,7 @@ TOOLS = [
              **PLAN_FIELDS, "scope": SCOPE, "listen": LISTEN,
              "operations": array({"type": "object", "anyOf": list(OPERATIONS.values())}, RENAMES, 0),
          }, ["project_ref"], **PLAN_FORM, **{"$defs": DEFS,
-             "if": {"properties": {"operations": {"contains": {"properties": {"op": {"const": "item.edit_notes"}}}}}},
+             "if": {"properties": {"operations": {"contains": {"properties": {"op": {"enum": list(NOTE_AUDITIONS)}}}}}},
              "else": {"properties": {"scope": {"required": SCOPE_FIELDS}}}}),
 ]
 
@@ -556,7 +573,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values require continuous controls. Use display text for named options. "
     "replace_midi replaces all notes, edit_notes patches (shift_ms, velocity_delta). "
-    "Add positioned scope.render to hear note edits first. Fixed edits auto-render, compare only by default. "
+    "Add positioned scope.render to hear note edits or item.replace_midi first. Fixed edits auto-render, compare only by default. "
     "Edit a bend by ref or insert one. Its 14-bit value does not specify pitch. "
     "Ranges need scope. Use listen alone for one clip. listen.recipient=metrics_only returns levels and closes. "
     "WAV requires recipient=mcp_client and approval. "
@@ -1045,6 +1062,16 @@ def bend_data(points, unit):
 
 
 def note_data(notes):
+    if any("start_ms" in n for n in notes):
+        # One tag per row lets a list mix both units. Preserve binary64 ms
+        # through the bridge, including either side of a half-pulse boundary.
+        data = bytearray()
+        for n in notes:
+            ms = "start_ms" in n
+            keys = MIDI_MS if ms else ("tick", "duration")
+            data.extend(struct.pack(">ddBBB", *(n[k] for k in keys), int(n["pitch"]), int(n["velocity"]),
+                                    int(n.get("channel", 1)) | (128 if ms else 0)))
+        return "nm," + data.hex()
     # Keep the original records for channel 1. The separate non-hex token
     # makes older Actions reject even ten extended records (a multiple of 20 hex digits).
     extended = any(n.get("channel", 1) != 1 for n in notes)
@@ -1161,7 +1188,7 @@ def preview(bridge, ref, args):
     if "scope" in args:
         q = args["scope"]
         w = q.get("render", {})
-        if any(step["op"] == "item.edit_notes" for step in args["operations"]):
+        if any(step["op"] in NOTE_AUDITIONS for step in args["operations"]):
             if "position" not in w or q.get("max_rounds") == 0:
                 return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                         "path": ["scope", "render", "position"] if "position" not in w else ["scope", "max_rounds"],
@@ -1284,7 +1311,9 @@ def preview(bridge, ref, args):
                 # A separate non-hex token forces older Actions to reject the
                 # whole clip, including with a trailing CC/transpose extension.
                 extra = "pb," + bend_data(op["pitch_bend"], "tick") + "," if "pitch_bend" in op else ""
-                parts.append(f"M,{op['track_ref']},{int(op['start_tick'])},{int(op['length_ticks'])},"
+                bounds = ("ms," + packed([op["start_ms"], op["duration_ms"]]) if "start_ms" in op else
+                          f"{int(op['start_tick'])},{int(op['length_ticks'])}")
+                parts.append(f"M,{op['track_ref']},{bounds},"
                              f"{extra}{name_arg(op['name'])},{notes}" + midi_fields(op))
         elif op["op"] == "item.edit_pitch_bend":
             snapshot = op["bend_snapshot"]
@@ -1770,7 +1799,7 @@ _VERIFIED_KEYS = {
     "cc_count", "cc_changes", "field", "undo_label", "length_ms", "muted",
     *AUDIO_OPTIONS, "preserve_pitch", "source_length_ms",
     "notes_inserted", "notes_removed", "notes_updated", "bends_updated", "bends_inserted", "event_summary",
-    "relative_edits", "relative_example",
+    "relative_edits", "relative_example", "timing_example",
     "start_seconds", "length_seconds", "transpose_semitones", "active",
     "tempo_version", "updated", "total", "tempo_bpm", "numerator", "denominator"
 }
@@ -2320,6 +2349,12 @@ def _argument_error(name, args, err):
                 reason = "Missing stem"
             else:
                 reason = "Use a single stem or targets. With targets, put stem, position and any track_ref inside each target."
+        elif path[-2:-1] == ["notes"] or isinstance(value, dict) and value.get("op") == "item.insert_midi":
+            ticks = ("tick", "duration") if path[-2:-1] == ["notes"] else ("start_tick", "length_ticks")
+            reason = f"Use exactly one complete pair: {ticks[0]} + {ticks[1]} or start_ms + duration_ms."
+            ms = [k for k in MIDI_MS if k in value]
+            present = [k for k in ticks if k in value]
+            path.append(ms[0] if ms and present else next(k for k in (MIDI_MS if ms else ticks) if k not in value))
         elif path[-2:-1] == ["edits"]:
             if "shift_ms_range" in value and {"insert", "remove", "tick", "shift_ms"} & value.keys():
                 reason = "Use shift_ms_range alone for onset trials on an existing note."
@@ -2353,7 +2388,7 @@ def _argument_error(name, args, err):
         reason += ". " + TAP_HELP
     if name == PREVIEW and path == ["scope"] and err.validator == "anyOf":
         operations = args.get("operations")
-        if isinstance(operations, list) and any(isinstance(op, dict) and op.get("op") == "item.edit_notes"
+        if isinstance(operations, list) and any(isinstance(op, dict) and op.get("op") in NOTE_AUDITIONS
                                                 for op in operations):
             path += ["render", "position"]
             reason = "To hear a note edit first, set scope.render with start_ms, duration_ms and position. " + TAP_HELP
@@ -2401,9 +2436,13 @@ def _preview_guidance(data, args):
     """Only give repair hints for a known refusal. A preview has no execution key."""
     path = data.get("path") or []
     if data["error"] in ("MIDI_RESOLUTION", "INVALID_NOTE"):
-        index = data.get("operation_index")
+        index = data.get("operation_index", 1 if len(args.get("operations", ())) == 1 else None)
         if isinstance(index, int) and 1 <= index <= len(args.get("operations", ())):
             op = args["operations"][index-1]
+            if op.get("op") in ("item.insert_midi", "item.replace_midi"):
+                return {**data, "next_step": "Check item-relative start and end times. Both must fit the item "
+                        "and round to distinct source pulses. Use a complete pair per note: tick + duration "
+                        "or start_ms + duration_ms."}
             if op.get("op") == "item.edit_notes" and any("shift_ms" in edit or "shift_ms_range" in edit for edit in op["edits"]):
                 hint = ("Check the source PPQ grid. A nonzero shift_ms must move at least one source pulse. "
                         "Explicit tick and duration must be exactly representable." if data["error"] == "MIDI_RESOLUTION"
