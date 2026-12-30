@@ -2,7 +2,7 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0-preview.10 · MARINE MCP 1.3.0-preview.9**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.2.0-preview.11 · MARINE MCP 1.3.0-preview.10**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -19,7 +19,7 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 **先听 B，保留 A**　Windows 掌机正在试听 B 时，MCP 可以[分别取工程原声和当前候选](docs/mcp-primitives.md#掌机正在比较-a-和-b)。确认后可带着临时对齐和 MATCH 补偿试听或导出 B，原片段保持不变。机架临时独听和临时循环也有了交付保护。
 
-**先听再改**　在 Windows 的钢琴卷帘里选中几个音符，试试说“这几下稍微提前、轻一点，保留强弱，再让我听听”。[每轮都从原版开始](docs/mcp-primitives.md#先试听音符编辑)，可以整组调整，也可以单独照顾某一颗。在掌机顶部的 **MCP** 菜单里[回听原版和任意已完成轮次](docs/mcp-primitives.md#按轮试听)，再决定要不要写回。想在空白处加一段 MIDI，或换掉整段音符，也能先听。默认保留原版。只想知道电平，可以[只取指标](docs/mcp-primitives.md#单次试听)，测完自动结束。
+**先听再改**　在 Windows 的钢琴卷帘里选中几个音符，试试说“这几下稍微提前、轻一点，保留强弱，再让我听听”。[每轮都从原版开始](docs/mcp-primitives.md#先试听音符编辑)，可以整组调整，也可以单独照顾某一颗。在掌机顶部的 **MCP** 菜单里[回听原版和任意已完成轮次](docs/mcp-primitives.md#按轮试听)，也可以点“试听偏好”告诉模型更喜欢哪版。是否写回另行决定。想在空白处加一段 MIDI，或换掉整段音符，也能先听。默认保留原版。只想知道电平，可以[只取指标](docs/mcp-primitives.md#单次试听)，测完自动结束。
 
 **在时间线上指给它听**　在 REAPER 里选中一个区域，说“听听这里，前后各多听半秒”。[区域和标记](docs/mcp-primitives.md#时间线批注和区域试听)保留你写的原话。要看编排窗口选中的 MIDI 片段，也可以直接读音符，无需打开钢琴卷帘。试听与修改仍需授权。
 
@@ -73,7 +73,7 @@ MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高�
 
 > 请按这个目录里的 AGENTS.md 接入 MARINE，保留已有配置，再只读查询当前工程的速度、拍号和轨道数。
 
-**指给对方看**　Windows 配套掌机连上 READ 后，在 TRACKS 的轨名、FX RACK 的插件或 ROUTING 的发送行上按中键，也可按住 Alt 单击。试着问“我指的这条线，声音送到哪里了？” 模型也能指回来。顶栏 MCP 键亮起提示时，右击查看、忽略或撤回自己的指认。选轨和 PIN 保持原样。[哪些位置能指](docs/mcp-primitives.md#掌机双向指认)
+**指给对方看**　Windows 掌机连上 READ 后，播放到在意的地方，中键点一下时间数字，停下再问“刚才这几下怎么了？” 想比较两处，先中键指一处，右击 MCP 设为参考，再指目标。模型也能把两处一起指回来。选轨和 PIN 保持原样。[怎么指、怎么撤回](docs/mcp-primitives.md#掌机双向指认)
 
 需要修改时切到 **ASK**，重连客户端，先预览再确认。**收起掌机后授权仍然有效**。要断开并取消待确认或运行中的任务，请在 MCP 菜单选 **OFF**。云端客户端可能转发工程信息，请先确认允许共享的范围。[安装与授权](docs/mcp.md) · [操作范围](docs/mcp-primitives.md) · [English](docs/mcp.en.md)
 

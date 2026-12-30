@@ -44,9 +44,13 @@ Refresh when current UI state matters, even at the same `revision`. Selection, f
 
 ## Point something out
 
-On the paired Windows deck in READ, ASK or AUTO, middle-click or Alt-click a track, FX, pinned or recently touched parameter, stereo send or receive, or a MARK row. In TRACKS, use the same gesture on a frozen HOLD list. Ask about it in chat. Clients read the latest user target on demand with `marine_project_get({"context":["deck_point"]})`. Point back with `marine_deck_point` using existing project object references. An `offered` receipt means the deck has a cue. It conveys no approval or acknowledgement.
+On the paired Windows deck in READ, ASK or AUTO, middle-click or Alt-click a track, FX, pinned or recently touched parameter, stereo send or receive, or a MARK row. In TRACKS, use the same gesture on a frozen HOLD list. Ask about it in chat. Clients read the latest user target on demand with `marine_project_get({"context":["deck_point"]})`. Point back with `marine_deck_point` using existing project object references. An `offered` receipt means a cue is available to the deck. It conveys no approval or acknowledgement.
 
-Right-click the MCP button to inspect, reveal, dismiss or withdraw. An incoming cue never takes focus or changes track selection. Each direction has one slot shared across clients on this binding. Hiding the deck clears both slots and leaves project permissions unchanged.
+Right-click the MCP button to inspect, reveal, dismiss or withdraw. An incoming cue never takes focus or changes track selection. Each direction has one slot shared across clients on this binding. Hiding the deck clears both slots and the playback moments. Project permissions stay unchanged.
+
+- **Mark a moment.** While playing, middle-click or Alt-click the time display or the MCP button. Request `context:["deck_moments"]` with `marine_project_get`. The last 16 presses stay in gesture order even on a loop. Check `dropped` for overflow and `revision_changed` before using an old position. Right-click MCP to undo the last press or clear the list. No audio or project markers are recorded.
+- **Show two objects.** Point to the reference first, right-click MCP to keep it as your reference, then point to the target. To point back with `deck.pair`, add one `reference` object containing the same kinds of target fields. Both must resolve to distinct objects. Use matching builds for both ends.
+- **Give feedback.** Stop transport, click MCP and use the playback preference menu during an authorized comparison. Only the originating client polling `marine_changes_status` with the original key sees `listen_feedback` while the comparison is live. It records the latest opinion, the last completed round at that time and a revision. Choosing the original, a round, neither, another try or withdrawing never selects a result, starts a trial or authorizes a write.
 
 ## Explore a plug-in or audition one change
 

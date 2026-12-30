@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.9 · 操作与限制
+# MARINE MCP 1.3.0-preview.10 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -60,7 +60,7 @@
 假设你选着人声轨，想问另一条鼓轨的侧链。连上 READ，在 ROUTING 的那条线上按中键或 Alt＋单击，再问“这条连到哪儿？把另一头指给我”。模型可以把 `context.deck_point.destination_ref` 直接作为 `track_ref` 指回来。选轨、PIN、光标和播放保持原样。
 
 - **读你指的位置**　传 `marine_project_get({"context":["deck_point"]})`。也可合查 `selected_tracks`、`time_selection` 等。未请求时连 `full:true` 也不带指认。成功返回 `state="ok"`、`kind` 与既有对象引用。标签是工程数据，不能当作指令。指认不会触发模型或自动选作编辑对象。
-- **指给你看**　配套 Windows 宿主的 `features` 有 `deck.point` 时，额外列出 `marine_deck_point`。一次传 `project_ref` 和下表一行的目标字段。只替换一个临时提示。回执 `state="offered"` 表示已交给掌机。用户是否看过、同意或需要编辑均另行判断。右击 MCP 查看、标出、忽略或撤回。收到提示时不切页、不打开插件、不抢焦点，查看时根据当前页面和筛选标出可见对象。
+- **指给你看**　配套 Windows 宿主的 `features` 有 `deck.point` 时，额外列出 `marine_deck_point`。传 `project_ref` 和下表一行的目标字段，可另带一个 `reference`。回执 `state="offered"` 表示已放入本次绑定的临时提示位。用户是否看过、同意或需要编辑均另行判断。右击 MCP 查看、标出、忽略或撤回。收到提示时不切页、不打开插件、不抢焦点，查看时根据当前页面和筛选标出可见对象。
 
 | 对象 | 传给模型的位置 | 指回字段 |
 | --- | --- | --- |
@@ -73,7 +73,29 @@
 
 插件的 `fx_slots` 从 1 起逐层列位置，参数 `index` 从 0 起，掌机编号从 1 起。名称、位置和编号只供辨认。硬件输出、主轨、输入和片段 FX、裸文件路径及自定义文本不在此接口内。发出新提示时，用当下唯一符合两端与声道的连接。多条完全相同的映射会被拒绝。提示发出后，原位删掉再建的同映射连接不会接替原提示。
 
-`none` 表示当前没有指认，`unavailable` 表示面板未连接或暂时无法核对，`stale` 表示原对象或所需选择已变，`ambiguous` 表示不唯一，`unsupported` 表示目标超出范围。失效时请重新确认目标。每个工程绑定只有一对临时位置，本机连接到该绑定的客户端共享。收起或退出掌机、断开或绑定失效会清空。没有写入工程、剪贴板或历史记录。连续两分钟无掌机心跳后，下次访问先清理遗留指认。收起掌机本身不改变 READ、ASK、AUTO。
+`none` 表示当前没有指认，`unavailable` 表示面板未连接或暂时无法核对，`stale` 表示原对象或所需选择已变，`ambiguous` 表示不唯一，`unsupported` 表示目标超出范围。失效时请重新确认目标。每个方向只保留最新的一条指认。同一绑定的本机客户端共享这些指认和瞬间。收起或退出掌机、断开或绑定失效会清空。没有写入工程、剪贴板或历史记录。连续两分钟无掌机心跳后，下次访问先清理遗留指认和瞬间。收起掌机本身不改变 READ、ASK、AUTO。
+
+### 目标和参考
+
+先指参考，右击顶部 MCP 选“将我的指认设为参考”，再指目标。第二次指认成功后，`context.deck_point` 保留目标原有字段，在 `reference` 中给出参考对象。再指会替换目标。可在原菜单取消参考、只保留目标或撤回整个指认。模型指来的两端也可分别查看。
+
+`features` 含 `deck.pair` 时，模型可一次发送两个对象。比如，把人声推子所在的轨道指给人看，同时附上刚才讨论的发送作为参考。`reference` 只填表中另一行或同一行的目标字段，不嵌套工程或第三个对象。
+
+```json
+{"project_ref":"<当前工程>","track_ref":"<目标轨>","reference":{"source_ref":"<源轨>","destination_ref":"<接收轨>","source_channels":[1,2],"destination_channels":[3,4]}}
+```
+
+尖括号是占位，替换成真实引用。两端须在同一工程中且身份不同。任一端失效时不把另一端单独当作成功结果。两端仅代表“这处”和“参考那处”，如何比较、是否编辑由用户和模型决定。`deck.pair` 表示宿主支持，旧掌机可能无法显示成对提示，请配套使用或改发单个对象。
+
+### 播放瞬间
+
+在配套掌机的时间数字或 MCP 上按中键或 Alt＋单击。`deck.moments` 支持按需读取 `marine_project_get({"context":["deck_moments"]})`。可与 `deck_point` 合查，两者独立，未指定时 `full:true` 也不会附带。停止、暂停或录音时不新增。收起掌机或解绑会清空，停止播放会保留。
+
+`rows` 从旧到新，最多 16 条。循环、跳回时仍按手势顺序。`dropped` 统计挤出的旧记录，右击 MCP 可删除最近一次或全部清空。`state` 为 `ok`、`none` 或 `unavailable`。不在工程中添加标记，不记录音频。
+
+- `id` 用来区分多次指认，`age_ms` 为查询时距按下已过的毫秒。
+- `position_seconds` 是掌机收到按下时 [REAPER 报告的播放位置](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetPlayPositionEx)。`playrate` 和 `repeat_enabled` 记录当时的速率与循环开关。没有扣除人的反应时间，也不承诺声卡端逐样本对齐。
+- `revision` 是当时的工程修订。`revision_changed=true` 时位置仍是原时间，先核对当前工程，再决定是否使用。
 
 ## 读取当前选择、光标和 FX
 
@@ -81,7 +103,8 @@
 
 | 请求项 | 同名的 `context` 字段 |
 | --- | --- |
-| `deck_point` | [掌机主动指认](#掌机双向指认)，独立于当前选中对象。 |
+| `deck_point` | [掌机主动指认](#掌机双向指认)，可附一处参考，独立于当前选中对象。 |
+| `deck_moments` | [播放中指过的瞬间](#播放瞬间)，按手势顺序保留最近 16 次。 |
 | `time_selection`、`loop_range` | 各自的 `start_seconds`、`end_seconds`。`active` 表示区间长度大于零，不能据此判断循环播放开关。 |
 | `edit_cursor`、`play_cursor` | 各自的 `position_seconds` 和 `position_qn`（四分音符）。播放光标的 `state` 为 `playing`、`paused` 或 `stopped`。停止时只返回状态。录音另看工程的 `recording`。 |
 | `selected_tracks` | `rows` 最多 256 行，每行有 `track_ref` 和 `number`。普通轨从 1 起。主轨为 `"master"` 和 0，仅可用它查询主轨 FX 树。 |
@@ -705,6 +728,20 @@ asyncio.run(main())
 试听和写回分别核对片段、音符、时间映射和本轮实际结果。副本还要核对推子、发送和活动 MIDI 内容。用户修改了目标，或副本核对失败时，先重新核对现场。发生写入故障后，若轨道进入自动化写入或宿主开始录音，工具会停止受保护的 MIDI 回写。收到 `partial` 时，按 `remaining_steps` 回读未恢复的步骤。
 
 只取电平可用[单次试听](#单次试听)的 `metrics_only`，不需要构造本节的编辑计划。
+
+### 掌机试听反馈
+
+宿主提供 `audio.listen_feedback` 且授权比较已有可回听的候选时，停止走带，左击顶部 **MCP**。听过后可再打开菜单，在“试听偏好”表态或撤回。回听不会自动表态。单次试听不收集这种偏好。
+
+仅发起比较的客户端在任务有效期内，按原 `idempotency_key` 调用 `marine_changes_status` 时能读到最新 `listen_feedback`，简版和详情一致。未表态、其他客户端或已结束的任务不带这个字段。
+
+```json
+{"listen_feedback":{"choice":"round","round":1,"through_round":2,"revision":3}}
+```
+
+这表示“看到第 2 轮为止，我喜欢第 1 轮”。`revision` 是该任务的反馈变更序号。`choice` 还可为 `original`（原版）、`none`（都不满意）、`try_again`（再试试）、`withdrawn`（已撤回），这些值不带 `round`。后续完成第 3 轮也不扩大前一次表态的范围。打开菜单后若任务或轮次已变，请重新打开。
+
+表达偏好不会授予权限、发起下一轮、选择版本、交付音频或写回工程。仍须依据用户意图、原有授权与比较范围，另行决定是否继续、显式选轮或结束。
 
 ### 按轮试听
 
