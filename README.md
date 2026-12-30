@@ -2,7 +2,7 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0-preview.9 · MARINE MCP 1.3.0-preview.8**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.2.0-preview.10 · MARINE MCP 1.3.0-preview.9**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -72,6 +72,8 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高版本（推荐 3.12）。首次设置时，联网运行全家桶根目录的 `Setup_MCP.cmd`，等到显示 **Ready**。切到目标工程，在掌机顶栏选 **MCP OFF → READ**，把解压目录和这句话交给本地客户端。
 
 > 请按这个目录里的 AGENTS.md 接入 MARINE，保留已有配置，再只读查询当前工程的速度、拍号和轨道数。
+
+**指给对方看**　Windows 配套掌机连上 READ 后，在 TRACKS 的轨名、FX RACK 的插件或 ROUTING 的发送行上按中键，也可按住 Alt 单击。试着问“我指的这条线，声音送到哪里了？” 模型也能指回来。顶栏 MCP 键亮起提示时，右击查看、忽略或撤回自己的指认。选轨和 PIN 保持原样。[哪些位置能指](docs/mcp-primitives.md#掌机双向指认)
 
 需要修改时切到 **ASK**，重连客户端，先预览再确认。**收起掌机后授权仍然有效**。要断开并取消待确认或运行中的任务，请在 MCP 菜单选 **OFF**。云端客户端可能转发工程信息，请先确认允许共享的范围。[安装与授权](docs/mcp.md) · [操作范围](docs/mcp-primitives.md) · [English](docs/mcp.en.md)
 

@@ -42,6 +42,12 @@ With `project.context` in the full project reply’s `features`, try `marine_pro
 
 Refresh when current UI state matters, even at the same `revision`. Selection, focus and parameter touches grant no permissions. Edits still require explicit targets.
 
+## Point something out
+
+On the paired Windows deck in READ, ASK or AUTO, middle-click or Alt-click a track, FX, pinned or recently touched parameter, stereo send or receive, or a MARK row. In TRACKS, use the same gesture on a frozen HOLD list. Ask about it in chat. Clients read the latest user target on demand with `marine_project_get({"context":["deck_point"]})`. Point back with `marine_deck_point` using existing project object references. An `offered` receipt means the deck has a cue. It conveys no approval or acknowledgement.
+
+Right-click the MCP button to inspect, reveal, dismiss or withdraw. An incoming cue never takes focus or changes track selection. Each direction has one slot shared across clients on this binding. Hiding the deck clears both slots and leaves project permissions unchanged.
+
 ## Explore a plug-in or audition one change
 
 With `project_ref` and `fx_ref`, `marine_fx_list` accepts `names_only=true` for names and indices, or a literal `search` with either view. Pages default to 32 entries. The limit is 512 for names and 64 for details. In details, `display_at=[0,0.5,1]` asks the plug-in how those positions would read without moving the control. Up to eight distinct positions are allowed. A missing display is marked `unavailable`. Parameter names alone cannot establish MIDI CC mappings.

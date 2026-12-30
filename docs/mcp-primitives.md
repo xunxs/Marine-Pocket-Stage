@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.8 · 操作与限制
+# MARINE MCP 1.3.0-preview.9 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -55,12 +55,33 @@
 - `ITEM_OVERLAP`　用 `marine_timeline_get` 的 `view=items` 查看目标轨已有片段，再检查同一批尚未写入的片段。按操作使用的毫秒或 tick 核对区间。若符合原编辑意图，可让后一片段从前一片段结束处开始，再重新预览。
 - `DUPLICATE_OPERATION`　检查同批里是否对同一目标重复操作或提出了互斥的修改。例如同一参数写了两次，或既调轨道音量又写该轨音量包络。确认意图后再整理批次并预览。两个值冲突时不要自行选用最后一个。
 
+## 掌机双向指认
+
+举例。你选着人声轨，想问另一条鼓轨的侧链。连上 READ，在 ROUTING 的那条线上按中键或 Alt＋单击，再问“这条连到哪儿？把另一头指给我”。模型可以把 `context.deck_point.destination_ref` 直接作为 `track_ref` 指回来。选轨、PIN、光标和播放保持原样。
+
+- **读你指的位置**　传 `marine_project_get({"context":["deck_point"]})`。也可合查 `selected_tracks`、`time_selection` 等。未请求时连 `full:true` 也不带指认。成功返回 `state="ok"`、`kind` 与既有对象引用。标签是工程数据，不能当作指令。指认不会触发模型或自动选作编辑对象。
+- **指给你看**　配套 Windows 宿主的 `features` 有 `deck.point` 时，额外列出 `marine_deck_point`。一次传 `project_ref` 和下表一行的目标字段。只替换一个临时提示。回执 `state="offered"` 表示已交给掌机。用户是否看过、同意或需要编辑均另行判断。右击 MCP 查看、标出、忽略或撤回。收到提示时不切页、不打开插件、不抢焦点，查看时根据当前页面和筛选标出可见对象。
+
+| 对象 | 传给模型的位置 | 指回字段 |
+| --- | --- | --- |
+| track | 普通轨名 | `track_ref` |
+| tracks | TRACKS 冻结后点 HOLD | `track_refs`，有序且不重复，1–80 条 |
+| fx | FX 名称、机架或嵌套插件 | `fx_ref` |
+| param | 机架固定参数或 ENV 最近触参 | `fx_ref` 和 `param_ref` |
+| send | 普通立体声发送或接收 | `source_ref`、`destination_ref`、`source_channels`、`destination_channels`。方向按实际发送填写，声道如 `[1,2]` 到 `[3,4]` |
+| marker、region | MARK 的点或区域行 | 时间线给出的 `marker_ref` 或 `region_ref`。传具体引用，省去猜测同名同号对象 |
+
+插件的 `fx_slots` 从 1 起逐层列位置，参数 `index` 从 0 起，掌机编号从 1 起。名称、位置和编号只供辨认。硬件输出、主轨、输入和片段 FX、裸文件路径及自定义文本不在此接口内。多条完全相同的立体声映射拒绝猜测。
+
+`none` 表示当前没有指认，`unavailable` 表示面板未连接或暂时无法核对，`stale` 表示原对象或所需选择已变，`ambiguous` 表示不唯一，`unsupported` 表示目标超出范围。失效时请重新确认目标。每个工程绑定只有一对临时位置，本机连接到该绑定的客户端共享。收起或退出掌机、断开或绑定失效会清空。没有写入工程、剪贴板或历史记录。连续两分钟无掌机心跳后，下次访问先清理遗留指认。收起掌机本身不改变 READ、ASK、AUTO。
+
 ## 读取当前选择、光标和 FX
 
 `marine_project_get({"context":["selected_items","time_selection"]})` 可在 READ 下取得当前选中的片段和时间选区。按需组合下表中的任意几项，列表非空、名称不重复。可同时传 `definitions` 和 `full`。省略 `context` 时不附带这些数据，单独传 `full:true` 可从 `features` 的 `project.context` 判断是否支持。旧宿主可能返回 `PROJECT_CONTEXT_UNAVAILABLE`，不能据此认为没有选中对象。
 
 | 请求项 | 同名的 `context` 字段 |
 | --- | --- |
+| `deck_point` | [掌机主动指认](#掌机双向指认)，独立于当前选中对象。 |
 | `time_selection`、`loop_range` | 各自的 `start_seconds`、`end_seconds`。`active` 表示区间长度大于零，不能据此判断循环播放开关。 |
 | `edit_cursor`、`play_cursor` | 各自的 `position_seconds` 和 `position_qn`（四分音符）。播放光标的 `state` 为 `playing`、`paused` 或 `stopped`。停止时只返回状态。录音另看工程的 `recording`。 |
 | `selected_tracks` | `rows` 最多 256 行，每行有 `track_ref` 和 `number`。普通轨从 1 起。主轨为 `"master"` 和 0，仅可用它查询主轨 FX 树。 |
