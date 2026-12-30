@@ -228,6 +228,7 @@ static void serve(){
         DisconnectNamedPipe(pipeHandle);
     }
 }
+namespace point { static void expire(); }
 // Opening a replacement in the same tab can reuse its ReaProject pointer.
 struct ProjectConfig {
     bool (*process)(const char*,void*,bool,ProjectConfig*);
@@ -238,10 +239,11 @@ struct ProjectConfig {
 static ProjectConfig observer={
     [](const char*,void*,bool,ProjectConfig*){return false;},
     [](void*,bool,ProjectConfig*){},
-    [](bool undo,ProjectConfig*){if(!undo)stale=true;},nullptr
+    [](bool undo,ProjectConfig*){if(!undo){stale=true;point::expire();}},nullptr
 };
 static bool current(){
     if(!bound || project(-1,nullptr,0)!=bound)stale=true;
+    point::expire();
     return !stale;
 }
 static bool enabled(){return stopEvent!=nullptr;}
@@ -311,6 +313,7 @@ static bool measureLive(uint64_t id){
 #include "audio_win.inc"
 #include "param_page_win.inc"
 #include "sample_win.inc"
+#include "point_win.inc"
 
 static std::string invokeLua(const std::string &command,bool verifyStems=false){
     if(!current())return "{\"error\":\"PROJECT_CHANGED\"}";
@@ -375,6 +378,7 @@ static void dispatch(uint64_t id){
     }
     if(!current()){clearMeasurement();finish(id,"{\"error\":\"PROJECT_CHANGED\"}");return;}
     executing=true;
+    point::Request request(id,cmd);
     auto res=stopAt ? measure(id,cmd,caller,stopAt) : handle(cmd,caller);
     executing=false;
     if(measurement.id){
@@ -403,6 +407,7 @@ static void disconnect(){
         if(handle && handle!=INVALID_HANDLE_VALUE)CloseHandle(handle);
     pipeHandle=stopEvent=readyEvent=bindingLock=nullptr;
     lastClient=0;
+    point::expire();
     bound=nullptr;session.clear();secret.clear();
     question.clear();answer.clear();pending=0;
     if(dispatchWindow)DestroyWindow(dispatchWindow);
@@ -598,6 +603,8 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"APIdef_MarineRead_ParamPage",paramPageDef},
     {"API_MarineRead_Sample",(void*)sample::read},{"APIvararg_MarineRead_Sample",(void*)sample::args},
     {"APIdef_MarineRead_Sample",sample::def},
+    {"API_MarineRead_Point",(void*)point::call},{"APIvararg_MarineRead_Point",(void*)point::args},
+    {"APIdef_MarineRead_Point",point::def},
     {"API_MarineRead_InMix",(void*)inMix},{"APIvararg_MarineRead_InMix",(void*)inMixArgs},
     {"APIdef_MarineRead_InMix",inMixDef},
     {"API_MarineRead_Replay",(void*)localReplay},{"APIvararg_MarineRead_Replay",(void*)localReplayArgs},

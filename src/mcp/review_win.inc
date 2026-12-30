@@ -709,7 +709,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
     }
     // Single listens are collected by apply only. Ordinary rounds remain replayable.
     if(verb=="clip" || verb=="clipbin" || verb=="cliponce")return clip(args,caller,verb!="clip",verb=="cliponce");
-    if(verb=="measure")return invokeLua(cmd);
+    if(verb=="measure" || verb=="point")return invokeLua(cmd);
     if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
     if(verb=="batch" || verb=="audition" || verb=="measureonce"){
         // The regular Lua verifier checks the render target, window and
