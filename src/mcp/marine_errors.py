@@ -84,6 +84,7 @@ ERROR_NEXT_STEPS = {
     "UNKNOWN_ROUND": "Check the latest completed round with marine_changes_status using this comparison's key.",
     "ROUND_UNAVAILABLE": "Check that the round is complete and the same comparison is still active.",
     "LISTEN_CUE_UNAVAILABLE": "Check audio.listen_cue in project features and use matching deck and service builds.",
+    "LISTEN_CUE_TRANSPORT": "The project is playing or paused. An excerpt can be offered once the transport is stopped.",
     "LISTEN_CUE_STALE": "Check listen_cue.revision on marine_changes_status. The suggestion changed or the deck closed.",
     "NOTE_OVERLAP": "Check start times and lengths. Notes of the same pitch on one channel must not overlap.",
     "TOO_MANY_RANGES": TRIAL_COST,

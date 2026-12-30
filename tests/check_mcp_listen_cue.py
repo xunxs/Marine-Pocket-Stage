@@ -28,6 +28,7 @@ LOCAL = r"""
             std::cout<<"result \""<<point::call(cmd.c_str()+7)<<"\""<<std::endl;
             continue;
         }
+        else if(cmd=="@pause")transport=2;
         else if(cmd=="@late")remaining=1;
         else if(cmd=="@live")remaining=-1;
         else if(cmd=="@pcm"){
@@ -214,10 +215,18 @@ def exercise(host, root):
         assert q(wrong+"1 0 0 1") == {"error": "NOT_AUTHORIZED"}
     assert q("!"+wire+"1 0 0 1") == q("!"+wire+"1 withdraw") == {"error": "WRONG_CLIENT"}
     for flag, reset, error in (("@once", "@normal", "NOT_AUTHORIZED"), ("@metrics", "@normal", "NOT_AUTHORIZED"),
-                               ("@run", "@halt", "NOT_AUTHORIZED"), ("@late", "@live", "DECK_POINT_UNAVAILABLE")):
+                               ("@late", "@live", "DECK_POINT_UNAVAILABLE")):
         q(flag)
         assert q(wire+"1 0 1 2") == {"error": error}
         q(reset)
+    for flag in ("@run", "@pause"):
+        q(flag)
+        deck.step(.8)
+        assert not h.work.point.hasCue and "只听这段" not in menu()[0]
+        assert q(wire+"1 0 1 2") == {"error": "LISTEN_CUE_TRANSPORT"}
+        q("@halt")
+        deck.step(.8)
+        assert h.work.point.hasCue and "只听这段" in menu()[0]
     assert status() == frozen
     print("Baseline, exact retry, strict scope, bounds, handshake, losing the request and no sharing OK")
     stale = snapshot()
@@ -300,6 +309,25 @@ def exercise(host, root):
     menu("回听瞬间", "第 1 轮    25–99", "撤回")
     assert status()["listen_moments"]["items"] == before["listen_moments"]["items"]
     print("Separate actual-heard vs corrected ranges, feedback and global vote, mark replay and removal OK")
+
+    # A full notebook must never open a dialog that silently loses new text.
+    # A listener can still play the excerpt, edit a mark or free one slot.
+    for i in range(12):
+        assert local("respond "+h.token+" "+snapshot()+" cue", f"mark {i}") == "ok"
+    saved = status()["listen_moments"]["items"]
+    assert len(saved) == 16
+    text = menu()[0]
+    assert "只听这段" in text and "回听瞬间已满" in text
+    assert "反馈这段" not in text and "反馈刚听的片段" not in text
+    assert local("respond "+h.token+" "+snapshot()+" cue", "overflow") == "full"
+    assert status()["listen_moments"]["items"] == saved
+    for extra in reversed(saved[4:]):
+        stamp = q("@replay ").split()[0]
+        ticket = local(f"list {h.token} {stamp}").split()[0]
+        assert local(f"drop {h.token} {ticket} {extra['id']}") == "ok"
+        assert "反馈这段" in menu()[0]
+    assert status()["listen_moments"]["items"] == saved[:4]
+    print("No empty prompt during playback or pause. Capacity checked before input, playback and removal retained OK")
 
     old_ticket = snapshot()
     withdrawn = dict(project_ref=project, plan_id=plan_id, idempotency_key=key,

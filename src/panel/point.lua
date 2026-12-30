@@ -526,8 +526,8 @@ if fit.pointMode then
     if not P.listenCues or not P.token then return end
     local data=listen("range "..P.token.." "..stamp)
     if #data>240 then return end
-    local ticket,ms,start,playing,n,a,b,rn,ra,rb=data:match(
-      "^(%d+%.%d+%.%d+%.%d+%.r%.%d+) (%d+) (%d+) ([01]) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
+    local ticket,ms,start,playing,n,a,b,rn,ra,rb,room=data:match(
+      "^(%d+%.%d+%.%d+%.%d+%.r%.%d+) (%d+) (%d+) ([01]) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) ([01])$")
     if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
     local through=tonumber(stamp:match("%.(%d+)$"))
     ms,start=tonumber(ms),tonumber(start)
@@ -541,7 +541,7 @@ if fit.pointMode then
       return (i=="0" and "原版" or "第 "..i.." 轮").."  ·  片内 "..x.."–"..y..
         " ms  ·  工程 "..(start+x).."–"..(start+y).." ms"
     end
-    return {ticket=ticket,playing=playing=="1",heard=n,last=label(n,a,b),cue=label(rn,ra,rb)}
+    return {ticket=ticket,playing=playing=="1",heard=n,last=label(n,a,b),cue=label(rn,ra,rb),room=room=="1"}
   end
   function P:cueChoices(mode,stamp,append)
     local info=listenRange(stamp)
@@ -569,10 +569,14 @@ if fit.pointMode then
       append("#对方指的片段  ·  "..info.cue,true)
       if info.playing then append("#停止回听后可只听这段")
       else actions[append("只听这段")]=function() run("play","cue") end end
-      actions[append("反馈这段…")]=function() respond("cue",info.cue) end
     end
-    if info.last and info.last~=info.cue then
-      actions[append("反馈刚听的片段…  ·  "..info.last)]=function() respond("heard",info.last) end
+    if not info.room then
+      append("#回听瞬间已满  ·  撤回一条后可继续反馈")
+    else
+      if info.cue then actions[append("反馈这段…")]=function() respond("cue",info.cue) end end
+      if info.last and info.last~=info.cue then
+        actions[append("反馈刚听的片段…  ·  "..info.last)]=function() respond("heard",info.last) end
+      end
     end
     return actions
   end

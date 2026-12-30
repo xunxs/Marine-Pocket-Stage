@@ -46,7 +46,7 @@ static std::string offerCue(const std::string &args,ULONG caller){
     if(!retry && (expected!=cue.revision || (withdraw && !cue.end)))return error("LISTEN_CUE_STALE");
     if(!withdraw){
         if(!offline.reply.empty())return error("RENDER_PENDING");
-        if(playState()!=0)return error("NOT_AUTHORIZED");
+        if(playState()!=0)return error("LISTEN_CUE_TRANSPORT");
         ReplayWindow w;
         if(!w.read() || audition.baseline.size()!=w.ms*(rate/1000)*2 ||
            round>task.rounds.size() || (round && task.rounds[round-1].samples.size()!=audition.baseline.size()))
@@ -55,7 +55,7 @@ static std::string offerCue(const std::string &args,ULONG caller){
         if(!cueAudio(round))return error("SOURCE_CHANGED");
         // The source check invokes the fixed Action and can pump UI messages.
         if(!point::cueLive(caller))return error("DECK_POINT_UNAVAILABLE");
-        if(playState()!=0)return error("NOT_AUTHORIZED");
+        if(playState()!=0)return error("LISTEN_CUE_TRANSPORT");
         if(!retry){
             ListenCue next{expected+1,round,at,end,point::panel.token,{}};
             next.field=R"("listen_cue":{"revision":)"+std::to_string(next.revision)+

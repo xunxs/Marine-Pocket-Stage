@@ -35,7 +35,8 @@ static const char *listenMoment(const char *command,const char *text) try {
     if(tap && cmd!="tap "+surface)return "";
     if(!reviewed || !task.active)return tap ? "project" : "";
     if(cmd=="signal "+surface)
-        return !executing && task.cue.end && task.cue.surface==surface && offline.reply.empty() && stillValid() ? "cue" : "";
+        return !executing && task.cue.end && task.cue.surface==surface && offline.reply.empty() &&
+               stillValid() && playState()==0 ? "cue" : "";
     const int elapsed=audition.elapsedMs();
     if(tap && elapsed<0 && playState()!=0)return "project";
     if(executing)return "busy";
@@ -77,7 +78,8 @@ static const char *listenMoment(const char *command,const char *text) try {
                 reply=pinned+" "+std::to_string(window.ms)+" "+std::to_string(window.start)+" "+
                     (elapsed<0 ? "0" : "1")+" "+std::to_string(task.heard)+" "+
                     std::to_string(here ? audition.sliceStart : 0)+" "+std::to_string(here ? audition.sliceEnd : 0)+" "+
-                    std::to_string(cue.round)+" "+std::to_string(cue.offset)+" "+std::to_string(cue.end);
+                    std::to_string(cue.round)+" "+std::to_string(cue.offset)+" "+std::to_string(cue.end)+
+                    (items.size()>=limit ? " 0" : " 1");
                 return reply.c_str();
             }
             std::string target;
