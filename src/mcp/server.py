@@ -473,7 +473,10 @@ def _listen_views(bridge):
 def _valid_feedback(data, key):
     """An opinion describes completed candidates on this still-live comparison."""
     item, number = data["listen_feedback"], data.get("round")
+    plan, writes = data.get("plan_id"), data.get("writes_performed")
     if (not isinstance(item, dict) or data.get("idempotency_key") != key
+            or not isinstance(plan, str) or not re.fullmatch(PLAN["pattern"], plan)
+            or type(writes) is not int or writes != 0
             or data.get("state") not in ("candidate", "rendering")
             or "error" in data or data.get("listen_once") or "selected_round" in data
             or type(number) is not int or not 1 <= number <= ROUND["maximum"]):

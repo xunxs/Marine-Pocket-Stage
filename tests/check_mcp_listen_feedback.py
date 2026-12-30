@@ -154,6 +154,11 @@ def exercise(host, root):
         assert status(task)["error"] == "INVALID_RESPONSE"
         live.update(round=2)
         assert status(task)["listen_feedback"] == opinion
+        for field, bad in (("plan_id", None), ("plan_id", "plan_"), ("writes_performed", 1),
+                           ("writes_performed", False)):
+            previous, live[field] = live[field], bad
+            assert status(task)["error"] == "INVALID_RESPONSE"
+            live[field] = previous
         live.update(idempotency_key="unrelated")
         assert status(task)["error"] == "INVALID_RESPONSE"
     query("@playing")
