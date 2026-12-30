@@ -25,7 +25,8 @@ _DISPLAY_FALLBACK = (" For writable continuous fx.set_param, use only a verified
 
 ERROR_NEXT_STEPS = {
     "DECK_POINT_UNAVAILABLE": "Check that Pocket Stage is open on the bound project. No acknowledgement from the user.",
-    "DECK_POINT_UNSUPPORTED": "Check deck.point in full project features. Use matching Windows host, deck and service builds.",
+    "DECK_POINT_UNSUPPORTED": "Check deck.point and, for a reference, deck.pair in full project features. Use matching Windows host, deck and service builds.",
+    "DECK_MOMENTS_UNSUPPORTED": "Check deck.moments in full project features. Use matching Windows host, deck and service builds.",
     "DECK_POINT_STALE": "Re-read the object in this project. Never substitute another row by name or position.",
     "DECK_POINT_AMBIGUOUS": "The target is not unique. Check both endpoints and stereo pairs for sends.",
     "WAVEFORM_REQUIRES_SHARED_LISTEN": "Use waveform on apply only for a single listen with recipient=mcp_client. "
@@ -320,7 +321,8 @@ def _argument_error(name, args, err):
         reason = _exclusive_reason(err, path)
     if name == DECK_POINT and err.validator in ("oneOf", "dependentRequired", "additionalProperties"):
         reason = ("Use one track_ref, track_refs, fx_ref (optionally with param_ref), marker_ref, region_ref, "
-                  "or both source_ref and destination_ref with source_channels and destination_channels. No free text.")
+                  "or both source_ref and destination_ref with source_channels and destination_channels. "
+                  "Optional reference takes a different target in the same project. No free text.")
     if name == PREVIEW and not path and err.validator in ("oneOf", "not"):
         path = ["listen"] if "listen" in args else ["operations"]
         reason = "Provide operations with optional scope, or listen alone."

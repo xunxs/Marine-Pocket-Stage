@@ -567,8 +567,40 @@ local function point(...)
   return nil,"unavailable"
 end
 
+-- Split only the envelope. Both halves still need point() in one snapshot.
+local function pointParts(payload)
+  if type(payload)~="string" or #payload>4096*2+6 then return end
+  local i=payload:find(" with ",1,true)
+  local target=i and payload:sub(1,i-1) or payload
+  local reference=i and payload:sub(i+6)
+  local function part(s)
+    return #s<=4096 and s:sub(1,3)=="p1 " and not s:find(" with ",1,true)
+  end
+  if part(target) and (not reference or part(reference)) then return target,reference end
+end
+
+-- Compare resolved identities without changing the order of a HOLD list.
+-- A selection qualifier or a new witness does not name another object.
+local function samePoint(a,b)
+  local function tracks(row) return row.kind=="track" or row.kind=="tracks" end
+  if tracks(a) and tracks(b) then
+    if #a.tokens~=#b.tokens then return false end
+    local seen={}
+    for _,id in ipairs(a.tokens) do seen[id]=true end
+    for _,id in ipairs(b.tokens) do if not seen[id] then return false end end
+    return true
+  end
+  if a.kind~=b.kind then return false end
+  if a.mark then return a.mark.guid==b.mark.guid end
+  if a.kind=="send" then
+    return a.src==b.src and a.dst==b.dst and a.from==b.from and a.to==b.to
+  end
+  return a.tr==b.tr and a.id==b.id and a.param==b.param
+end
+
 return {
-  point=point, markGuid=markGuid, sendIds=sendIds, pointSend=pointSend,
+  point=point, pointParts=pointParts, samePoint=samePoint,
+  markGuid=markGuid, sendIds=sendIds, pointSend=pointSend,
   guid=guid, guidOf=guidOf, name=name, number=get_tr_num,
   pairName=pairName, sendOffset=sendOffset, sendSide=sendSide,
   modeName=modeName, channels=channels, canShrink=canShrink, fxSpec=R, fxGet=get, readFx=readFx,

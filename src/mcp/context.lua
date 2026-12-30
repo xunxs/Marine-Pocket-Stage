@@ -15,6 +15,36 @@ end
 local function integer(v)
   return finite(v) and v%1==0
 end
+-- The native queue is a snapshot, not a stream or a transport command.
+-- Keep gesture order across repeats. Never expose a partial or malformed row.
+local function deckMoments()
+  local unavailable={state="unavailable",dropped=0,rows=array()}
+  if not deckPair then return unavailable end
+  local ok,data=pcall(deckBridge,"moments")
+  if not ok or type(data)~="string" or #data>2048 or not data:match("^m1 [0-9 %-]+$")
+    or data:find("  ",1,true) or data:sub(-1)==" " then return unavailable end
+  local values={}
+  for token in data:sub(4):gmatch("%S+") do
+    local v=tonumber(token)
+    if math.type(v)~="integer" or v< -9007199254740991 or v>9007199254740991
+      or tostring(v)~=token then return unavailable end
+    values[#values+1]=v
+  end
+  local dropped=values[1]
+  if #values%6~=1 or #values>1+16*6 or dropped<0 or #values==1 and dropped~=0 then return unavailable end
+  local rows=array()
+  local lastId,lastAge=0,math.huge
+  for i=2,#values,6 do
+    local id,pos,version,rate,loop,age=table.unpack(values,i,i+5)
+    if id<=lastId or age<0 or age>lastAge or version<0 or version>2147483647
+      or rate<=0 or (loop~=0 and loop~=1) then return unavailable end
+    local rev="r"..version
+    rows[#rows+1]={id=id,position_seconds=pos/1000000,revision=rev,playrate=rate/1000000,
+      repeat_enabled=loop==1,age_ms=age,revision_changed=rev~=revision}
+    lastId,lastAge=id,age
+  end
+  return {state=#rows==0 and "none" or "ok",dropped=dropped,rows=rows}
+end
 local function range(loop)
   local first,last=r.GetSet_LoopTimeRange2(proj,false,loop,0,0,false)
   requireThat(finite(first) and finite(last) and first<=last,"READ_UNAVAILABLE")
@@ -113,12 +143,13 @@ for field in (a[7]..","):gmatch("(.-),") do
   elseif field=="edit_cursor" or field=="play_cursor" then context[field]=cursor(field=="play_cursor")
   elseif field=="focused_fx" then context[field]=fxContext(1)
   elseif field=="last_touched_param" then context[field]=fxContext(0)
-  elseif field=="deck_point" then context[field]=true
+  elseif field=="deck_point" or field=="deck_moments" then context[field]=true
   else requireThat(false,"BAD_QUERY") end
 end
 -- Resolve last so that a point cannot take the FX budget away from the
 -- existing context fields. Reuse only the tree read in this same Action.
 if context.deck_point then context.deck_point=deckPoint() end
+if context.deck_moments then context.deck_moments=deckMoments() end
 requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
 result.tracks,result.context=nil,context
 return result

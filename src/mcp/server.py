@@ -34,7 +34,7 @@ from marine_preview import (
 from marine_errors import _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
 from marine_waveform import waveform, waveform_error
 from marine_recheck import recheck_batches
-from marine_point import point_at, valid_point
+from marine_point import point_at, valid_deck_context
 
 
 def paged(bridge, ref, args, command, limit, filter_key):
@@ -396,7 +396,12 @@ def _project_request(bridge, args, full):
                               or any(k not in CONTEXT for k in context) or len(set(context)) != len(context)):
         return {"error": "INVALID_ARGUMENTS", "path": ["context"]}
     result = bridge.query("project " + ",".join(context) if context else "project")
+    if (not isinstance(result, dict) or "deck_point" in result or "deck_moments" in result
+            or "context" in result and (not context or "error" in result)):
+        return {"error": "INVALID_RESPONSE"}
     if "error" in result:
+        if result["error"] == "BAD_QUERY" and context and "deck_moments" in context:
+            return {"error": "DECK_MOMENTS_UNSUPPORTED"}
         if result["error"] == "BAD_QUERY" and context and "deck_point" in context:
             return {"error": "DECK_POINT_UNSUPPORTED"}
         hint = {
@@ -413,12 +418,15 @@ def _project_request(bridge, args, full):
     else:
         # Earlier dispatchers silently discard arguments to project.
         if context:
+            if "features" in result and (not isinstance(result["features"], list)
+                                         or not all(isinstance(k, str) for k in result["features"])):
+                return {"error": "INVALID_RESPONSE"}
             if "project.context" not in result.get("features", ()):
                 return {"error": "PROJECT_CONTEXT_UNAVAILABLE",
                         "next_step": "Check project.context in full=true features. Use matching host and server builds."}
             if not isinstance(result.get("context"), dict) or result["context"].keys() != set(context):
                 return {"error": "INVALID_RESPONSE"}
-            if "deck_point" in context and not valid_point(result["context"]["deck_point"], result.get("project_ref")):
+            if ("deck_point" in context or "deck_moments" in context) and not valid_deck_context(result):
                 return {"error": "INVALID_RESPONSE"}
         result.pop("host_ticks", None)
         if names:

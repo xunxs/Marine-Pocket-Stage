@@ -19,6 +19,7 @@ function address(input)
 end
 offers=0
 function r.MarineRead_Point(command)
+  if command=="features" then return "unavailable" end
   calls.point=(calls.point or 0)+1
   if command=="read" then return payload or "none" end
   assert(command:sub(1,6)=="offer ")

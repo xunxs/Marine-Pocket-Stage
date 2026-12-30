@@ -36,6 +36,7 @@ local function encode(x)
   for k,v in pairs(x) do
     local text=encode(v)
     if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms
+        or x.revision_changed~=nil
         or k=="value_normalized")
       and type(v)=="number" and tonumber(text)~=v then
       text=string.format("%.17g",v)
@@ -164,6 +165,11 @@ local function read()
       return {root_ref=token,folder=folder}
     end
   end
+  local deckBridge,deckPair=rawget(r,"MarineRead_Point"),false
+  if not renderCopy and type(deckBridge)=="function" and (op=="project" or op=="point" and a[4]=="pair") then
+    local ok,version=pcall(deckBridge,"features")
+    deckPair=ok and version=="p2"
+  end
   if op=="project" then
     result.pre_fx_available=a[5]=="pcm"
     local state=r.GetPlayState()
@@ -196,9 +202,14 @@ local function read()
     result.features[#result.features+1]="scope.first_proposal"
     result.features[#result.features+1]="scope.fixed_audio"
     if rawget(r,"MarineRead_Replay") then result.features[#result.features+1]="audio.round_replay" end
+    if type(rawget(r,"MarineRead_ListenFeedback"))=="function" then result.features[#result.features+1]="audio.listen_feedback" end
     result.features[#result.features+1]="changes.recheck"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
-    if type(rawget(r,"MarineRead_Point"))=="function" then result.features[#result.features+1]="deck.point" end
+    if type(deckBridge)=="function" then result.features[#result.features+1]="deck.point" end
+    if deckPair then
+      result.features[#result.features+1]="deck.pair"
+      result.features[#result.features+1]="deck.moments"
+    end
     result.track_count=count
     result.playing=(state&1)~=0
     result.paused=(state&2)~=0

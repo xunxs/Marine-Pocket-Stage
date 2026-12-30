@@ -496,7 +496,7 @@ PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "
 PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
 CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
-           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point"]
+           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point", "deck_moments"]
 
 # A temporary visual cue is observable. Keep it out of the read-only project query
 # and the plan/apply workflow. Older hosts keep their original catalog.
@@ -514,24 +514,33 @@ POINT_FIELDS = {
     "marker_ref": {"type": "string", "pattern": "^mk_[a-f0-9]{32}_[a-f0-9]{32}_[es]_[a-f0-9]{16}$"},
     "region_ref": {"type": "string", "pattern": "^" + REGION_TOKEN + "$"},
 }
+POINT_FORM = {
+    "oneOf": exclusive("track_ref", "track_refs", "fx_ref", "source_ref", "marker_ref", "region_ref"),
+    "dependentRequired": {"param_ref": ["fx_ref"], "source_ref": list(POINT_SEND[1:]),
+                          **{k: ["source_ref"] for k in POINT_SEND[1:]}},
+}
 POINT_TOOL = types.Tool(
     name=DECK_POINT,
-    description="Point out one target on the user's Pocket Stage. Replaces the last suggestion. No selection, "
-                "playback or project edit. Use fx_ref with param_ref for a knob. Sends need both stereo pairs. "
+    description="Point out a target on Pocket Stage. With deck.pair, add a distinct reference using the same target fields. "
+                "Use fx_ref with param_ref for a knob. Sends need both stereo pairs. "
+                "Replaces the last suggestion. No selection, playback, approval or project edit. "
                 "Read the user's point via marine_project_get context=[\"deck_point\"].",
     annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                       idempotentHint=False, openWorldHint=False),
-    inputSchema=fields(["project_ref"], {"project_ref": PROJECT, **POINT_FIELDS, "full": {"type": "boolean"}},
-                       oneOf=exclusive("track_ref", "track_refs", "fx_ref", "source_ref", "marker_ref", "region_ref"),
-                       dependentRequired={"param_ref": ["fx_ref"], "source_ref": list(POINT_SEND[1:]),
-                                          **{k: ["source_ref"] for k in POINT_SEND[1:]}}),
+    inputSchema=fields(["project_ref"], {
+        "project_ref": PROJECT, **POINT_FIELDS, "full": {"type": "boolean"},
+        "reference": fields([], {k: {"$ref": "#/properties/" + k} for k in POINT_FIELDS},
+                            allOf=[ref("one_target")])
+    }, allOf=[ref("one_target")], **{"$defs": {"one_target": POINT_FORM}}),
 )
 
 TOOLS = [
     tool("marine_project_get", "Check binding, permissions, transport, tempo, meter and length. saved means the project has a file path. "
          "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {
              "context": {**array({"enum": CONTEXT}, len(CONTEXT)), "uniqueItems": True,
-                         "description": "Fresh snapshot. deck_point is what the user pointed out, independent of selection. Check truncated. No edit authorization."},
+                         "description": "Fresh snapshot. Check truncated. deck_point gives the user's target and optional reference, "
+                                        "independent of selection. deck_moments lists up to 16 playback gestures, oldest first. "
+                                        "Check dropped and revision_changed. Rate and repeat describe that moment. No authorization."},
              "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 2), "uniqueItems": True,
                              "description": "Any preview op names, 'listen' or 'scope'."}
          }),
@@ -731,6 +740,8 @@ REVIEW_TOOLS = [
          **{"if": {"required": ["full"]}, "else": {"maxProperties": 3}}),
     tool("marine_changes_status", "Use original key, match plan_id. full adds details and local_refs. "
          "wait_ms waits for state, phase or round changes. Respect retry_after_ms. "
+         "listen_feedback is opinion only, visible to the original client and key while active. "
+         "through_round is the last covered round. Feedback never authorizes edits or selects a round. "
          "History survives undo. Never replay missing or partial work. "
          "Or pass batches of plans with keys (omit key for unsubmitted previews) for history and fresh envelope "
          "and item.edit_notes checks. Expand differences by 1-based batch and operation.", {
