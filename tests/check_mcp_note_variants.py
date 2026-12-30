@@ -395,7 +395,7 @@ def limits(host):
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
-        for source in ("review_win.inc", "replay_win.inc"):
+        for source in ("review_win.inc", "replay_win.inc", "listen_cue_win.inc"):
             shutil.copyfile(base.ROOT/"src/mcp"/source, path/source)
         for source in ("review_ui_win.inc", "render_win.inc"):
             (path/source).touch()
