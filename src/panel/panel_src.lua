@@ -1700,6 +1700,7 @@ local function draw_full(now, dt, key_ch)
 
   glass:clock(266,66,207,47)
   -- LCD
+  if work.point then work.point:momentBox(272,72,194,28) end
   px_sh(fmt_time(st.pos), 279, 75, st.pos >= 6000 and 2 or 3, IVORY, 2, 2, C(12, 9, 26), 0.85)
   px("BAR", 279, 104, 1, PERI, 0.85)
   px(string.format("%03d.%d", st.disp_bar, st.disp_beat), 279 + px_w("BAR ", 1), 104, 1, IVORY, 0.92)
@@ -1889,6 +1890,7 @@ function fit:miniTransport(st,mx,my,clicked,down)
     if hot and clicked then reaper.Main_OnCommand(i==1 and CMD_STOP or play and CMD_PAUSE or CMD_PLAY,0) end
   end
   local time=fmt_time(st.pos)
+  if work.point then work.point:momentBox(90,2,100,23) end
   local d=px_w(time,2)<=99 and 2 or 1
   if not self:letter(time,90,2,100,23,15,WHITE,0) then px_sh(time,91,d==2 and 7 or 10,d,WHITE,1,1,DEEP,.55) end
   if st.recing and self.legends then
@@ -2308,6 +2310,7 @@ local function draw_compact(now, dt, key_ch)
 
   glass:clock(224,34,184,44)
   -- ---------------- LCD (222,32,444,84) — TRUE TimeMap2 clock/BAR/TS/BPM!
+  if work.point then work.point:momentBox(233,47,197,29) end
   if not fit:letter(fmt_time(st.pos),233,46,197,34,fit.nano and 15 or fit.slim and 14 or 21,IVORY,fit.nano and .5 or 0) then
     px_sh(fmt_time(st.pos),235,49,st.pos>=6000 and 2 or 3,IVORY,2,2,C(12,9,26),.85)
   end

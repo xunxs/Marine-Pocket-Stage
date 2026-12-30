@@ -9,7 +9,7 @@ if fit.pointMode then
     return mode>=2 and mode<=4
   end
   local function call(cmd,arg)
-    if cmd~="open" then cmd=cmd.." "..P.token..(arg and " "..arg or "") end
+    if cmd~="open" and cmd~="features" then cmd=cmd.." "..P.token..(arg and " "..arg or "") end
     local ok,value=pcall(r.MarineRead_Point,cmd)
     return ok and type(value)=="string" and value or "unavailable"
   end
@@ -20,14 +20,34 @@ if fit.pointMode then
     end
     return nil,"unavailable"
   end
+  -- Keep a pair indivisible, including when the unviewed half expires.
+  -- A pressed box is already a point input, so resolve it just once.
+  local function both(input,reference)
+    local version=reference and r.GetProjectStateChangeCount(0)
+    local row,why=resolve(input)
+    if not row or not reference then return row,nil,why end
+    local other,reason=resolve(reference)
+    if not other then return nil,nil,reason end
+    if not work:same() or version~=r.GetProjectStateChangeCount(0) then return end
+    if model.samePoint(row,other) then return nil,nil,"duplicate" end
+    return row,other
+  end
+  local function contents(payload)
+    if not payload then return end
+    if not P.p2 then return both(payload) end
+    local target,reference=model.pointParts(payload)
+    if target then return both(target,reference) end
+  end
   local function fail(why)
     work:notice(why=="ambiguous" and "POINT / AMBIGUOUS" or why=="unsupported" and "POINT / UNSUPPORTED"
+      or why=="duplicate" and "SAME POINT / TRY AGAIN"
       or why=="unavailable" and "POINT UNAVAILABLE" or "POINT CHANGED / TRY AGAIN")
   end
   function P:close()
     if self.token and active() then call("close") end
     work.point,self.token,self.project,self.paused=nil,nil,nil,nil
     self.shown,self.boxes,self.press,self.sent=nil,nil,nil,nil
+    self.p2,self.armed=nil,nil
     self.serial,self.view,self.hint,self.seek,self.root,self.due="0",nil,nil,nil,nil,0
     work.rackNext=nil
   end
@@ -54,8 +74,8 @@ if fit.pointMode then
     if row.src then return "TR "..trackNumber(row.src).." > "..trackNumber(row.dst).." / "..model.pairName(row.from-1).." > "..model.pairName(row.to-1) end
     return "TR "..trackNumber(row.tr)..(row.slots and " / FX "..row.slots or "")..(row.param and " / P "..(row.param+1) or "")
   end
-  -- Poll only the viewed parameter or the viewed send's two endpoint
-  -- lists. No project track enumeration or FX tree scan on this path.
+  -- Poll only identities that can change without a revision, on both
+  -- sides. A marker next to a nested FX must not cause a tree scan.
   local function witness(row)
     if row.param then
       local tr,n=row.tr,row.node
@@ -69,13 +89,23 @@ if fit.pointMode then
       if fresh.idx==row.idx and fresh.receive==row.receive then return fresh.witness end
     end
   end
-  local function view(row)
-    if not row and P.view and P.view.mark then work.index=nil end
-    if row and row.param then
-      local ok,id=pcall(witness,row)
-      if ok and id then row.witness=id else row=nil end
-    end
-    P.view,P.hint=row,row and summary(row) or nil
+  local function checked(row,initial)
+    if not row then return true end
+    if row.mark then return initial or resolve(row.payload)~=nil end
+    if not (row.param or row.src) then return true end
+    if initial and row.src then return true end -- pointSend already read both endpoints
+    local ok,id=pcall(witness,row)
+    if not ok or not id then return false end
+    if initial then row.witness=id end
+    return id==row.witness
+  end
+  local function view(row,other,isRef)
+    if row and (not checked(row,true) or not checked(other,true)) then row=nil end
+    local old=P.view
+    if not row and old and (old.mark or old.other and old.other.mark) then work.index=nil end
+    if row then row.other,row.isRef=other,isRef end
+    local role=other and (isRef and "REF / " or "TARGET / ") or ""
+    P.view,P.hint=row,row and role..summary(row) or nil
     P.root=row and row.node
     while P.root and P.root.parent.idx~=-1 do P.root=P.root.parent end
     if not row then P.seek=nil;work:notice("POINT EXPIRED") end
@@ -96,6 +126,7 @@ if fit.pointMode then
         local token=call("open")
         if #token~=32 or not token:match("^[a-f0-9]+$") then return end
         self.project,self.token,self.serial=work.proj,token,"0"
+        self.p2=call("features")=="p2" and model.pointParts~=nil and model.samePoint~=nil
         work.point,work.rackNext=self,nil
       end
       local answer=call("ping")
@@ -110,13 +141,14 @@ if fit.pointMode then
     -- changes so they don't trigger an FX tree scan on every frame.
     -- Marker manager selection (including a second selected region) can
     -- change without a project revision. Check it on the existing ping.
-    if self.view and (self.revision~=self.version or heartbeat and self.view.mark) then
+    local v=self.view
+    if v and self.revision~=self.version then
       if not heartbeat and now<(self.nextCheck or 0) then self.seek,self.hint=nil,nil;return end
       self.nextCheck=now+.35
-      view(resolve(self.view.payload))
-    elseif heartbeat and self.view and self.view.witness then
-      local ok,id=pcall(witness,self.view)
-      if not ok or id~=self.view.witness then view(nil) end
+      local row,other=both(v.payload,v.other and v.other.payload)
+      view(row,other,v.isRef)
+    elseif heartbeat and v and (not checked(v) or not checked(v.other)) then
+      view(nil)
     end
   end
 
@@ -124,6 +156,14 @@ if fit.pointMode then
     if w<=0 or h<=0 then return end
     b.x,b.y,b.w,b.h,b.version=x,y,w,h,self.version
     self.boxes[#self.boxes+1]=b
+  end
+  function P:momentBox(x,y,w,h)
+    if self.p2 then self:box(x,y,w,h,{kind="moment",layout=fit.parts}) end
+  end
+  function P:tip(now)
+    if self.p2 and work.msg and now<work.untilTime then return work.msg end
+    if self.serial~="0" then return "POINT / RIGHT: VIEW" end
+    return self.p2 and "MID: TIME / RIGHT: POINT" or "MCP / RIGHT: POINT"
   end
   function P:track(x,y,w,h,tr,id)
     self:box(x,y,w,h,{kind="track",tr=tr,guid=id or model.guid(tr)})
@@ -175,6 +215,26 @@ if fit.pointMode then
       if x>=b.x and x<b.x+b.w and y>=b.y and y<b.y+b.h then return b end
     end
   end
+  -- Preserve signed project time. The main LCD clamps negatives to zero.
+  local function momentTime(us)
+    local n=math.tointeger(us)
+    if not n or n==math.mininteger then return end
+    local ms=math.abs(n)//1000
+    return string.format("%s%02d:%02d.%03d",n<0 and "-" or "",ms//60000,ms//1000%60,ms%1000)
+  end
+  local function tap(box)
+    -- Sample the host on button-down against the last painted layout.
+    -- A changed revision during playback is normal. A remapped key isn't.
+    if box.layout~=fit.parts or not work:same() then return fail() end
+    local reply=call("tap")
+    if reply=="stale" then return lost(reply) end
+    if reply=="recording" then return work:notice("REC / NO TIME SAVED") end
+    if reply=="changed" then return work:notice("TIME CHANGED / RETRY") end
+    if reply=="stopped" then return work:notice("START PLAYBACK FIRST") end
+    local us,count=reply:match("^ok [1-9]%d* (%-?%d+) ([1-9]%d*) %d+$")
+    local time=us and momentTime(us)
+    work:notice(time and tonumber(count)<=16 and "TIME "..count.." / "..time or "TIME UNAVAILABLE")
+  end
   function P:buttons(cap,x,y)
     if self.held then
       if cap&67==0 then self.held=nil end
@@ -187,8 +247,12 @@ if fit.pointMode then
       if not active() then work:notice("POINT / CONNECT MCP")
       elseif not self.token then self.due=0;fail("unavailable")
       else
-        self.press={x=x,y=y,old=at(self.shown,x,y)}
-        work.rackNext=nil
+        local old=at(self.shown,x,y)
+        if old and old.kind=="moment" then tap(old)
+        else
+          self.press={x=x,y=y,old=old}
+          work.rackNext=nil
+        end
       end
     else return cap end
     -- Keep ownership through modifier-up, any additional mouse buttons
@@ -225,17 +289,27 @@ if fit.pointMode then
       if not n or n.idx~=b.idx then return fail() end
       b={kind="param",tr=b.tr,id=b.id,idx=b.idx,param=k,paramName=b.paramName,paramIdent=b.paramIdent}
     end
-    local row,why=resolve(b)
+    -- The first point is still shared on its own while armed. Once
+    -- paired, another ordinary gesture replaces only the target.
+    local reference=P.armed and P.sent
+    if P.p2 and P.sent and not reference then
+      local target,ref=model.pointParts(P.sent)
+      if not target then return fail() end
+      reference=ref
+    end
+    local row,ref,why=both(b,reference)
     if not row then
       if b.mark then work.index=nil end
       return fail(why)
     end
     if row.src and row.witness~=b.witness then return fail() end
     if not active() or not work:same() then return lost() end
-    local reply=call("share",row.payload)
+    if r.GetProjectStateChangeCount(0)~=P.version then return fail() end
+    local payload=row.payload..(ref and " with "..ref.payload or "")
+    local reply=call(ref and "pair" or "share",payload)
     if reply~="ok" then return lost(reply) end
-    P.sent=row.payload
-    work:notice("SENT / "..summary(row))
+    P.sent,P.armed=payload,nil
+    work:notice((ref and "PAIRED / " or "SENT / ")..summary(row))
   end
 
   -- Reuse each list's actual filter order. Reveal only inside the user's
@@ -312,8 +386,8 @@ if fit.pointMode then
       rect(box.x,box.y+t,2*t,box.h-2*t,ink)
     end
   end
-  local function reveal(row)
-    view(row)
+  local function reveal(row,other,isRef)
+    view(row,other,isRef)
     if not P.view then return end
     work:notice(P.hint)
     if work.search or work.cargo or work.routingDrag or work.mixCapture then return end
@@ -375,35 +449,104 @@ if fit.pointMode then
       if row.param then detail("参数 "..(row.param+1).."   "..label(row.paramName)) end
     end
   end
+  -- Empty or malformed snapshots never supply a deletion handle. Keep
+  -- the native decimal IDs verbatim, even beyond Lua's integer range.
+  local function moments()
+    local data=call("list")
+    if #data>2200 then return end
+    local dropped,rest=data:match("^m1 (%d+)(.*)$")
+    if not dropped then return end
+    local times,last={}
+    while rest~="" do
+      local id,us,tail=rest:match("^ ([1-9]%d*) (%-?%d+) %d+ [1-9]%d* [01] %d+(.*)$")
+      local time=us and momentTime(us)
+      if not time or #times>=16 or last and (#id<#last or #id==#last and id<=last) then return end
+      times[#times+1],last,rest=time,id,tail
+    end
+    return times,last,dropped
+  end
+  local function momentMenu(rows)
+    local times,id,dropped=moments()
+    if not times then rows[#rows+1]="#播放瞬间暂不可用";return end
+    rows[#rows+1]="#播放瞬间  "..#times.."/16"..(dropped=="0" and "" or "    已自动移除 "..dropped.." 条")
+    if not id then return end
+    rows[#rows+1]="删除上一个瞬间    "..times[#times]
+    rows[#rows+1]="清空全部瞬间"
+    local wipe=#rows
+    for i=1,#times,3 do
+      rows[#rows+1]="#  "..table.concat(times,"    ",i,min(i+2,#times))
+    end
+    return id,wipe
+  end
+  local function details(rows,row,ref,mine,armed)
+    local whose=mine and "#我的" or "#对方的"
+    if mine or ref then rows[#rows+1]=whose..(ref and "目标" or armed and "指认（已设为参考，待指目标）" or "指认") end
+    describe(rows,row)
+    if ref then
+      rows[#rows+1]=whose.."参考"..(mine and "（再指可更换目标）" or "")
+      describe(rows,ref)
+    end
+  end
   function P:menu(x)
     if not active() or not work:same() then return lost() end
+    local token,sent,armed=self.token,self.sent,self.armed
     local response=call("get")
     local serial,payload=response:match("^(%d+) (.+)$")
     if response~="none" and not serial then return lost(response) end
     received(serial or "0")
-    local incoming=payload and resolve(payload)
+    local incoming,ref=contents(payload)
     if self.view and not incoming then view(nil) end
-    local outgoing=self.sent and resolve(self.sent)
-    local rows={incoming and "查看并标出对方指的位置" or payload and "#对方指的位置已失效" or "#对方还没有指认",
-      (payload and "" or "#").."忽略这条指认",(self.sent and "" or "#").."撤回我的指认"}
-    if incoming then describe(rows,incoming) end
-    if self.sent then
-      rows[#rows+1]="#我的指认"..(outgoing and "" or "已失效")
-      if outgoing then describe(rows,outgoing) end
+    local outgoing,ownRef=contents(sent)
+    local rows={ref and "查看并标出对方的目标" or incoming and "查看并标出对方指的位置"
+        or payload and "#对方指的位置已失效" or "#对方还没有指认",
+      (payload and "" or "#").."忽略这条指认",(sent and "" or "#").."撤回我的指认"}
+    local change,id,wipe
+    if ref then rows[4]="查看并标出对方的参考" end
+    if self.p2 and outgoing then
+      change=#rows+1
+      rows[change]=ownRef and "只保留目标，恢复单个指认" or armed and "取消参考，保留我的指认" or "将我的指认设为参考"
     end
-    rows[#rows+1]="#中键或 "..(onMac and "Option" or "Alt").."+单击轨道、FX、参数、发送或接收"
+    if incoming then details(rows,incoming,ref) end
+    if outgoing then details(rows,outgoing,ownRef,true,armed)
+    elseif sent then rows[#rows+1]="#我的指认已失效"
+    elseif self.p2 then rows[#rows+1]="#先指一个对象，在这里设为参考，再指目标" end
+    local gesture="中键或 "..(onMac and "Option" or "Alt").."+单击"
+    if self.p2 then
+      id,wipe=momentMenu(rows)
+      rows[#rows+1]="#播放时，用"..gesture.."时间数字或 MCP 键，记下瞬间"
+    end
+    rows[#rows+1]="#"..gesture.."轨道、FX、参数、发送或接收"
     rows[#rows+1]="#也可指向 MARK 行、ENV 最近参数或已冻结的 HOLD 键（最多 80 轨）"
-    rows[#rows+1]="#收起掌机会清除双方指认，工程和选轨保持原样"
+    rows[#rows+1]="#收起掌机会清除双方指认"..(self.p2 and "和瞬间" or "").."，工程和选轨保持原样"
     GFX.x,GFX.y=fit:point(x,23)
     local choice=GFX.showmenu(table.concat(rows,"|"))
     if not choice or choice==0 then return end
+    if self.token~=token or self.sent~=sent or self.armed~=armed then return fail() end
     if not active() or not work:same() then return lost() end
-    if choice==3 and self.sent then
+    if id and (choice==wipe or choice==wipe-1) then
+      local result=call(choice==wipe and "wipe" or "pop",id)
+      if result=="stale" then return lost(result) end
+      if result~="ok" then return work:notice(result=="changed" and "TIMES CHANGED" or "TIME UNAVAILABLE") end
+      work:notice(choice==wipe and "TIMES CLEARED" or "LAST TIME REMOVED")
+    elseif choice==3 and sent then
       local result=call("clear")
       if result~="ok" then return lost(result) end
-      self.sent=nil
+      self.sent,self.armed=nil,nil
       work:notice("POINT WITHDRAWN")
-    elseif payload and (choice==1 or choice==2) then
+    elseif choice==change then
+      local fresh,_,why=contents(sent)
+      if not fresh then return fail(why) end
+      if ownRef then
+        local result=call("share",fresh.payload)
+        if result~="ok" then return lost(result) end
+        self.sent=fresh.payload
+      else
+        local result=call("ping")
+        if not result:match("^ok %d+$") then return lost(result) end
+        self.armed=not armed or nil
+      end
+      work:notice(self.armed and "REF SET / POINT TARGET" or "SINGLE / "..summary(fresh))
+    elseif payload and (choice==1 or choice==2 or ref and choice==4) then
       -- A new invitation or project edit may arrive while showmenu blocks.
       if call("get")~=response then self.due=0;view(nil);return fail() end
       if choice==2 then
@@ -411,9 +554,9 @@ if fit.pointMode then
         received("0")
         work:notice("POINT DISMISSED")
       elseif incoming then
-        local fresh,why=resolve(payload)
+        local fresh,other,why=contents(payload)
         if not fresh then view(nil);return fail(why) end
-        reveal(fresh)
+        if choice==4 then reveal(other,fresh,true) else reveal(fresh,other) end
       end
     end
   end
