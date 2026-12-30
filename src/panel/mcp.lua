@@ -45,16 +45,26 @@ do
     local function feedbackMenu(stamp,count)
       local call=r.MarineRead_ListenFeedback
       if count==0 or type(call)~="function" then return end
-      local ticket,through,value=(call("open "..stamp) or ""):match("^(%d+%.%d+%.%d+%.%x+) (%d+) ([%w_]+)$")
+      local snapshot=call("open "..stamp) or ""
+      local ticket,through,value=snapshot:match("^(%d+%.%d+%.%d+%.%x+) (%d+) ([%w_]+)$")
       if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
       through=tonumber(through)
       local names={unset="未表态",original="喜欢原版",none="都不满意",try_again="再试试",withdrawn="已撤回"}
       for n=1,count do names[tostring(n)]="喜欢第 "..n.." 轮" end
       if not names[value] or through>count or (through==0)~=(value=="unset") or (tonumber(value) or 0)>through then return end
       local summary=names[value]..(through>0 and "（截至第 "..through.." 轮）" or "")
-      local function close() call(ticket.." close") end
+      local function request(command)
+        if r.MarineRead_ListenFeedback==call then return call(command) end
+      end
+      local function close() request(ticket.." close") end
+      local function unavailable(reason)
+        work:notice(reason=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK")
+      end
       local function show(mode,x)
-        if current()~=mode then close();return work:notice("REOPEN MCP / CHECK TASK") end
+        -- The first popup can outlive a task, round or opinion. Check our
+        -- existing ticket without replacing another menu's newer one.
+        local live=current()==mode and request("check "..ticket)
+        if live~=snapshot then close();return unavailable(live) end
         local rows={"#已完成 "..count.." 轮  ·  当前  "..summary,"#对方查询任务时可见，不授权、不选轮、不写入"}
         local actions={}
         local function add(key,notice)
@@ -71,10 +81,10 @@ do
         GFX.x,GFX.y=fit:point(x,23)
         local picked=actions[GFX.showmenu(table.concat(rows,"|"))]
         if not picked then return close() end
-        if current()~=mode then close();return work:notice("REOPEN MCP / CHECK TASK") end
-        local ok=call(ticket.." "..picked[1])
-        work:notice(ok=="ok" and "FEEDBACK / "..picked[2] or
-          ok=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK")
+        if current()~=mode then close();return unavailable() end
+        local ok=request(ticket.." "..picked[1])
+        if ok~="ok" then return unavailable(ok) end
+        work:notice("FEEDBACK / "..picked[2])
       end
       return {label="试听偏好…  ·  "..summary,close=close,show=show}
     end

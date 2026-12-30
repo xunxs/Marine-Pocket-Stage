@@ -42,6 +42,7 @@ static char localReplayDef[]="const char*\0const char*\0choice\0List or replay c
 // One menu, one decision. Neither the playback cursor nor any permission is
 // read as a vote. Never invoke a project Action, the renderer or the player.
 // open <replay stamp> -> <ticket> <through round> <opinion or unset>
+// check <ticket> -> the same snapshot, without issuing or consuming a ticket.
 // <ticket> <opinion or close> -> ok on success. Numbered opinions start at 1.
 static const char *localFeedback(const char *input) try {
     if(GetCurrentThreadId()!=uiThread || !input)return "";
@@ -49,9 +50,10 @@ static const char *localFeedback(const char *input) try {
     auto split=cmd.find(' ');
     if(!split || split==cmd.npos)return "changed";
     auto key=cmd.substr(0,split),value=cmd.substr(split+1);
-    const bool open=key=="open";
-    if(!open){
-        if(key!=task.feedbackTicket)return "changed";
+    const bool open=key=="open",check=key=="check";
+    auto ticket=check ? value : key;
+    if(!open && (ticket.empty() || ticket!=task.feedbackTicket))return "changed";
+    if(!open && !check){
         task.feedbackTicket.clear(); // Consume even on cancellation or a late busy result.
         if(value=="close")return "ok";
     }
@@ -66,12 +68,13 @@ static const char *localFeedback(const char *input) try {
         auto id=nonce();
         if(id.empty())return "";
         task.feedbackTicket=prefix+id;
+    }else if(ticket.substr(0,prefix.size())!=prefix)return "changed";
+    else if(playState()!=0)return "transport";
+    if(open || check){
         static std::string menu;
         menu=task.feedbackTicket+" "+std::to_string(f.through)+" "+(f.round ? std::to_string(f.round) : f.choice);
         return menu.c_str();
     }
-    if(key.substr(0,prefix.size())!=prefix)return "changed";
-    if(playState()!=0)return "transport";
     unsigned round=0;
     for(unsigned n=1;n<=task.rounds.size();++n)if(value==std::to_string(n))round=n;
     if(!round && value!="original" && value!="none" && value!="try_again" &&

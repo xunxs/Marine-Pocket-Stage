@@ -57,10 +57,12 @@ def deck(host, root):
     h.mode, h.call = 3, host.query
     panel.step(.3)
 
-    def click(item="", opinion=None, race=None):
+    def click(item="", opinion=None, race=None, *, invalidate=None):
         menus = []
 
         def pick(text):
+            if not menus and invalidate:
+                invalidate()  # During the first popup, before the preference row is chosen.
             if menus and race:
                 race()
             name = opinion if menus else item
@@ -72,7 +74,8 @@ def deck(host, root):
 
         h.pick = pick
         panel.click(*h.fit.point(h.fit, 563+h.fit.extra, 13))
-        assert not h.err and not h.action and len(menus) == (2 if item == "试听偏好" else 1), (h.err, menus)
+        expected = 2 if item == "试听偏好" and not invalidate else 1
+        assert not h.err and not h.action and len(menus) == expected, (h.err, menus)
         return menus
 
     return click
@@ -88,7 +91,7 @@ def exercise(host, root):
       end
     """)
     page = seed()
-    command = preview([edit(page, velocity_range=[50, 90])], write)["command"]
+    command = preview([edit(page, velocity_range=[50, 90])], dict(write, max_rounds=4))["command"]
     fixed = preview([edit(page, velocity=65)])["command"]
     query = host.query
     click = deck(host, root)
@@ -154,6 +157,8 @@ def exercise(host, root):
         token = ticket()
         assert feedback(token+" "+bad) != "ok" and feedback(token+" 1") == "changed"
     old, fresh = ticket(), ticket()
+    assert feedback("check "+old) == "changed"
+    assert feedback("check "+fresh) == fresh+" 1 original"
     assert feedback(old+" none") == "changed" and feedback(fresh+" close") == "ok"
     assert feedback(fresh+" none") == "changed"
     for start, end in (("@busy", "@idle"), ("@run", "@halt")):
@@ -162,6 +167,12 @@ def exercise(host, root):
         assert feedback(late+" none") != "ok"
         query(end)
         assert feedback(late+" none") == "changed"
+        click("试听偏好", invalidate=lambda: query(start))
+        query(end)
+    newer = []
+    click("试听偏好", invalidate=lambda: newer.append(ticket()))
+    assert feedback("check "+newer[0]) == newer[0]+" 1 original"
+    assert feedback(newer[0]+" close") == "ok"
     assert status(task, full=True) == dict(initial, listen_feedback=opinion)
     late = ticket()
     click("试听偏好", "喜欢第 1 轮")
@@ -192,6 +203,17 @@ def exercise(host, root):
         if choice == "withdrawn":
             assert "已撤回" in click()[0] and feedback(ticket()+" withdrawn") != "ok"
     assert host.jobs == jobs and host.phases == phases and not g.sets and not g.blocks
+
+    def render(number, complete=False):
+        assert apply(task, proposal=dict(round=number, values=[70+number]))["state"] == "rendering"
+        if complete:
+            query("@tick")
+
+    click("试听偏好", invalidate=lambda: render(3))
+    query("@tick")
+    click("试听偏好", invalidate=lambda: render(4, complete=True))
+    assert status(task)["round"] == 4 and status(task)["listen_feedback"] == expected
+    assert "喜欢第 2 轮（截至第 2 轮）" in click("试听偏好")[1]
     old = ticket()
     done = apply(task, select_round=1)
     assert done["selected_round"] == 1 and done["writes_performed"] == 1
@@ -201,6 +223,27 @@ def exercise(host, root):
 
     seed()
     query("@auto")
+    old_task = submit("old", fixed)
+    new_task = submit("new", fixed)
+    assert apply(old_task)["state"] == "rendering"
+    query("@tick")
+    query("@tick")
+    assert feedback(ticket()+" original") == "ok"
+
+    def replace_task():
+        assert apply(old_task, stop=True)["state"] == "cancelled"
+        assert apply(new_task)["state"] == "rendering"
+        query("@tick")
+        query("@tick")
+        newer.append(ticket())
+
+    click("试听偏好", invalidate=replace_task)
+    assert feedback(newer[-1]+" 1") == "ok"  # Checking the old menu must not replace or close the new ticket.
+    click("试听偏好", invalidate=lambda: feedback(ticket()+" none"))
+    assert status(new_task)["listen_feedback"]["choice"] == "none"
+    click("试听偏好", invalidate=lambda: query("@decline"))
+    assert status(new_task)["state"] == "cancelled"
+    print("No stale submenu on busy, transport, render, newer ticket, same-mode replacement, update or stop OK")
     for signal in ("@expire", "@lost", "@record", "@decline", "@switch", "@unbind"):
         req = submit(signal[1:], fixed)
         assert apply(req)["state"] == "rendering"
