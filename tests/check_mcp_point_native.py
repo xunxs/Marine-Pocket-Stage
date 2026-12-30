@@ -162,10 +162,13 @@ int main(){
         blocked();
     });
     CHECK(readPoint()==track && offer(target)=="ok");
-    point::panel.heartbeat-=5000;
+    // A synchronous menu holds REAPER's defer loop while a person reads.
+    point::panel.heartbeat-=12000;
+    CHECK(readPoint()==track && call("get "+t)=="1 "+target && call("ping "+t)=="ok 1");
+    point::panel.heartbeat-=point::abandonedAfterMs;
     CHECK(call("ping "+t)==denied && readPoint()==denied && offer(target)==denied);
     t=openPanel();
-    invoke("point fixture",[&]{point::panel.heartbeat-=5000;blocked();});
+    invoke("point fixture",[&]{point::panel.heartbeat-=point::abandonedAfterMs;blocked();});
     CHECK(call("get "+t)==denied);
     t=openPanel();
     CHECK(readPoint()=="none" && offer(track)=="ok");

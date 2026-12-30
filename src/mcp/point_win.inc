@@ -2,6 +2,9 @@
 // or connection credentials cross the panel API. Lua validates target types.
 namespace point {
 static constexpr size_t maxTarget=4096;
+// Explicit close/rebind is immediate. This only collects an abandoned panel.
+// Synchronous REAPER menus block the deck's defer loop while a user reads.
+static constexpr ULONGLONG abandonedAfterMs=120000;
 static constexpr auto unavailable="unavailable";
 static struct {
     std::string token,shared,offered;
@@ -11,7 +14,7 @@ static struct {
 // Checked by current() before every access, including a late heartbeat.
 static void expire(){
     if(GetCurrentThreadId()!=uiThread || panel.token.empty())return;
-    if(!enabled() || stale || GetTickCount64()-panel.heartbeat>=5000)panel={};
+    if(!enabled() || stale || GetTickCount64()-panel.heartbeat>=abandonedAfterMs)panel={};
 }
 
 // A callback may close and reopen the panel while a fixed Action resolves
