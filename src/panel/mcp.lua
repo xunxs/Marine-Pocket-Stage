@@ -40,6 +40,44 @@ do
       end
       if choice>1 then r.Main_OnCommand(({0,read,review,auto})[choice],0) end
     end
+    -- Keep opinions on a second menu, away from playback and access changes.
+    -- The host issues a one-use ticket for this task, range and revision.
+    local function feedbackMenu(stamp,count)
+      local call=r.MarineRead_ListenFeedback
+      if count==0 or type(call)~="function" then return end
+      local ticket,through,value=(call("open "..stamp) or ""):match("^(%d+%.%d+%.%d+%.%x+) (%d+) ([%w_]+)$")
+      if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
+      through=tonumber(through)
+      local names={unset="未表态",original="喜欢原版",none="都不满意",try_again="再试试",withdrawn="已撤回"}
+      for n=1,count do names[tostring(n)]="喜欢第 "..n.." 轮" end
+      if not names[value] or through>count or (through==0)~=(value=="unset") or (tonumber(value) or 0)>through then return end
+      local summary=names[value]..(through>0 and "（截至第 "..through.." 轮）" or "")
+      local function close() call(ticket.." close") end
+      local function show(mode,x)
+        if current()~=mode then close();return work:notice("REOPEN MCP / CHECK TASK") end
+        local rows={"#已完成 "..count.." 轮  ·  当前  "..summary,"#对方查询任务时可见，不授权、不选轮、不写入"}
+        local actions={}
+        local function add(key,notice)
+          rows[#rows+1]=(through==count and value==key and "!" or "")..names[key]
+          actions[#rows]={key,notice}
+        end
+        add("original","ORIGINAL")
+        for n=1,count do add(tostring(n),"ROUND "..n) end
+        add("none","NONE")
+        add("try_again","TRY AGAIN")
+        local canClear=value~="unset" and value~="withdrawn"
+        rows[#rows+1]=(canClear and "" or "#").."撤回偏好"
+        if canClear then actions[#rows]={"withdrawn","WITHDRAWN"} end
+        GFX.x,GFX.y=fit:point(x,23)
+        local picked=actions[GFX.showmenu(table.concat(rows,"|"))]
+        if not picked then return close() end
+        if current()~=mode then close();return work:notice("REOPEN MCP / CHECK TASK") end
+        local ok=call(ticket.." "..picked[1])
+        work:notice(ok=="ok" and "FEEDBACK / "..picked[2] or
+          ok=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK")
+      end
+      return {label="试听偏好…  ·  "..summary,close=close,show=show}
+    end
     -- Only inspect the live comparison when the menu opens. The host checks
     -- the task stamp again on click. A replay never selects a version to apply.
     local function replayMenu(mode)
@@ -52,7 +90,9 @@ do
         source=="in_mix" and "IN MIX B" or "工程",title,start,start+ms,gain/10),"播放原版"}
       for n=1,tonumber(count) do rows[#rows+1]="播放第 "..n.." 轮" end
       rows[#rows+1]="停止回听"
-      return "||"..table.concat(rows,"|"),token,tonumber(count)
+      local feedback=feedbackMenu(token,tonumber(count))
+      if feedback then rows[#rows+1]=feedback.label end
+      return "||"..table.concat(rows,"|"),token,tonumber(count),feedback
     end
     if r.MarineRead_Point then fit.pointMode=current end
     function fit:mcp(x,mx,my,click,now,right)
@@ -96,7 +136,7 @@ do
           menu=menu.."|"..(shared and "查看或更换额外采样目录..." or "选择额外采样目录...")..
             "|"..(shared and "" or "#").."停止共享额外采样目录"
         else menu=menu.."|#绑定已保存的工程后可选择额外采样目录" end
-        local rounds,stamp,count=replayMenu(mode)
+        local rounds,stamp,count,feedback=replayMenu(mode)
         menu=menu..rounds
         local pointChoice
         if point and mode>=2 and mode<=4 then
@@ -107,8 +147,11 @@ do
         menu=menu.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
         if mode==4 then menu=menu.."|#切回逐批确认会终止正在执行的自动任务" end
         if mode==5 then menu=menu.."|#原绑定已失效，请重新选择模式" end
-        local choice=GFX.showmenu(menu)
-        if pointChoice and choice==pointChoice then point:menu(x)
+        local choice=GFX.showmenu(menu) or 0
+        local express=feedback and choice==12+count
+        if feedback and not express then feedback.close() end
+        if express then feedback.show(mode,x)
+        elseif pointChoice and choice==pointChoice then point:menu(x)
         elseif stamp and choice>=10 and choice<=11+count then
           local n=choice-10
           local action=n>count and "stop" or tostring(n)

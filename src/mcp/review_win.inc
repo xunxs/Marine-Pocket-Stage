@@ -31,6 +31,19 @@ struct Round {
     std::vector<float> samples;
     double peak;
 };
+// Only the latest explicit opinion lives with the comparison. The completed
+// range is frozen at the click, even when the next round arrives.
+struct ListenFeedback {
+    uint64_t revision=0;
+    unsigned through=0,round=0;
+    std::string choice="unset";
+
+    std::string field() const{
+        return R"("listen_feedback":{"revision":)"+std::to_string(revision)+
+               R"(,"through_round":)"+std::to_string(through)+R"(,"choice":")"+choice+"\""+
+               (round ? R"(,"round":)"+std::to_string(round) : "")+"}";
+    }
+};
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
@@ -39,6 +52,8 @@ struct Task {
     std::vector<Round> rounds;
     unsigned focus=0; // Local playback only. Never a selection for writeback.
     double localPeak=1;
+    ListenFeedback feedback;
+    std::string feedbackTicket;
 };
 static Task task;
 static uint64_t gallery=0; // Invalidate a menu left open across reviews.
@@ -787,7 +802,12 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(!token(args))return failure("BAD_QUERY");
         auto found=keys.find(args);
         if(found==keys.end())return failure("UNKNOWN_REQUEST","not_found");
-        return linked(found->second,plans.at(found->second));
+        auto result=linked(found->second,plans.at(found->second));
+        // Deliberately outside linked(): no history, cached proposal replies,
+        // apply retries, other clients or unrelated status keys inherit it.
+        if(task.active && task.owner==caller && found->second==waiting && task.feedback.revision)
+            return extend(std::move(result),task.feedback.field());
+        return result;
     }
     auto sep=args.find(' ');
     auto id=args.substr(0,sep);

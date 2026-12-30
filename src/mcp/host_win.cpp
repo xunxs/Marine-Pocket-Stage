@@ -609,6 +609,8 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"APIdef_MarineRead_InMix",inMixDef},
     {"API_MarineRead_Replay",(void*)localReplay},{"APIvararg_MarineRead_Replay",(void*)localReplayArgs},
     {"APIdef_MarineRead_Replay",localReplayDef},
+    {"API_MarineRead_ListenFeedback",(void*)localFeedback},{"APIvararg_MarineRead_ListenFeedback",(void*)localFeedbackArgs},
+    {"APIdef_MarineRead_ListenFeedback",localFeedbackDef},
     {"hookcommand",(void*)command},{"toggleaction",(void*)state},
     {"projectconfig",&observer}
 };
