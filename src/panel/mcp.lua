@@ -130,8 +130,8 @@ do
         point:momentBox(x,3,w,21)
         if hot and right then point:menu(x) end
         -- Keep the full mode word, even on the portrait strip.
-        if point.demo then
-          rect(x-1,3,7,7,DEEP);rect(x,4,5,5,YELLOW_L)
+        if point.demo or point.hasCue then
+          rect(x-1,3,7,7,DEEP);rect(x,4,5,5,point.hasCue and MINT or YELLOW_L)
         end
         if point.serial~="0" or point.sent then
           local col=point.serial~="0" and (point.view and MINT or YELLOW_L) or PINK_L
@@ -151,7 +151,7 @@ do
         else menu=menu.."|#绑定已保存的工程后可选择额外采样目录" end
         local rounds,stamp,count,feedback=replayMenu(mode)
         menu=menu..rounds
-        local pointChoice,cueChoice,demoChoice,adjustChoice
+        local pointChoice,cueChoice,demoChoice,adjustChoice,excerpts
         local trial=r.MarineRead_TrialAdjust
         local function append(text,separator)
           local i=1
@@ -168,6 +168,7 @@ do
         if point and mode>=2 and mode<=4 then
           local gesture="中键或 "..(onMac and "Option" or "Alt").."+单击"
           if stamp and point.listenMenu and type(r.MarineRead_ListenMoment)=="function" then
+            if point.cueChoices then excerpts=point:cueChoices(mode,stamp,append) end
             cueChoice=append("回听瞬间…  ·  "..gesture.."记下")
           end
           pointChoice=append("指给对方看…    "..gesture,true)
@@ -181,6 +182,7 @@ do
         local express=feedback and choice==12+count
         if feedback and not express then feedback.close() end
         if express then feedback.show(mode,x)
+        elseif excerpts and excerpts[choice] then excerpts[choice]()
         elseif adjustChoice and choice==adjustChoice then
           local ok=current()==mode and r.MarineRead_TrialAdjust==trial and trial("open "..stamp)
           if ok~="ok" then work:notice(ok=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK") end

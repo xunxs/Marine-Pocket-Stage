@@ -355,7 +355,7 @@ async def stdio(exe, demand):
 
 
 def compile_model(path):
-    for name in ("review_win.inc", "replay_win.inc"):
+    for name in ("review_win.inc", "replay_win.inc", "listen_cue_win.inc"):
         source = ROOT/"src/mcp"/name
         if source.exists():
             shutil.copyfile(source, path/name)

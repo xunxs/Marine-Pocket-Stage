@@ -6,16 +6,19 @@ static std::string replayStamp(){
 bool ReplayWindow::read(){
     position=offline.position.empty() ? "pre_fx" : offline.position;
     source=offline.source=="in_mix" ? "in_mix" : "project";
+    if(position=="post_fx" || position=="post_fader")track=offline.track;
     return std::sscanf(plans.at(waiting).ops.c_str(),"q,%*u,%*u,%*u,%u,%u",&start,&ms)==2 &&
            start<=86400000 && ms>=20 && ms<=4000;
 }
+std::string ReplayWindow::fields() const{
+    auto out=R"("position":")"+position+R"(","source":")"+source+R"(","start_ms":)"+std::to_string(start)+
+        R"(,"duration_ms":)"+std::to_string(ms);
+    if(!track.empty())out+=R"(,"track_ref":")"+track+"\"";
+    return out;
+}
 std::string ListenMoments::field() const{
     const auto &w=window;
-    auto out=R"("listen_moments":{"revision":)"+std::to_string(revision)+
-        R"(,"position":")"+w.position+R"(","source":")"+w.source+R"(","start_ms":)"+std::to_string(w.start)+
-        R"(,"duration_ms":)"+std::to_string(w.ms);
-    if(!w.track.empty())out+=R"(,"track_ref":")"+w.track+"\"";
-    out+=R"(,"items":[)";
+    auto out=R"("listen_moments":{"revision":)"+std::to_string(revision)+","+w.fields()+R"(,"items":[)";
     for(const auto &m:items){
         if(out.back()!='[')out+=",";
         out+=R"({"id":)"+std::to_string(m.id)+R"(,"round":)"+std::to_string(m.round)+

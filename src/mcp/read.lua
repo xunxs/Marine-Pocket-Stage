@@ -217,7 +217,11 @@ local function read()
       result.features[#result.features+1]="project.observe"
       result.features[#result.features+1]="deck.demo"
     end
-    if type(rawget(r,"MarineRead_ListenMoment"))=="function" then result.features[#result.features+1]="audio.listen_moments" end
+    if type(rawget(r,"MarineRead_ListenMoment"))=="function" then
+      result.features[#result.features+1]="audio.listen_moments"
+      local ok,version=pcall(r.MarineRead_ListenMoment,"features","")
+      if deckPair and ok and version=="c1" then result.features[#result.features+1]="audio.listen_cue" end
+    end
     if type(rawget(r,"MarineRead_TrialAdjust"))=="function" then result.features[#result.features+1]="audio.local_trials" end
     result.features[#result.features+1]="changes.recheck"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end

@@ -50,6 +50,7 @@ struct Moments {
 static struct {
     std::string token,shared,offered,demonstration;
     ULONGLONG heartbeat=0,serial=0;
+    bool listenCues=false; // Registered by a deck that can display a comparison excerpt.
     Moments moments;
 } panel;
 
@@ -101,13 +102,18 @@ struct Request {
     std::string token;
     ULONG owner;
     Request(uint64_t id,std::string_view command,ULONG caller):id(id),verb(command.substr(0,command.find(' '))),owner(caller){
-        if(verb=="observe" || ((verb=="point" || verb=="project") && !panel.token.empty())){
+        if(verb=="observe" || ((verb=="point" || verb=="project" || verb=="cue") && !panel.token.empty())){
             token=panel.token;
             request=this;
         }
     }
     ~Request(){request=nullptr;}
 };
+
+static bool cueLive(ULONG caller){
+    return panel.listenCues && !panel.token.empty() && request && request->verb=="cue" &&
+           request->owner==caller && request->token==panel.token && measureLive(request->id);
+}
 
 static constexpr std::string_view with=" with ";
 static bool valid(std::string_view target){

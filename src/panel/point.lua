@@ -13,6 +13,10 @@ if fit.pointMode then
     local ok,value=pcall(r.MarineRead_Point,cmd)
     return ok and type(value)=="string" and value or "unavailable"
   end
+  local function listen(cmd,text)
+    local ok,reply=pcall(r.MarineRead_ListenMoment,cmd,text or "")
+    return ok and type(reply)=="string" and reply or ""
+  end
   local function resolve(input)
     if work:same() and work.proj==P.project then
       local ok,row,why=pcall(model.point,P.project,input)
@@ -48,6 +52,7 @@ if fit.pointMode then
     work.point,self.token,self.project,self.paused=nil,nil,nil,nil
     self.shown,self.boxes,self.press,self.sent=nil,nil,nil,nil
     self.p2,self.armed=nil,nil
+    self.listenCues,self.hasCue=nil,nil
     self.demoKey,self.demo,self.sharedDemo=nil,nil,nil
     self.serial,self.view,self.hint,self.seek,self.root,self.due="0",nil,nil,nil,nil,0
     work.rackNext=nil
@@ -132,6 +137,7 @@ if fit.pointMode then
         if #token~=32 or not token:match("^[a-f0-9]+$") then return end
         self.project,self.token,self.serial=work.proj,token,"0"
         self.p2=call("features")=="p2" and model.pointParts~=nil and model.samePoint~=nil
+        self.listenCues=self.p2 and type(r.MarineRead_ListenMoment)=="function" and listen("hello "..token)=="c1"
         if self.p2 and model.observePoint then
           local key=call("demo_key")
           if #key==32 and key:match("^[a-f0-9]+$") then self.demoKey=key end
@@ -142,6 +148,7 @@ if fit.pointMode then
       local serial=answer:match("^ok (%d+)$")
       if not serial then return lost(answer) end
       received(serial)
+      self.hasCue=self.listenCues and listen("signal "..self.token)=="cue"
     end
     if not self.token then return end
     self.version=r.GetProjectStateChangeCount(0)
@@ -167,6 +174,7 @@ if fit.pointMode then
   end
   function P:tip(now)
     if self.p2 and work.msg and now<work.untilTime then return work.msg end
+    if self.hasCue then return "MCP / CLICK FOR EXCERPT" end
     if self.demo then return "DEMO / CLICK MCP TO REVIEW" end
     if self.serial~="0" then return "POINT / RIGHT: VIEW" end
     return self.p2 and "MID: TIME / RIGHT: POINT" or "MCP / RIGHT: POINT"
@@ -227,10 +235,6 @@ if fit.pointMode then
     if not n or n==math.mininteger then return end
     local ms=math.abs(n)//1000
     return string.format("%s%02d:%02d.%03d",n<0 and "-" or "",ms//60000,ms//1000%60,ms%1000)
-  end
-  local function listen(cmd,text)
-    local ok,reply=pcall(r.MarineRead_ListenMoment,cmd,text or "")
-    return ok and type(reply)=="string" and reply or ""
   end
   local function listenError(reply)
     if reply=="stale" then return lost(reply) end
@@ -516,6 +520,62 @@ if fit.pointMode then
     end
     return id,wipe
   end
+  -- The heard excerpt and the other person's latest suggestion can differ.
+  -- Keep both coordinates immutable across the popup and the text dialog.
+  local function listenRange(stamp)
+    if not P.listenCues or not P.token then return end
+    local data=listen("range "..P.token.." "..stamp)
+    if #data>240 then return end
+    local ticket,ms,start,playing,n,a,b,rn,ra,rb=data:match(
+      "^(%d+%.%d+%.%d+%.%d+%.r%.%d+) (%d+) (%d+) ([01]) (%d+) (%d+) (%d+) (%d+) (%d+) (%d+)$")
+    if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
+    local through=tonumber(stamp:match("%.(%d+)$"))
+    ms,start=tonumber(ms),tonumber(start)
+    if not through or through>20 or ms<20 or ms>4000 or start>86400000 then return end
+    local function checked(i,x,y)
+      return tonumber(i)<=through and (x=="0" and y=="0" or tonumber(x)<tonumber(y) and tonumber(y)<=ms)
+    end
+    if not checked(n,a,b) or not checked(rn,ra,rb) then return end
+    local function label(i,x,y)
+      if y=="0" then return end
+      return (i=="0" and "原版" or "第 "..i.." 轮").."  ·  片内 "..x.."–"..y..
+        " ms  ·  工程 "..(start+x).."–"..(start+y).." ms"
+    end
+    return {ticket=ticket,playing=playing=="1",heard=n,last=label(n,a,b),cue=label(rn,ra,rb)}
+  end
+  function P:cueChoices(mode,stamp,append)
+    local info=listenRange(stamp)
+    if not info or not (info.last or info.cue) then return end
+    local token,api,actions=self.token,r.MarineRead_ListenMoment,{}
+    local function valid()
+      return token and self.token==token and api==r.MarineRead_ListenMoment and fit.pointMode()==mode and
+        work:same() and work.proj==self.project
+    end
+    local function run(op,target,note)
+      if not valid() then return listenError() end
+      local answer=listen(op.." "..token.." "..info.ticket.." "..target,note)
+      if answer~="ok" then return listenError(answer) end
+      work:notice(op=="play" and "REPLAY / EXCERPT" or "EXCERPT FEEDBACK SAVED")
+    end
+    local function respond(target,label)
+      if not valid() or not r.GetUserInputs then return listenError() end
+      local ok,note=r.GetUserInputs(label.." · 比较发起人可见",1,
+        "对这段的反馈 ≤240 字节,extrawidth=240,separator="..string.char(31),"")
+      if not ok then return end
+      if not note:find("%S") or #note>240 or note:find("%c") or not utf8.len(note) then return listenError("invalid") end
+      run("respond",target,note)
+    end
+    if info.cue then
+      append("#对方指的片段  ·  "..info.cue,true)
+      if info.playing then append("#停止回听后可只听这段")
+      else actions[append("只听这段")]=function() run("play","cue") end end
+      actions[append("反馈这段…")]=function() respond("cue",info.cue) end
+    end
+    if info.last and info.last~=info.cue then
+      actions[append("反馈刚听的片段…  ·  "..info.last)]=function() respond("heard",info.last) end
+    end
+    return actions
+  end
   -- A note is only ever passed as data, never a menu label or command.
   local function listenList(data,stamp)
     if #data>5000 then return end
@@ -548,6 +608,7 @@ if fit.pointMode then
     local data=listen("list "..token.." "..stamp)
     local items,ticket,ms,through,playing=listenList(data,stamp)
     if not items then return listenError(data) end
+    local info=listenRange(stamp)
     local function show(rows)
       GFX.x,GFX.y=fit:point(x,23)
       return GFX.showmenu(table.concat(rows,"|")) or 0
@@ -575,7 +636,9 @@ if fit.pointMode then
     end
     local item=items[pick-4]
     if item then
-      local action=show({"#"..item.label,"查看或修改时间与意图…","撤回这一条"})
+      local canPlay=info and item.b~=""
+      local action=show({"#"..item.label,"查看或修改时间与意图…","撤回这一条",canPlay and "只听这段" or nil})
+      if canPlay and action==4 then return change("play",item.id,nil,"REPLAY / EXCERPT") end
       if action==3 then return change("drop",item.id,nil,"REPLAY MARK REMOVED") end
       if action~=2 then return end
     elseif pick~=4 then return end
@@ -583,7 +646,7 @@ if fit.pointMode then
     local sep=string.char(31)
     local title=item and item.label or "标记回听瞬间"
     local version=item and "" or "轮次 0–"..through.."（0 原版）,"
-    local values=item and table.concat({item.a,item.b,item.note},sep) or "0"..sep..sep..sep
+    local values=item and table.concat({item.a,item.b,item.note},sep) or (info and info.heard or "0")..sep..sep..sep
     local ok,s=r.GetUserInputs(title.." · 比较发起人可见",item and 3 or 4,
       version.."片内起点 ms 0–"..(ms-1)..",终点 ms 可空 ≤"..ms..",意图 ≤240 字节 可空,extrawidth=240,separator="..sep,values)
     if not ok or item and s==values then return end

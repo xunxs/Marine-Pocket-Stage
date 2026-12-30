@@ -49,6 +49,7 @@ struct ReplayWindow {
     unsigned start=0,ms=0;
     std::string position,source,track;
     bool read();
+    std::string fields() const;
 };
 struct ListenMoments {
     struct Item {
@@ -63,6 +64,12 @@ struct ListenMoments {
     std::string reply;
     std::string field() const;
 };
+struct ListenCue {
+    uint64_t revision=0;
+    unsigned round=0,offset=0,end=0;
+    std::string surface,field;
+    void expire();
+};
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
@@ -74,7 +81,9 @@ struct Task {
     ListenFeedback feedback;
     std::string feedbackTicket;
     unsigned heard=0; // Last successful play, including original (0). Independent of focus.
+    std::string heardSurface; // A reopened deck never inherits the previous excerpt controls.
     ListenMoments moments;
+    ListenCue cue;
     std::string adjustRanges;
     std::map<unsigned,std::string> localTrials; // Includes a pending render, private until completed.
     unsigned localSeen=0;
@@ -828,10 +837,12 @@ static std::string clip(const std::string &args,ULONG caller,bool binary,bool si
         R"(,"offset_frames":)"+std::to_string(start/2)+"}\n"+payload;
     return header+R"(,"pcm16":")"+payload+"\"}";
 }
+#include "listen_cue_win.inc"
 static std::string handle(const std::string &cmd,ULONG caller){
     auto pos=cmd.find(' ');
     auto verb=cmd.substr(0,pos);
     auto args=pos==std::string::npos ? std::string() : cmd.substr(pos+1);
+    if(verb=="cue")return offerCue(args,caller);
     if(verb=="project" || verb=="observe"){
         // Only the host supplies permissions, audio availability and support for context.
         if((args.find(' ')==args.npos)!=(verb=="project"))return R"({"error":"BAD_QUERY"})";
@@ -941,6 +952,8 @@ static std::string handle(const std::string &cmd,ULONG caller){
             }
             if(!rows.empty())result=extend(std::move(result),R"("local_trials":[)"+rows+"]");
             if(task.moments.revision)result=extend(std::move(result),task.moments.field());
+            task.cue.expire();
+            if(task.cue.revision)result=extend(std::move(result),task.cue.field);
             if(task.feedback.revision)result=extend(std::move(result),task.feedback.field());
             // Never acknowledge a local proposal hidden by the frame limit.
             if(result.size()>maxReply)return failure("RESULT_TOO_LARGE","unknown");

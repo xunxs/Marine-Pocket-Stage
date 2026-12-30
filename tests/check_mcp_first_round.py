@@ -114,6 +114,10 @@ struct StemDelivery{
     bool staged=false;
 };
 static double played=0;
+namespace point {
+    static struct {std::string token; bool listenCues=false;} panel;
+    bool cueLive(ULONG){return panel.listenCues && !panel.token.empty();}
+}
 static const int uiThread=1;
 int GetCurrentThreadId(){return uiThread;}
 struct Audition{
@@ -444,7 +448,7 @@ if __name__ == "__main__":
     assert __debug__
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
-        for source in ("review_win.inc", "replay_win.inc"):
+        for source in ("review_win.inc", "replay_win.inc", "listen_cue_win.inc"):
             shutil.copyfile(ROOT/"src/mcp"/source, path/source)
         for name in ("review_ui_win.inc", "render_win.inc"):
             (path/name).touch()

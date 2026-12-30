@@ -20,7 +20,6 @@ bool PlaySoundW(LPCWSTR data,void*,int){
     played=data && device;
     return device;
 }
-namespace point {static struct {std::string token;} panel;}
 """
 LOCAL = r"""
         if(cmd.rfind("@moment ",0)==0){

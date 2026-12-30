@@ -28,6 +28,7 @@ struct Audition {
     std::vector<char> wav;
     uint64_t playback=0;
     ULONGLONG startedUs=0;
+    unsigned sliceStart=0,sliceEnd=0; // Last successful excerpt, in the original comparison clock.
     // PlaySoundW has no audible sample cursor. Never extrapolate past the
     // submitted PCM, or reuse the previous start after a failed replay.
     int elapsedMs() const{
@@ -35,27 +36,31 @@ struct Audition {
         auto now=audioMicros();
         if(now<startedUs)return -1;
         auto ms=(now-startedUs)/1000;
-        return ms<(wav.size()-44)/(rate/1000*4) ? int(ms) : -1;
+        return ms<(wav.size()-44)/(rate/1000*4) ? int(sliceStart+ms) : -1;
     }
     void stop(){
         ++playback;
         if(!wav.empty())PlaySoundW(nullptr,nullptr,0);
         wav.clear();
     }
-    template<class T> bool listen(const std::vector<T> &data,double peak){
-        if(data.empty() || playState()!=0)return false;
+    template<class T> bool listen(const std::vector<T> &data,double peak,unsigned start=0,unsigned end=0){
+        constexpr size_t perMs=(rate/1000)*2;
+        const size_t first=start*perMs,last=end ? end*perMs : data.size();
+        if((!end && start) || first>=last || last>data.size() || playState()!=0)return false;
         stop();
-        wav.resize(44+data.size()*2);
+        sliceStart=sliceEnd=0;
+        wav.resize(44+(last-first)*2);
         auto put=[this](int i,DWORD x){memcpy(wav.data()+i,&x,4);};
         memcpy(wav.data(),"RIFF",4);put(4,wav.size()-8);
         memcpy(wav.data()+8,"WAVEfmt ",8);put(16,16);put(20,0x00020001);
         put(24,rate);put(28,rate*4);put(32,0x00100004);
-        memcpy(wav.data()+36,"data",4);put(40,data.size()*2);
-        for(size_t i=0;i<data.size();++i){
-            short v=short(data[i]/peak*localScale);
+        memcpy(wav.data()+36,"data",4);put(40,(last-first)*2);
+        for(size_t i=0;i<last-first;++i){
+            short v=short(data[first+i]/peak*localScale);
             memcpy(wav.data()+44+2*i,&v,2);
         }
         if(PlaySoundW((LPCWSTR)wav.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT)){
+            sliceStart=start;sliceEnd=end;
             startedUs=audioMicros();
             return true;
         }
