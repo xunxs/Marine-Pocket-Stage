@@ -1473,6 +1473,7 @@ end
 --@@SCOPE@@
 --@@WHEEL@@
 --@@MCP@@
+--@@POINT_DECK@@
 --@@WORKFLOW@@
 --@@NAVIGATOR@@
 --@@SEARCH@@
@@ -1560,6 +1561,7 @@ local function draw_full(now, dt, key_ch)
 
   local mx, my = fit:mouse(drag_mode and fit.drag)
   local buttons = fit:buttons()
+  if fit.pointDeck then buttons=fit.pointDeck:buttons(buttons,mx,my) end
   local down = (buttons & 1) == 1
   local clicked = down and not was_down
   local wheel = GFX.mouse_wheel or 0
@@ -1634,7 +1636,7 @@ local function draw_full(now, dt, key_ch)
   fit:foldKey(W//2,0,mx,my,clicked,down)
   if fit.mcp then
     local x=fit.singlePage and (canvas.wheelTheme and 136 or 213) or 238
-    status=fit:mcp(x,mx,my,clicked,now) or status
+    status=fit:mcp(x,mx,my,clicked,now,right) or status
   end
   if canvas:wheelButton(fit.singlePage and 213 or 315,mx,my,clicked,right) then status="WHEEL / RIGHT: NATIVE" end
   night:switch(392,mx,my,clicked)
@@ -2004,6 +2006,7 @@ local function draw_compact(now, dt, key_ch)
 
   -- ---------------- mouse input
   local cap = fit:buttons()
+  if fit.pointDeck then cap=fit.pointDeck:buttons(cap,mx,my) end
   local down = (cap & 1) == 1
   local rdown = (cap & 2) == 2
   local shift = (cap & 8) == 8
@@ -2244,7 +2247,7 @@ local function draw_compact(now, dt, key_ch)
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
-  if fit.mcp then tip=fit:mcp(531+extra,mx,my,clicked,now) or tip end
+  if fit.mcp then tip=fit:mcp(531+extra,mx,my,clicked,now,rclicked) or tip end
   if canvas:wheelButton(608+extra,mx,my,clicked,rclicked) then tip="WHEEL / RIGHT: NATIVE" end
   night:switch(685+extra,mx,my,clicked)
   canvas:control(now,762+extra,mx,my,clicked,rclicked)
@@ -2489,6 +2492,7 @@ local function draw_compact(now, dt, key_ch)
               hot_next and WHITE or CREAM_L, hot_next and PINK_D or BORDER_LAV, WHITE, CREAM_D, hot_next and down,hot_next)
   if not fit:letter(">",C_TR_NEXT.x,175,C_TR_NEXT.w,19,10,night:ink(DEEP)) then px_c(">",C_TR_NEXT.x+8,C_TR_NEXT.y+5,1,night:ink(DEEP)) end
   -- Track color dot + crisp name
+  if work.point and tr then work.point:track(C_TR_TITLE.x,174,pinX-C_TR_TITLE.x,20,tr) end
   rect(C_TR_TITLE.x+3, 179, 8, 10, BORDER_LAV)
   rect(C_TR_TITLE.x+4, 180, 6, 8, tcol)
   if fit.strip and tr and tnum_s:sub(1,3)=="TR " then tname="#"..tnum_s:sub(4).." "..tname end
@@ -2707,6 +2711,7 @@ local function loop()
     last_draw = now
     local ww, hh = GFX.w or W, GFX.h or H
     if ww<=0 or hh<=0 then
+      if fit.pointDeck then fit.pointDeck:close() end
       work:interruptMix()
       if work.listenDrag then work:cancelListenDrag() end
       work:wet()
@@ -2757,6 +2762,7 @@ local function loop()
         return
       end
       work:sync(now,compact)
+      if fit.pointDeck then fit.pointDeck:begin(now) end
       if work.parkedRack then work:resumeRack() end
       local audible=compact and fit.rackH>0 and
         ((gs and gs.open) or (fit.rackH>=105 and fit.rackW>=926 and work.fileOpen and not work.finderOpen))
@@ -2774,6 +2780,7 @@ local function loop()
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on
         fit:show()
+        if work.point then work.point:finish() end
         if compact and fit.legends then fit:printLegends() end
         if compact and (fit.pageKeysOnly or fit.rackH>=105 and fit.rackW>=926) then work:drawRackText() end
         if compact then work:drawHintDetail(now) end

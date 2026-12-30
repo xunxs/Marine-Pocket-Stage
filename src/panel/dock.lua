@@ -214,6 +214,7 @@ do
     if not self.singlePage or not self.canDock then return end
     local w,h=floor(ww/ratio),floor(hh/ratio)
     if w>=340 and h>=94 then return end
+    if fit.pointDeck then fit.pointDeck:close() end
     if self.ww~=ww or self.hh~=hh or self.ratio~=ratio then
       local gs=work.pageStates and work.pageStates.GLOBAL_SEARCH
       if gs and gs.open then work:globalCollapse() end

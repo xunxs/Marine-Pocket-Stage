@@ -555,7 +555,11 @@ function work:rack(tr,now)
   if not over and not self.scrollGrab and not self.sampleSplit and not self.cargo and not self.rackOver and self.rackGsRec==gsr and
      self.rackNext and now<self.rackNext and
      self.rackTrack==tr and self.rackProject==self.proj and self.rackDark==night.on and
-     self.rackWidth==width and self.rackHeight==height then return end
+     self.rackWidth==width and self.rackHeight==height then
+    if self.point then self.point:rack(true) end
+    return
+  end
+  if self.point then self.point:rack(false) end
   self.rackGsRec=gsr
   self.rackWidth,self.rackHeight,self.rackDark=width,height,night.on
   self.rackText,self.rackFontSize=nil,nil

@@ -492,6 +492,7 @@ local function draw(self,state,c)
   if c.dropList then
     c.expanded,c.pager=true,function() return 0 end
   end
+  if self.point then self.point:scroll(c,indices) end
   if not c:begin(n) then return end
   local placing=self.singlePage and self.cargo and self.cargo.kind=="ADD FX" and c.wide and not c.fxWide
   if placing and not c.dropList then
@@ -572,8 +573,9 @@ local function draw(self,state,c)
       local _,name=r.TrackFX_GetFXName(tr,real,"")
       local value=status(tr,real)
       local color=value=="OFFLINE" and CORAL or value=="ON" and c.accent or (night.on and YELLOW or PLUM)
-      local hot,cy=c:row(i,"OPEN / HIDE FX")
+      local hot,cy,y=c:row(i,"OPEN / HIDE FX")
       local guid=self:fxGUID(tr,real)
+      if self.point then self.point:fx(c.x+3,y,c.right-c.x-6,c.rowH,tr,real,guid) end
       if changedSlot(self,state,c,i,guid,hot) then return end
       c:label(cy,string.format("%02d",real+1),name or "",color,value)
       if hot and self.left and self:same() and idle then
@@ -606,6 +608,7 @@ local function draw(self,state,c)
     local color=value=="OFFLINE" and CORAL or value=="ON" and c.accent or (night.on and YELLOW or PLUM)
     local rowY=c.top+(i-c.at)*c.rowH
     local hot,cy=c:row(i,idle and "CLICK NAME: OPEN / DRAG: COPY" or nil)
+    if self.point then self.point:fx(c.x+3,rowY,c.right-c.x-6,c.rowH,tr,real,guid) end
     if changedSlot(self,state,c,i,guid,hot) then return end
     local rack=self.fxRack and self.fxRack.isRack(tr,real)
     if hot and c.fxWide and idle then self.hover=(rack and "ENTER RACK / GRIP TO MOVE" or "OPEN FX / DRAG TO COPY").." / "..name end

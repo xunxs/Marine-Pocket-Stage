@@ -164,7 +164,7 @@ function work:hint(base,tempo,now)
   if self.msg and now<self.untilTime then return self.msg end
   if self.picker then return "PICK AN ACTION..." end
   if self.preview and tempo then return "APPLY / RIGHT CANCEL" end
-  return t or base
+  return t or base or self.point and self.point.hint
 end
 function work:cancelTap()
   self.preview=nil
@@ -1002,6 +1002,7 @@ function work:sync(now,compact)
   if changed or (compact and self.page~="VU") then self.scope:close() end
 end
 canvas.cleanup=function(exiting)
+  if fit.pointDeck then fit.pointDeck:close() end
   work:interruptMix()
   if work.listenDrag then work:cancelListenDrag() end
   if work.activeRack then work.fxRack.interrupt(work.activeRack) end

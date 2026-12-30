@@ -18,6 +18,7 @@ local function draw(self,state,ctx)
     local tag=self.pins[i] and "LOST" or "+ "..i
     local tip="BIND FAVORITE"
     if t then
+      if self.point then self.point:track(bx,194,bw,25,t) end
       local num=get_tr_num(t,"IP_TRACKNUMBER",0)
       local id=num>0 and string.format("#%02d",num) or "TR "..i
       local room=keyRoom(bx,bw)

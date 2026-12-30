@@ -56,10 +56,12 @@ local function route(self,tr,i,ns,nr)
     local ok,s=r.GetTrackSendName(tr,idx)
     if ok and s and s~="" then label,name=s,s end
   end
-  local map=kind~=1 and channelMap(readChannels(tr,kind,idx))
+  local from,to
+  if kind~=1 then from,to=readChannels(tr,kind,idx) end
+  local map=kind~=1 and channelMap(from,to)
   if map then label=label.."  "..map.text end
   local mute=r.GetTrackSendInfo_Value(tr,kind,idx,"B_MUTE")==1
-  return tag,label,mute,dest,kind,idx,map,name,number
+  return tag,label,mute,dest,kind,idx,map,name,number,from,to
 end
 
 local function hit(self,_,target)
@@ -78,6 +80,7 @@ local function draw(self,state,c)
     return (not state.kind or state.kind==tag) and
            (not state.mode or state.mode==(mute and "MUTED" or "ACTIVE")),label
   end)
+  if self.point then self.point:scroll(c,indices,ns) end
   if not c:begin(n) then return end
   if c.wide then
     local bw=min(94,floor(c.room*.46))
@@ -89,10 +92,11 @@ local function draw(self,state,c)
   if n==0 then return c:empty(indices and "NO MATCHES" or tr and "NO SENDS OR RECEIVES" or "SELECT A TRACK") end
   for i=c.at,c.finish do
     local real=indices and indices[i+1] or i
-    local index,label,mute,target,kind,idx,map=route(self,tr,real,ns,nr)
+    local index,label,mute,target,kind,idx,map,_,_,from,to=route(self,tr,real,ns,nr)
     local value=mute and "MUTE" or db(r.GetTrackSendInfo_Value(tr,kind,idx,"D_VOL"))
     local color=mute and CORAL or kind==0 and c.accents[2] or kind==-1 and c.accents[1] or c.accent
-    local hot,cy=c:row(i,c.wide and target and jumpHint(self,map,kind),nil,index)
+    local hot,cy,y=c:row(i,c.wide and target and jumpHint(self,map,kind),nil,index)
+    if self.point then self.point:route(c.x+3,y,c.right-c.x-6,c.rowH,tr,kind,idx,target,from,to) end
     c:label(cy,index,label,color,value)
     if hot and self.left and self:same() then ui.hit(self,"ROUTING",target) end
   end
@@ -1375,6 +1379,7 @@ local function drawWide(self,s,c)
     end
   end
   if wheelSend then self.wheel=0 end
+  if self.point then self.point:scroll(c,indices,ns) end
   local ok=c:begin(n)
   if wheelSend then self.wheel=wheel end
   if not ok then return end
@@ -1416,8 +1421,9 @@ local function drawWide(self,s,c)
   s.peakRow=nil
   for i=c.at,c.finish do
     local real=indices and indices[i+1] or i
-    local tag,_,mute,dest,kind,idx,map,name,number=route(self,tr,real,ns,nr)
+    local tag,_,mute,dest,kind,idx,map,name,number,from,to=route(self,tr,real,ns,nr)
     local rowY=c.top+(i-c.at)*c.rowH
+    if self.point then self.point:route(c.x+3,rowY,right-c.x-2,c.rowH-1,tr,kind,idx,dest,from,to) end
     local y=controlRow(rowY)
     local cy=y+rh//2
     local by=cy-bh//2

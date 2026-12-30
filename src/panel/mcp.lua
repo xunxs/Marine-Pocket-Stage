@@ -54,7 +54,8 @@ do
       rows[#rows+1]="停止回听"
       return "||"..table.concat(rows,"|"),token,tonumber(count)
     end
-    function fit:mcp(x,mx,my,click,now)
+    if r.MarineRead_Point then fit.pointMode=current end
+    function fit:mcp(x,mx,my,click,now,right)
       local w=self.portrait and 74 or 68
       x=x+68-w
       local hot=mx>=x and mx<x+w and my>=3 and my<24
@@ -74,6 +75,15 @@ do
         spr(mode==4 and "heart" or "heart_o",x+5,10,1,mode==4 and RASPBERRY or accent)
         px_c(title,x+39,10,1,ink)
       end
+      local point=work.point
+      if point and mode>=2 and mode<=4 then
+        if hot and right then point:menu(x) end
+        -- Keep the full mode word, even on the portrait strip.
+        if point.serial~="0" or point.sent then
+          local col=point.serial~="0" and (point.view and MINT or YELLOW_L) or PINK_L
+          rect(x+w-6,3,7,7,DEEP);rect(x+w-5,4,5,5,col)
+        end
+      end
       if hot and click then
         local labels={"OFF    断开连接","READ   只读","ASK    逐批确认","AUTO   完全授权（仅本次打开的工程）"}
         if mode<=4 then labels[mode]="!"..labels[mode] end
@@ -86,11 +96,19 @@ do
             "|"..(shared and "" or "#").."停止共享额外采样目录"
         else menu=menu.."|#绑定已保存的工程后可选择额外采样目录" end
         local rounds,stamp,count=replayMenu(mode)
-        menu=menu..rounds.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
+        menu=menu..rounds
+        local pointChoice
+        if point and mode>=2 and mode<=4 then
+          pointChoice=1
+          for _ in menu:gmatch("[^|]+") do pointChoice=pointChoice+1 end
+          menu=menu.."||指给对方看…    中键或 "..(onMac and "Option" or "Alt").."+单击"
+        end
+        menu=menu.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
         if mode==4 then menu=menu.."|#切回逐批确认会终止正在执行的自动任务" end
         if mode==5 then menu=menu.."|#原绑定已失效，请重新选择模式" end
         local choice=GFX.showmenu(menu)
-        if stamp and choice>=10 and choice<=11+count then
+        if pointChoice and choice==pointChoice then point:menu(x)
+        elseif stamp and choice>=10 and choice<=11+count then
           local n=choice-10
           local action=n>count and "stop" or tostring(n)
           local ok=current()==mode and r.MarineRead_Replay(stamp.." "..action)
@@ -99,9 +117,14 @@ do
           else
             work:notice(ok=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK")
           end
-        else change(mode,choice) end
+        else
+          change(mode,choice)
+          local nextMode=point and current()
+          if point and nextMode~=mode and (nextMode<3 or nextMode>4 or mode<3) then point:close() end
+        end
         self.mcpPoll=nil
       end
+      if hot and point then return point.serial~="0" and "POINT / RIGHT: VIEW" or "MCP / RIGHT: POINT" end
       return hot and (mode==4 and "MCP AUTO / THIS PROJECT" or mode==5 and "MCP / REBIND PROJECT" or "MCP / PROJECT ACCESS")
     end
   end

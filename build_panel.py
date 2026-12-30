@@ -31,6 +31,7 @@ def assemble():
         ("SCOPE", "scope.lua"),
         ("WHEEL", "wheel.lua"),
         ("MCP", "mcp.lua"),
+        ("POINT_DECK", "point.lua"),
         ("PAGES", "pages.lua"),
         ("TOUCHED", "touched.lua"),
         ("REGISTRY", "page_registry.lua"),

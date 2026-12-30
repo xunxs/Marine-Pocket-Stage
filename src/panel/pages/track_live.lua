@@ -233,6 +233,7 @@ local function modeKeys(self,s,x,w,top,cols,rowH,strip)
     local lit=style~="normal"
     local icon=not strip and rowH>=21 and b>=96
     local hint=hold and s.hold and "RESUME ROWS" or hints[i]
+    if hold and s.hold and self.point then self.point:hold(a,y,b,rowH-5,s.rows) end
     if focus.flat(self,a,y,b,rowH-5,text,hint,"tab",lit,false,14,icon and "mode",style)==1 then
       return act(self,hold and "hold" or "mode",v)
     end
@@ -379,6 +380,10 @@ local function draw(self,s,c)
   c.rowH=min(stacked and 62 or 45,c.available//c.rows)
   c.expanded,c.offsets,c.state,c.header,c.pager=true,s.offsets,s,header,focus.rackPager
   local n=#s.rows
+  if self.point and self.point.seek then
+    s.locate=r.GetTrackGUID(self.point.view.tr)
+    self.point.seek=nil
+  end
   if s.locate then
     for i,e in ipairs(s.rows) do
       if e.id==s.locate then s.offsets[1]=(i-1)//c.rows*c.rows;break end
@@ -460,6 +465,7 @@ local function draw(self,s,c)
     local cy=byline+infoH//2
     local by=cy-bh//2
     local valid=not e.missing and self:validTrack(e.tr)
+    if valid and self.point then self.point:track(x+4,y,right-x-4,rh-1,e.tr,e.id) end
     local selected=valid and (e.tr==c.tr or r.IsTrackSelected(e.tr))
     local picked=s.pick==i+1
     local rowHot=not self.scrollGrab and self:hit(x+4,y,right-x-4,rh,

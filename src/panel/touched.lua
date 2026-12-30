@@ -153,18 +153,25 @@ function work:envelopeKey(x,y,width,mx,my,clicked,down,now)
     self.touchNote,self.touchUntil=message,now+1.6
     self.touchNext=nil
   end
-  if not self.touchNext or now>=self.touchNext or (hot and not self.touchHot) then
+  local pointing=self.point and self.point.press and hot
+  if pointing or not self.touchNext or now>=self.touchNext or (hot and not self.touchHot) then
     self.touchNext=now+.12
-    local a,reason=read(not clicked and self.touch)
+    local a,reason=read(not clicked and not pointing and self.touch)
     if not (hot and clicked) and (a or self.touch) and not same(a,self.touch) then self.touchUntil=nil end
     self.touch,self.touchReason=a,reason
   end
   self.touchHot=hot
   local a=self.touch
+  if self.point and a and not a.item then
+    self.point:box(x,y,width,21,{kind="param",tr=a.track,idx=a.index,id=a.id,param=a.p,paramName=a.param,paramIdent=a.ident})
+  end
   if hot and r.TrackCtl_SetToolTip and r.GetMousePosition then
     local msg=a and a.tip or self.touchReason
     if self.touchUntil and now<self.touchUntil then msg=self.touchNote.."\n"..msg
-    elseif a then msg="显示参数包络\n"..msg end
+    elseif a then
+      local gesture=self.point and not a.item and "   ·   中键指给对方看" or ""
+      msg="显示参数包络"..gesture.."\n"..msg
+    end
     if self.touchTip~=msg then
       local sx,sy=r.GetMousePosition()
       r.TrackCtl_SetToolTip(msg,sx+14,sy+21,false)

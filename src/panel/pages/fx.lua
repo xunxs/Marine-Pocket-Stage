@@ -69,6 +69,7 @@ local function draw(self,state,ctx)
     local off=r.TrackFX_GetOffline and r.TrackFX_GetOffline(tr,i)
     local enabled=r.TrackFX_GetEnabled and r.TrackFX_GetEnabled(tr,i)
     local guid=self:fxGUID(tr,i)
+    if self.point then self.point:fx(bx,194,bw,24,tr,i,guid) end
     local txt=s:gsub("^[%w ]+: *",""):gsub(" %([^()]+%)$","")
     local starred=false
     for _,v in ipairs(self.fxStars) do if v==s then starred=true end end

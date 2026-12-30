@@ -127,7 +127,7 @@ function R.draw(s,now)
     R.note(s,"Project changed / drag again")
   end
   local previous
-  local press=s.input and (s.input[3] or s.input[4])
+  local press=s.input and (s.input[3] or s.input[4]) or self.point and self.point.press
   if not s.drag and (not s.version or (press or now>=s.nextCheck) and r.GetProjectStateChangeCount(0)~=s.version) then
     previous=R.cursor(s)
     local ok,err=pcall(function()
@@ -239,6 +239,12 @@ function R.draw(s,now)
   end
   local function fullyShown(y,h)
     return not fit.navPart or y<296 or (y>=viewport[2]-1 and y+h<=viewport[2]+viewport[4]+1)
+  end
+  local function pointNode(n,x,y,w,h)
+    if self.point and fullyShown(y,h) then self.point:fx(x,y,w,h,s.tr,n.idx,n.id) end
+  end
+  local function pointPin(b,x,y,w,h)
+    if self.point and fullyShown(y,h) then self.point:pin(x,y,w,h,s,b) end
   end
   local function hit(...) return self:hit(...) end
   local D=night.on
@@ -632,6 +638,7 @@ function R.draw(s,now)
     local nameW=(stacked and fieldX-55 or a)-nx-7
     local rename=fullyShown(y,25) and hit(nx,y,nameW,25,"RENAME RACK")
     txt(root.name,nx,y,nameW,25,17,rename and rose or ink,0,true)
+    pointNode(root,nx,y,nameW,25)
     if left and rename then later(function() nameNode(root) end) end
     for i,mode in ipairs({"mix","map","macro"}) do
       if key(mode:upper(),a+(i-1)*62,stacked and 265 or y,58,25,s.mode==mode and "rose" or "light")==1 then
@@ -751,6 +758,7 @@ function R.draw(s,now)
     local group=sel.kind=="rack"
     local on=r.TrackFX_GetEnabled(s.tr,sel.idx)
     txt(shallow and path.hint or sel.name,x,y,w-62,shallow and 25 or 30,shallow and 15 or 18,shallow and path.hint and gold or ink,0,true)
+    if not (shallow and path.hint) then pointNode(sel,x,y,w-62,shallow and 25 or 30) end
     power(sel,right-66,y+2,54,24,on,on and "ON" or "BYP")
     local detail=group and (#sel.kids==1 and "Serial chain" or #sel.kids.." parallel chains") or sel.title
     if not group then
@@ -789,6 +797,7 @@ function R.draw(s,now)
       local v,str=R.getValue(s,b)
       local readout=clamp(#str*8,54,min(92,w//2))
       txt(b.name,x+8,cy+1,w-30-readout,ht-19,14,ink)
+      pointPin(b,x+4,cy,w-15,ht-1)
       focus.label(self,str,x+w-17-readout,cy+1,readout,ht-19,14,v and c or gold,1,true,"readout")
       control(x+10,cy+ht-13,w-29,c,b)
       if fullyShown(cy,ht-19) and hit(x+4,cy,w-15,ht-23,"PIN OPTIONS / MAP TO MACRO") and (rc or left) then later(function() R.editParam(s,b) end) end
@@ -844,6 +853,7 @@ function R.draw(s,now)
       rect(cx,y,cw,22,a and active or hot and soft or deep)
       if a or n.kind=="rack" then rect(cx+2,y+20,cw-4,2,a and rose or gold) end
       txt(tostring(n.pos),cx,y,cw,22,13,a and rose or dim,.5,a)
+      pointNode(n,cx,y,cw,22)
       if hot then choose(n,true) end
     end
   end
@@ -890,6 +900,7 @@ function R.draw(s,now)
       if nameX>10 then txt(fmt("%02d",i),x+10,nameY,25,nameH,14,c,0,true) end
       local extra=mixer and (wet<1 or not enabled) and 51 or 0
       txt(l.name,x+nameX,nameY,colw-73-extra-nameX,nameH,16,enabled and ink or dim,0,true)
+      pointNode(l,x,nameY,colw-73-extra,nameH)
       if hot and (rc or left and mx<x+colw-72-extra and my<nameY+nameH) then choose(l) end
       local ky=cy+(tight and 1 or 6)
       if extra>0 and fullyShown(ky,22) then
@@ -948,6 +959,7 @@ function R.draw(s,now)
       nameW=nameW-(show and 164 or 126)
     end
     txt(lane.name,X+21,body,nameW,35,16,ink,0,true)
+    pointNode(lane,X+21,body,nameW,35)
     if key("+ FX",Z-170,body+5,55,24,"mint")==1 then later(function() pick(false) end) end
     if key("+ RACK",Z-111,body+5,62,24,"normal")==1 then later(function()
       local id
@@ -998,6 +1010,7 @@ function R.draw(s,now)
       grip(x+9,cy+rh//2-6,c,moving and moving.id==f.id or not s.drag and hot and mx<x+22)
       txt(fmt("%02d",i),x+23,cy,26,rh-2,14,c,0,true)
       txt(f.name,x+51,cy,cw-218,rh-2,16,on and ink or dim,0,sel==f)
+      pointNode(f,x,cy,cw,rh-2)
       if group then icon(x+cw-165,cy+rh//2-8,c) end
       local ky=cy+(rh-24)//2
       if fullyShown(cy,rh-2) then
@@ -1062,6 +1075,7 @@ function R.draw(s,now)
       if t.more then txt(s.collapsed[n.id] and ">" or "V",x,y,15,30,0,dim)
       else rect(x+4,y+13,5,5,c) end
       txt(n.name,x+20,y,L+w-x-62,30,15,chosen and ink or dim,0,n.kind=="rack" or chosen)
+      pointNode(n,L+4,y,w-16,29)
       txt(tostring(R.size(n)),L+w-41,y,22,30,13,dim,1)
       if hot and s.drag and s.drag.id then
         if n.kind=="chain" then
@@ -1166,6 +1180,7 @@ function R.draw(s,now)
       local outW=mixer and 62 or 0
       local role=s.roles[l.id]
       txt(fmt("%02d   %s",i,l.name)..(role and "  /  "..role or ""),x0+16,y0,full-148-outW,23,15,c,0,true)
+      pointNode(l,x0,y0,full-outW,23)
       focus.label(self,state.code or state.level,x1-125-outW,y0,112,23,14,state.code and gold or dim,1,selected,"readout")
       if mixer and key("JSFX",x1-61,y0,57,21,"normal")==1 then
         block=true;R.editor(s,l.trim)
@@ -1195,6 +1210,7 @@ function R.draw(s,now)
         local group=f.kind=="rack"
         local line=sel==f and rose or group and lilac or c
         panel(x,ny,nodeW,nodeH,sel==f and deep or rail,sel==f and rose or edge)
+        pointNode(f,x,ny,nodeW,nodeH)
         focus.rowTint(x+2,ny+2,nodeW-4,nodeH-4,sel==f,hot)
         led(x,cy,line);led(x+nodeW,cy,line)
         if j>1 or offset==0 then arrow(x-9,cy,trace) end
@@ -1372,6 +1388,7 @@ function R.draw(s,now)
         txt(path..(role and "   ·   "..role or ""),X+28,top,cW-182,21,14,dim)
         local width=clamp(#value*8,59,min(100,(cW-240)//2))
         txt(b.name,X+28,bottom,cW-248-width,22,15,ink,0,true)
+        pointPin(b,X+28,cy,cW-240,row-3)
         focus.label(self,value,X+cW-212-width,bottom,width,22,14,v and aqua or gold,1,true,"readout")
         if shown and key("ROLE",X+cW-149,top,54,21,role and "normal" or nil)==1 then
           later(function() R.targetEdit(s,s.macro,b) end)
@@ -1427,6 +1444,7 @@ function R.draw(s,now)
       txt(s.nodes[b.id].parent.name.."  /  "..s.nodes[b.id].name,Z+14,cy,Cw-34,22,13,dim)
       local cw=(linked or mapped) and 39 or 26
       txt(b.name,Z+14,cy+20,Cw-43-cw,26,15,locked and dim or ink,0,true)
+      pointPin(b,Z+7,cy,Cw-21,48)
       chip(linked and "LINK" or mapped and "EDIT" or "+",right-22-cw,cy+23,cw,locked and dim or aqua,hot)
       if left and hot then later(function() R.mapParam(s,b,s.macro) end) end
     end

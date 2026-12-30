@@ -80,6 +80,7 @@ local function drawRegions(self,state,ctx)
       local tag=fit.legends and (v.text.." / ") or ""
       local tip="R"..v.num.."  "..tag..fmt_time(v.a).."-"..fmt_time(v.b).."  "..v.bars.." BARS / CLICK GO / RIGHT MENU"
       local hot=self:hit(x,y,col-x-5,19,tip)
+      if self.point then self.point:mark(x,y,col-x-5,19,"region",v) end
       glass:cue(x,y,col-x-5,isCur,hot)
       rect(x,y,3,19,isCur and YELLOW or v.color)
       local tx=x+7
@@ -165,6 +166,7 @@ local function drawMarks(self,state,ctx)
     if m then
       local tip="M"..m.num.."  "..fmt_time(m.a)..(m.label~="" and "  "..m.label or "").." / GO / SHIFT PLAY / RIGHT MENU"
       local hot=self:hit(x,y,col-x-5,19,tip)
+      if self.point then self.point:mark(x,y,col-x-5,19,"marker",m) end
       local active=i==current
       glass:cue(x,y,col-x-5,active,hot)
       rect(x,y,3,19,m.color)

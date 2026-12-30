@@ -346,6 +346,7 @@ local function draw(self,state,c)
     end
     if i>0 and (i<=offsets[1] or i>offsets[1]+rows) then offsets[1]=(i-1)//rows*rows end
   end
+  if self.point then self.point:scroll(c,matches) end
   if not c:begin(count,controls) then return end
   if state.pick and (state.pick<=c.at or state.pick>c.finish+1) then state.pick=nil end
   if c.wide then
@@ -368,7 +369,8 @@ local function draw(self,state,c)
     local tip=c.wide and ("DRAG NUMBER: SEND / "..(onMac and "CMD" or "CTRL").."+DRAG: SIDECHAIN / SHIFT: RANGE") or "SELECT TRACK"
     local indent=min(4,r.GetTrackDepth and r.GetTrackDepth(t) or 0)*8
     local group=get_tr_num(t,"I_FOLDERDEPTH",0)>0 and real or nil
-    local hot,cy=c:row(i,tip,active or picked,group,t)
+    local hot,cy,y=c:row(i,tip,active or picked,group,t)
+    if self.point then self.point:track(c.x+3,y,c.right-c.x-6,c.rowH,t) end
     if not guard(i,r.GetTrackGUID and r.GetTrackGUID(t) or t,hot) then hot=false end
     local start=c:label(cy,string.format("%02d",real+1),label,color,db(get_tr_num(t,"D_VOL",1)),indent+(group and 18 or 0))
     if group and self:folderButton(t,start-18,cy+3,hot) and (self.left or self.right) then return end
