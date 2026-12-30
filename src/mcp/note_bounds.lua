@@ -132,6 +132,37 @@ local function noteWindow(take,within,snapshot)
   return w
 end
 
+-- Local replacement is ordinary insertion plus explicit source removals.
+-- Scan this snapshot, independent of pagination and UI selection. Keep
+-- crossing notes, releases and retained neighbors on their original lanes.
+local function replace(take,raw,edits,within,budget)
+  local w=noteWindow(take,within)
+  check(w.start_ppq,"INVALID_NOTE_WINDOW")
+  for i=1,#edits,36 do
+    check(tonumber(edits:sub(i+34,i+35),16)&16~=0,"INVALID_NOTE")
+  end
+  local candidates={}
+  locate(raw,{},w,function(at,key)
+    if at<w.start_ppq or at>=w.end_ppq or w.kept[key] then return end
+    -- At most one unambiguous right-crossing note per MIDI lane.
+    check(#candidates<budget+16*128,"MIDI_BATCH_TOO_LARGE")
+    check(at<=0xffffffff,"UNSUPPORTED_MIDI_SOURCE")
+    local e={key=key}
+    candidates[#candidates+1]=e
+    return e
+  end)
+  local rows={edits}
+  for _,e in ipairs(candidates) do
+    check(e.off and not e.ambiguous,"AMBIGUOUS_NOTE")
+    if e.off.at<=w.end_ppq then
+      check(#rows<=budget,"MIDI_BATCH_TOO_LARGE")
+      rows[#rows+1]=string.format("%012x",e.key).."ffffffffffffffffffffff20"
+    end
+  end
+  if w.verify then w.verify() end
+  return table.concat(rows),#rows-1
+end
+
 -- Only source note endpoints may change. The raw terminal record is checked
 -- during the ordinary location pass. The host's source length is an
 -- independent observation, including when the visible item is shorter.
@@ -196,4 +227,4 @@ local function guard(take,info,within,at,snapshot,count)
   end
   return w
 end
-return {split=splitNotes,window=noteWindow,guard=guard,endpoint=endpoint}
+return {split=splitNotes,window=noteWindow,guard=guard,endpoint=endpoint,replace=replace}

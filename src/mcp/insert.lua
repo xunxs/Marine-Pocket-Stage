@@ -434,9 +434,22 @@ local function planEdit(spec)
   -- all three tags at their fixed positions.
   local patch,ranges=data:match("^(notes,.-),vary,(g?[%xsv]+)$")
   if patch then data=patch end
+  local replace=data:match("^(notes,.-),replace$")
+  if replace then
+    check(not ranges,"INVALID_RANGE")
+    data=replace
+  end
   local within,at
   if data:match("^notes,") then data,within,at=noteIO.splitNotes(data) end
   local event,snapshot,edits=data:match("^(%a+),([ms]%x+),(%x+)$")
+  if replace then
+    check(within,"INVALID_NOTE_WINDOW")
+    if not event then
+      event,snapshot=data:match("^(notes),([ms]%x+),%-$")
+      check(event,"INVALID_NOTE")
+      edits=""
+    end
+  end
   local insert,relative
   if not event then
     event,snapshot,relative,edits=data:match("^(notes),([ms]%x+),(rel),(%x+)$")
@@ -572,6 +585,12 @@ local function planEdit(spec)
         if stamp~=snapshot and not (arranged and renderCopy and native and checking) then
           noteIO.stale("STALE_NOTE",it,before,chunk,version,snapshot)
         end
+        if replace then
+          local removed
+          edits,removed=noteIO.replaceNotes(take,raw,edits,within,8192-noteCount)
+          noteCount=noteCount+removed
+          summary=summary..string.format(" · 替换窗内音符，移除 %d 颗，保留跨界音与指定音符",removed)
+        end
         local width=relative and 54 or 36
         local slots,description=noteRanges(ranges,edits,width,snapshot)
         -- Bind the ordered note identities, fixed fields and range units
@@ -585,6 +604,7 @@ local function planEdit(spec)
         if within or at then
           step.guarded=true
           if writing then noteIO.verifyGuarded=true end
+          if replace then step.counts.replace_within=true end
           if step.counts._within then
             summary=summary.." · "..step.counts._within
             step.counts._within=nil

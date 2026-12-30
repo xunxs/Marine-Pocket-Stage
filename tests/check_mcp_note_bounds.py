@@ -2,7 +2,7 @@
 import json
 import struct
 
-from check_mcp_relative_notes import Memory, g, lua, operation, prepare, query, rejected, server, timeline, wire
+from check_mcp_relative_notes import Memory, g, lua, operation, prepare, project, query, rejected, server, timeline, wire
 
 # At 3840 PPQ these three same-pitch notes all display with duration zero.
 # Left and right sustains cross opposite edges. A simultaneous chord shares
@@ -49,12 +49,16 @@ def change(page, target=None, **fields):
     return wire(operation(page, dict(note_ref=target or ref(page), **fields)))
 
 
+def header(page):
+    item = page["item"]
+    return f"e,{item['item_ref']},{item['item_version']},notes,{item['note_snapshot']},"
+
+
 def precise(page, at, pitch=60, target=None):
     # Time omission in the old payload is deliberate. The extra record
     # supplies both endpoints, with a 1-based expanded row index.
-    header = change(page, velocity=80)[:-36]
     row = target[-12:] + "ff"*11 + "00" if target else "0"*12 + "ff"*8 + f"{pitch:02x}4f0410"
-    return header + row + ",at,0001" + at
+    return header(page) + row + ",at,0001" + at
 
 
 def applied(command, events):
@@ -109,5 +113,113 @@ def check_middle():
     print("Short notes, crossing sustains, exact PPQ/ms edits, field permissions and retained bytes OK")
 
 
+def check_replacement():
+    page = seed()
+    chord = ref(page, 103, 3)
+    guarded = window(allow="180", keep=(chord,))
+    replace = precise(page, pair(104, 105))+guarded+",replace"
+    new = SOURCE[:7]+[SOURCE[8]]+SOURCE[10:12]+[(104, 0, "933c4f"), (105, 0, "833c00")]+SOURCE[12:]
+    result = applied(replace, new)
+    assert result["replace_within"] and result["notes_removed"] == result["notes_inserted"] == 1
+    seed()
+    clear = header(page)+"-"+window(allow="100")+",replace"
+    new = [e for i, e in enumerate(SOURCE) if i not in (7, 8, 9, 12)]
+    result = applied(clear, new)
+    assert result["notes_removed"] == 2 and result["notes_inserted"] == result["notes_updated"] == 0
+    page = seed()
+    no_op = header(page)+"-"+window(pair(500, 550))+",replace"
+    assert json.loads(query("batch "+no_op))["state"] == "already_satisfied" and g.sets == 0
+    for command, code in [
+        (replace.replace(",180,", ",080,"), "NOTE_FIELD_DENIED"),
+        (replace.replace(",180,", ",100,"), "NOTE_FIELD_DENIED"),
+        (replace.replace(guarded, ""), "INVALID_NOTE_WINDOW"),
+        (replace.replace(guarded, window("-", "180")), "INVALID_NOTE_WINDOW"),
+        (change(page, velocity=71)+guarded+",replace", "INVALID_NOTE"),
+        (replace+",vary,0001v"+struct.pack(">dd", 70, 100).hex(), "INVALID_RANGE"),
+        (replace.replace(guarded, window(allow="180", keep=(chord, chord))), "DUPLICATE_NOTE"),
+    ]:
+        rejected("batch "+command, code)
+    collision = SOURCE[:8]+[(103, 0, "933c52")]+SOURCE[8:10]+[(104, 0, "833c01")]+SOURCE[10:]
+    page = seed(collision)
+    rejected("batch "+header(page)+"-"+window()+",replace", "AMBIGUOUS_NOTE")
+    # A replacement cannot clear only the visible read page or bypass the
+    # expanded 8192-note batch limit with a short request.
+    for n in (8192, 8193):
+        many = [e for i in range(n) for e in ((2*i, 0, "903c4c"), (2*i+1, 0, "803c2a"))]
+        page = seed(many+[SOURCE[-1]])
+        command = header(page)+"-"+window(pair(0, 2*n))+",replace"
+        if n == 8192:
+            result = applied(command, [SOURCE[-1]])
+            assert result["notes_removed"] == n
+        else:
+            rejected("batch "+command, "MIDI_BATCH_TOO_LARGE")
+    print("Native replacement, explicit clear, ambiguity and whole-batch note ceiling OK")
+
+
+def check_time():
+    page = seed()
+    middle = ref(page)
+    start, end = (500+p*500/PPQ for p in (103, 104))
+    update = change(page, velocity=74)
+    want = SOURCE.copy()
+    want[7] = (103, 3, "933c4a")
+    original = window(pair(start, end, True))
+    applied(update+original, want)
+    seed()
+    for a, b in ((start+.0001, end), (start, end-.0001)):
+        rejected("batch "+update+window(pair(a, b, True)), "NOTE_OUTSIDE_WINDOW")
+    # Width and onset are orthogonal even when the caller supplies both
+    # endpoints. The old nonzero release velocity and flags must survive.
+    only_width = precise(page, pair(103, 105), target=middle)+window(allow="002")
+    only_onset = precise(page, pair(104, 105), target=middle)+window(allow="001")
+    moved_off = (105, 3, "833c2a")
+    applied(only_width, SOURCE[:9]+SOURCE[10:12]+[moved_off]+SOURCE[12:])
+    seed()
+    applied(only_onset, SOURCE[:7]+[SOURCE[8]]+SOURCE[10:12]+[(104, 3, "933c55"), moved_off]+SOURCE[12:])
+    seed()
+    # Old-style tick and shift plans obey the very same native boundaries.
+    rejected("batch "+change(page, duration=1)+window(), "NOTE_OUTSIDE_WINDOW")
+    rejected("batch "+change(page, shift_ms=1)+window(), "NOTE_OUTSIDE_WINDOW")
+    # Change only the permission, leaving exactly the same destination bytes.
+    commit, _ = prepare(update+original)
+    rejected(commit.replace(original, window(pair(100, 200))), "PLAN_CHANGED")
+    g.remap = True
+    rejected(commit, "NOTE_OUTSIDE_WINDOW")
+    print("Absolute millisecond windows, paired times, independent duration and onset, stale mapping OK")
+
+
+def check_region():
+    page = seed()
+    lua.execute("""
+    local r=reaper
+    cue={B_ISREGION=1,I_NUMBER=9,D_STARTPOS=.5+102/7680,D_ENDPOS=.5+106/7680,
+         B_HIDDEN=0,B_VISIBLE=1,B_UISEL=1,P_NAME="Notes",GUID=string.rep("A",32)}
+    function r.CountProjectMarkers() return 1 end
+    function r.GetRegionOrMarker(_,i) return i==0 and cue end
+    function r.GetRegionOrMarkerInfo_Value(_,x,k) return x[k] end
+    function r.GetSetRegionOrMarkerInfo_String(_,x,k,s,w) assert(not w);return true,x[k] end
+    """)
+    markers = dict(project_ref=project, view="markers", selected_only=True)
+    marker, = server.invoke(Memory(), "marine_timeline_get", markers)["markers"]
+    region = marker["region_ref"]
+    update = change(page, velocity=74)
+    command = update+window(region)
+    commit, _ = prepare(command)
+    rejected("batch "+update+window("selected"), "INVALID_NOTE_WINDOW")
+    rejected("batch "+change(page, ref(page, 101, 2), remove=True)+window(region), "NOTE_OUTSIDE_WINDOW")
+    g.cue.B_UISEL = 0
+    rejected(commit, "REGION_SELECTION_CHANGED")
+    g.cue.B_UISEL, g.cue.P_NAME = 1, "Other"
+    rejected(commit, "REGION_CHANGED")
+    g.cue.P_NAME = "Notes"
+    want = SOURCE.copy()
+    want[7] = (103, 3, "933c4a")
+    assert applied(command, want)["note_window"]["region_ref"] == region
+    print("Frozen region identity and selected-region membership OK")
+
+
 if __name__ == "__main__":
     check_middle()
+    check_replacement()
+    check_time()
+    check_region()

@@ -127,7 +127,7 @@ local function note(msg)
 end
 -- Retain endpoints only for requested rows. Ambiguity lasts until *this*
 -- channel/pitch is closed. A chord on another channel cannot obscure a note.
-local function locate(raw,wanted,guard)
+local function locate(raw,wanted,guard,collect)
   local depth,pending={},{}
   local pos,at=1,0
   while pos<=#raw do
@@ -144,7 +144,8 @@ local function locate(raw,wanted,guard)
     if lane then
       local active,prior=depth[lane] or 0,pending[lane]
       if on then
-        local target=wanted[identity(at,lane//128,lane%128)]
+        local key=identity(at,lane//128,lane%128)
+        local target=collect and collect(at,key) or wanted[key]
         if prior then prior.ambiguous=true end
         if target then
           if active~=0 or target.on then target.ambiguous=true end
@@ -157,6 +158,8 @@ local function locate(raw,wanted,guard)
           if at<=prior.on.at then prior.ambiguous=true end
         end
         depth[lane],pending[lane]=active-1,nil
+      elseif collect and at>=guard.start_ppq and at<guard.end_ppq then
+        check(false,"AMBIGUOUS_NOTE")
       end
     end
     pos=nextPos
@@ -404,7 +407,9 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
       -- Recheck the chosen value itself at each write, including rollback.
       if e.offset then
         for _,ms in ipairs({e.offset.min,e.offset.max}) do
-          if ms~=0 then
+          if ms==0 then
+            if guard then guard.contains(e,on.at,on.at+length) end
+          else
             local at,_,proof=shift(take,info,on.at,ms,length)
             if guard then guard.contains(e,at,at+length) end
             check(at+length<=endPPQ+1e-5,"INVALID_NOTE")
@@ -790,7 +795,7 @@ local function editBends(info,raw,data,insert,origin,limit,chunkSize,controls)
   return raw,{bends_updated=changed,bends_inserted=added,event_summary=text},brief
 end
 return {capture=capture,read=rawEvents,fnv=fnv,references=references,edits=edits,controllers=controllers,
-        note=note,splitNotes=bounds.split,noteWindow=bounds.window,endpoint=bounds.endpoint,
+        note=note,splitNotes=bounds.split,noteWindow=bounds.window,endpoint=bounds.endpoint,replaceNotes=bounds.replace,
         evidence=noteEvidence,stale=staleNote,
         bendPoints=bendPoints,wholeNotes=wholeNotes,exact=exact,
         insertedCC=insertedCC,bends=bends,editBends=editBends}
