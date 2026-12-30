@@ -127,8 +127,8 @@ def candidate_page(bridge, key, spec):
             or any(not _count(data.get(k), v, v) for k, v in
                    (("round", n), ("offset", offset), ("limit", limit), ("writes_performed", 0)))
             or (not _count(parent, 0, n-1) if n else "from_round" in data)
-            or not _count(total, offset, 999999999) or not isinstance(items, list)
-            or len(items) != min(limit, total - offset)
+            or not _count(total, 0, 999999999) or not isinstance(items, list)
+            or len(items) != min(limit, max(0, total - offset))
             or ("next_offset" in data if offset + limit >= total
                 else not _count(data.get("next_offset"), offset + limit, offset + limit))):
         return invalid

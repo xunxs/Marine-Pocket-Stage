@@ -448,6 +448,64 @@ def limits(host):
     print("20-deep path, 3600-note pagination, compact status and recoverable history overflow OK")
 
 
+def public_variants(host):
+    """Model-facing proposals reuse the approved window, with no timeline write in between."""
+    from check_mcp_phrase import APPLY, PREVIEW, STATUS, W, operation, refuse, request
+
+    page = seed()
+    op = dict(operation(page, dict(note_ref=ref(page), velocity=90)),
+              within=dict(W, keep_note_refs=[ref(page, 103, 3)]))
+    scope = dict(note_variants=True, render=dict(start_ms=0, duration_ms=4000, position="master"))
+    req = dict(project_ref=project, operations=[op], scope=scope)
+    refuse(PREVIEW, dict(req, scope=dict(scope, max_rounds=1)))
+    for bad in ([operation(page, dict(note_ref=ref(page), velocity=91))], [op, op],
+                [dict(op, edits=[dict(note_ref=ref(page), velocity_range=[81,92])])]):
+        err = request(host, PREVIEW, dict(req, operations=bad))
+        assert err["state"] == "rejected" and err["writes_performed"] == 0 and err["path"]
+    host.query("@auto")
+    plan = request(host, PREVIEW, req)
+    assert plan["scope"]["delivery"] == "compare_only" and plan["scope"]["max_rounds"] == 3, plan
+    lookup = dict(idempotency_key="phrases")
+    link = dict(lookup, plan_id=plan["plan_id"])
+
+    def status(**kw):
+        return request(host, STATUS, dict(lookup, **kw))
+
+    def propose(parent, edit, n=2):
+        return request(host, APPLY, dict(link, proposal=dict(round=n, from_round=parent, edits=[edit])))
+
+    host.original, host.key = g.physical(), lookup["idempotency_key"]
+    assert request(host, APPLY, link)["state"] == "rendering"
+    host.finish(0)
+    host.finish(1)
+    assert status()["state"] == "candidate" and "from_round" in status()["next_step"]
+    zero = status(candidate=dict(round=0))
+    one = status(candidate=dict(round=1))
+    assert one == host.page(1) and zero == host.page(0), (one, zero)
+    assert status(candidate=dict(round=1, offset=2, limit=2))["next_offset"] == 4
+    refuse(STATUS, dict(lookup, wait_ms=1, candidate=dict(round=1)))
+    refuse(APPLY, dict(link, proposal=dict(round=2, from_round=1, values=[0])))
+    refuse(APPLY, dict(link, proposal=dict(round=2, from_round=1,
+                                           edits=[dict(note_ref=ref(one), velocity_range=[30,40])])))
+    denied = propose(1, dict(note_ref=ref(one, 103, 3), remove=True))
+    assert denied["error"] == "NOTE_PROTECTED" and denied["proposal_only"] and denied["next_round"] == 2, denied
+    assert propose(0, dict(note_ref=ref(one), pitch=61))["error"] == "STALE_CANDIDATE"
+    assert propose(1, dict(note_refs=[ref(one),ref(zero)], velocity=60))["error"] == "STALE_CANDIDATE"
+    assert propose(1, dict(note_ref=ref(one), remove=True))["state"] == "rendering"
+    host.finish(2)
+    child = status(candidate=dict(round=2, offset=6))
+    assert child["total"] == 5 and child["offset"] == 6 and not child["notes"] and "next_offset" not in child
+    edit = dict(insert=True, channel=4, start_ppq=104, end_ppq=105, pitch=60, velocity=49)
+    assert propose(1, edit, 3)["state"] == "rendering"
+    host.finish(3)
+    sibling = status(candidate=dict(round=3))
+    assert sibling["total"] == 7 and sibling["from_round"] == 1
+    assert status(candidate=dict(round=1)) == one
+    assert request(host, APPLY, dict(link, select_round=2))["state"] == "compared"
+    assert not g.blocks and not g.sets and g.physical() == host.original
+    print("Public variant contract, default comparison, older parent, denied patch and shorter last page OK")
+
+
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
@@ -469,6 +527,7 @@ def run():
                 identity(host)
                 recovery(host)
                 limits(host)
+                public_variants(host)
             finally:
                 child.stdin.close()
                 assert child.wait(timeout=5) == 0
