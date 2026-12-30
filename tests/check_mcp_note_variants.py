@@ -532,7 +532,9 @@ def public_variants(host):
                                            edits=[dict(note_ref=ref(one), velocity_range=[30,40])])))
     denied = propose(1, dict(note_ref=ref(one, 103, 3), remove=True))
     assert denied["error"] == "NOTE_PROTECTED" and denied["proposal_only"] and denied["next_round"] == 2, denied
-    assert propose(0, dict(note_ref=ref(one), pitch=61))["error"] == "STALE_CANDIDATE"
+    assert "unprotected" in denied["next_step"] and "Round 2" in denied["next_step"]
+    wrong_parent = propose(0, dict(note_ref=ref(one), pitch=61))
+    assert wrong_parent["error"] == "STALE_CANDIDATE" and "candidate={round}" in wrong_parent["next_step"]
     assert propose(1, dict(note_refs=[ref(one),ref(zero)], velocity=60))["error"] == "STALE_CANDIDATE"
     assert propose(1, dict(note_ref=ref(one), remove=True))["state"] == "rendering"
     host.finish(2)

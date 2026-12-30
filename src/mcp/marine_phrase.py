@@ -3,7 +3,8 @@ import math
 import re
 import struct
 
-from marine_schema import (DEFS, NOTE_GRANTS, NOTE_STARTS, PLAN, PROJECT, REGION_TOKEN, VERSION)
+from marine_schema import (DEFS, NOTE_GRANTS, NOTE_STARTS, NOTE_VARIANT_ROUNDS, PLAN, PROJECT,
+                           REGION_TOKEN, VERSION)
 
 
 def note_pair(w, *, placement=False):
@@ -67,7 +68,7 @@ def prepare_notes(bridge, project, args, selected=None):
     variants = q.get("note_variants")
     if variants:
         if (len(operations) != 1 or operations[0]["op"] != "item.edit_notes"
-                or not q.get("render", {}).get("position") or q.get("max_rounds", 3) < 2):
+                or not q.get("render", {}).get("position") or q.get("max_rounds", NOTE_VARIANT_ROUNDS) < 2):
             return dict(error="BAD_SCOPE", path=["scope", "note_variants"],
                         reason="Use one bounded item.edit_notes with positioned scope.render and at least two rounds.")
         for j, e in enumerate(operations[0].get("edits", ())):
@@ -75,7 +76,7 @@ def prepare_notes(bridge, project, args, selected=None):
                 if key.endswith("_range"):
                     return dict(error="BAD_SCOPE", path=["operations", 0, "edits", j, key],
                                 reason="note_variants takes fixed edits. For numeric ranges omit note_variants.")
-        args = dict(args, scope={"max_rounds": 3, **q})
+        args = dict(args, scope={"max_rounds": NOTE_VARIANT_ROUNDS, **q})
     for i, op in enumerate(operations):
         if op["op"] != "item.edit_notes":
             continue

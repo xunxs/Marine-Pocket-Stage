@@ -31,7 +31,7 @@ from marine_preview import (
     InvalidText, _index_note_plan, _named_values, _note_read, _note_refusal, _remember, _source_receipt,
     lane_spec, name_arg, note_error_path, packed, preview, variant_proposal,
 )
-from marine_errors import _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
+from marine_errors import ERROR_NEXT_STEPS, _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
 from marine_waveform import waveform, waveform_error
 from marine_recheck import recheck_batches
 from marine_point import point_at, valid_deck_context
@@ -369,9 +369,14 @@ def _proposal_refusal(bridge, data, plan, key):
         result["next_round"] = done+1
         options = f"Propose valid values for round {done+1}, select an available round (0 keeps the baseline) or stop."
     if status["scope"].get("note_variants"):
-        options = _comparison_options(status)
-        if data.get("error") == "STALE_CANDIDATE":
-            reason = "Use refs from one completed parent round of this plan. "
+        # The rejection applies to the patch. Keep the concrete repair next
+        # to its argument path instead of repeating the entire task menu.
+        repair = ERROR_NEXT_STEPS.get(data["error"])
+        if repair and done < limit:
+            reason = repair + " "
+            options = f"The comparison is still open. Round {done+1} is available on the same plan and key."
+        else:
+            options = _comparison_options(status)
     else:
         options = "Keep the original client, plan and key. " + options
     result["next_step"] = reason + options

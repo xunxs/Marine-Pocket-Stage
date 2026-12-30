@@ -86,11 +86,13 @@ MIDI_MS = {"start_ms": {**START, "type": "number"},
            "duration_ms": {"type": "number", "exclusiveMinimum": 0, "maximum": START["maximum"]}}
 NOTE_AUDITIONS = ("item.edit_notes", "item.replace_midi", "item.insert_midi")
 CONTROL_AUDITIONS = ("fx.set_param", "fx.set_bypass", "track.set_gain")
+NOTE_VARIANT_ROUNDS = 3
 AUDITION_DEFAULTS = {"max_rounds": 1, "duration_seconds": 120, "delivery": "compare_only"}
 AUDITION_OPS = ", ".join((*CONTROL_AUDITIONS, *NOTE_AUDITIONS))
 AUDITION_HELP = ("Use scope.render with position to audition "
-                 "(default {delivery}, {max_rounds} round, {duration_seconds}s). "
-                 "With all values fixed, apply renders original and round 1 without a proposal.").format(**AUDITION_DEFAULTS)
+                 "(default {delivery}, {duration_seconds}s, {max_rounds} round or {variants} for note_variants). "
+                 "Fixed edits render original and round 1 on apply.").format(
+                     **AUDITION_DEFAULTS, variants=NOTE_VARIANT_ROUNDS)
 WRITE_HELP = ("Without scope, approved apply writes edits. With scope, proposal only creates a candidate. "
               "compare_only never writes. apply_selected writes only when select_round picks a completed candidate. "
               "select_round=0 keeps the original.")
@@ -118,7 +120,7 @@ NOTE_FLAGS = {"channel": NOTE_CHANNEL, "selected": {"type": "boolean"}, "muted":
 NOTE_BODY = {**NOTE_FIELDS, **NOTE_AT, **NOTE_FLAGS}
 NOTE_TIMING_HELP = ("Insert with pitch, velocity and one pair. tick + duration at 960/QN, "
                     "start_ms + duration_ms from item start, or exact raw start_ppq + end_ppq. "
-                    "Use either new pair also to retime an existing note. No mixing or clipping.")
+                    "Existing notes also accept a complete ms or raw PPQ pair. No mixing or clipping.")
 NOTE_EDIT = fields([], {**NOTE_BODY, "insert": {"const": True}, "remove": {"const": True},
     "note_ref": NOTE_REF,
     "note_refs": {**array(NOTE_REF, MAX_NOTES), "uniqueItems": True,
@@ -175,7 +177,7 @@ DEFS = {
     "note_edits": array(NOTE_EDIT, MAX_NOTES),
     "replacement": {**array(fields(["pitch", "velocity"], NOTE_BODY, oneOf=NOTE_PLACEMENT,
                                    **NOTE_TIME_RULE), MAX_NOTES, 0),
-                    "description": "Replace only fully enclosed unprotected notes. [] explicitly clears these. "
+                    "description": "Replace fully enclosed unprotected notes on all channels regardless of selection. [] clears them. "
                                    "Use a time window. Keep protected notes and any note extending "
                                    "outside the item or the window. " + NOTE_TIMING_HELP},
     "bend_edits": array({"anyOf": [fields(BEND_INSERT, BEND_INSERT), fields(["bend_ref", "value14"], {
@@ -283,7 +285,8 @@ SCOPE_FIELDS = list(AUDITION_DEFAULTS)
 SCOPE = fields([], {
     "note_variants": {"const": True, "description": "One time-bounded item.edit_notes, no ranges. "
         "First apply renders round 1. From any completed round including 0, read changes_status candidate={round}, "
-        "then propose {round,from_round,edits} with those refs under the same limits. Default 3 rounds."},
+        "then propose {round,from_round,edits} with those refs under the same limits. "
+        f"Default {NOTE_VARIANT_ROUNDS} rounds."},
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
     "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER},
     dependentSchemas={"note_variants": {"required": ["render"], "properties": {
@@ -445,8 +448,8 @@ OPERATIONS = {
             "within": {"anyOf": exclusive(*NOTE_STARTS)}}}},
         description="From view=selected_notes or notes with note_refs=true. Keep the arrange selection if using selected_items. "
                     "Update or remove by note_ref or note_refs. "
-                    "To audition first add scope.render with position. Fixed edits render one candidate automatically. "
-                    "For trials use shift_ms_range and/or velocity_delta_range (relative) or velocity_range (absolute). "
+                    "For an audition use positioned scope.render. Fixed edits render round 1. scope.note_variants permits further edits. "
+                    "For range trials use shift_ms_range and/or velocity_delta_range (relative) or velocity_range (absolute). "
                     "Apply with proposal round 1. Set unit defaults in values and independent overrides in notes[note_ref]. "
                     "See scope.ranges for each note_ref or shared notes list, unit and candidate's actual values. "
                     "For midi.relative_notes combine shift_ms and velocity_delta on existing notes. "
@@ -731,7 +734,7 @@ TOOLS = [
          f"Preview only. {WRITE_HELP} Up to {BATCH} operations or {RENAMES} renames. Use local_ref for new tracks. "
          f"Supported operations include {', '.join(OPERATIONS)}. "
          f"Names up to {NAME_BYTES} UTF-8 bytes. Encoded request {MAX_REQUEST//1024} KiB ({MIDI_REQUEST//1024} KiB with MIDI or dense envelope points), reply {MAX_REPLY//1024} KiB. "
-         "Insert in free space. 960 ticks/quarter, notes and CC relative to clip. "
+         "Insert in free space. Notes and CC use clip-relative ticks at 960/QN. See edit_notes for raw PPQ or ms. "
          "Envelope [start_ms,end_ms), absolute points with outgoing shapes. "
          "Run initialize (empty project), tempo.write, save_first, save_copy and render separately. "
          "Batch 1-8 media.synthesize only, unique stems. Check exported audio.sample_peak_dbfs/rms_dbfs and warnings. "
