@@ -1,13 +1,16 @@
 """Validate explicit co-creation reads. Nothing here polls or grants write access."""
 import re
 
+from jsonschema import Draft202012Validator
+
 from marine_point import _finite, _match, _revision, target_command
-from marine_schema import (DEFS, FX, MAX_TRIAL_VARIABLES, NOTE_REF, OBSERVATION_REF, PARAM, PLAN,
+from marine_schema import (DEFS, FX, LISTEN_CUE, MAX_TRIAL_VARIABLES, NOTE_REF, OBSERVATION_REF, PARAM, PLAN,
                            POINT_TARGETS, PROJECT, ROUND, START, TRACK)
 
 _TARGETS = {k: v for k, v in POINT_TARGETS.items() if k not in ("marker", "region")}
 _TARGETS["item"] = ("item_ref",)
-_STATUS = {"listen_feedback", "listen_moments", "local_trials"}
+_STATUS = {"listen_feedback", "listen_moments", "listen_cue", "local_trials"}
+_CUE = Draft202012Validator(LISTEN_CUE)
 
 
 def _integer(x, first=0, last=2**53 - 1):
@@ -257,13 +260,13 @@ def valid_observations(reply, args):
         return False
 
 
-def _moment_list(data, completed):
-    block = data["listen_moments"]
+def _clip(data, block, fields):
+    """Human annotations and silent model cues share one approved playback clock."""
     if not isinstance(block, dict) or not _integer(block.get("revision"), 1):
         return False
     start, length = block.get("start_ms"), block.get("duration_ms")
     position = block.get("position")
-    keys = {"revision", "position", "source", "start_ms", "duration_ms", "items"}
+    keys = {"position", "source", "start_ms", "duration_ms"}
     if (not _integer(start, 0, START["maximum"]) or not _integer(length, 20, 4000)
             or position not in ("pre_fx", "master", "post_fx", "post_fader")
             or block.get("source") not in ("project", "in_mix")):
@@ -272,14 +275,76 @@ def _moment_list(data, completed):
         if not _bound(block.get("track_ref"), data["project_ref"]):
             return False
         keys.add("track_ref")
-    items = block.get("items")
-    if block.keys() != keys or not isinstance(items, list) or len(items) > 16:
+    if block.keys() != keys | fields | {"revision"}:
         return False
     # A rendering status can be much shorter than the eventual candidate.
     for window in (data.get("window"), data.get("scope", {}).get("render")):
         if window is not None and (not isinstance(window, dict)
-                or any(k in window and window[k] != block.get(k) for k in keys - {"revision", "items"})):
+                or any(k in window and window[k] != block[k] for k in keys)):
             return False
+    return True
+
+
+def _cue_valid(data, completed):
+    cue = data["listen_cue"]
+    if not isinstance(cue, dict) or not _integer(cue.get("revision"), 1):
+        return False
+    if cue.get("state") == "withdrawn":
+        return cue.keys() == {"revision", "state"}
+    fields = {"round", "state", "offset_ms", "end_offset_ms", "project_ms", "project_end_ms"}
+    if cue.get("state") != "offered" or not _clip(data, cue, fields):
+        return False
+    start, length = cue["start_ms"], cue["duration_ms"]
+    return (_integer(cue["round"], 0, completed)
+            and _integer(cue["offset_ms"], 0, length-1)
+            and _integer(cue["end_offset_ms"], cue["offset_ms"]+1, length)
+            and _integer(cue["project_ms"]) and cue["project_ms"] == start + cue["offset_ms"]
+            and _integer(cue["project_end_ms"]) and cue["project_end_ms"] == start + cue["end_offset_ms"])
+
+
+def suggest_clip(bridge, args):
+    """Offer a reference. There is no play command or path from a cue to a write."""
+    project, cue = args.get("project_ref"), args.get("listen_cue")
+    if (args.keys() != {"project_ref", "listen_cue"} or not _match(PROJECT, project)
+            or not _CUE.is_valid(cue)):
+        return {"error": "INVALID_ARGUMENTS", "path": ["listen_cue"]}
+    if cue.get("withdraw"):
+        suffix = "withdraw"
+    else:
+        if cue["offset_ms"] >= cue["end_offset_ms"]:
+            return dict(error="INVALID_RANGE", path=["listen_cue", "end_offset_ms"],
+                        next_step="Use increasing offsets inside this clip, measured from its start in ms.")
+        suffix = " ".join(str(int(cue[k])) for k in ("round", "offset_ms", "end_offset_ms"))
+    expected = int(cue.get("revision", 0))
+    plan, key = cue["plan_id"], cue["idempotency_key"]
+    data = bridge.query(f"cue {project} {plan} {key} {expected} {suffix}")
+    invalid = {"error": "INVALID_RESPONSE"}
+    if not isinstance(data, dict):
+        return invalid
+    if "error" in data:
+        if data.keys() != {"error"}:
+            return invalid
+        if data["error"] == "BAD_QUERY":
+            return {"error": "LISTEN_CUE_UNAVAILABLE"}
+        return data
+    if (data.keys() != {"plan_id", "project_ref", "idempotency_key", "listen_cue"}
+            or data["project_ref"] != project or data["plan_id"] != plan or data["idempotency_key"] != key
+            or not _cue_valid(data, ROUND["maximum"])):
+        return invalid
+    out = data["listen_cue"]
+    if (out["revision"] != expected+1 or (out["state"] == "withdrawn") != bool(cue.get("withdraw"))
+            or any(out.get(k) != cue.get(k) for k in ("round", "offset_ms", "end_offset_ms"))):
+        return invalid
+    return {**data, "state": out["state"]}
+
+
+def _moment_list(data, completed):
+    block = data["listen_moments"]
+    if not _clip(data, block, {"items"}):
+        return False
+    start, length, items = block["start_ms"], block["duration_ms"], block["items"]
+    if not isinstance(items, list) or len(items) > 16:
+        return False
     last = 0
     for m in items:
         required = {"id", "round", "offset_ms", "project_ms", "clock"}
@@ -328,7 +393,7 @@ def _trials(data, completed):
 
 
 def valid_local_status(data, key):
-    if not ("listen_moments" in data or "local_trials" in data):
+    if not ("listen_moments" in data or "local_trials" in data or "listen_cue" in data):
         return True
     state = data.get("state")
     number = data.get("round", 0)
@@ -342,6 +407,7 @@ def valid_local_status(data, key):
     completed = number - (state == "rendering")
     try:
         return (("listen_moments" not in data or _moment_list(data, completed))
+                and ("listen_cue" not in data or _cue_valid(data, completed))
                 and ("local_trials" not in data or _trials(data, completed)))
     except (ValueError, KeyError, TypeError, OverflowError):
         return False

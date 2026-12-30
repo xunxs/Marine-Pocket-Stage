@@ -29,13 +29,14 @@ from marine_schema import (
 )
 from marine_preview import (
     InvalidText, _index_note_plan, _named_values, _note_read, _note_refusal, _remember, _source_receipt,
-    lane_spec, name_arg, packed, preview,
+    lane_spec, name_arg, note_error_path, packed, preview, variant_proposal,
 )
 from marine_errors import _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
 from marine_waveform import waveform, waveform_error
 from marine_recheck import recheck_batches
 from marine_point import point_at, valid_deck_context
-from marine_collab import project_command, valid_local_status, valid_observations, without_shared_status
+from marine_phrase import candidate_page, context_filter, valid_context_page
+from marine_collab import project_command, suggest_clip, valid_local_status, valid_observations, without_shared_status
 
 
 def paged(bridge, ref, args, command, limit, filter_key):
@@ -335,7 +336,7 @@ def listen(bridge, args, *, single=False):
 def _proposal_refusal(bridge, data, plan, key):
     """One refused proposal need not terminate the host's active task."""
     if (data.get("state") != "rejected" or data.get("writes_performed") != 0 or
-            data.get("error") not in ("SCOPE_EXCEEDED", "BAD_VALUES", "ROUND_SEQUENCE", "ROUND_CONFLICT", "ROUND_LIMIT",
+            data.get("proposal_only") is not True and data.get("error") not in ("SCOPE_EXCEEDED", "BAD_VALUES", "ROUND_SEQUENCE", "ROUND_CONFLICT", "ROUND_LIMIT",
                                       "MIDI_RESOLUTION", "NOTE_OVERLAP")):
         return data
     reason = {"ROUND_CONFLICT": "That round is taken. Check marine_changes_status for any local_trials. ",
@@ -367,7 +368,13 @@ def _proposal_refusal(bridge, data, plan, key):
     if done < limit:
         result["next_round"] = done+1
         options = f"Propose valid values for round {done+1}, select an available round (0 keeps the baseline) or stop."
-    result["next_step"] = reason + "Keep the original client, plan and key. " + options
+    if status["scope"].get("note_variants"):
+        options = _comparison_options(status)
+        if data.get("error") == "STALE_CANDIDATE":
+            reason = "Use refs from one completed parent round of this plan. "
+    else:
+        options = "Keep the original client, plan and key. " + options
+    result["next_step"] = reason + options
     return result
 
 
@@ -376,7 +383,10 @@ def _comparison_options(data):
     done, limit = data.get("round", 0), scope.get("max_rounds")
     hint = "Keep this client, plan_id and idempotency_key. "
     # A retried proposal can return a historical round, not the current one.
-    if (scope.get("ranges") and not scope.get("fixed_candidate")
+    if scope.get("note_variants") and type(done) is int and type(limit) is int and 0 < done < limit:
+        hint += ("Read marine_changes_status candidate={round} for a parent, including 0. "
+                 f"If latest, try proposal={{round:{done+1}, from_round, edits}}. ")
+    elif (scope.get("ranges") and not scope.get("fixed_candidate")
             and type(done) is int and type(limit) is int and 0 <= done < limit <= ROUND["maximum"]):
         hint += f"If this is the latest result, you can try proposal.round={done+1}. "
     hint += "select_round=0 keeps the original. "
@@ -523,12 +533,17 @@ def _review_request(bridge, name, args, full, deadline):
             cmd = f"applylisten {task}"
         elif "proposal" in extra:
             p = args["proposal"]
-            values = p["values"]
-            if isinstance(values, dict):
-                values = _named_values(bridge, args["plan_id"], values)
+            if "edits" in p:
+                cmd = variant_proposal(task, p)
+                if isinstance(cmd, dict):
+                    return cmd
+            else:
+                values = p["values"]
                 if isinstance(values, dict):
-                    return values
-            cmd = f"propose {task} {int(p['round'])} {packed(values)}"
+                    values = _named_values(bridge, args["plan_id"], values)
+                    if isinstance(values, dict):
+                        return values
+                cmd = f"propose {task} {int(p['round'])} {packed(values)}"
         elif "select_round" in extra:
             selected = int(args["select_round"])
             seen = getattr(bridge, "_local_trials", {}).get((args["plan_id"], key), ())
@@ -613,8 +628,17 @@ def _timeline_request(bridge, ref, args, full):
         return {"error": "BAD_TARGETS"}
     if "track_ref" in args and view != "items" or "note_refs" in args and view not in ("notes", "selected_notes"):
         return {"error": "BAD_TARGETS"}
-    scope = ""
-    if {"channel", "start_ppq", "end_ppq"} & args.keys():
+    scope, within = "", None
+    if "within" in args:
+        if (view not in ("notes", "selected_notes") or args.get("note_refs", True) is not True
+                or {"start_ppq", "end_ppq"} & args.keys()):
+            return {"error": "INVALID_ARGUMENTS", "path": ["within"]}
+        prepared = context_filter(bridge, ref, args)
+        if isinstance(prepared, dict):
+            return prepared
+        within, scope = prepared
+        full = True
+    elif {"channel", "start_ppq", "end_ppq"} & args.keys():
         if view not in ("notes", "selected_notes", "pitch_bend", "midi_digest") or (view == "midi_digest" and "channel" in args):
             return {"error": "BAD_TARGETS"}
         if (("start_ppq" in args) != ("end_ppq" in args)
@@ -622,16 +646,25 @@ def _timeline_request(bridge, ref, args, full):
             return {"error": "INVALID_PPQ_WINDOW"}
         keys = ("start_ppq", "end_ppq") if view == "midi_digest" else ("start_ppq", "end_ppq", "channel")
         scope = " " + " ".join(str(int(args[k])) if k in args else "-" for k in keys)
-    if args.get("note_refs", arranged) and not selected:
+    if (within or args.get("note_refs", arranged)) and not selected:
         view = "note_refs"
     if many or selected or arranged:
-        return midi_list_page(bridge, ref, args, view, scope, full)
-    target = ",".join(marker_flags) or args.get("track_ref") or args.get("item_ref") or "-"
-    cmd = f"timeline {view} {target}"
-    # Projection leaves the source page and its cursor identity intact.
-    wire = f"timeline timed_{view} {target}" if full and "item_ref" in args else cmd
-    page = paged(bridge, ref, args, wire + " {offset} {limit} {version}" + scope,
-                 int(args.get("limit", TIMELINE_DEFAULT)), cmd + scope)
+        page = midi_list_page(bridge, ref, args, view, scope, full)
+    else:
+        target = ",".join(marker_flags) or args.get("track_ref") or args.get("item_ref") or "-"
+        cmd = f"timeline {view} {target}"
+        # Projection leaves the source page and its cursor identity intact.
+        wire = f"timeline timed_{view} {target}" if full and "item_ref" in args else cmd
+        page = paged(bridge, ref, args, wire + " {offset} {limit} {version}" + scope,
+                     int(args.get("limit", TIMELINE_DEFAULT)), cmd + scope)
+    if within and "error" not in page:
+        pages = page["results"] if "item_ref" not in args else [page]
+        for row in pages:
+            if "reason" in row and "item_ref" not in args:
+                continue
+            item = args.get("item_ref") or row["item"]["item_ref"]
+            if not valid_context_page(row, within, item, selected, arranged, _note_page):
+                return {"error": "INVALID_RESPONSE"}
     if marker_flags:
         if page.get("error") == "BAD_QUERY":
             return {"error": "MARKER_STATE_UNAVAILABLE"}
@@ -693,7 +726,11 @@ def _request(bridge, name, args, full, deadline=None):
     if name == "marine_project_get":
         return _project_request(bridge, args, full)
     if name == DECK_POINT:
-        return point_at(bridge, args)
+        return suggest_clip(bridge, args) if "listen_cue" in args else point_at(bridge, args)
+    if name == "marine_changes_status" and "candidate" in args:
+        if set(args) != {"candidate", "idempotency_key"}:
+            return {"error": "INVALID_ARGUMENTS", "path": ["candidate"]}
+        return candidate_page(bridge, args["idempotency_key"], args["candidate"])
     if name == "marine_changes_status" and "batches" in args:
         return recheck_batches(bridge, args)
     if name in ("marine_changes_apply", "marine_changes_status"):
@@ -829,7 +866,7 @@ _VERIFIED_KEYS = {
     "cc_count", "cc_changes", "field", "undo_label", "length_ms", "muted",
     *AUDIO_OPTIONS, "preserve_pitch", "source_length_ms",
     "notes_inserted", "notes_removed", "notes_updated", "bends_updated", "bends_inserted", "event_summary",
-    "relative_edits", "relative_example", "timing_example",
+    "relative_edits", "relative_example", "timing_example", "note_window", "replace_within",
     "start_seconds", "length_seconds", "transpose_semitones", "active",
     "tempo_version", "updated", "total", "tempo_bpm", "numerator", "denominator"
 }
@@ -931,8 +968,10 @@ def invoke(bridge, name, args, *, deadline=None):
         if name == "marine_changes_preview":
             data.update(state="rejected", writes_performed=0)
     if isinstance(data, dict) and name == "marine_timeline_get" and "error" not in data and (
-            args.get("note_refs", args.get("selected_items")) or args.get("view") == "selected_notes"):
+            "within" in args or args.get("note_refs", args.get("selected_items")) or args.get("view") == "selected_notes"):
         data = _note_read(bridge, data)
+    if isinstance(data, dict) and (name == PREVIEW or "proposal" in args):
+        data = note_error_path(data, args)
     if isinstance(data, dict) and data.get("error") in ("ITEM_CHANGED", "STALE_NOTE"):
         data = _note_refusal(bridge, data, args)
     if (name in ("marine_changes_apply", "marine_changes_status") and

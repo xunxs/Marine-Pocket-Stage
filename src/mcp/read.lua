@@ -36,7 +36,7 @@ local function encode(x,exact)
     return "["..table.concat(parts,",").."]"
   end
   for k,v in pairs(x) do
-    local text=encode(v,exact==true or k=="observation" or k=="deck_changes")
+    local text=encode(v,exact==true or k=="observation" or k=="deck_changes" or k=="note_window")
     if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms
         or x.revision_changed~=nil
         or k=="value_normalized")
@@ -203,6 +203,8 @@ local function read()
     result.features[#result.features+1]="midi.relative_notes"
     result.features[#result.features+1]="midi.relative_velocity_trials"
     result.features[#result.features+1]="midi.shared_ranges"
+    result.features[#result.features+1]="midi.note_window"
+    result.features[#result.features+1]="midi.replace_within"
     result.features[#result.features+1]="midi.audition_replace"
     if newMidiGrid() then result.features[#result.features+1]="midi.audition_insert" end
     result.features[#result.features+1]="midi.millisecond_notes"

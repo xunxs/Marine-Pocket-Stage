@@ -229,6 +229,12 @@ if op=="timeline" and a[4]=="midi_digest" then
   result.scope={source="active_take",start_ppq=lo,end_ppq=hi,algorithm="fnv1a64-ppq-v1"}
   return result
 end
+if op=="timeline" and a[4]=="note_region" then
+  requireThat(a[5]=="selected" and not a[6],"BAD_QUERY")
+  result.region_ref=markerIO.resolve("selected").region_ref
+  requireThat("r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
+  return result
+end
 if op=="timeline" then
   local view,id,offset,limit,token=a[4],a[5],tonumber(a[6]),tonumber(a[7]),a[8]
   requireThat(offset and offset>=0 and offset%1==0 and limit and limit%1==0 and limit>=1 and limit<=128
@@ -246,6 +252,7 @@ if op=="timeline" then
   local hash=fold(fold(5381,view),id)
   local filtered=a[9]~=nil
   local lo,hi,channel
+  local phrase,lead,tail
   if filtered then
     requireThat((field=="notes" or view=="pitch_bend") and a[11],"BAD_QUERY")
     local function integer(value,max)
@@ -254,8 +261,18 @@ if op=="timeline" then
       requireThat(x and x%1==0 and math.abs(x)<=max,"BAD_QUERY")
       return x
     end
-    lo,hi,channel=integer(a[9],9007199254740991),integer(a[10],9007199254740991),integer(a[11],16)
-    requireThat((not channel or channel>=1) and (lo and hi and lo<hi or not lo and not hi and channel),"BAD_QUERY")
+    channel=integer(a[11],16)
+    requireThat(not channel or channel>=1,"BAD_QUERY")
+    phrase=a[9]:match("^w:([%w_]+)$")
+    if phrase then
+      requireThat(expand and timed,"BAD_QUERY")
+      lead,tail=a[10]:match("^(%d+),(%d+)$")
+      lead,tail=tonumber(lead),tonumber(tail)
+      requireThat(lead and lead<=86400000 and tail and tail<=86400000,"BAD_QUERY")
+    else
+      lo,hi=integer(a[9],9007199254740991),integer(a[10],9007199254740991)
+      requireThat(lo and hi and lo<hi or not lo and not hi and channel,"BAD_QUERY")
+    end
     hash=fold(hash,table.concat(a," ",9,11))
   end
   -- The focused editor can belong to another project. Resolve only editable
@@ -315,6 +332,21 @@ if op=="timeline" then
       row.project_end_qn=r.MIDI_GetProjQNFromPPQPos(take,row.end_ppq)
     end
   end
+  -- The same time predicate classifies a sustained note for reading and
+  -- protects it on write. Context affects visibility, never permission.
+  local function context(take,page)
+    local w=noteIO.noteWindow(take,phrase..",-,-")
+    local first,last=w.start_ppq,w.end_ppq
+    local start=w.info.start_ms or r.MIDI_GetProjTimeFromPPQPos(take,first)*1000
+    local finish=w.info.end_ms or r.MIDI_GetProjTimeFromPPQPos(take,last)*1000
+    local left=lead==0 and first or r.MIDI_GetPPQPosFromProjTime(take,(start-lead)/1000)
+    local right=tail==0 and last or r.MIDI_GetPPQPosFromProjTime(take,(finish+tail)/1000)
+    requireThat(start<finish and left<=first and last<=right and left>-math.huge and right<math.huge,"MIDI_UNAVAILABLE")
+    page.note_window={start_ppq=first,end_ppq=last,start_ms=start,end_ms=finish,
+      before_ms=lead,after_ms=tail,region_ref=w.info.region_ref}
+    w.left,w.right=left,right
+    return w
+  end
   local function midiPage(page,target,offset,limit,guard)
     local it=findItem(target,guard)
     requireThat(not arranged or arranged.items[target]==it,"SNAPSHOT_CHANGED")
@@ -333,11 +365,12 @@ if op=="timeline" then
     local out,total,snapshot,recheck,source=array(),0
     -- Bind the source before a long scan. Arrange reads also retain it
     -- through projection to check for changes without a new revision.
-    if guard and (not expand or arranged or selection) then
+    if guard and (not expand or arranged or selection or phrase) then
       source={noteIO.capture(take,info,false,guard)}
       if arranged and expand then source[2]=arrange.snapshot(source[2],arranged) end
       snapshot=source[2]
     end
+    local within=phrase and context(take,page)
     page.item,page[field]=info,out
     if view=="cc" then
       eachCC(take,info,function(event,_,_,ppq,selected,mute)
@@ -366,6 +399,7 @@ if op=="timeline" then
           local ok,selected,mute,s,e,ch,p,v=r.MIDI_GetNote(take,j)
           requireThat(ok,"MIDI_UNAVAILABLE")
           requireThat(not selection or selected==true,"SNAPSHOT_CHANGED")
+          if within and (e<=within.left or s>=within.right) then return end
           if not filtered or include(s,ch+1) then
             local row={tick=tick(s),duration=tick(e)-tick(s),pitch=p,velocity=v,
                        channel=ch~=0 and ch+1 or nil,muted=mute or nil}
@@ -373,6 +407,7 @@ if op=="timeline" then
               row.channel,row.muted,row.selected=ch+1,mute,selected
               row.start_ppq,row.end_ppq=s,e
             end
+            if within then row.within=within.classify(s,e,ch+1,p) end
             out[#out+1]=row
           end
         end
@@ -394,9 +429,10 @@ if op=="timeline" then
           snapshot=info.note_snapshot
           if selection then snapshot=snapshot..indices end
         end
-        if selection or arranged then
+        if selection or arranged or within then
           recheck=function(checkTime)
             checkTime()
+            if within and within.verify then within.verify() end
             requireThat(r.ValidatePtr2(proj,it,"MediaItem*") and r.ValidatePtr2(proj,take,"MediaItem_Take*")
               and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
             local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
@@ -418,6 +454,9 @@ if op=="timeline" then
         page.timing={ticks_per_qn=960,project_time_offset_seconds=r.GetProjectTimeOffset(proj,false),
                      scope="source_events",loop_repeats=info.looped and "not_enumerated" or nil}
       end
+    end
+    if within then
+      snapshot=snapshot..string.pack("dddd",within.start_ppq,within.end_ppq,within.left,within.right)
     end
     page.total=total
     return snapshot,take,recheck
@@ -479,7 +518,7 @@ if op=="timeline" then
     local rows,takes,stamps,checks=array(),{},{},{}
     local function failed(i,err)
       local reason=type(err)=="table" and err.error or "MIDI_UNAVAILABLE"
-      requireThat(not (selection or arranged) or reason~="SNAPSHOT_CHANGED",reason)
+      requireThat(not (selection or arranged or phrase) or reason~="SNAPSHOT_CHANGED",reason)
       rows[i]={item_ref=targets[i],reason=reason}
     end
     local function project(take,event)
@@ -524,7 +563,7 @@ if op=="timeline" then
       end
     end
     if more or token~="-" then hash=fold(hash,tempoIO.read(pageGuard)) end
-    if selection or arranged then
+    if selection or arranged or phrase then
       for i,row in ipairs(rows) do
         if row.item then checks[i](pageGuard) end
       end
@@ -571,9 +610,13 @@ if op=="timeline" then
     end
     requireThat(match,"STALE_TARGET")
   elseif field=="notes" or field=="cc" or view=="pitch_bend" then
-    local snapshot,take=midiPage(result,id,offset,limit)
+    local function budget()
+      requireThat(r.time_precise()-result.sampled_at_host_seconds<.28,"MIDI_PAGE_BUDGET")
+    end
+    local snapshot,take,verify=midiPage(result,id,offset,limit,phrase and budget or nil)
     out,total=result[field],result.total
     if timed then for _,row in ipairs(out) do projectEvent(take,row) end end
+    if verify then verify(budget);budget() end
     if snapshot then hash=fold(hash,snapshot) end
   elseif view=="tempo" and id=="-" then
     local version,points,initial=tempoIO.read()

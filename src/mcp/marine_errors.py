@@ -3,7 +3,7 @@ import re
 
 from marine_schema import (
     AUDITION_OPS, BATCH_HELP, DENSE_POINTS, FX_NAMES_PAGE, FX_PAGE, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
-    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, DECK_POINT, PREVIEW,
+    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, NOTE_TIMING_HELP, OPERATIONS, DECK_POINT, PREVIEW,
     REGION_HELP, REGION_WINDOW, SOURCE_HELP, TAP_HELP, TRIAL_COST,
 )
 from marine_preview import _render_targets_error, _step_error
@@ -71,6 +71,20 @@ ERROR_NEXT_STEPS = {
     "AMBIGUOUS_BEND": "The target or result would be indistinguishable from another point at this source position.",
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
+    "INVALID_NOTE_WINDOW": "Within needs increasing raw start_ppq/end_ppq, absolute start_ms/end_ms, or one region_ref. "
+                           "Only ordinary patches may omit time and use keep_note_refs or allow alone.",
+    "NOTE_PROTECTED": "Leave this note intact, including on removal. Use an unprotected target inside the agreed window.",
+    "NOTE_OUTSIDE_WINDOW": "Both ends must stay inside the window before and after the edit, including rounding. "
+                           "within uses project ms. Inserted notes use item-relative ms.",
+    "NOTE_FIELD_DENIED": "Keep the proposed changes inside within.allow. Insert and remove are independent permissions.",
+    "SOURCE_BOUNDS_CHANGED": "Check the item and its source length in REAPER before preparing a fresh edit.",
+    "STALE_CANDIDATE": "Read marine_changes_status with the original key and candidate={round}. "
+                       "Use those refs only for edits from that round.",
+    "ROUND_HISTORY_TOO_LARGE": "This branch exceeds the retained MIDI budget. Try a shorter path or select a completed round.",
+    "UNKNOWN_ROUND": "Check the latest completed round with marine_changes_status using this comparison's key.",
+    "ROUND_UNAVAILABLE": "Check that the round is complete and the same comparison is still active.",
+    "LISTEN_CUE_UNAVAILABLE": "Check audio.listen_cue in project features and use matching deck and service builds.",
+    "LISTEN_CUE_STALE": "Check listen_cue.revision on marine_changes_status. The suggestion changed or the deck closed.",
     "NOTE_OVERLAP": "Check start times and lengths. Notes of the same pitch on one channel must not overlap.",
     "TOO_MANY_RANGES": TRIAL_COST,
     "INVALID_VELOCITY": "Check each snapshot velocity plus velocity_delta or both velocity_delta_range endpoints. "
@@ -123,7 +137,7 @@ ERROR_NEXT_STEPS = {
     "ENUM_UNAVAILABLE": "The plug-in did not expose a reliable list of distinct options. Set this parameter in REAPER.",
     "BUSY": "Check the active task with marine_changes_status using its original key. Wait, or stop your own task with marine_changes_apply using its original plan_id, idempotency_key and stop=true.",
     "PLAN_ALREADY_SUBMITTED": "This plan already has a key. Check marine_changes_status with the original key and match plan_id.",
-    "NO_PROPOSAL_SLOTS": "Only scope.ranges accepts a proposal. Apply renders scope.fixed_candidate automatically. "
+    "NO_PROPOSAL_SLOTS": "Proposals need scope.ranges or an active scope.note_variants trial. Apply renders scope.fixed_candidate automatically. "
                          "Ordinary edits write on approved apply.",
     "RENDER_PENDING": "Check marine_changes_status with the original key and wait for the render to finish.",
     "RENDERER_DIALOG_BLOCKED": "Check details for the offline load dialog. Ask the user to check plug-in prompts and missing media in REAPER, then preview a new plan.",
@@ -248,7 +262,7 @@ def _exclusive_reason(err, path):
             reason = "Use either velocity or velocity_delta."
             path.append("velocity_delta")
         elif "insert" in value:
-            reason = "Insert needs tick, duration, pitch and velocity without note_ref or remove."
+            reason = NOTE_TIMING_HELP
         else:
             reason = "Use either note_ref or note_refs with changes or with remove alone."
     elif all(set(choice) == {"required"} for choice in err.validator_value):
@@ -345,7 +359,7 @@ def _argument_error(name, args, err):
               or "region_ref" in value and ("start_ms" in value or "duration_ms" in value)):
             path.append("region_ref")
             reason = REGION_HELP
-    if name == PREVIEW and path[-1:] == ["region_ref"]:
+    if name == PREVIEW and path[-1:] == ["region_ref"] and "within" not in path:
         reason = REGION_HELP
     if name == PREVIEW and path == ["listen", "position"] and TAP_HELP not in reason:
         reason += ". " + TAP_HELP
@@ -389,6 +403,30 @@ def _argument_error(name, args, err):
         reason = "Latency requires track_refs or fx_ref for project instances."
     elif name == "marine_fx_list" and "track_refs" in args and ("limit" in args or "cursor" in args):
         reason = "Pagination requires fx_ref or installed, not track_refs"
+    if name == DECK_POINT and "listen_cue" in args:
+        path = path or ["listen_cue"]
+        reason = ("Use listen_cue alone with plan_id and idempotency_key. Choose a completed round and two offsets "
+                  "in ms, or withdraw=true. Include the latest revision to change or withdraw a cue.")
+    elif name == "marine_changes_status" and "candidate" in args:
+        reason = "Use idempotency_key and candidate={round, offset?, limit?} alone. No wait_ms or batches."
+    elif name == "marine_changes_apply" and "proposal" in args and isinstance(args["proposal"], dict) and (
+            {"from_round", "edits"} & args["proposal"].keys()):
+        reason = ("Use round, an earlier from_round and fixed edits with that candidate's note refs. "
+                  "No values or new ranges. See the item.edit_notes definition.")
+    elif name == PREVIEW and path[:2] == ["scope", "note_variants"]:
+        reason = "For one bounded item.edit_notes set note_variants=true with a positioned render and 2–20 rounds."
+    elif name == PREVIEW and path[:1] == ["operations"] and isinstance(item, dict) and item.get("op") == "item.edit_notes":
+        if "within" in path and err.validator not in ("additionalProperties", "uniqueItems", "enum"):
+            reason = ERROR_NEXT_STEPS["INVALID_NOTE_WINDOW"]
+        elif "replace_within" in item and "within" not in item and "edits" not in item:
+            path, reason = [*path[:2], "within"], ERROR_NEXT_STEPS["INVALID_NOTE_WINDOW"]
+        elif ("replace_within" in path or "edits" in path) and err.validator in ("not", "oneOf") and (
+                isinstance(value, dict) and ({"start_ms", "duration_ms", "start_ppq", "end_ppq"} & value.keys()
+                                             or "replace_within" in path)):
+            reason = NOTE_TIMING_HELP
+    elif name == "marine_timeline_get" and "within" in args:
+        reason = ("Use within alone on notes or selected_notes, optionally with before_ms and after_ms. "
+                  "Give absolute start_ms/end_ms, raw start_ppq/end_ppq or one region_ref. References are automatic.")
     error = {"error": "INVALID_ARGUMENTS", "path": path, "reason": reason}
     if path[-1:] == ["source"]:
         if name == "marine_audio_measure":
@@ -450,7 +488,10 @@ def _preview_guidance(data, args):
                 return {**data, "next_step": "Check item-relative start and end times. Both must fit the item "
                         "and round to distinct source pulses. Use a complete pair per note: tick + duration "
                         "or start_ms + duration_ms."}
-            if op.get("op") == "item.edit_notes" and any("shift_ms" in edit or "shift_ms_range" in edit for edit in op["edits"]):
+            if op.get("op") == "item.edit_notes" and ("replace_within" in op or any(
+                    "start_ms" in e or "start_ppq" in e for e in op.get("edits", ()))):
+                return {**data, "next_step": NOTE_TIMING_HELP + " Both endpoints must fit and round to distinct pulses."}
+            if op.get("op") == "item.edit_notes" and any("shift_ms" in edit or "shift_ms_range" in edit for edit in op.get("edits", ())):
                 hint = ("Check the source PPQ grid. A nonzero shift_ms must move at least one source pulse. "
                         "Explicit tick and duration must be exactly representable." if data["error"] == "MIDI_RESOLUTION"
                         else "Check both note endpoints against the item bounds. By default shift_ms keeps the source PPQ length.")

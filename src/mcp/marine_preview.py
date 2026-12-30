@@ -4,6 +4,7 @@ import struct
 import threading
 
 from bridge import MAX_REQUEST, MIDI_REQUEST
+from marine_phrase import note_limits, note_pair, prepare_notes
 from marine_schema import (
     AUDIO_OPTIONS, AUDITION_DEFAULTS, BATCH, BATCH_HELP, CONTROL_AUDITIONS, LENGTH, LISTEN_RECIPIENTS,
     MAX_CC, MAX_NOTES, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_TRIAL_VARIABLES, MIDI_MS, NAME_BYTES,
@@ -92,7 +93,7 @@ def _note_refusal(bridge, data, args):
         if not original or original[0] != proof["version"]:
             return data
         before, after = original[1], proof["stamp"]
-    elif data.get("error") == "STALE_NOTE" and (data.get("path") or [])[4:5] in (["note_ref"], ["note_refs"]):
+    elif "operations" in args and data.get("error") == "STALE_NOTE" and (data.get("path") or [])[4:5] in (["note_ref"], ["note_refs"]):
         # A client mixed two generations. This comparison covers those two reads only.
         _, i, _, j, field, *index = data["path"]
         op = args["operations"][i]
@@ -116,7 +117,7 @@ def _note_refusal(bridge, data, args):
 def _note_targets(op):
     # Expand every target for snapshot and edit checks. A shared range is
     # emitted only on the first target, with its exact span in this row.
-    for j, edit in enumerate(op["edits"]):
+    for j, edit in enumerate(op.get("edits", ())):
         if "note_refs" in edit:
             span = len(edit["note_refs"]) if edit.get("shared_ranges") else 1
             for index, note in enumerate(edit["note_refs"]):
@@ -125,6 +126,41 @@ def _note_targets(op):
                     span = 0
         else:
             yield j, ("note_ref",), edit, edit.get("note_ref"), 1
+
+
+def note_error_path(data, args):
+    """Host indices address expanded notes. Return the caller's actual source row."""
+    if "path" in data or not data.get("error") or not ("edit_index" in data or "keep_index" in data):
+        return data
+    if "proposal" in args:
+        op, path = args["proposal"], ["proposal"]
+    else:
+        i = data.get("operation_index")
+        if type(i) is not int or not 1 <= i <= len(args.get("operations", ())):
+            return data
+        op, path = args["operations"][i-1], ["operations", i-1]
+        if op["op"] != "item.edit_notes":
+            return data
+    keep = data.get("keep_index")
+    if type(keep) is int and 1 <= keep <= len(op.get("within", {}).get("keep_note_refs", ())):
+        return dict(data, path=[*path, "within", "keep_note_refs", keep-1])
+    index = data.get("edit_index")
+    if type(index) is not int or index < 1:
+        return data
+    if "replace_within" in op:
+        # Implicit removals have no row in the caller's replacement.
+        path.append("replace_within")
+        if index <= len(op["replace_within"]):
+            path.append(index-1)
+        return dict(data, path=path)
+    for n, (j, target, edit, ref, _) in enumerate(_note_targets(op), 1):
+        if n == index:
+            suffix = target if ref else ()
+            field = data.get("field")
+            if field in edit and field not in ("note_ref", "note_refs"):
+                suffix = (field,)
+            return dict(data, path=[*path, "edits", j, *suffix])
+    return data
 
 
 def _trial_ranges(operations):
@@ -322,10 +358,13 @@ def _midi_command(op):
             f"{extra}{name_arg(op['name'])},{notes}" + midi_fields(op))
 
 
-def _note_command(i, op, scoped):
-    """Encode one edit in reference order or identify the invalid source field."""
+def _note_payload(i, op, scoped):
+    """The original and a continuation share the same patch representation."""
     snapshot = op["note_snapshot"]
-    edits, slots = [], []
+    edits, slots, timings = [], [], []
+    replacing = "replace_within" in op
+    if replacing:
+        op = dict(op, edits=[dict(e, insert=True) for e in op["replace_within"]])
     relative = any("shift_ms" in e or "velocity_delta" in e for e in op["edits"])
     grouped = any(e.get("shared_ranges") for e in op["edits"])
     for j, path, edit, target, span in _note_targets(op):
@@ -343,6 +382,11 @@ def _note_command(i, op, scoped):
                                    reason="Supply a strictly increasing [min, max] pair.")
             count = f"{span:04x}" if grouped else ""
             slots.append(f"{len(edits)+1:04x}{count}{code}" + struct.pack(">dd", lo, hi).hex())
+        if "start_ppq" in edit or "start_ms" in edit:
+            if "start_ppq" in edit and edit["start_ppq"] >= edit["end_ppq"]:
+                return _step_error(i, "INVALID_NOTE", "replace_within" if replacing else "edits", j, "end_ppq",
+                                   reason="end_ppq must exceed start_ppq.")
+            timings.append(f"{len(edits)+1:04x}" + note_pair(edit, placement=True))
         # Two value bits, two presence bits, then insert and remove.
         flags = (edit.get("selected", False) + 2 * edit.get("muted", False)
                  + 4 * ("selected" in edit) + 8 * ("muted" in edit)
@@ -354,10 +398,50 @@ def _note_command(i, op, scoped):
             flags |= 64 * ("shift_ms" in edit) | 128 * ("velocity_delta" in edit)
             extra = struct.pack(">db", edit.get("shift_ms", 0), int(edit.get("velocity_delta", 0))).hex()
         edits.append((target[18:] if target else "0"*12) + struct.pack(">IIBBBB", *values, flags).hex() + extra)
-    # An explicit non-hex token keeps older Actions from parsing a wider row as several edits.
-    return (f"e,{op['item_ref']},{op['item_version']},notes,{snapshot},"
-            + ("rel," if relative else "") + "".join(edits)
+    # Each extension has its own non-hex tag. Old hosts cannot reinterpret a
+    # wider note record as several operations or drop a protection boundary.
+    return (("rel," if relative else "") + ("".join(edits) or "-")
+            + (",at," + "".join(timings) if timings else "")
+            + (",within," + note_limits(op["within"]) if "within" in op else "")
+            + (",replace" if replacing else "")
             + (",vary," + ("g" if grouped else "") + "".join(slots) if slots else ""))
+
+
+def _note_command(i, op, scoped):
+    patch = _note_payload(i, op, scoped)
+    if isinstance(patch, dict):
+        return patch
+    return f"e,{op['item_ref']},{op['item_version']},notes,{op['note_snapshot']}," + patch
+
+
+def variant_proposal(task, proposal):
+    """An untrusted patch cannot specify a target, permission, ancestor path or render."""
+    n, parent = int(proposal["round"]), int(proposal["from_round"])
+
+    def refusal(code, path, **info):
+        return dict(error=code, path=["proposal", *path], state="rejected", writes_performed=0,
+                    proposal_only=True, **info)
+
+    if n < 2 or parent >= n:
+        return refusal("ROUND_SEQUENCE", ["from_round"],
+                       reason="Round 1 is automatic. Continue from a completed earlier round, including 0.")
+    count, stamp = 0, "-"
+    for j, path, edit, target, _ in _note_targets(proposal):
+        count += 1
+        if count > MAX_NOTES:
+            return refusal("MIDI_BATCH_TOO_LARGE", ["edits", j], max_notes=MAX_NOTES)
+        if target:
+            current = "v" + target[1:17]
+            if stamp not in ("-", current):
+                return refusal("STALE_CANDIDATE", ["edits", j, *path])
+            stamp = current
+    patch = _note_payload(1, dict(edits=proposal["edits"], note_snapshot=stamp), False)
+    if isinstance(patch, dict):
+        return refusal(patch["error"], patch["path"][2:], reason=patch.get("reason"))
+    command = f"propose {task} {n} v{parent}_{stamp}_{patch}"
+    if len(command) + 33 > MIDI_REQUEST:
+        return refusal("BATCH_TOO_LARGE", ["edits"], request_bytes=len(command)+33, max_request_bytes=MIDI_REQUEST)
+    return command
 
 
 def sample_fields(sample):
@@ -535,11 +619,12 @@ def _encode_plan(args, single, metrics_only):
         return {"error": "BAD_BATCH_SIZE", "state": "rejected", "writes_performed": 0,
                 "requested_operations": len(args["operations"]), "max_operations": BATCH,
                 "next_step": BATCH_HELP}
-    parts = ["measureonce" if metrics_only else "audition" if single else "batch"]
+    variants = args.get("scope", {}).get("note_variants") is True
+    parts = ["measureonce" if metrics_only else "audition" if single else "variants" if variants else "batch"]
     requested_source = None
     suffix = ""
     dense_bytes = 0
-    note_count = sum(len(op.get("notes", [])) + sum(len(e["note_refs"]) if "note_refs" in e else 1
+    note_count = sum(len(op.get("notes", [])) + len(op.get("replace_within", [])) + sum(len(e["note_refs"]) if "note_refs" in e else 1
                                                    for e in op.get("edits", [])) for op in args["operations"]
                      if op["op"] != "item.edit_pitch_bend")
     cc_count = sum(len(op.get("cc", [])) + len(op.get("pitch_bend", [])) +
@@ -655,7 +740,7 @@ def _encode_plan(args, single, metrics_only):
             command = _note_command(i, op, "scope" in args)
             if isinstance(command, dict):
                 return command
-            parts.append(command)
+            parts.append(command + (",variants" if variants else ""))
         elif op["op"] == "item.edit":
             changes = [str(int(op[k])) if k in op else "-" for k in ("start_ms", "length_ms", "muted")]
             changes.extend([packed([op["gain_db"]]) if "gain_db" in op else "-", name_arg(op.get("name", ""))])
@@ -736,6 +821,7 @@ def preview(bridge, ref, args):
     metrics_only = single and args["listen"].get("recipient") == "metrics_only"
     w = args.get("scope", {}).get("render", {})
     resolved = None
+    selected = w.get("region_ref") == "selected"
     if REGION_WINDOW.keys() & w.keys():
         resolved = _resolve_region(bridge, ref, w, single)
         if "error" in resolved:
@@ -743,11 +829,22 @@ def preview(bridge, ref, args):
         w = dict(w, region_ref=resolved["region"]["region_ref"],
                  start_ms=resolved["start_ms"], duration_ms=resolved["duration_ms"])
         args = dict(args, scope=dict(args["scope"], render=w))
+    if not single:
+        prepared = prepare_notes(bridge, ref, args, w.get("region_ref") if selected else None)
+        if "error" in prepared:
+            return {**prepared, "preview_only": True, "state": "rejected", "writes_performed": 0}
+        args = prepared
     encoded = _encode_plan(args, single, metrics_only)
     if isinstance(encoded, dict):
         return encoded
     command, requested_source = encoded
     data = bridge.query(command, ref)
+    if args.get("scope", {}).get("note_variants") and "error" not in data:
+        scope = data.get("scope")
+        if (not isinstance(scope, dict) or scope.get("note_variants") is not True
+                or scope.get("delivery") != args["scope"].get("delivery", "compare_only")
+                or scope.get("max_rounds") != args["scope"]["max_rounds"]):
+            data = {"error": "INVALID_RESPONSE"}
     if resolved and "error" not in data:
         output, scope = data.get("window"), data.get("scope")
         if (not _matches_render(output, scope, w) or data.get("region") != resolved["region"]

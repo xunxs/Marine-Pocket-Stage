@@ -106,7 +106,20 @@ def midi_timing(start, length):
 NOTE_SHIFT = {"type": "number", "minimum": -START["maximum"], "maximum": START["maximum"]}
 NOTE_DELTA = {"type": "integer", "minimum": -126, "maximum": 126}
 NOTE_REF = {"type": "string", "pattern": "^n[a-f0-9]{16}_[a-f0-9]{12}$", "maxLength": 30}
-NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"const": True},
+# Onsets in a note payload use item-relative ms. A protection/read window
+# uses absolute project ms. PPQ pairs always use raw take coordinates.
+RAW_PPQ = {"type": "integer", "minimum": 0, "maximum": 0xffffffff}
+NOTE_AT = {**MIDI_MS, "start_ppq": RAW_PPQ, "end_ppq": RAW_PPQ}
+NOTE_PLACEMENT = [*midi_timing("tick", "duration"), {"required": ["start_ppq", "end_ppq"]}]
+NOTE_TIME_RULE = {"if": {"anyOf": exclusive(*NOTE_AT)},
+                  "then": {"oneOf": midi_timing("start_ppq", "end_ppq"),
+                           "not": {"anyOf": exclusive("tick", "duration", "shift_ms", "shift_ms_range")}}}
+NOTE_FLAGS = {"channel": NOTE_CHANNEL, "selected": {"type": "boolean"}, "muted": {"type": "boolean"}}
+NOTE_BODY = {**NOTE_FIELDS, **NOTE_AT, **NOTE_FLAGS}
+NOTE_TIMING_HELP = ("Insert with pitch, velocity and one pair. tick + duration at 960/QN, "
+                    "start_ms + duration_ms from item start, or exact raw start_ppq + end_ppq. "
+                    "Use either new pair also to retime an existing note. No mixing or clipping.")
+NOTE_EDIT = fields([], {**NOTE_BODY, "insert": {"const": True}, "remove": {"const": True},
     "note_ref": NOTE_REF,
     "note_refs": {**array(NOTE_REF, MAX_NOTES), "uniqueItems": True,
                   "description": "Share this update across explicit references in the same snapshot. "
@@ -125,11 +138,10 @@ NOTE_EDIT = fields([], {**NOTE_FIELDS, "insert": {"const": True}, "remove": {"co
     "velocity_delta_range": {**array(NOTE_DELTA, 2, 2),
                              "description": "Integer deltas [min, max], min < max. Added to this note's snapshot "
                                             "velocity each round. Both endpoints must give 1–127."},
-    "channel": NOTE_CHANNEL,
-    "selected": {"type": "boolean"}, "muted": {"type": "boolean"}},
+    }, **NOTE_TIME_RULE,
     dependentSchemas={"shared_ranges": {"required": ["note_refs"], "properties": {"note_refs": {"minItems": 2}},
                                         "anyOf": exclusive("shift_ms_range", "velocity_range", "velocity_delta_range")}},
-    oneOf=[{"required": ["insert", *NOTE_FIELDS],
+    oneOf=[{"required": ["insert", "pitch", "velocity"], "oneOf": NOTE_PLACEMENT,
             "not": {"anyOf": exclusive("note_ref", "note_refs", "remove", "shift_ms", "velocity_delta", "shift_ms_range",
                                        "velocity_range", "velocity_delta_range")}},
            {"oneOf": exclusive("note_ref", "note_refs"), "required": ["remove"], "maxProperties": 2},
@@ -161,6 +173,10 @@ DEFS = {
                              "(project ms relative to the item). Both ms endpoints round to the nearest source "
                              "pulse, ties later. Default channel 1. No overlapping equal pitches on one channel."},
     "note_edits": array(NOTE_EDIT, MAX_NOTES),
+    "replacement": {**array(fields(["pitch", "velocity"], NOTE_BODY, oneOf=NOTE_PLACEMENT,
+                                   **NOTE_TIME_RULE), MAX_NOTES, 0),
+                    "description": "Replace only fully enclosed unprotected notes. [] explicitly clears these. "
+                                   "Use a time window. Protected and crossing notes remain. " + NOTE_TIMING_HELP},
     "bend_edits": array({"anyOf": [fields(BEND_INSERT, BEND_INSERT), fields(["bend_ref", "value14"], {
         "bend_ref": {"type": "string", "pattern": "^b[a-f0-9]{16}_[a-f0-9]{34}$", "maxLength": 52},
         "value14": BEND_POINT["value14"]})]}, MAX_CC),
@@ -214,6 +230,28 @@ REGION_WINDOW = {
     **{k: {"type": "integer", "minimum": 0, "maximum": 4000,
           "description": "Audible context around the region or excerpt."} for k in ("before_ms", "after_ms")},
 }
+NOTE_GRANTS = ("onset", "duration", "pitch", "velocity", "channel", "muted", "selected", "insert", "remove")
+NOTE_LIMITS = {
+    "start_ms": MIDI_MS["start_ms"], "end_ms": MIDI_MS["start_ms"],
+    "start_ppq": RAW_PPQ, "end_ppq": RAW_PPQ,
+    "region_ref": {"type": "string", "pattern": REGION_WINDOW["region_ref"]["pattern"]},
+}
+NOTE_STARTS = ("start_ppq", "start_ms", "region_ref")
+NOTE_LIMIT_RULES = {
+    "dependentRequired": {a + unit: [b + unit] for unit in ("_ppq", "_ms")
+                          for a, b in (("start", "end"), ("end", "start"))},
+    "oneOf": exclusive(*NOTE_STARTS),
+}
+NOTE_CONTEXT = fields([], {**NOTE_LIMITS, "before_ms": START, "after_ms": START}, **NOTE_LIMIT_RULES,
+    description="Notes intersecting [start,end) plus context. Absolute project ms, raw PPQ, or region_ref "
+                "('selected' pins the only selected region). Includes timing, refs and within relation. Read only.")
+NOTE_WITHIN = fields([], {**NOTE_LIMITS,
+    "keep_note_refs": {**array(NOTE_REF, MAX_NOTES), "uniqueItems": True},
+    "allow": {**array({"enum": list(NOTE_GRANTS)}, len(NOTE_GRANTS)), "uniqueItems": True}},
+    minProperties=1, **{"if": {"anyOf": exclusive(*NOTE_LIMITS)}, "then": NOTE_LIMIT_RULES},
+    description="Only wholly contained notes before and after each change. [start,end) in absolute project ms, "
+                "raw PPQ or region_ref ('selected' pins a unique region). keep_note_refs locks originals. "
+                "allow limits changes to listed fields/actions. Granting insert and remove permits replacement.")
 WINDOW_RULE = {"if": {"required": ["region_ref"]},
                "then": {"required": ["position"], "not": {"anyOf": exclusive(*WINDOW)}},
                "else": {"required": list(WINDOW), "not": {"anyOf": exclusive("within_ms", "before_ms", "after_ms")}}}
@@ -241,8 +279,13 @@ MEASURE_HELP = ("Only pre_fx here. For post_fx (before fader), post_fader or mas
                 "with listen (recipient=metrics_only for levels alone) or scope.render. Rendering requires authorization.")
 SCOPE_FIELDS = list(AUDITION_DEFAULTS)
 SCOPE = fields([], {
+    "note_variants": {"const": True, "description": "One time-bounded item.edit_notes, no ranges. "
+        "First apply renders round 1. From any completed round including 0, read changes_status candidate={round}, "
+        "then propose {round,from_round,edits} with those refs under the same limits. Default 3 rounds."},
     "max_rounds": {**ROUND, "minimum": 0}, "delivery": {"enum": ["compare_only", "apply_selected"]},
     "duration_seconds": {"type": "integer", "minimum": 5, "maximum": 600}, "render": RENDER},
+    dependentSchemas={"note_variants": {"required": ["render"], "properties": {
+        "render": {"required": ["position"]}, "max_rounds": {"minimum": 2}}}},
     anyOf=[{"required": SCOPE_FIELDS}, {"required": ["render"], "properties": {"render": {"required": ["position"]}}}])
 
 
@@ -393,7 +436,11 @@ OPERATIONS = {
                     "New notes are unselected and unmuted. Keep CC. Add positioned scope.render to hear "
                     "the full replacement in a copy before deciding whether to write."),
     "item.edit_notes": operation({**ITEM_ID, "note_snapshot": {"type": "string", "maxLength": 17,
-        "pattern": "^[ms][a-f0-9]{16}$"}, "edits": ref("note_edits")},
+        "pattern": "^[ms][a-f0-9]{16}$"}},
+        {"edits": ref("note_edits"), "within": NOTE_WITHIN, "replace_within": ref("replacement")},
+        oneOf=exclusive("edits", "replace_within"),
+        dependentSchemas={"replace_within": {"required": ["within"], "properties": {
+            "within": {"anyOf": exclusive(*NOTE_STARTS)}}}},
         description="From view=selected_notes or notes with note_refs=true. Keep the arrange selection if using selected_items. "
                     "Update or remove by note_ref or note_refs. "
                     "To audition first add scope.render with position. Fixed edits render one candidate automatically. "
@@ -401,7 +448,7 @@ OPERATIONS = {
                     "Apply with proposal round 1. Set unit defaults in values and independent overrides in notes[note_ref]. "
                     "See scope.ranges for each note_ref or shared notes list, unit and candidate's actual values. "
                     "For midi.relative_notes combine shift_ms and velocity_delta on existing notes. "
-                    "For insert=true supply tick, duration, pitch, velocity (default channel 1, unmuted, unselected)."),
+                    "For insert=true the defaults are channel 1, unmuted, unselected. " + NOTE_TIMING_HELP),
     "item.edit_pitch_bend": operation({**ITEM_ID, "bend_snapshot": {"type": "string", "maxLength": 17,
         "pattern": "^m[a-f0-9]{16}$"}, "edits": ref("bend_edits")},
         description="One pitch_bend snapshot. Set value14 by bend_ref or insert at raw ppq with channel and shape. "
@@ -535,6 +582,15 @@ OBSERVE = {
                    "stereo send, active MIDI item or deck_point target only. No polling, audio or edits. "
                    "Last 8 endpoints per binding. Pass observation.ref as since. Check coverage. For changed MIDI notes, "
                    "use observation.item and after.note_ref if unambiguous. Check note_edit_blockers before preview."}
+LISTEN_CUE = fields(["plan_id", "idempotency_key"], {
+    "plan_id": PLAN, "idempotency_key": {"type": "string", "pattern": KEY["pattern"]},
+    "revision": {"type": "integer", "minimum": 0, "maximum": 2**53 - 2},
+    "round": {**ROUND, "minimum": 0}, "offset_ms": {"type": "integer", "minimum": 0, "maximum": 3999},
+    "end_offset_ms": {"type": "integer", "minimum": 1, "maximum": 4000}, "withdraw": {"const": True}},
+    oneOf=[{"required": ["round", "offset_ms", "end_offset_ms"], "not": {"required": ["withdraw"]}},
+           {"required": ["withdraw", "revision"], "maxProperties": 4, "properties": {"revision": {"minimum": 1}}}],
+    description="Silent suggestion on this active comparison. [offset_ms,end_offset_ms) relative to a completed "
+                "clip. Include latest cue revision to change or withdraw. Only a local user can play it.")
 POINT_TOOL = types.Tool(
     name=DECK_POINT,
     description="Point out a target on Pocket Stage. With deck.pair, add a distinct reference using the same target fields. "
@@ -544,10 +600,11 @@ POINT_TOOL = types.Tool(
     annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                       idempotentHint=False, openWorldHint=False),
     inputSchema=fields(["project_ref"], {
-        "project_ref": PROJECT, **POINT_FIELDS, "full": {"type": "boolean"},
+        "project_ref": PROJECT, **POINT_FIELDS, "full": {"type": "boolean"}, "listen_cue": LISTEN_CUE,
         "reference": fields([], {k: {"$ref": "#/properties/" + k} for k in POINT_FIELDS},
                             allOf=[ref("one_target")])
-    }, allOf=[ref("one_target")], **{"$defs": {"one_target": POINT_FORM}}),
+    }, **{"if": {"required": ["listen_cue"]}, "then": {"not": {"anyOf": exclusive("reference", *POINT_FIELDS)}},
+          "else": ref("one_target"), "$defs": {"one_target": POINT_FORM}}),
 )
 
 TOOLS = [
@@ -602,7 +659,7 @@ TOOLS = [
              "note_refs": {"type": "boolean", "description": "Compact notes give tick, duration, pitch, velocity. Channel 1 and muted=false may be omitted. "
                            "True (automatic for selected_notes, default for selected_items) adds channel, muted, selected, start_ppq, end_ppq, "
                            "item.note_snapshot and note_ref. ambiguous=true omits note_ref. Note selection changes invalidate refs."},
-             "track_ref": TRACK, "item_ref": DEFS["item"],
+             "track_ref": TRACK, "item_ref": DEFS["item"], "within": NOTE_CONTEXT,
              "selected_only": {"const": True, "description": "markers only. Returned refs depend on selection."},
              "visible_only": {"const": True, "description": "markers only. Omit to include hidden entries."},
              "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TIMELINE, "default": TIMELINE_DEFAULT},
@@ -610,6 +667,8 @@ TOOLS = [
          }, ["project_ref"], dependentSchemas={
              **{k: {"required": ["view"], "properties": {"view": {"const": "markers"}}}
                 for k in ("selected_only", "visible_only")},
+             "within": {"required": ["view"], "properties": {"view": {"enum": ["notes", "selected_notes"]},
+                         "note_refs": {"const": True}}, "not": {"anyOf": exclusive("start_ppq", "end_ppq")}},
              "selected_items": {
                  "required": ["view"], "properties": {"view": {"enum": ["notes", "selected_notes"]}},
                  "not": {"anyOf": exclusive("item_ref", "item_refs", "track_ref")},
@@ -697,6 +756,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values need continuous controls. Use value_display for named options. "
     "replace_midi replaces all notes. edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
+    "Use within to limit or replace_within to refill. scope.note_variants branches from heard rounds. "
     "Edit bends by ref or insert. 14 bits do not specify pitch. "
     f"{AUDITION_HELP} Ranges need scope. {TRIAL_COST} {LISTEN_HELP} "
     "listen or positioned scope.render accepts region_ref, including 'selected'. "
@@ -738,6 +798,16 @@ DIFFERENCES = fields(["batch", "operation"], {
     "batch": {"type": "integer", "minimum": 1, "maximum": 16},
     "operation": {"type": "integer", "minimum": 1, "maximum": BATCH},
     "limit": {"type": "integer", "minimum": 1, "maximum": 64, "default": 16}, "cursor": CURSOR})
+CANDIDATE = fields(["round"], {"round": {**ROUND, "minimum": 0},
+    "offset": {"type": "integer", "minimum": 0, "maximum": 999999999},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 256, "default": 128}},
+    description="Read notes from one completed note_variants round, not the current project. Use next_offset.")
+PROPOSAL = fields(["round"], {
+    "round": ROUND, "values": PROPOSAL_VALUES, "from_round": {**ROUND, "minimum": 0},
+    "edits": {**DEFS["note_edits"], "items": {**NOTE_EDIT,
+        "not": {"anyOf": exclusive("shared_ranges", "shift_ms_range", "velocity_range", "velocity_delta_range")}},
+        "description": "note_variants only. Fixed item.edit_notes edits using from_round's candidate refs."}},
+    oneOf=exclusive("values", "edits"), dependentRequired={"edits": ["from_round"], "from_round": ["edits"]})
 REVIEW_TOOLS = [
     tool("marine_audio_listen", "Get WAV for any completed round in an active comparison with approved recipient=mcp_client. "
          "For baseline (0), paired_round matches a candidate's gain (default latest). "
@@ -751,8 +821,7 @@ REVIEW_TOOLS = [
          "Keep client and source. If interrupted check marine_changes_status by key and match plan_id.", {
              "plan_id": PLAN, "idempotency_key": KEY, "stop": {"const": True}, "select_round": {**ROUND, "minimum": 0},
              "waveform": WAVEFORM,
-             "proposal": {"type": "object", "additionalProperties": False, "required": ["round", "values"],
-                          "properties": {"round": ROUND, "values": PROPOSAL_VALUES}}
+             "proposal": PROPOSAL
          }, ["plan_id", "idempotency_key"], writes=True, maxProperties=4,
          **{"if": {"required": ["full"]}, "else": {"maxProperties": 3}}),
     tool("marine_changes_status", "Use original key, match plan_id. full adds details and local_refs. "
@@ -763,9 +832,10 @@ REVIEW_TOOLS = [
          "Or pass batches of plans with keys (omit key for unsubmitted previews) for history and fresh envelope "
          "and item.edit_notes checks. Expand differences by 1-based batch and operation.", {
              "idempotency_key": KEY, "wait_ms": WAIT_MS, "batches": array(BATCH_CHECK, 16),
-             "differences": DIFFERENCES
+             "differences": DIFFERENCES, "candidate": CANDIDATE
          }, oneOf=exclusive("idempotency_key", "batches"),
-         dependentRequired={"wait_ms": ["idempotency_key"], "differences": ["batches"]}),
+         dependentRequired={"wait_ms": ["idempotency_key"], "differences": ["batches"], "candidate": ["idempotency_key"]},
+         **{"not": {"required": ["candidate", "wait_ms"]}}),
 ]
 
 
@@ -773,7 +843,9 @@ def _compact_review(t):
     if t.name != "marine_changes_apply":
         return t
     brief = t.model_copy(deep=True)
-    brief.inputSchema["properties"]["proposal"]["properties"]["values"] = {"anyOf": [
+    proposal = brief.inputSchema["properties"]["proposal"]["properties"]
+    proposal["edits"] = {**proposal["edits"], "items": {"type": "object"}}
+    proposal["values"] = {"anyOf": [
         PROPOSAL_VALUES["anyOf"][0],
         {"type": "object", "minProperties": 1, "additionalProperties": True,
          "description": "Group shift_ms, velocity_delta or velocity. Override independent notes via notes[note_ref]. "
