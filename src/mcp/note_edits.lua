@@ -158,7 +158,7 @@ local function locate(raw,wanted,guard,collect)
           if at<=prior.on.at then prior.ambiguous=true end
         end
         depth[lane],pending[lane]=active-1,nil
-      elseif collect and at>=guard.start_ppq and at<guard.end_ppq then
+      elseif collect and at>=guard.start_ppq and at<guard.end_ppq and guard.visible(at) then
         check(false,"AMBIGUOUS_NOTE")
       end
     end
@@ -166,6 +166,9 @@ local function locate(raw,wanted,guard,collect)
   end
   check(not guard or guard.tail,"UNSUPPORTED_MIDI_SOURCE")
 end
+-- Existing releases can have rounded up by half a source pulse at the
+-- visible edge. Keep classification and in-place writes on the same rule.
+local roundedReleaseTolerance=.50001
 local bounds=(function()
 --@@NOTE_BOUNDS@@
 end)() or {}
@@ -435,7 +438,8 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
       if guard then guard.contains(e,a,b) end
       -- An existing release may have rounded up at the visible edge.
       -- Accept that physical endpoint only when timing is left intact.
-      local tolerance=not e.place and not e.tick and not e.duration and (not e.shift or e.shift==0) and .50001 or 1e-5
+      local retained=not e.place and not e.tick and not e.duration and (not e.shift or e.shift==0)
+      local tolerance=retained and roundedReleaseTolerance or 1e-5
       check(a>=0 and b>a and b<=endPPQ+tolerance,"INVALID_NOTE")
       local ch=e.ch or on and on.msg:byte(1)&15 or 0
       local pitch=e.pitch or on.msg:byte(2)

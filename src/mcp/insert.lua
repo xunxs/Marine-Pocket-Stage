@@ -589,7 +589,7 @@ local function planEdit(spec)
         local verifyWindow
         if replace then
           local removed
-          edits,removed,verifyWindow=noteIO.replaceNotes(take,raw,edits,within,8192-noteCount)
+          edits,removed,verifyWindow=noteIO.replaceNotes(take,raw,edits,within,8192-noteCount,before)
           noteCount=noteCount+removed
           summary=summary..string.format(" · 替换窗内音符，移除 %d 颗，保留跨界音与指定音符",removed)
         end

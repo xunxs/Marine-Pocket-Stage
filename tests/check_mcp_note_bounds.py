@@ -189,6 +189,59 @@ def check_replacement():
     print("Native replacement, explicit clear, ambiguity and whole-batch note ceiling OK")
 
 
+def check_trimmed_item():
+    # The requested window covers twice the visible item and the embedded
+    # source extends well past both. One long note crosses the item edge,
+    # one starts exactly on it and another is entirely beyond it.
+    protected = [(80, 0, "903450"), (133, 16, "b10b40"), (133, 0, "ff0f4343425a200000000000"),
+                 (134, 0, "e13e40"), (135, 0, "ff0149"), (240, 0, "903650"),
+                 (260, 0, "803425"), (260, 0, "803625"), (288, 0, "903750"),
+                 (312, 0, "803725"), (5760, 0, "b07b00")]
+    visible = [(48, 0, "903350"), (72, 0, "803325"), (90, 0, "903550"), (120, 0, "903c50"),
+               (120, 0, "803525"), (160, 0, "913c50"), (220, 0, "813c25"), (240, 0, "803c25")]
+    source = sorted(protected+visible, key=lambda e: e[0])
+
+    def trimmed(limit=240):
+        g.seed(960, packet(source))
+        g.it.D_LENGTH = limit/1920
+        return server.invoke(Memory(), "marine_timeline_get", timeline)
+
+    broad = window(pair(500, 750, True))
+    for wide in (window(pair(0, 480)), broad):
+        page = trimmed()
+        assert page["item"]["length_ms"] == 125 and len(page["notes"]) == 7
+        for pos in (80, 240, 288):
+            target = ref(page, pos, 1)
+            for edit in (change(page, target, remove=True), change(page, target, velocity=77),
+                         precise(page, pair(12, 24), target=target)):
+                refusal = json.loads(query("batch "+edit+wide))
+                assert refusal["error"] == "NOTE_OUTSIDE_WINDOW" and refusal["outside_item"]
+                assert refusal["note_ref"] == target and refusal["edit_index"] == 1
+                assert g.physical() == packet(source) and g.sets == g.blocks == 0
+        rejected("batch "+change(page, ref(page, 80, 1), duration=30)+wide, "NOTE_OUTSIDE_WINDOW")
+        rejected("batch "+change(page, ref(page, 288, 1), remove=True)+window("-", "100"), "NOTE_OUTSIDE_WINDOW")
+        result = applied(header(page)+"-"+wide+",replace", protected)
+        assert result["notes_removed"] == 4 and result["note_count"] == 3
+
+    # Preserve an old rounded release when updating velocity. The allowance
+    # never extends an explicit user window or authorizes new timing.
+    for limit in (239.5, 239.75, 240):
+        page = trimmed(limit)
+        target = ref(page, 120, 1)
+        velocity = change(page, target, velocity=77)
+        rejected("batch "+velocity+window(pair(0, 239)), "NOTE_OUTSIDE_WINDOW")
+        if limit < 240:
+            rejected("batch "+precise(page, pair(120, 240), target=target)+broad, "INVALID_NOTE")
+        after = source.copy()
+        after[after.index((120, 0, "903c50"))] = (120, 0, "903c4d")
+        applied(velocity+broad, after)
+    page = trimmed(239.499)
+    velocity = change(page, ref(page, 120, 1), velocity=77)
+    rejected("batch "+velocity, "INVALID_NOTE")
+    rejected("batch "+velocity+broad, "NOTE_OUTSIDE_WINDOW")
+    print("Wide windows intersect the visible item, protecting crossing and hidden notes and rounded releases OK")
+
+
 def check_time():
     page = seed()
     middle = ref(page)
@@ -437,6 +490,7 @@ if __name__ == "__main__":
     check_middle()
     check_gap()
     check_replacement()
+    check_trimmed_item()
     check_time()
     check_region()
     check_resolutions()
