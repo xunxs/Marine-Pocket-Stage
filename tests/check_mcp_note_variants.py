@@ -278,6 +278,30 @@ def replacement(host):
     assert host.choose(0)["state"] == "compared" and not g.blocks and not g.sets
     print("Local clear, protected voices, from-original branch and no-op or empty first patch OK")
 
+    # Reinserting the identical note can move its onset behind co-timed
+    # controllers. Compare with a byte-identical rewrite without neighbours.
+    note, off = (103, 0, "933c4f"), (104, 0, "833c00")
+    for key, neighbours in (("ordered", SOURCE[3:7]), ("identical", [])):
+        src = seed([note, *neighbours, off, SOURCE[-1]])
+        host.ready(key, command(src, update(ref(src), 91)))
+        zero = host.page(0)
+        edits = update(ref(zero), flags=32) + insert(103, 104).replace("at,0001", "at,0002")
+        assert host.query(host.proposal(2, 0, zero, edits))["state"] == "rendering"
+        wanted = packet([*neighbours, note, off, SOURCE[-1]])
+        host.finish(2, wanted)
+        status = host.status()
+        done = host.choose(2)
+        assert g.physical() == wanted
+        if neighbours:
+            assert done["state"] == "applied" and done["writes_performed"] == g.blocks == g.sets == 1
+            for row in (status["changes"][0], done["verified"][0]):
+                assert row["notes_inserted"] == row["notes_removed"] == row["notes_updated"] == 0
+                assert row["midi_bytes_changed"] and "原始 MIDI 字节已变化" in row["event_summary"]
+        else:
+            assert not status["changes"] and status["skipped"] == [1]
+            assert done["state"] == "already_satisfied" and g.blocks == g.sets == 0
+    print("Zero net address counts with reordered MIDI bytes and a byte-identical no-op distinguished OK")
+
 
 def stale(host):
     src = seed()

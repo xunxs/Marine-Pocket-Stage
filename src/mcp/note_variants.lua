@@ -199,6 +199,11 @@ function variants.edit(take,info,raw,edits,relative,slots,report,within,at,snaps
   elseif round>1 then
     differences(raw,current,counts)
     counts.event_summary=string.format("第 %d 轮，接续第 %d 轮 · 按起音 PPQ、通道和音高与原版比对",round,parent)
+    -- Address counts do not capture event order or byte encoding.
+    if raw~=current and counts.notes_updated+counts.notes_inserted+counts.notes_removed==0 then
+      counts.midi_bytes_changed=true
+      counts.event_summary=counts.event_summary.." · 音符净计数为 0，原始 MIDI 字节已变化，可能涉及事件顺序或编码。"
+    end
   end
   return current,counts,nil,timing,checkTiming,clock
 end
