@@ -76,9 +76,9 @@ local function page(take,info,stream,window,round,parent,stamp)
     return row
   end,function(row,at)
     local a,ch,p=row.start_ppq,row.channel,row.pitch
+    if a<0 or a>0xffffffff then return end
     row.end_ppq,row.project_end_ms=at,time(at)
     check(row.project_end_ms>row.project_ms,"MIDI_UNAVAILABLE")
-    if a<0 or a>0xffffffff then return end
     row.ambiguous=nil
     row.within,row.editable,row.kept=window.classify(a,at,ch,p,false)
     row.note_ref="n"..stamp:sub(2).."_"..string.format("%08x%02x%02x",a,ch-1,p)

@@ -506,6 +506,18 @@ def public_variants(host):
     zero = status(candidate=dict(round=0))
     one = status(candidate=dict(round=1))
     assert one == host.page(1) and zero == host.page(0), (one, zero)
+    ambiguous = {k: v for k, v in one["notes"][0].items()
+                 if k not in ("note_ref", "end_ppq", "project_end_ms", "within", "kept")}
+    ambiguous.update(ambiguous=True, editable=False)
+    fake = dict(one, notes=[ambiguous, *one["notes"][1:]])
+    with patch.object(host, "query", return_value=fake):
+        assert status(candidate=dict(round=1)) == fake
+        for unexpected in ("selected_round", "listen_cue", "local_trials"):
+            fake[unexpected] = 1
+            assert status(candidate=dict(round=1))["error"] == "INVALID_RESPONSE"
+            del fake[unexpected]
+        ambiguous["end_ppq"] = -1
+        assert status(candidate=dict(round=1))["error"] == "INVALID_RESPONSE"
     assert status(candidate=dict(round=1, offset=2, limit=2))["next_offset"] == 4
     refuse(STATUS, dict(lookup, wait_ms=1, candidate=dict(round=1)))
     refuse(APPLY, dict(link, proposal=dict(round=2, from_round=1, values=[0])))

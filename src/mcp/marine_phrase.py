@@ -110,6 +110,12 @@ def _count(value, lo, hi):
     return type(value) is int and lo <= value <= hi
 
 
+_PAGE_KEYS = {"plan_id", "project_ref", "idempotency_key", "state", "item_ref", "item_version", "note_snapshot",
+              "round", "from_round", "writes_performed", "notes", "offset", "limit", "next_offset", "total"}
+_ONSET = {"start_ppq", "project_ms", "pitch", "velocity", "channel", "muted", "selected", "editable"}
+_COMPLETE = _ONSET | {"end_ppq", "project_end_ms", "note_ref", "within", "kept"}
+
+
 def candidate_page(bridge, key, spec):
     """Read one immutable round. This never accepts, acknowledges or applies it."""
     n, offset, limit = (int(spec.get(k, d)) for k, d in (("round", 0), ("offset", 0), ("limit", 128)))
@@ -119,7 +125,7 @@ def candidate_page(bridge, key, spec):
     invalid = {"error": "INVALID_RESPONSE"}
     items, total, stamp = data.get("notes"), data.get("total"), data.get("note_snapshot")
     parent = data.get("from_round")
-    if (data.get("state") != "candidate" or data.get("idempotency_key") != key
+    if (data.keys() - _PAGE_KEYS or data.get("state") != "candidate" or data.get("idempotency_key") != key
             or not _fits(data.get("plan_id"), PLAN) or not _fits(data.get("project_ref"), PROJECT)
             or not _fits(data.get("item_ref"), DEFS["item"]) or not _fits(data.get("item_version"), VERSION)
             or not data["item_ref"].startswith("t_" + data["project_ref"][2:14] + "_")
@@ -139,10 +145,12 @@ def candidate_page(bridge, key, spec):
                 or not _finite(note.get("project_ms")) or type(note.get("start_ppq")) is not int
                 or any(type(note.get(k)) is not bool for k in ("selected", "muted", "editable"))):
             return invalid
-        if note.get("ambiguous") is True and not note["editable"] and "note_ref" not in note:
+        if note.get("ambiguous") is True:
+            if note["editable"] or note.keys() != _ONSET | {"ambiguous"}:
+                return invalid
             continue
         start, end = note["start_ppq"], note.get("end_ppq")
-        if ("ambiguous" in note or not 0 <= start <= 0xffffffff or type(end) is not int or end <= start
+        if (note.keys() != _COMPLETE or not 0 <= start <= 0xffffffff or type(end) is not int or end <= start
                 or not _finite(note.get("project_end_ms")) or note["project_end_ms"] <= note["project_ms"]
                 or note.get("within") not in ("before", "after", "crossing", "inside")
                 or type(note.get("kept")) is not bool or note["editable"] and (

@@ -867,6 +867,7 @@ _VERIFIED_KEYS = {
     *AUDIO_OPTIONS, "preserve_pitch", "source_length_ms",
     "notes_inserted", "notes_removed", "notes_updated", "bends_updated", "bends_inserted", "event_summary",
     "relative_edits", "relative_example", "timing_example", "note_window", "replace_within",
+    "note_count_basis", "midi_bytes_changed",
     "start_seconds", "length_seconds", "transpose_semitones", "active",
     "tempo_version", "updated", "total", "tempo_bpm", "numerator", "denominator"
 }

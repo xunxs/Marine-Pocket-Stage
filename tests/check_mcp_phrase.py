@@ -103,6 +103,13 @@ def contexts():
     end""")
     assert page()["error"] == "SNAPSHOT_CHANGED"
     assert g.sets == g.blocks == 0
+    # At 120 BPM the inverse host map gives 71.99999999999996 and
+    # 288.00000000000006. Touching these edges is not intersection.
+    seed([(48, 0, "903350"), (72, 0, "803300"), (120, 0, "903c4b"), (240, 0, "803c00"),
+          (288, 0, "903740"), (312, 0, "803700"), (5760, 0, "b07b00")], 960)
+    for window in (dict(start_ppq=120, end_ppq=240), dict(start_ms=562.5, end_ms=625)):
+        assert page(within=dict(window, before_ms=25, after_ms=25))["total"] == 1
+        assert page(within=dict(window, before_ms=26, after_ms=26))["total"] == 3
     print("Source overlap vs onset, timed context, batch, selection, cursors, region drift and late take change OK")
 
 

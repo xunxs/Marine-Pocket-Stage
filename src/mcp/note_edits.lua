@@ -791,7 +791,7 @@ local function editBends(info,raw,data,insert,origin,limit,chunkSize,controls)
   return raw,{bends_updated=changed,bends_inserted=added,event_summary=text},brief
 end
 return {capture=capture,read=rawEvents,fnv=fnv,references=references,edits=edits,controllers=controllers,
-        note=note,splitNotes=bounds.split,noteWindow=bounds.window,endpoint=bounds.endpoint,replaceNotes=bounds.replace,
+        note=note,splitNotes=bounds.split,noteWindow=bounds.window,boundary=bounds.boundary,endpoint=bounds.endpoint,replaceNotes=bounds.replace,
         evidence=noteEvidence,stale=staleNote,
         bendPoints=bendPoints,wholeNotes=wholeNotes,exact=exact,
         insertedCC=insertedCC,bends=bends,editBends=editBends}

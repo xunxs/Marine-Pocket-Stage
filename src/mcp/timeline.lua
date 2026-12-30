@@ -339,8 +339,8 @@ if op=="timeline" then
     local first,last=w.start_ppq,w.end_ppq
     local start=w.info.start_ms or r.MIDI_GetProjTimeFromPPQPos(take,first)*1000
     local finish=w.info.end_ms or r.MIDI_GetProjTimeFromPPQPos(take,last)*1000
-    local left=lead==0 and first or r.MIDI_GetPPQPosFromProjTime(take,(start-lead)/1000)
-    local right=tail==0 and last or r.MIDI_GetPPQPosFromProjTime(take,(finish+tail)/1000)
+    local left=lead==0 and first or noteIO.boundary(take,(start-lead)/1000)
+    local right=tail==0 and last or noteIO.boundary(take,(finish+tail)/1000)
     requireThat(start<finish and left<=first and last<=right and left>-math.huge and right<math.huge,"MIDI_UNAVAILABLE")
     page.note_window={start_ppq=first,end_ppq=last,start_ms=start,end_ms=finish,
       before_ms=lead,after_ms=tail,region_ref=w.info.region_ref}
