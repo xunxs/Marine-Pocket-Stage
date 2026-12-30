@@ -121,7 +121,7 @@ def assembled_actions():
                       ("MARKERS", "markers.lua"),
                       ("AUDIO", "audio.lua"), ("STATE_CLOCK", "state_clock.lua"), ("TEMPORARY", "temporary.lua"),
                       ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("NOTE_EDITS", "note_edits.lua"),
-                      ("CONTEXT", "context.lua"), ("POINT", "point.lua"),
+                      ("NOTE_BOUNDS", "note_bounds.lua"), ("CONTEXT", "context.lua"), ("POINT", "point.lua"),
                       ("OBSERVATION", "observation.lua"), ("OBSERVATION_WIRE", "../panel/observation_wire.lua"),
                       ("ENVELOPES", "envelopes.lua"), ("RECEIPTS", "receipts.lua"),
                       ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),

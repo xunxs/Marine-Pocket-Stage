@@ -127,12 +127,19 @@ local function note(msg)
 end
 -- Retain endpoints only for requested rows. Ambiguity lasts until *this*
 -- channel/pitch is closed. A chord on another channel cannot obscure a note.
-local function locate(raw,wanted)
+local function locate(raw,wanted,guard)
   local depth,pending={},{}
   local pos,at=1,0
   while pos<=#raw do
     local d,f,msg,nextPos=string.unpack("i4Bs4",raw,pos)
     at=at+d
+    if guard then
+      check(d>=0,"UNSUPPORTED_MIDI_SOURCE")
+      if nextPos>#raw then
+        check(msg==string.char(176,123,0) and at>0,"UNSUPPORTED_MIDI_SOURCE")
+        guard.tail=at
+      end
+    end
     local lane,on=note(msg)
     if lane then
       local active,prior=depth[lane] or 0,pending[lane]
@@ -154,7 +161,11 @@ local function locate(raw,wanted)
     end
     pos=nextPos
   end
+  check(not guard or guard.tail,"UNSUPPORTED_MIDI_SOURCE")
 end
+local bounds=(function()
+--@@NOTE_BOUNDS@@
+end)() or {}
 local function references(take,info,rows,guard,source)
   local raw,snapshot,guid
   if source then raw,snapshot,guid=table.unpack(source)
@@ -285,9 +296,13 @@ local function shift(take,info,pos,ms,length)
   check((ms>0 and actual>old or ms<0 and actual<old) and finish>actual,"MIDI_UNAVAILABLE")
   return at,(actual-old)*1000,string.pack("ddI4dd",old,ppq,at,actual,finish)
 end
-local function edits(take,info,raw,data,relative,slots,report)
+local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot)
   local list,wanted={},{}
   local width,hasRelative=relative and 54 or 36,false
+  local guard=(within or at) and bounds.guard(take,info,within,at,snapshot,#data//width)
+  if guard then
+    for key,kept in pairs(guard.kept) do wanted[key]=kept end
+  end
   for i=1,#data,width do
     local function value(k,n) return tonumber(data:sub(i+k,i+k+n-1),16) end
     local key,tick,duration=value(0,12),value(12,8),value(20,8)
@@ -297,7 +312,7 @@ local function edits(take,info,raw,data,relative,slots,report)
       (tick<100000000 or tick==0xffffffff) and (duration>0 and duration<=100000000 or duration==0xffffffff)
       and (pitch<128 or pitch==255) and (vel>0 and vel<128 or vel==255)
       and (ch>=1 and ch<=16 or ch==255),"INVALID_NOTE")
-    local e={flags=flags,remove=remove}
+    local e={flags=flags,remove=remove,index=#list+1}
     if tick~=0xffffffff then e.tick=tick end
     if duration~=0xffffffff then e.duration=duration end
     if pitch~=255 then e.pitch=pitch end
@@ -332,10 +347,18 @@ local function edits(take,info,raw,data,relative,slots,report)
         e.shift=e.offset.value or e.offset.min
       end
     end
+    if guard then
+      e.place=guard.placements[e.index]
+      check(not e.place or not (e.tick or e.duration or e.shift or remove),"INVALID_NOTE")
+      if not insert then
+        e.key=key
+        if guard.kept[key] then guard.fail(e,"NOTE_PROTECTED","keep_note_refs") end
+      end
+    end
     if insert then
-      check(not remove and key==0 and e.tick and e.duration and e.pitch and e.vel,"INVALID_NOTE")
+      check(not remove and key==0 and (e.place or e.tick and e.duration) and e.pitch and e.vel,"INVALID_NOTE")
     else
-      local change=e.tick or e.duration or e.pitch or e.vel or e.ch or e.shift or e.delta or flags&15~=0
+      local change=e.place or e.tick or e.duration or e.pitch or e.vel or e.ch or e.shift or e.delta or flags&15~=0
       check((remove and not change or not remove and change) and key&0xffff<0x1000 and key&255<128,"INVALID_NOTE")
       check(not wanted[key],"DUPLICATE_NOTE")
       wanted[key]=e
@@ -343,8 +366,10 @@ local function edits(take,info,raw,data,relative,slots,report)
     list[#list+1]=e
   end
   check(not relative or hasRelative,"INVALID_NOTE")
-  if next(wanted) then locate(raw,wanted) end
+  if guard or next(wanted) then locate(raw,wanted,guard) end
   for _,e in pairs(wanted) do
+    if guard and not e.on then guard.fail(e,"STALE_NOTE") end
+    if guard and (not e.off or e.ambiguous) then guard.fail(e,"AMBIGUOUS_NOTE") end
     check(e.on,"STALE_NOTE")
     check(e.off and not e.ambiguous,"AMBIGUOUS_NOTE")
   end
@@ -353,17 +378,27 @@ local function edits(take,info,raw,data,relative,slots,report)
   local endPPQ=r.MIDI_GetPPQPosFromProjQN(take,finish)
   local patch,added,switched={},{},{}
   local counts={notes_inserted=0,notes_updated=0,notes_removed=0}
-  local summary=describe(info,data)
+  local summary=describe(info,guard and data..","..(at or "")..","..(within or "") or data)
   local timing,hash,chosen={},5381,5381
+  if guard then
+    hash=fnv(hash,guard.proof)
+    if within then counts.note_window,counts._within=guard.info,guard.description end
+    counts.timing_example=guard.example
+  end
   for index,e in ipairs(list) do
     local on,off=e.on,e.off
+    if guard then
+      if on then guard.contains(e,on.at,off.at) end
+      guard.permit(e,8,not on)
+      guard.permit(e,9,e.remove)
+    end
     if e.remove then
       patch[on.pos],patch[off.pos]=false,false
       counts.notes_removed=counts.notes_removed+1
       summary(on.at,function(short) return "移除 "..noteLabel(on,off,short) end)
     else
-      local a=e.tick and exact(take,start+e.tick/960) or on.at
-      local length=e.duration and exact(take,start+e.duration/960)-exact(take,start) or off.at-on.at
+      local a=e.place and e.place.a or e.tick and exact(take,start+e.tick/960) or on.at
+      local length=e.place and e.place.b-a or e.duration and exact(take,start+e.duration/960)-exact(take,start) or off.at-on.at
       local actual=e.shift
       -- The plan binds both ends of each timing range and the tempo map.
       -- Recheck the chosen value itself at each write, including rollback.
@@ -371,6 +406,7 @@ local function edits(take,info,raw,data,relative,slots,report)
         for _,ms in ipairs({e.offset.min,e.offset.max}) do
           if ms~=0 then
             local at,_,proof=shift(take,info,on.at,ms,length)
+            if guard then guard.contains(e,at,at+length) end
             check(at+length<=endPPQ+1e-5,"INVALID_NOTE")
             timing[#timing+1]={pos=on.at,ms=ms,length=length,proof=proof}
             hash=fnv(hash,proof)
@@ -385,9 +421,10 @@ local function edits(take,info,raw,data,relative,slots,report)
         else hash=fnv(hash,proof) end
       end
       local b=a+length
+      if guard then guard.contains(e,a,b) end
       -- An existing release may have rounded up at the visible edge.
       -- Accept that physical endpoint only when timing is left intact.
-      local tolerance=not e.tick and not e.duration and (not e.shift or e.shift==0) and .50001 or 1e-5
+      local tolerance=not e.place and not e.tick and not e.duration and (not e.shift or e.shift==0) and .50001 or 1e-5
       check(a>=0 and b>a and b<=endPPQ+tolerance,"INVALID_NOTE")
       local ch=e.ch or on and on.msg:byte(1)&15 or 0
       local pitch=e.pitch or on.msg:byte(2)
@@ -399,6 +436,17 @@ local function edits(take,info,raw,data,relative,slots,report)
       end
       local velocity=e.vel or source+(e.delta or 0)
       check(velocity>=1 and velocity<=127,"INVALID_VELOCITY")
+      if guard and on then
+        local params=slots and slots[index]
+        guard.permit(e,1,a~=on.at or e.offset)
+        guard.permit(e,2,length~=off.at-on.at)
+        guard.permit(e,3,pitch~=on.msg:byte(2))
+        guard.permit(e,4,velocity~=source or params and (params.velocity or params.velocity_delta))
+        guard.permit(e,5,ch~=on.msg:byte(1)&15)
+        local changed=((e.flags~on.flags)|(e.flags~off.flags))&(e.flags>>2)
+        guard.permit(e,6,changed&2~=0)
+        guard.permit(e,7,changed&1~=0)
+      end
       if report and on and (e.shift or e.delta or e.vel) then report(index,e,a,b,actual,source,velocity) end
       local changed=false
       local function endpoint(old,at,status,v,before)
@@ -465,10 +513,11 @@ local function edits(take,info,raw,data,relative,slots,report)
   local brief
   counts.event_summary,brief=summary()
   local expected=compose(raw,patch,added)
-  if #timing==0 then return expected,counts,brief end
+  if #timing==0 and not guard then return expected,counts,brief end
   -- The source snapshot binds item boundaries, but a tempo edit inside
   -- the clip can preserve both boundaries while moving these onsets.
   local function checkTiming()
+    if guard then guard.checkTiming() end
     for _,t in ipairs(timing) do
       local _,_,proof=shift(take,info,t.pos,t.ms,t.length)
       check(proof==t.proof,"PLAN_CHANGED")
@@ -741,6 +790,7 @@ local function editBends(info,raw,data,insert,origin,limit,chunkSize,controls)
   return raw,{bends_updated=changed,bends_inserted=added,event_summary=text},brief
 end
 return {capture=capture,read=rawEvents,fnv=fnv,references=references,edits=edits,controllers=controllers,
+        note=note,splitNotes=bounds.split,noteWindow=bounds.window,endpoint=bounds.endpoint,
         evidence=noteEvidence,stale=staleNote,
         bendPoints=bendPoints,wholeNotes=wholeNotes,exact=exact,
         insertedCC=insertedCC,bends=bends,editBends=editBends}

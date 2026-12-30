@@ -288,6 +288,10 @@ local function midiOwner(step)
   end
   if step.post then check(itemVersion(it)==step.post,"ITEM_CHANGED") end
   if step.before then editSettings(step) end
+  if step.guarded then
+    check(r.GetMediaItemInfo_Value(it,"D_POSITION")*1000==step.before.start_ms and
+      r.GetMediaItemInfo_Value(it,"D_LENGTH")*1000==step.before.length_ms,"ITEM_CHANGED")
+  end
   if step.checkTiming then step.checkTiming() end
   if step.item then protect(step.dst.t) end
 end
@@ -1017,7 +1021,7 @@ local function writeBatch()
     if result.region and not renderCopy then markerIO.resolve(result.region.region_ref,true) end
     -- An earlier setter can add a dormant pooled take elsewhere without
     -- changing the target's chunk or the project revision.
-    if i>1 and step.pool then pools=nil end
+    if step.pool and (i>1 or step.guarded) then pools=nil end
     sampler.guard()
     checkSelection()
     verified[i]=mutate(step)
@@ -1161,7 +1165,7 @@ local released=not locked or pcall(r.PreventUIRefresh,-1)
 local ended=pcall(r.Undo_EndBlock2,proj,title,-1)
 pcall(r.TrackList_AdjustWindows,false)
 pcall(r.UpdateArrange)
-if ok and newTakes then
+if ok and (newTakes or noteIO.verifyGuarded) then
   -- Closing the undo block can trigger later edits. The block is closed:
   -- do not compensate over a new owner, and never publish stale audio.
   -- Check the entire selection, including co-requested gain and FX values

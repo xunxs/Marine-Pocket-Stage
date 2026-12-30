@@ -151,17 +151,8 @@ local function sourceTiming(take,step,tail,verify)
   local function endpoint(ms,tick)
     local mapped=ppq(tick)
     local time=ms and step.start+ms/1000 or seconds(mapped)
-    local pos=r.MIDI_GetPPQPosFromProjTime(take,time)
-    check(type(pos)=="number" and pos>=-1e-5 and pos<=0x7fffffff and
-      math.abs(pos-mapped)<1e-5 and math.abs(seconds(pos)-time)<1e-8,"MIDI_UNAVAILABLE")
-    -- Compare against the half pulse in project time, as for shift_ms.
-    local lower=math.floor(pos)
-    local mid=seconds(lower+.5)
-    local at=time>=mid-math.max(1,math.abs(time))*2^-49 and lower+1 or lower
-    local actual=seconds(at)
-    check(math.abs(at-pos)<=.50001 and math.abs(r.MIDI_GetPPQPosFromProjTime(take,actual)-at)<1e-5,
-          "MIDI_UNAVAILABLE")
-    hash=noteIO.fnv(hash,string.pack("ddd",pos,mid,actual))
+    local at,actual,proof=noteIO.endpoint(take,time,mapped)
+    hash=noteIO.fnv(hash,proof)
     return at,actual
   end
   if step.checkProject then step.checkProject() end
@@ -443,6 +434,8 @@ local function planEdit(spec)
   -- all three tags at their fixed positions.
   local patch,ranges=data:match("^(notes,.-),vary,(g?[%xsv]+)$")
   if patch then data=patch end
+  local within,at
+  if data:match("^notes,") then data,within,at=noteIO.splitNotes(data) end
   local event,snapshot,edits=data:match("^(%a+),([ms]%x+),(%x+)$")
   local insert,relative
   if not event then
@@ -583,10 +576,20 @@ local function planEdit(spec)
         local slots,description=noteRanges(ranges,edits,width,snapshot)
         -- Bind the ordered note identities, fixed fields and range units
         -- even when a different request could yield the same MIDI bytes.
-        if scope then depend(noteIO.fnv(5381,spec)) end
+        if scope or within or at then depend(noteIO.fnv(5381,spec)) end
         local timing,chosen
         local report=noteReport(slots,edits,width,snapshot)
-        expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=noteIO.edits(take,before,raw,edits,relative,slots,report)
+        local compile=noteIO.variants and noteIO.variants.edit or noteIO.edits
+        expected,step.counts,step.briefEvent,timing,step.checkTiming,chosen=
+          compile(take,before,raw,edits,relative,slots,report,within,at,snapshot)
+        if within or at then
+          step.guarded=true
+          if writing then noteIO.verifyGuarded=true end
+          if step.counts._within then
+            summary=summary.." · "..step.counts._within
+            step.counts._within=nil
+          end
+        end
         pinCandidate(expected,chosen)
         if slots and not proposing then
           item.example_at="range_min"
@@ -594,11 +597,11 @@ local function planEdit(spec)
         end
         if timing then depend(timing) end
       end
-      if raw==expected and (not ranges or proposing) then
+      if raw==expected and (not ranges and not noteIO.variants or proposing) then
         -- Even a zero delta refers to a particular source. A later step
         -- must not silently replace an already-satisfied target.
-        if (relative or scope or arranged) and writing then
-          step.expected,step.post,step.itemId=raw,version,id
+        if (relative or scope or arranged or step.guarded) and writing then
+          step.raw,step.expected,step.post,step.itemId=raw,raw,version,id
           step.playback,step.operation=before.transpose_semitones,result.operation_index
           satisfiedNotes[#satisfiedNotes+1]=step
         end
@@ -615,7 +618,7 @@ local function planEdit(spec)
         summary=summary..string.format(" · 音符修改 %d，插入 %d，移除 %d",
           item.notes_updated,item.notes_inserted,item.notes_removed)
       end
-      summary=summary.." · "..(item.event_summary or "区间下限与原值相同")
+      summary=summary.." · "..(item.event_summary or (noteIO.variants and "当前音符与原值相同" or "区间下限与原值相同"))
     elseif step.notes then
       local timing
       expected,timing=midiPacket(take,step,raw)
