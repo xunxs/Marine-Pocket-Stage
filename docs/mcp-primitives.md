@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.12 · 操作与限制
+# MARINE MCP 1.3.0 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 

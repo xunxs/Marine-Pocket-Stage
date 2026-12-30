@@ -2,7 +2,7 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0-preview.13 · MARINE MCP 1.3.0-preview.12**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.2.0 · MARINE MCP 1.3.0**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
@@ -15,23 +15,21 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 听到一声鼓，想知道是哪条轨？打开 **TRACKS → LIVE**，按住耳机图标就能单独听它。想看它送去了哪里，点同一行的 **I/O**。
 
-**本地预览**　用 [IN MIX → TRANS](docs/guide.md#替换策略与临时循环) 比较打击乐，掌机会按源采样率找起音。在 TRANS 上按住 Shift 滚动，每格微调 1 毫秒。Windows 用户还可以直接选中几个片段，让 AI [核对这一组选区](docs/mcp-primitives.md#读取当前选择光标和-fx)的 MIDI 和时间。下方下载链接仍指向已发布的正式版。
+## 这一拍，想怎么改？
 
-**先听 B，保留 A**　Windows 掌机正在试听 B 时，MCP 可以[分别取工程原声和当前候选](docs/mcp-primitives.md#掌机正在比较-a-和-b)。确认后可带着临时对齐和 MATCH 补偿试听或导出 B，原片段保持不变。机架临时独听和临时循环也有了交付保护。
+**只动中间那颗。** 在 REAPER 里选中区域，告诉连接到 MARINE 的 AI “首尾别动，中间这颗轻一点，连前后一起听”。你可以[指定保留音和允许改的属性](docs/mcp-primitives.md#限定音符编辑范围)，让它[从喜欢的一版接着试](docs/mcp-primitives.md#从任一版继续改音符)。在 Windows 上这样[试听音符修改](docs/mcp-primitives.md#先试听音符编辑)默认只比较。事先允许写入、再明确选定候选，工程才会改变。
 
-**只改这几下，连前后一起听。** 在 Windows 里试试说“首尾两颗别动，中间这颗轻一点。第二版挺好，沿着它再试一下”。可以[限定改哪些音、哪些属性](docs/mcp-primitives.md#限定音符编辑范围)，[先试听](docs/mcp-primitives.md#先试听音符编辑)，也能[从任一版继续改](docs/mcp-primitives.md#从任一版继续改音符)。默认只比较。只有允许写入并明确选定候选，才会改动工程。
+**这一小段，你听。** AI 可以[在掌机上指一段声音](docs/mcp-primitives.md#指给对方听)。停下走带，点 **MCP → 只听这段** 或 **反馈这段**。你也可以[在时间线上做标记](docs/mcp-primitives.md#时间线批注和区域试听)，或者[亲手调给它看](docs/mcp-primitives.md#示范与交接)。反馈不会自动播放、写入或分享音频。
 
-**这一小段，你听。** 比较期间，模型可以[在掌机上指出某一版中的片段](docs/mcp-primitives.md#指给对方听)。停下走带，左击 **MCP**，选“只听这段”或“反馈这段”。指认不会自动播放。想对比整版，还能[回听原版和任意已完成轮次](docs/mcp-primitives.md#按轮试听)，用“试听偏好”表态。只想知道电平，可以[只取指标](docs/mcp-primitives.md#单次试听)，测完自动结束。
+**想自己试，把鼓换一换。** 打开 [IN MIX → TRANS](docs/guide.md#替换策略与临时循环)，按住 Shift 滚动，每格微调 1 毫秒。比较 A 和 B 时保留原片段。Windows MCP 还能[分别取工程原声和当前候选](docs/mcp-primitives.md#掌机正在比较-a-和-b)，或[只取电平](docs/mcp-primitives.md#单次试听)。
 
-**在时间线上指给它听**　在 REAPER 里选中一个区域，说“听听这里，前后各多听半秒”。[区域和标记](docs/mcp-primitives.md#时间线批注和区域试听)保留你写的原话。要看编排窗口选中的 MIDI 片段，也可以直接读音符，无需打开钢琴卷帘。试听与修改仍需授权。
-
-日夜轨道名都靠左，调音台和 MASTER 的标题半粗居中。竖屏掌机与调音台按键放大了。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留默认的爱心推子。
+日夜轨道名统一靠左，调音台和 MASTER 标题半粗居中。竖屏掌机与调音台的按键更大了。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留爱心推子。
 
 <a name="本地预览选包"></a>
 
 ## 选择安装包
 
-先装好 [REAPER 7](https://www.reaper.fm/download.php)，再到 [GitHub 下载页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.1.0) 的 **Assets** 按文件名末尾选择 ZIP。只用主题和掌机无需 Python，也无需连接 AI。
+先装好 [REAPER 7](https://www.reaper.fm/download.php)，再到 [5.2.0 下载页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.2.0) 的 **Assets** 按文件名末尾选择 ZIP。只用主题和掌机无需 Python，也无需连接 AI。
 
 | 选择 | 包含内容 |
 | --- | --- |
@@ -39,6 +37,8 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 | `Theme_Win64` | Windows x64 日夜主题和掌机，可独立启动或装到日常 REAPER |
 | `AddOn_Win64` | 为已有的 Windows x64 配置添加 MCP。按[安装说明](docs/mcp.md#addon-安装)复制文件后，在目标配置运行设置脚本 |
 | `Theme_macOS` | Mac 日夜主题和掌机。使用 macOS 11 或以上版本和 REAPER 7 Universal，详见 [Mac 启动说明](docs/macos.md) |
+
+**升级时**　请用同一次构建的掌机、原生扩展和 MCP，先[备份并核对版本](docs/upgrade.md)，保留个人工程、键位和客户端配置。
 
 **第一次打开**　把 Full 或 Theme 完整解压到新的可写目录。Windows 双击 **`Start.cmd`**，Mac 双击 **`Start.command`**。启动器会用独立的 `Profile` 打开空白工作区。试用时跳过 `Install.lua`。双击 `Guide.html` 可离线看图文手册。
 
@@ -75,7 +75,7 @@ MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高�
 
 > 请按这个目录里的 AGENTS.md 接入 MARINE，保留已有配置，再只读查询当前工程的速度、拍号和轨道数。
 
-**指给对方看**　Windows 掌机连上 READ 后，播放到在意的地方，中键点一下时间数字，停下再问“刚才这几下怎么了？” 想比较两处，先中键指一处，右击 MCP 设为参考，再指目标。模型也能把两处一起指回来。选轨和 PIN 保持原样。[怎么指、怎么撤回](docs/mcp-primitives.md#掌机双向指认)
+**指给对方看**　Windows 掌机连上 READ 后，可先[核对这一组选区](docs/mcp-primitives.md#读取当前选择光标和-fx)的 MIDI 与时间。播放到在意的地方，中键点一下时间数字，停下再问“刚才这几下怎么了？” 想比较两处，先中键指一处，右击 MCP 设为参考，再指目标。模型也能把两处一起指回来。选轨和 PIN 保持原样。[怎么指、怎么撤回](docs/mcp-primitives.md#掌机双向指认)
 
 **一起找感觉**　“说不清，我调一次给你看。” 指到旋钮，在 MCP 菜单里[示范给对方](docs/mcp-primitives.md#示范与交接)，看过变化再决定是否分享。听不同版本时，能标出“我喜欢第 2 版的这一下”。有可调范围时还可以[接着调](docs/mcp-primitives.md#接着调)，从喜欢的版本试出新一轮，原版照旧保留。
 

@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0-preview.12 · Windows x64
+# MARINE MCP 1.3.0 · Windows x64
 
 配合 REAPER 7 x64 和外接 agent 使用。首次设置需要联网和 64 位 Python 3.11 或更高版本，推荐 3.12。脚本先尝试 `py -3.12`，找不到时使用 `python`。无需给 MARINE 提供模型密钥。只用主题和掌机无需安装 Python。
 

@@ -2,6 +2,8 @@
 
 **从旧版升级时，请先备份，再解压到新目录。** 保留旧版的个人设置、预设、工程和客户端配置。掌机、原生扩展和脚本请配套更新。使用 Windows MCP 时，同步更新服务。
 
+从 5.1 升到 5.2 时，Windows 全家桶用户请解压新的 Full 到独立目录。已将两部分装到日常 REAPER 时，请用同一构建的 Theme 和 AddOn 更新两部分。MCP 1.3 的片段编辑和掌机指认需要新的服务模块与配套的掌机和原生扩展。Mac 继续使用 Theme_macOS，MCP 仅适用于 Windows。
+
 ## 核对同一批文件
 
 比较 ZIP 或解压目录中相同的 `R` 加 16 位构建号，再核对外层 `SHA256SUMS.txt` 中的整包摘要。安装后，主题和 MCP 的版本记录分别位于资源目录下 `Scripts/MarineVSTAGE/MARINE_BUILD.json` 和 `Scripts/MarineMCP/MARINE_BUILD.json`。使用两者时核对 `revision` 是否相同。文件若曾手工替换，还需与可信原包逐个比较。

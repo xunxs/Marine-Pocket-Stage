@@ -11,7 +11,7 @@
 
 [Day · HOT DEBUT !!!](images/pocket/day.png) · [Night · MIDNIGHT](images/pocket/night.png)
 
-**Local preview** · **IN MIX → TRANS** now aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. The downloads below are for the published release.
+**Pocket Stage 5.2.0** · **IN MIX → TRANS** now aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. With [MARINE MCP 1.3.0](mcp.en.md#work-on-a-sound-together), point out a moment or show the change you made by hand. You decide which feedback to share.
 
 **Hear a note edit first** · Select notes in the piano roll on Windows and ask to hear them 12.5 ms earlier and 10 velocity units softer. [Compare the result](mcp.en.md#preview-and-review) in a temporary copy. The original stays unchanged by default. For levels alone, a measurement can close automatically. You can [limit the edit](mcp.en.md#work-on-part-of-a-midi-item) to the middle hit while listening to the surrounding phrase, then build on a version you liked. If the model points to an excerpt on the deck, you choose whether to play it or send feedback.
 
@@ -21,7 +21,7 @@ Track names align left in both themes. Mixer titles use centered semibold text. 
 
 ## Choose a package
 
-Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [release page](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.1.0) and choose a ZIP by its filename ending under **Assets**. Use REAPER 7 Universal on Mac.
+Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [5.2.0 release page](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.2.0) and choose a ZIP by its filename ending under **Assets**. Use REAPER 7 Universal on Mac.
 
 | Package | What you get |
 | --- | --- |
@@ -30,7 +30,7 @@ Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [release 
 | `AddOn_Win64` | MCP for an existing Windows x64 profile. [Install in the target profile](mcp.en.md#addon) before running setup. |
 | `Theme_macOS` | Both themes and the panel for macOS 11 or later. [Mac setup in Chinese](macos.md). |
 
-The four ZIPs in this [release](https://github.com/xunxs/Marine-Pocket-Stage/releases) share a build ID starting with `R`. Check it against `BUILD.json` and verify the downloads against `SHA256SUMS.txt`. The [root README](../README.md) lists the panel and MCP versions.
+Upgrading? Back up your profile and client settings. Keep the panel, native modules and optional MCP service on the same build. The four ZIPs in this [release](https://github.com/xunxs/Marine-Pocket-Stage/releases) share a build ID starting with `R`. Check it against `BUILD.json` and verify the downloads against `SHA256SUMS.txt`. The [root README](../README.md) lists the panel and MCP versions.
 
 ## Try the panel
 
