@@ -139,6 +139,23 @@ def exercise(host, root):
     opinion = dict(choice="original", through_round=1, revision=1)
     assert status(task, full=True) == dict(initial, listen_feedback=opinion)
     assert status(task)["listen_feedback"] == opinion
+    # A malformed field must not redirect a human's choice to a future
+    # round, another task, or an application receipt.
+    live = dict(initial, listen_feedback=opinion)
+    with patch.object(host, "query", side_effect=lambda *_: live.copy()):
+        assert "listen_feedback" not in apply(task)
+        assert status(task)["listen_feedback"] == opinion
+        for bad in (None, [], {}, dict(opinion, choice="apply"), dict(opinion, revision=True),
+                    dict(opinion, choice="round"), dict(opinion, through_round=2),
+                    dict(opinion, choice="round", round=2), dict(opinion, confirmed=True)):
+            live["listen_feedback"] = bad
+            assert status(task)["error"] == "INVALID_RESPONSE"
+        live.update(listen_feedback=opinion, state="rendering")
+        assert status(task)["error"] == "INVALID_RESPONSE"
+        live.update(round=2)
+        assert status(task)["listen_feedback"] == opinion
+        live.update(idempotency_key="unrelated")
+        assert status(task)["error"] == "INVALID_RESPONSE"
     query("@playing")
     assert query("!status first") == query("apply "+task["plan_id"]+" first")
     assert "listen_feedback" not in query("!status first")

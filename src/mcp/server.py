@@ -470,6 +470,25 @@ def _listen_views(bridge):
     return getattr(bridge, "__dict__", {}).get("_listen_views", {})
 
 
+def _valid_feedback(data, key):
+    """An opinion describes completed candidates on this still-live comparison."""
+    item, number = data["listen_feedback"], data.get("round")
+    if (not isinstance(item, dict) or data.get("idempotency_key") != key
+            or data.get("state") not in ("candidate", "rendering")
+            or "error" in data or data.get("listen_once") or "selected_round" in data
+            or type(number) is not int or not 1 <= number <= ROUND["maximum"]):
+        return False
+    through, version = item.get("through_round"), item.get("revision")
+    completed = number - (data["state"] == "rendering")
+    if (type(through) is not int or not 1 <= through <= completed
+            or type(version) is not int or version < 1):
+        return False
+    if item.get("choice") == "round":
+        picked = item.get("round")
+        return len(item) == 4 and type(picked) is int and 1 <= picked <= through
+    return len(item) == 3 and item.get("choice") in ("original", "none", "try_again", "withdrawn")
+
+
 def _review_request(bridge, name, args, full, deadline):
     apply = name == "marine_changes_apply"
     extra = set(args) - ({"plan_id", "idempotency_key"} if apply else {"idempotency_key"})
@@ -503,6 +522,10 @@ def _review_request(bridge, name, args, full, deadline):
     data = bridge.query(cmd) if deadline is None else bridge.query(cmd, deadline=deadline)
     if apply:
         data = _settle_short_apply(bridge, data, key)
+        # Never attribute a playback preference to a submission or retry.
+        if "listen_feedback" in data:
+            data = dict(data)
+            data.pop("listen_feedback")
         if "select_round" in extra:
             # An explicit choice closes the comparison without collecting a WAV.
             data.pop("closed_now", None)
@@ -510,6 +533,8 @@ def _review_request(bridge, name, args, full, deadline):
             data = _proposal_refusal(bridge, data, args["plan_id"], key)
         if data.get("plan_id") and data["plan_id"] != args["plan_id"] and not data.get("next_step"):
             data = {**data, "next_step": "Different plan. " + _RECOVER_PLAN}
+    elif "listen_feedback" in data and not _valid_feedback(data, key):
+        return {"state": "unknown", "error": "INVALID_RESPONSE"}
     if data.get("idempotency_key", key) != key and not data.get("next_step"):
         data = {**data, "next_step": "Different key. " + _RECOVER_PLAN}
     if (data.get("listen_once") is True and data.get("idempotency_key") == key
