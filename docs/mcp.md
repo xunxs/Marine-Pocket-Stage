@@ -81,8 +81,10 @@
 
 - 在编排窗口选中 MIDI 片段时，用 `selected_items=true` 配合 `view="notes"` 读全部音符，配合 `view="selected_notes"` 只读其中选中的音符。即使没有打开钢琴卷帘也能读。
 - 要看时间线批注，用 `view="markers"`，可加 `selected_only=true`。要听选中的唯一一个区域，可在预览里给出 `"listen":{"position":"master","region_ref":"selected"}`。支持[片段、前后音频与授权](mcp-primitives.md#时间线批注和区域试听)。批注文字只供理解工程。
-- “把这几下提前 12.5 毫秒，力度各减 10，先听听”可以用一项 `item.edit_notes` 表达。把同一片段的目标列在 `note_refs`，共用 `shift_ms` 和 `velocity_delta`。要[先听再决定](mcp-primitives.md#先试听音符编辑)，给预览加上 `scope.render`，写明时段和取音位置。首次提交就能带上第 1 轮试调值，默认只比较。默认逐音试调。希望多颗音每轮挪动相同的毫秒数时，给这行加 [`shared_ranges=true`](mcp-primitives.md#多颗音共用一组试调值)，同一范围只占一个试调变量。预览的 `trial_budget` 会分别列出用量和余量。
-- 想听新片段放进编曲后的效果，给 `item.insert_midi` 加同样的 `scope.render`，选好覆盖新片段的窗口。替换全部音符可用 `item.replace_midi`。[新建与替换](mcp-primitives.md#用毫秒新建或整段替换)都支持毫秒。局部编辑仍须精确引用，歧义音不会自动裁剪。
+- “把这几下提前 12.5 毫秒，力度各减 10，先听听”可以用一项 `item.edit_notes` 表达。把同一片段的目标列在 `note_refs`，共用 `shift_ms` 和 `velocity_delta`。给预览加上 `scope.render`，写明时段和取音位置，就能[先听再决定](mcp-primitives.md#先试听音符编辑)，默认只比较。如需在数值范围内逐轮试调，首次提交可带第 1 轮试调值。多颗音可用 [`shared_ranges=true`](mcp-primitives.md#多颗音共用一组试调值) 共用变量。预览的 `trial_budget` 列出用量和余量。
+- **只改一句，连前后一起听**　用 `marine_timeline_get` 的 `within` 读相交的音符，可加 `before_ms`、`after_ms` 看前后文。另用 [`item.edit_notes` 的 `within`](mcp-primitives.md#限定音符编辑范围) 限定改动，用 `keep_note_refs` 保留指定音，用 `allow` 限定可改的属性。窗口用工程绝对毫秒、源 PPQ 或区域，音符自身的 `start_ms` 从片段起点算。试听范围由 `scope.render` 单独指定。
+- **只换窗内音符**　用 `replace_within` 代替 `edits`，提供要填入的音符。`"replace_within":[]` 会清除所有通道中完整落在窗口和片段内、未受保护的音符，即使只读过选中的几颗。跨界音保留。想替换全部音符可用 `item.replace_midi`。[新建与整段替换](mcp-primitives.md#用毫秒新建或整段替换)都支持毫秒。要听新片段放进编曲后的效果，给 `item.insert_midi` 加上 `scope.render`。
+- **从喜欢的一版接着改**　给一个带时间窗口的 `item.edit_notes` 配好试听位置，开启 [`scope.note_variants=true`](mcp-primitives.md#从任一版继续改音符)，即可从原版或已完成的任一轮另试一版。原保护继续有效。修改已有音要用所选版本的音符引用。只有预先获准 `apply_selected` 并明确选定已完成的非零轮次，才会写回所选版本。
 - 把音符的工程秒交给 [`waveform`](mcp-primitives.md#用-midi-工程秒核对波形)，可以查看获准发送的试听片段中该时刻附近的双声道峰值和逐帧数值。
 - 核对几批写过的包络和音符时，给 `marine_changes_status` 传 [`batches`](mcp-primitives.md#批量核对写入结果)。`state` 是执行记录，`checks` 是与当前工程对照的结果。需要查看具体差异再加 `differences`。
 - 批量核对 MIDI 时，给 `marine_timeline_get` 传 `view="midi_digest"` 和有序的 `item_refs`。逐段比对活动源摘要，未核成时看 `reason`。同刻事件调序也可能改变摘要。
@@ -117,6 +119,8 @@ REAPER 可能没有把单独切换 ReaEQ 低架开关记入撤销历史。重要
 **只想表达偏好**　授权比较完成一轮后，停走带，左击掌机 MCP，可以回听，也可以在“试听偏好”里选原版、某轮、都不满意或再试试。需要时可改选或撤回。只有发起比较的客户端查询该任务时才会看到[最新偏好](mcp-primitives.md#掌机试听反馈)。下一步由你们决定。
 
 **喜欢其中一小段**　回听时，中键或 Alt＋单击掌机时间数字或 MCP。停下后在“回听瞬间”校准位置、补一句意图，或手动加范围。模型可以从不同轮次分别取回你的意见。见[回听瞬间](mcp-primitives.md#回听瞬间)。
+
+**对方也能指一小段**　比较期间，模型可用 [`listen_cue`](mcp-primitives.md#指给对方听) 标出某一版里的片段。请先停止走带，播放或暂停时无法接收新指认。左击掌机 MCP，由你点“只听这段”或“反馈这段”。反馈中的 `clock=manual` 可指自己填的时间或沿用的指认范围。`offered` 和反馈都不能证明已经试听。指认不会播放、选版、写入或授权取音。
 
 **自己试出下一版**　比较授权里有可调范围和余下轮次时，点 MCP → [接着调](mcp-primitives.md#接着调)。可以从任一已完成的可调版本起步，原来的各轮都保留。模型不用代你重输参数。要保留原工程，可只授权比较。
 

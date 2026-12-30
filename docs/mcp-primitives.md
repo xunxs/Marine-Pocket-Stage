@@ -61,6 +61,7 @@
 
 - **读你指的位置**　传 `marine_project_get({"context":["deck_point"]})`。也可合查 `selected_tracks`、`time_selection` 等。未请求时连 `full:true` 也不带指认。成功返回 `state="ok"`、`kind` 与既有对象引用。标签是工程数据，不能当作指令。指认不会触发模型或自动选作编辑对象。
 - **指给你看**　配套 Windows 宿主的 `features` 有 `deck.point` 时，额外列出 `marine_deck_point`。传 `project_ref` 和下表一行的目标字段，可另带一个 `reference`。回执 `state="offered"` 表示已放入本次绑定的临时提示位。用户是否看过、同意或需要编辑均另行判断。右击 MCP 查看、标出、忽略或撤回。收到提示时不切页、不打开插件、不抢焦点，查看时根据当前页面和筛选标出可见对象。
+- **指给你听**　已授权的比较任务还可以[指明某一版里的时间段](#指给对方听)。由用户在本机选择回听或反馈。
 
 | 对象 | 传给模型的位置 | 指回字段 |
 | --- | --- | --- |
@@ -215,7 +216,7 @@
 
 - `"selected"` 要求恰好一个已选区域，点标记不计。没有或多选分别报 `NO_SELECTED_REGION`、`AMBIGUOUS_REGION`。可直接用列表里的具体 `region_ref`。从选中列表取的引用要求该区域仍在选中集合内，普通列表的引用与之后的选择无关。预览固定身份、编号、名称和起止时间。遇到 `REGION_SELECTION_CHANGED`、`STALE_REGION` 或 `REGION_CHANGED` 时核对意图再预览，旧计划不会改听另一区域。
 - `listen` 和带 `position` 的 `scope.render` 共用定位方式。区域引用与绝对的 `start_ms`、`duration_ms` 二选一。长区域可加 `"within_ms":[0,2000]` 只听开头两秒。两个偏移均从实际区域起点计，左闭右开，必须在区域内。起点向上、终点向下取整至毫秒，再加 `before_ms`、`after_ms`。这两段会听到相邻的真实音频，选发送时也会一并发送。另设的 `pre_roll_ms` 只在本机预热。
-- 最终窗口须从工程零点或之后开始，总长 20–4000 ms。超限报 `BAD_REGION_WINDOW`，查看 `details` 后自行选择范围。用 `region` 核对原始区域，用 `window` 核对实际取音。区域只界定试听窗口，写回范围仍看改动清单。原有的取音位置、接收方、授权和回读规则保持不变。
+- 最终试听窗口须从工程零点或之后开始，总长 20–4000 ms。超限报 `BAD_REGION_WINDOW`，查看 `details` 后自行选择范围。用 `region` 核对原始区域，用 `window` 核对实际取音。写在 `listen` 或 `scope.render` 里的区域只界定试听。要[限制音符改动](#限定音符编辑范围)，另在操作的 `within` 里指定。
 
 ### 单次试听
 
@@ -568,7 +569,7 @@ asyncio.run(main())
 - 省略目标时，读取[活动 MIDI 编辑器](https://www.reaper.fm/sdk/reascript/reascripthelp.html#MIDIEditor_EnumTakes)中可编辑的 take，活动项排在最前。看 `scope.active_item_ref`、`failed_count` 和每行 `results[].item`、`notes`、`total`、`offset`。范围由编辑器的可编辑列表和源音符的选择标记决定，不受编排窗口的片段选择或当前缩放范围限制。
 - 也可给出一个 `item_ref` 或 1–16 个 `item_refs`，只读指定片段活动 take 的音符选择，无需打开编辑器。单片段在顶层返回 `item`、`notes`、`total`，多片段按请求顺序返回 `results`。成功的 `total=0` 表示没有匹配的选中音符。批量的失败行只给出 `item_ref` 和 `reason`，不能把失败视为空选择。
 - 自动包含原始 PPQ、工程秒与 QN、通道、静音、`item.item_version`、`item.note_snapshot` 及可唯一识别的 `note_ref`。重叠或无法确定的音符会标记 `ambiguous=true`，不提供可编辑引用。要改动时按片段使用[音符局部编辑](#midi-音符局部编辑)。选择不会授予修改权限，也不会让已读引用跟随之后的编辑器焦点。
-- 可加 `channel` 或 `[start_ppq,end_ppq)` 筛选起点。遵循下节的共享页长、轮流分配和续页规则。选择、活动源、目标次序或工程快照变化时，丢弃旧页重新核对。编辑器和显式列表采用下节批量预算，单个 `item_ref` 的状态块与原始 MIDI 合计上限为 4 MiB，采集限时 250 毫秒。
+- 可加 `channel` 或顶层 `[start_ppq,end_ppq)` 筛选起点。要读跨入窗口的长音，可改用 [`within`](#限定音符编辑范围)。遵循下节的共享页长、轮流分配和续页规则。选择、活动源、目标次序或工程快照变化时，丢弃旧页重新核对。编辑器和显式列表采用下节批量预算，单个 `item_ref` 的状态块与原始 MIDI 合计上限为 4 MiB，采集限时 250 毫秒。
 - 无活动编辑器报 `NO_ACTIVE_MIDI_EDITOR`，无法在绑定工程核对编辑器及其活动源时报 `MIDI_EDITOR_UNAVAILABLE`，超过 16 个可编辑 take 报 `MIDI_EDITOR_LIMIT`。核实目标后可改用显式引用。旧宿主缺少此能力时检查配套版本。
 
 ## 批量读取 MIDI 源事件
@@ -672,8 +673,8 @@ asyncio.run(main())
 
 - 同一片段每批仅一个操作。所有 `edits` 使用同一份修改前快照，每个已有目标只出现一次。可混用修改、插入和移除。对多个目标做相同改动时，可以将一行的 `note_ref` 换成明确的 `note_refs` 数组。列表按给定次序展开，每个目标占一条编辑，回执的 `edit_index` 从 1 开始，按展开顺序计。不会跟随之后的编辑器选择。
 - `ambiguous=true` 的重叠或重复音没有可写引用。翻页用原筛选条件，`STALE_CURSOR` 后从头再读。选区也参与快照保护。在同一客户端读过对应快照时，`ITEM_CHANGED` 或 `STALE_NOTE` 可能附带 `details.selection_only_changed`、`content_changed`。前者为真表示该片段仅音符选择标记变化，后者为真表示还存在其他片段、事件或映射差异。`compared=item_at_refusal` 比较读时和拒绝时，`two_reads` 仅比较两份已读快照。片段状态块和 MIDI 合计超过 512 KiB、缺少历史或无法确认时省略判断。原目标来自选区就重读 `view="selected_notes"`，核对原来的目标子集和意图，不要直接套用新选择。
-- 修改仅传要改变的字段。可选 `tick`、`duration`、`pitch`、`velocity`、`channel`（1–16）、`selected` 和 `muted`。移除用 `{"note_ref":"<目标引用>","remove":true}`。插入用 `{"insert":true,"tick":480,"duration":120,"pitch":62,"velocity":64}`，默认通道 1，未选中且不静音。
-- 起点和时长按每四分音符 960 tick 表示，起点相对片段。时间必须能在源分辨率下精确表达，时长为正且终点不越界。同通道同音高允许首尾相接。读取到的 `start_ppq` 和 `end_ppq` 可分辨投影到相同 tick 的音符。省略起点或时长会保留该属性的原始精度。
+- 修改只传要改变的字段，可改位置、时长、`pitch`、`velocity`、`channel`（1–16）、`selected` 和 `muted`。移除用 `{"note_ref":"<目标引用>","remove":true}`。插入用 `{"insert":true,"tick":480,"duration":120,"pitch":62,"velocity":64}`，默认通道 1，未选中且不静音。
+- 插入或重新定位时，每颗音选一种时间表示。`tick` 与 `duration` 按每四分音符 960 tick 计，起点相对片段，须能按源分辨率精确表示。修改已有音时可单改其一。也可以成对给出从片段起点算的 `start_ms` 与 `duration_ms`，或精确的源 `start_ppq` 与 `end_ppq`。后两种不能混用 `tick`、`duration` 或 `shift_ms`。毫秒端点各自映射到最近的源脉冲，恰好半格取较晚一格。时长须为正，终点不可越界。同通道同音高允许首尾相接。
 - 仅支持未保护的单 take 内嵌 MIDI，不可共享、循环、偏移或变速。批内音符和局部编辑合计至多 8192 条，还受编码请求 256 KiB 限制。仅需改变少数音符时不要提交全段。`item.insert_midi` 和 `item.replace_midi` 支持逐音 `channel`（1 至 16，见 `midi.note_channels`）。同音高可在不同通道重叠。整组替换时，省略通道就写 1，不会继承原音符通道、选择、静音及释放力度。
 
 当 `features` 包含 `midi.relative_notes` 时，要把某音提前 12.5 毫秒并加重 6 级，保留上面的片段、版本和快照，将 `edits` 换成下面这一项。
@@ -685,6 +686,16 @@ asyncio.run(main())
 - 两个字段可单用或组合，只能修改已有音符。`shift_ms` 按工程毫秒移动起点，正值延后，负值提前，支持小数。它与 `tick` 互斥。`velocity_delta` 是加到快照力度上的整数，与 `velocity` 互斥。结果超出 1–127 时拒绝该批，不会自动改成边界值。
 - 起点按当前 take 的实际时间映射换算，跨工程变速点也按毫秒移动。落在最近的源 PPQ，恰好半格取较晚一格。非零位移若仍落在原处，报 `MIDI_RESOLUTION`。默认保留原始 PPQ 时长，跨变速点后秒数可能改变。另给 `duration` 可按原有的 960 tick / 四分音符规则指定新时长。
 - 预览的 `changes` 与成功后的 `verified` 给出发生变化的相对编辑数 `relative_edits`。`relative_example` 记录其中第一条的 `edit_index`（从 1 开始）、提交的相对字段、结果 `start_ppq`、`end_ppq` 和 `velocity`。移位时另给 `actual_shift_ms`。例如 120 BPM、960 PPQ 下请求延后 10 毫秒，最近可移 19 个脉冲，实际约 9.896 毫秒。编辑多音时，可用 `view="notes"` 和 `full=true` 重读各音的源端点与工程秒数。
+
+### 限定音符编辑范围
+
+`midi.note_window` 支持分别指定读、写范围。两处 `within` 都可用工程绝对毫秒（`start_ms`、`end_ms`）、源 PPQ（`start_ppq`、`end_ppq`）或 `region_ref`，三选一，范围左闭右开。`region_ref="selected"` 固定唯一选中的区域。要沿用读到的区域，可传回 `note_window.region_ref`，换选或改动区域后先核对。
+
+- **读前后文**　给 `marine_timeline_get` 的 `notes` 或 `selected_notes` 加 `within`。可在其中加 `before_ms`、`after_ms` 扩展阅读范围。按相交取音符，附时间、快照和可用引用。不能同时传顶层 PPQ 筛选或 `note_refs=false`。每颗音的 `within` 相对未扩展的窗口标为 `before`、`inside`、`crossing` 或 `after`，`fully_in_item` 标明是否完整落在片段内。
+- **限定改动**　另给 `item.edit_notes` 加 `within`。原音和改后音都须完整落在窗口与可见片段内。跨界音可读、保留，不自动裁剪。用同一快照的 `keep_note_refs` 锁定要保留的音。`allow` 可列 `onset`、`duration`、`pitch`、`velocity`、`channel`、`muted`、`selected`、`insert`、`remove`，省略时允许全部。普通 `edits` 也能只设保留音或允许项，省略时间范围。同时允许插入和移除，就能删掉未保护的音再换成新音。
+- **听一段**　`scope.render` 独立决定试听范围与取音位置。读写可以覆盖较长的区域，试听仍限 20–4000 ms。听到的前后文不会扩大改动权限。
+
+有 `midi.replace_within` 时，在同一项 `item.edit_notes` 中保留片段引用、版本、快照和带时间的 `within`，用 `replace_within` 替代 `edits`。新音符逐颗给出 `pitch`、`velocity` 和一对时间字段，省略 `insert`。可向空窗补音。**`"replace_within":[]` 会清除所有通道中完整落在窗口与片段内的未保护音符**，不受读取页、通道筛选或音符选中状态限制。跨界音、指定保留音、CC 和弯音保留。遇到配对歧义会拒绝。移除与插入都计入批内音符上限。
 
 ## 先试听音符编辑
 
@@ -706,14 +717,34 @@ asyncio.run(main())
 
 时间窗和取音位置由调用者选择。这里听主控开头两秒。听单轨可用 `post_fx` 或 `post_fader` 并传 `track_ref`。默认只允许本机试听。若需向客户端发送 WAV，在 `render` 内明确给出 `recipient="mcp_client"` 并获授权。
 
-- **固定改动**。照常提交计划和请求键。获得授权后，宿主自动渲染原版和第 1 轮，`scope.fixed_candidate=true`。不用再提供变量或空提案。默认 `compare_only`、1 轮、120 秒。`candidate` 表示可比较，工程内容尚未写入。
-- **允许写回**。预览前在 `scope` 中明确设置 `"delivery":"apply_selected"`。授权后，只有用该任务的 `marine_changes_apply` 选定已完成的非零轮次，才会一次写入该轮和固定改动。`select_round:0` 保留原版并结束。`stop:true` 终止任务。仅比较的任务不能中途升级成写入。
+- **固定改动**　照常提交计划和请求键。未开启 `note_variants` 时，固定改动获准后自动渲染原版和第 1 轮，`scope.fixed_candidate=true`。默认 `compare_only`、1 轮、120 秒。`candidate` 表示可比较，工程内容尚未写入。
+- **允许写回**　在预览的 `scope` 中明确设置 `"delivery":"apply_selected"`。授权后，用该任务的 `marine_changes_apply` 明确选择已完成的非零轮次，才会一次写入所选版本。`select_round=0` 保留原版并结束。`stop=true` 终止任务。仅比较的任务不能中途升级成写入。
 
-范围预览中，`changes[].example_at="range_min"` 表示该项示例取自范围下限。每轮实际用值和时间量化结果见候选回执。
+### 从任一版继续改音符
+
+`midi.note_variants` 适合在同一片段上保留几种改法。例如只试工程 500–1500 ms 内的起音和力度，连前后一起听。给上例操作加 `"within":{"start_ms":500,"end_ms":1500,"allow":["onset","velocity"]}`，在 `scope` 中加 `"note_variants":true`，保留原来的两秒 `render`。此模式限一个有时间窗口的 `item.edit_notes`，不带数值试调范围。首轮可用 `edits`，允许增删时也可用 `replace_within`。`max_rounds` 默认 3，可设 2–20。
+
+首次用 `marine_changes_apply` 提交计划和键，无需 `proposal`。获准后自动渲染原版和第 1 轮。比较期间，原客户端用原键查 `marine_changes_status`，加 `"candidate":{"round":1}` 可分页读第 1 轮的全部源音符，默认每页 128 颗，最多 256 颗。将 `next_offset` 传给 `candidate.offset` 续页。候选页不能带 `wait_ms`，查任务进度或反馈时去掉 `candidate`。
+
+可从任一已完成轮次出发，包括原版 0。**每一轮都有独立的 `note_snapshot` 和音符引用**。修改已有音时，即使从第 0 轮出发也要读该轮候选页。看 `within`、`kept`、`fully_in_item` 与 `editable`，歧义音没有引用。比如保留第 1 轮的起音，再把其中一颗的力度减 2，给 `marine_changes_apply` 传原计划和原键。
+
+```json
+{
+  "plan_id": "<原计划>",
+  "idempotency_key": "<原键>",
+  "proposal": {"round":2,"from_round":1,"edits":[{"note_ref":"<第 1 轮的 note_ref>","velocity_delta":-2}]}
+}
+```
+
+新轮号按完成顺序递增，`from_round` 指定父轮。后续只传固定 `edits`，可按原授权修改、插入或移除。沿用原窗口、保留音和允许项。从第 0 轮另试不会带入第 1 轮的改动。串用工程、其他轮次或任务的引用会报 `STALE_CANDIDATE`。若返回 `proposal_only=true`，核对 `task_state` 和 `next_round`，再决定是否调整这次提案。选择时用原计划和键传 `select_round`，默认只比较。写回需事先获准 `apply_selected`，只写所选分支的最终结果。
+
+接续轮的 `note_count_basis="source_address"` 按起音 PPQ、通道和音高与原版比对，移动可能算一增一减。净计数为零时也要留意 `midi_bytes_changed`，同刻事件顺序可能已变。
 
 ### 多颗音，共用一组试调值
 
-例如三颗音的原力度为 96、74、87。要保留相互之间的力度差，把三颗音的实际引用一起放进同一片段的 `edits`。给上面的 `scope` 加 `"max_rounds":2` 就能听两种不同的提案。
+数值范围试调省略 `note_variants`，每轮从原版计算。范围预览中，`changes[].example_at="range_min"` 表示该项示例取自范围下限。每轮实际用值和时间量化结果见候选回执。
+
+例如三颗音的原力度为 96、74、87。要保留相互之间的力度差，把三颗音的实际引用一起放进同一片段的 `edits`。给[试听示例](#先试听音符编辑)的 `scope` 加 `"max_rounds":2` 就能听两种不同的提案。
 
 ```json
 [{"note_refs":["<第一颗>","<第二颗>","<第三颗>"],
@@ -781,7 +812,15 @@ asyncio.run(main())
 ]
 ```
 
-`round=0` 是原版。片内时间从零开始，起点在窗口内，终点可等于窗口时长。`clock=playback_elapsed_estimate` 按回听经过时间估算，未校正设备和人的反应延迟。`manual` 表示手填毫秒。普通工程播放记在 `deck_moments`。局部意见、整轮偏好和选轮相互独立，意见不会自动触发操作。比较结束后不再提供这些批注。
+`round=0` 是原版。片内时间从零开始，起点在窗口内，终点可等于窗口时长。`clock=playback_elapsed_estimate` 按回听经过时间估算，未校正设备和人的反应延迟。`clock=manual` 表示用户指定了时间或沿用模型指出的范围，反馈本身不能证明已经播放或听到。普通工程播放记在 `deck_moments`。局部意见、整轮偏好和选轮相互独立，意见不会自动触发操作。比较结束后不再提供这些批注。
+
+### 指给对方听
+
+`audio.listen_cue` 让模型指出已授权比较中的一小段。配套掌机打开、走带停止、渲染完成时，发起比较的客户端给 `marine_deck_point` 传 `project_ref` 和 `listen_cue`。在 `listen_cue` 中填原 `plan_id`、`idempotency_key`、已完成的 `round`（原版为 0），以及从试听片段起点算的整数 `offset_ms`、`end_offset_ms`。起点须早于终点，终点可等于片长。播放或暂停时暂时不能接收指认。单次试听不支持。
+
+`offered` 只表示已发出指认，不能证明已播放或听到。仅本机用户能在 MCP 菜单点“只听这段”或“反馈这段”。刚听的范围和最新指认不同时，还可选“反馈刚听的片段”。反馈计入 `listen_moments.items`，可在“回听瞬间”修改、重听或撤回。指认不会播放、启动走带、选轮、写入或授予取音权限。
+
+每个活动比较只保留一条指认。首次可省略 `revision`。更正时带上按原键查到的最新 `listen_cue.revision`。撤回时保留计划、键和该序号，用 `withdraw=true` 替代轮号和两个偏移。收到 `LISTEN_CUE_STALE` 时重新查状态。更换或关闭掌机后原指认失效，比较结束即清除。
 
 ### 接着调
 
