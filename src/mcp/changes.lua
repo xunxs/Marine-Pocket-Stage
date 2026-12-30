@@ -1656,10 +1656,12 @@ if checking and evidence~=expected then return reject("PLAN_CHANGED") end
 -- Selection and annotations may change while reading plug-ins without a
 -- project revision. Verify again before delivering a plan or starting work.
 if result.region then markerIO.resolve(result.region.region_ref) end
-if variants and variants.page then
-  local page=variants.read()
+if variants then
+  local page=variants.page and variants.read()
+  variants.recheck()
+  renderCurrent()
   checkSelection()
-  return page
+  if page then return page end
 end
 if initial then return {state="proposal_checked",writes_performed=0} end
 if op=="commit" and steps[1] and steps[1].kind=="file" then

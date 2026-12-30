@@ -551,6 +551,7 @@ local function planEdit(spec)
   if edits or step.notes or step.cc then
     step.pool=checkMidiSource(it,take)
     local raw,stamp,guid,origin,limit,bounds=noteIO.capture(take,before,event=="bend")
+    if noteIO.variants then noteIO.variants.original=stamp end
     if readback and event=="notes" then step.noteBounds=bounds end
     depend(stamp)
     step.takeGuid=guid

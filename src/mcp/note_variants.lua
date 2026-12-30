@@ -99,32 +99,34 @@ function variants.edit(take,info,raw,edits,relative,slots,report,within,at,snaps
   -- Only this original plan contributes immutable timing to the scope.
   local first,counts,brief,timing,verify,chosen=
     noteIO.edits(take,info,raw,edits,relative,nil,nil,within,at,snapshot)
-  -- The ordinary transaction installs verifyTakes for edits. A baseline
-  -- or satisfied round also needs a final source check just before audio.
+  -- Check the source captured *before* resolving the window. A reread
+  -- after the time conversion must never silently adopt a different take.
   local function unchanged()
     local it=findItem(info.item_ref)
-    local source,original=noteIO.capture(take,info)
-    check(source==raw,"SNAPSHOT_CHANGED")
-    return function()
-      check(r.ValidatePtr2(proj,it,"MediaItem*") and itemRef(it)==info.item_ref and
-            r.GetActiveTake(it)==take and itemVersion(it)==info.item_version and
-            r.GetMediaItemInfo_Value(it,"D_POSITION")*1000==info.start_ms and
-            r.GetMediaItemInfo_Value(it,"D_LENGTH")*1000==info.length_ms and
-            select(2,noteIO.capture(take,info))==original,"SNAPSHOT_CHANGED")
-    end
+    check(r.ValidatePtr2(proj,it,"MediaItem*") and itemRef(it)==info.item_ref and
+          r.CountTakes(it)==1 and r.GetActiveTake(it)==take and itemVersion(it)==info.item_version and
+          r.GetMediaItemInfo_Value(it,"D_POSITION")*1000==info.start_ms and
+          r.GetMediaItemInfo_Value(it,"D_LENGTH")*1000==info.length_ms,"SNAPSHOT_CHANGED")
+    local source,stamp=noteIO.capture(take,info)
+    check(source==raw and stamp==variants.original,"SNAPSHOT_CHANGED")
   end
-  if renderCopy and not variants.path then
-    local guard=unchanged()
-    renderCopy.verifyTakes=function() guard();verify() end
+  -- The normal transaction installs verifyTakes for edits. A baseline
+  -- or satisfied round needs the same check before rendering.
+  if not variants.path then
+    variants.recheck=function() verify();unchanged() end
+    if renderCopy then renderCopy.verifyTakes=variants.recheck end
+    return first,counts,brief,timing,verify,chosen
   end
-  if not variants.path then return first,counts,brief,timing,verify,chosen end
   local path=variants.path
   local root=path:match("^V%x+")
   check(root and #root==33 and #path<=256*1024,"BAD_VALUES")
   variants.skipFirst=true
   local current,round,parent,clock,checks=raw,0,nil,0,{}
+  -- Each checked parent pin already includes the complete resolved MIDI
+  -- and timing. Round zero uses the original source snapshot directly.
+  local image=""
   local function stamp()
-    return string.format("v%016x",noteIO.fnv(fold(fold(5381,snapshot),root..round),current))
+    return string.format("v%016x",noteIO.fnv(5381,snapshot..root..":"..round..":"..image))
   end
   local bytes=#raw
   local function apply(patch,identity)
@@ -172,8 +174,9 @@ function variants.edit(take,info,raw,edits,relative,slots,report,within,at,snaps
     if pinned then
       -- The same single-take pinCandidate + MIDI proposal proof as the
       -- outer planner. A pure insertion also has to prove its parent.
-      local image=noteIO.fnv(fold(5381,string.pack("i8I8",clock,#current)),current)
-      check(string.format("%016x",noteIO.fnv(image,path:sub(1,start+#stage)))==pinned,"PLAN_CHANGED")
+      local hash=noteIO.fnv(fold(5381,string.pack("i8I8",clock,#current)),current)
+      check(string.format("%016x",noteIO.fnv(hash,path:sub(1,start+#stage)))==pinned,"PLAN_CHANGED")
+      image=pinned
     end
   end
   check((proposing and round>0) or (variants.page and round==0 and path==root),"BAD_VALUES")
@@ -181,18 +184,18 @@ function variants.edit(take,info,raw,edits,relative,slots,report,within,at,snaps
   local function checkTiming()
     for _,guard in ipairs(checks) do guard() end
   end
+  variants.recheck=function()
+    if round==0 then verify() else checkTiming() end
+    unchanged()
+  end
   if variants.page then
-    local guard=unchanged()
-    variants.read=function()
-      local out=page(take,info,current,window,round,parent,stamp())
-      if round==0 then verify() else checkTiming() end
-      guard()
-      renderCurrent()
-      return out
+    if round>0 then
+      image=expected:match("_midi(%x+)$")
+      check(image and #image==16,"PLAN_CHANGED")
     end
+    variants.read=function() return page(take,info,current,window,round,parent,stamp()) end
   elseif renderCopy and current==raw then
-    local guard=unchanged()
-    renderCopy.verifyTakes=function() guard();checkTiming() end
+    renderCopy.verifyTakes=variants.recheck
   elseif round>1 then
     differences(raw,current,counts)
     counts.event_summary=string.format("第 %d 轮，接续第 %d 轮 · 按起音 PPQ、通道和音高与原版比对",round,parent)

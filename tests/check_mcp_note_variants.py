@@ -10,6 +10,7 @@ from unittest.mock import patch
 import check_mcp_first_round as base
 import check_mcp_note_audition as audition
 from check_mcp_note_bounds import PPQ, SOURCE, g, header, lua, packet, pair, project, ref, seed, window
+from check_mcp_relative_notes import Memory, server
 
 
 # Keep the real dispatcher, retries, deadline, permissions and review checks.
@@ -308,19 +309,74 @@ def stale(host):
     host.ready("before_choice", cmd)
     g.version = "new"
     assert host.choose(1)["error"] == "ITEM_CHANGED" and g.blocks == g.sets == 0
-    seed()
-    host.ready("during_page", cmd)
-    lua.execute("""
-      local r=reaper
-      local time=r.MIDI_GetProjTimeFromPPQPos
-      function r.MIDI_GetProjTimeFromPPQPos(...)
-        takeGuid="other"
-        r.MIDI_GetProjTimeFromPPQPos=time
-        return time(...)
-      end
-    """)
-    assert host.page(1)["error"] == "SOURCE_CHANGED" and g.blocks == g.sets == 0
+    timed = window(pair(500+102*500/PPQ, 500+106*500/PPQ, True))
+    for key, bounds in (("during_page", window()), ("during_window", timed)):
+        seed()
+        host.ready(key, command(src, update(ref(src), 91), bounds))
+        lua.execute("""
+          local r=reaper
+          local time=r.MIDI_GetProjTimeFromPPQPos
+          function r.MIDI_GetProjTimeFromPPQPos(...)
+            takeGuid="other"
+            r.MIDI_GetProjTimeFromPPQPos=time
+            return time(...)
+          end
+        """)
+        assert host.page(1)["error"] == "SOURCE_CHANGED" and g.blocks == g.sets == 0
     print("Expiry, cancellation, client loss mid-page, source drift at delivery, projection and choice OK")
+
+
+def identity(host):
+    # Two additional overlapping notes cannot be addressed. Their ambiguous
+    # pairing must not depend on page limits or disable the other channels.
+    events = sorted(SOURCE+[(100, 0, "943c40"), (101, 0, "943c50"),
+                            (104, 0, "843c21"), (105, 0, "843c22")], key=lambda row: row[0])
+    src = seed(events)
+    one = host.ready("overlap", command(src, update(ref(src), 71)))
+    seen = 0
+    for i, row in enumerate(one["notes"]):
+        assert host.page(1, i, 1)["notes"] == [row]
+        if row["channel"] == 5:
+            assert row["ambiguous"] and not row["editable"] and "end_ppq" not in row and "note_ref" not in row
+            seen += 1
+    assert seen == 2 and ref(one)
+    assert host.choose(0)["state"] == "compared"
+    # Real arrange-selection stamp in the live Action. The independent
+    # renderer has no arrange UI, but still proves the exact same source.
+    seed()
+    lua.execute("""
+      selected=true
+      function reaper.CountSelectedMediaItems() return selected and 1 or 0 end
+      function reaper.GetSelectedMediaItem() return it end
+      function reaper.IsMediaItemSelected(t) return selected and t==it end
+    """)
+    args = dict(project_ref=project, view="notes", selected_items=True, note_refs=True)
+    src, = server.invoke(Memory(), "marine_timeline_get", args)["results"]
+    assert src["item"]["note_snapshot"].startswith("s")
+    one = host.ready("selection", command(src, update(ref(src), 70)))
+    assert host.query(host.proposal(2, 1, one, update(ref(one), 72)))["state"] == "rendering"
+    host.finish(2)
+    g.selected = False
+    assert host.choose(2)["error"] == "STALE_ITEM_SELECTION" and g.blocks == g.sets == 0
+    src = seed()
+    for vm in (lua, host.vm):
+        vm.execute("""
+          local r=reaper
+          cue={B_ISREGION=1,I_NUMBER=9,D_STARTPOS=.5+102/7680,D_ENDPOS=.5+106/7680,
+               B_HIDDEN=0,B_VISIBLE=1,B_UISEL=1,P_NAME="Notes",GUID=string.rep("A",32)}
+          function r.CountProjectMarkers() return 1 end
+          function r.GetRegionOrMarker(_,i) return i==0 and cue end
+          function r.GetRegionOrMarkerInfo_Value(_,x,k) return x[k] end
+          function r.GetSetRegionOrMarkerInfo_String(_,x,k,s,w) assert(not w);return true,x[k] end
+        """)
+    args = dict(project_ref=project, view="markers", selected_only=True)
+    region, = server.invoke(Memory(), "marine_timeline_get", args)["markers"]
+    one = host.ready("region", command(src, update(ref(src), 70), window(region["region_ref"])))
+    assert host.query(host.proposal(2, 1, one, update(ref(one), 72)))["state"] == "rendering"
+    host.finish(2)
+    g.cue.D_ENDPOS += .05
+    assert host.page(1)["error"] == "SOURCE_CHANGED" and g.blocks == g.sets == 0
+    print("Ambiguous neighbours across pages, selection authority and frozen region checked OK")
 
 
 def recovery(host):
@@ -410,6 +466,7 @@ def run():
                 permissions(host, prior)
                 replacement(host)
                 stale(host)
+                identity(host)
                 recovery(host)
                 limits(host)
             finally:
