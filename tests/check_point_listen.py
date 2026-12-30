@@ -392,6 +392,93 @@ def exercise(root, out=None):
     assert h.taps == 2 and not h.popups and not h.action and h.mode == 4
     print("Narrow, nano, wide, folded and full clocks, project reset and p1 fallback OK")
 
+    # Native edits can leave the revision unchanged. In particular, deleting
+    # the hidden reference can renumber the displayed track at the same time.
+    p, h, w, fit = start((1190, 620))
+    step(dt=1)
+    version = h.version
+    h.tracks[1].name = h.tracks[2].name = "Guide"
+    h.serial, h.inbox = 1, track+" with p1 track "+h.guid(1)
+    menu("标出对方的目标")
+    assert w.point.hint == "TARGET / TR 02"
+    p.rt.execute("""
+      local old=table.remove(H.tracks,1)
+      old.ID=nil
+      for i,t in ipairs(H.tracks) do t.IP_TRACKNUMBER=i end
+    """)
+    step(dt=.85)
+    assert h.version == version and not w.point.view and not w.point.hint, (h.version, w.point.hint)
+    assert not w.point.seek and not w.point.root and w.msg == "POINT EXPIRED"
+    print("Removed hidden same-name reference without a revision, target outline and hint expired OK")
+
+    p, h, w, fit = start((1190, 620))
+    step(dt=1)
+    version = h.version
+    p.rt.execute("""
+      local deck,r=H.work.point,reaper
+      local begin=deck.begin
+      function deck:begin(now)
+        H.probe={GetTrack=0,TrackFX_GetCount=0,TrackFX_GetFXGUID=0}
+        H.checking=true
+        begin(self,now)
+        H.checking=nil
+      end
+      for _,name in ipairs({"GetTrack","TrackFX_GetCount","TrackFX_GetFXGUID"}) do
+        local fn=r[name]
+        r[name]=function(...)
+          if H.checking then H.probe[name]=H.probe[name]+1 end
+          return fn(...)
+        end
+      end
+    """)
+    h.serial, h.inbox = 1, track+" with "+route
+    menu("标出对方的目标")
+    h.newSend = 1000  # matching peers and channels cannot replace the original envelope IDs
+    step(dt=.85)
+    assert not w.point.view
+    h.newSend = None
+    step(dt=.85)
+    assert not w.point.view
+    h.serial, h.inbox = 2, track
+    menu("标出对方指的位置")
+    p.rt.execute("""
+      H.tracks[2],H.tracks[3]=H.tracks[3],H.tracks[2]
+      H.tracks[2].IP_TRACKNUMBER,H.tracks[3].IP_TRACKNUMBER=2,3
+    """)
+    step(dt=.85)
+    assert w.point.view.payload == track and w.point.hint == w.msg == "TR 03"
+    h.serial, h.inbox = 3, param+" with "+group
+    menu("标出对方的目标")
+    step(dt=.85)
+    assert w.point.view.payload == param
+    assert h.probe.GetTrack == 3 and h.probe.TrackFX_GetCount == 0 and h.probe.TrackFX_GetFXGUID == 5
+    step()
+    assert h.probe.GetTrack == h.probe.TrackFX_GetCount == h.probe.TrackFX_GetFXGUID == 0
+    h.tracks[24].ID = h.guid(900)  # reused pointer of a non-leading HOLD member
+    step(dt=.85)
+    assert not w.point.view
+    h.serial, h.inbox = 4, track+" with "+param
+    menu("标出对方的目标")
+    h.fxid.Sub = h.guid(901)  # same parameter and slot, different ancestor
+    step(dt=.85)
+    assert not w.point.view
+    h.serial, h.inbox = 5, track+" with "+fx
+    menu("标出对方的参考")
+    p.rt.execute("local v=H.version; reaper.TrackFX_CopyToTrack(nil,0,nil,2,true); H.version=v")
+    step(dt=.85)
+    assert w.point.view.payload == fx and w.point.hint == w.msg == "REF / TR 01 / FX 3"
+    menu("标出对方的目标")
+    p.rt.execute("local v=H.version; reaper.TrackFX_Delete(nil,2); H.version=v")
+    step(dt=.85)
+    assert not w.point.view
+    h.serial, h.inbox = 6, track
+    menu("标出对方指的位置")
+    h.tracks[3].ID = h.guid(902)
+    step(dt=.85)
+    assert not w.point.view and h.version == version
+    safe()
+    print("No revision: track and FX moves, deleted FX, replaced ancestor, group member and single, bounded probes OK")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

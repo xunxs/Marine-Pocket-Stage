@@ -348,6 +348,25 @@ local function pointMark(proj,s,row,check)
   return id.." "..stamp(string.pack("jdd",v.num,v.a,v.b)..v.label)..(mode=="e" and "" or " "..mode)
 end
 
+local function pointNode(tr,f)
+  local idx=f.parent.idx==-1 and f.pos-1 or tonumber(get(tr,f.parent.idx,"container_item."..(f.pos-1)))
+  return idx==f.idx and (get(tr,idx,"fx_ident") or "")==f.ident and r.TrackFX_GetFXGUID(tr,idx)==f.id
+end
+
+-- A cheap hint for an already resolved view. A miss can be a move, so
+-- the caller must return to point() before following another slot.
+local function pointSlots(proj,row)
+  for i,t in ipairs(row.members) do
+    if r.GetTrack(proj,row.positions[i])~=t or pointId(guid(t))~=row.tokens[i] then return false end
+  end
+  local f=row.node
+  while f and f.id~="" do
+    if not pointNode(row.tr,f) then return false end
+    f=f.parent
+  end
+  return true
+end
+
 local function pointFx(s,row,tree,check)
   local tr=row.tr
   local fx
@@ -386,9 +405,7 @@ local function pointFx(s,row,tree,check)
   -- the same GUID. Moving across a parent boundary invalidates the point.
   local f=n
   while f.id~="" do
-    local idx=f.parent.idx==-1 and f.pos-1 or tonumber(get(tr,f.parent.idx,"container_item."..(f.pos-1)))
-    pointCheck(idx==f.idx and (get(tr,idx,"fx_ident") or "")==f.ident
-      and r.TrackFX_GetFXGUID(tr,idx)==f.id)
+    pointCheck(pointNode(tr,f))
     facts[#facts+1]=string.pack("s4s4",f.id,f.ident)
     table.insert(slots,1,f.pos)
     f=f.parent
@@ -538,7 +555,7 @@ local function resolvePoint(proj,input,tree)
     end
     pointCheck(kind~="track" or not s.id or pointId(s.id)==tokens[1])
     body=table.concat(tokens," ")
-    row.tr,row.tokens=tracks[1],tokens
+    row.tr,row.tokens,row.members,row.positions=tracks[1],tokens,tracks,positions
     if kind=="tracks" then row.tracks=tracks
     elseif kind=="fx" or kind=="param" then body=body.." "..pointFx(s,row,tree,check)
     elseif kind=="send" then
@@ -605,5 +622,6 @@ return {
   pairName=pairName, sendOffset=sendOffset, sendSide=sendSide,
   modeName=modeName, channels=channels, canShrink=canShrink, fxSpec=R, fxGet=get, readFx=readFx,
   fxBinding=fxBinding, fxParamSafe=fxParamSafe,
+  pointSlots=pointSlots,
   feedbackPath=feedbackPath,sendError=sendError, routeWriteBlocked=routeWriteBlocked, requiredChannels=requiredChannels
 }

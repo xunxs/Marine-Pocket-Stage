@@ -74,27 +74,29 @@ if fit.pointMode then
     if row.src then return "TR "..trackNumber(row.src).." > "..trackNumber(row.dst).." / "..model.pairName(row.from-1).." > "..model.pairName(row.to-1) end
     return "TR "..trackNumber(row.tr)..(row.slots and " / FX "..row.slots or "")..(row.param and " / P "..(row.param+1) or "")
   end
-  -- Poll only identities that can change without a revision, on both
-  -- sides. A marker next to a nested FX must not cause a tree scan.
-  local function witness(row)
+  -- Native edits can leave the revision unchanged. Probe only the saved
+  -- track slots and FX ancestor path. Resolve by identity again on a miss.
+  local function witness(row,initial)
+    if not initial and model.pointSlots then
+      if not model.pointSlots(P.project,row) then return end
+    elseif row.param and (not work:validTrack(row.tr) or r.TrackFX_GetFXGUID(row.tr,row.idx)~=row.id) then return end
     if row.param then
       local tr,n=row.tr,row.node
-      if not work:validTrack(tr) or r.TrackFX_GetFXGUID(tr,n.idx)~=n.id or r.TrackFX_GetOffline(tr,n.idx) then return end
+      if r.TrackFX_GetOffline(tr,n.idx) then return end
       local b=model.fxBinding(tr,n,row.param)
       if b and b.key==row.paramIdent and b.name==row.paramName then return r.TrackFX_GetNumParams(tr,n.idx) end
     elseif row.src then
+      if initial then return row.witness end
       if not work:validTrack(row.src) or not work:validTrack(row.dst) then return end
       local fresh={src=row.src,dst=row.dst,from=row.from,to=row.to}
       model.pointSend(work.proj,fresh)
       if fresh.idx==row.idx and fresh.receive==row.receive then return fresh.witness end
-    end
+    else return true end
   end
   local function checked(row,initial)
     if not row then return true end
     if row.mark then return initial or resolve(row.payload)~=nil end
-    if not (row.param or row.src) then return true end
-    if initial and row.src then return true end -- pointSend already read both endpoints
-    local ok,id=pcall(witness,row)
+    local ok,id=pcall(witness,row,initial)
     if not ok or not id then return false end
     if initial then row.witness=id end
     return id==row.witness
@@ -105,7 +107,9 @@ if fit.pointMode then
     if not row and old and (old.mark or old.other and old.other.mark) then work.index=nil end
     if row then row.other,row.isRef=other,isRef end
     local role=other and (isRef and "REF / " or "TARGET / ") or ""
-    P.view,P.hint=row,row and role..summary(row) or nil
+    local hint=row and role..summary(row) or nil
+    if old and P.hint and work.msg==P.hint then work.msg=hint end
+    P.view,P.hint=row,hint
     P.root=row and row.node
     while P.root and P.root.parent.idx~=-1 do P.root=P.root.parent end
     if not row then P.seek=nil;work:notice("POINT EXPIRED") end
@@ -139,16 +143,12 @@ if fit.pointMode then
     self.boxes,self.press={},nil
     -- Hide a stale outline immediately. Coalesce bursts of automation
     -- changes so they don't trigger an FX tree scan on every frame.
-    -- Marker manager selection (including a second selected region) can
-    -- change without a project revision. Check it on the existing ping.
     local v=self.view
-    if v and self.revision~=self.version then
+    if v and (self.revision~=self.version or heartbeat and (not checked(v) or not checked(v.other))) then
       if not heartbeat and now<(self.nextCheck or 0) then self.seek,self.hint=nil,nil;return end
       self.nextCheck=now+.35
       local row,other=both(v.payload,v.other and v.other.payload)
       view(row,other,v.isRef)
-    elseif heartbeat and v and (not checked(v) or not checked(v.other)) then
-      view(nil)
     end
   end
 
