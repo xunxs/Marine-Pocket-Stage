@@ -72,6 +72,7 @@ local function hit(self,s,action,v,right)
     else s.nextSample=nil;return end
   elseif action=="close" then
     self:endTrackListen()
+    s.areas=nil
     self.finderOpen=false
     return
   elseif action=="size" then
@@ -289,11 +290,14 @@ local function header(c,self)
   rect(x+2,262,w-4,c.top-264,c.stripe)
   focus.marquee(x+2,w-4)
   local field=w-(packed and 381 or side and 213 or 372)-focus.compactSpace
-  local k=focus.searchField(self,"finder",s.query,side and "Find tracks or #..." or "Find tracks or #number...",x+6,field,"FIND TRACK / SHIFT: DIALOG")
+  local tight=packed and w<610
+  local room=field-(tight and 48 or 70)
+  local k=focus.searchField(self,"finder",s.query,side and "Find tracks or #..." or "Find tracks or #number...",x+6,room,"FIND TRACK / SHIFT: DIALOG")
   if k then
     if k==2 or self.shift then return act(self,"search",nil,k==2) end
     return act(self,"edit")
   end
+  if focus.areaKey(self,x+room+10,265,64,25) then return true end
   local hw=activity.window()
   local hx=packed and x+w-234 or side and x+6 or x+field+12
   k=button(self,hx,tools,side and 85 or 66,25,hw>0 and ("HIST "..hw.."S") or "HIST OFF",
@@ -301,8 +305,8 @@ local function header(c,self)
     hw>0 and "rose" or "light")
   if k then return act(self,"window",nil,k==2) end
   local u=side and x+field+8 or x+w-283-focus.compactSpace
-  if button(self,u,265,58,25,"GO","JUMP TO TRACK","normal")==1 then return act(self,"go") end
-  if button(self,u+63,265,side and 67 or 72,25,"RESET","CLEAR FILTERS / SHOW ALL")==1 then return act(self,"reset") end
+  if button(self,u+(tight and 22 or 0),265,tight and 44 or 58,25,"GO","JUMP TO TRACK","normal")==1 then return act(self,"go") end
+  if button(self,u+(tight and 71 or 63),265,tight and 59 or side and 67 or 72,25,"RESET","CLEAR FILTERS / SHOW ALL")==1 then return act(self,"reset") end
   local ax=packed and u+135 or side and x+94 or u+141
   for i=-1,1,2 do
     k=button(self,ax+(i<0 and 0 or side and 36 or 37),packed and 265 or tools,33,25,i<0 and "A-" or "A+","FONT SIZE / RIGHT RESET")
@@ -349,6 +353,8 @@ local function draw(self,s,c)
   self.rackNext=min(self.rackNext,c.now+.06)
   local sz=focus.sizes[s.size]
   self.rackFontSize=sz
+  if self.point and self.point.seek and self.point.view.area then self:showAreaPoint(self.point.view) end
+  if s.areas then return focus.areaView(self,s,c) end
   activity.update(self,s,c)
   if self.audition then activity.checkListen(self) end
   local pick=s.pick and s.rows[s.pick]

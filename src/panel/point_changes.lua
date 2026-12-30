@@ -264,7 +264,8 @@ do
       pointCheck(pointId(wanted)==wanted)
       target="p1 track "..track
     end
-    pointCheck(not target:match("^p1 marker ") and not target:match("^p1 region "),"unsupported")
+    pointCheck(not target:match("^p1 marker ") and not target:match("^p1 region ")
+      and not target:match("^p1 area "),"unsupported")
     local obj=resolvePoint(proj,target)
     local kind=wanted and "item" or obj.kind
     local s={proj=proj,payload=payload,kind=kind,tokens=obj.tokens,rows={},order={},routes={},peers={},

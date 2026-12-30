@@ -359,6 +359,7 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
     if guard then
       e.place=guard.placements[e.index]
       check(not e.place or not (e.tick or e.duration or e.shift or remove),"INVALID_NOTE")
+      check(insert or not (e.place and e.place.anchor),"INVALID_NOTE")
       if not insert then
         e.key=key
         if guard.kept[key] then guard.fail(e,"NOTE_PROTECTED","keep_note_refs") end

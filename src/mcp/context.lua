@@ -143,7 +143,7 @@ for field in (a[8] and a[7]=="-" and "" or a[7]..","):gmatch("(.-),") do
   elseif field=="edit_cursor" or field=="play_cursor" then context[field]=cursor(field=="play_cursor")
   elseif field=="focused_fx" then context[field]=fxContext(1)
   elseif field=="last_touched_param" then context[field]=fxContext(0)
-  elseif field=="deck_point" or field=="deck_moments" or field=="deck_changes" then context[field]=true
+  elseif field=="deck_point" or field=="deck_moments" or field=="deck_changes" or field=="areas" then context[field]=true
   else requireThat(false,"BAD_QUERY") end
 end
 -- Resolve last so that a point cannot take the FX budget away from the
@@ -156,6 +156,7 @@ if a[8] or context.deck_changes then
 --@@OBSERVATION@@
   end)()
 end
+if context.areas then context.areas=areaIO.read(itemRef) end
 requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
 result.tracks,result.context=nil,next(context) and context or nil
 return result

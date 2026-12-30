@@ -1,5 +1,8 @@
 // UI-thread only. Plans belong to the bound REAPER instance, never to the
 // stdio adapter. There is deliberately no wire verb for approving a write.
+// Positioned audio kept on this computer. Remote clips still use the
+// original four-second payload. The candidate cache has the same budget.
+static constexpr unsigned localRenderMs=16000, candidateMs=80000;
 struct Plan {
     std::string ops, evidence, key, result;
     ULONGLONG until;
@@ -27,7 +30,7 @@ static HANDLE clientProcess;
 #include "review_ui_win.inc"
 struct Round {
     std::string values,reply,audio,midi;
-    // The renderer's original float format. At most 20 x 4 seconds of stereo
+    // The renderer's original float format. At most 80 seconds of stereo candidates
     // in one live task (30,720,000 bytes). Never persisted in status history.
     std::vector<float> samples;
     double peak;

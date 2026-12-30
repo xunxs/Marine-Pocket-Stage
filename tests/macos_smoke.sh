@@ -139,7 +139,10 @@ for i in {1..90}; do
     fi
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  if [[ "$i" == 8 || "$i" == 22 || "$i" == 48 ]]; then
+  # On a cold macOS 26 Intel runner the audio question may still be
+  # initializing at 48s. Recheck inside the same 90s limit, with the
+  # identical process, stack and focused dialog requirements.
+  if [[ "$i" == 8 || "$i" == 22 || "$i" == 48 || "$i" == 70 || "$i" == 82 ]]; then
     echo "Waiting for REAPER UI (poll $i)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true

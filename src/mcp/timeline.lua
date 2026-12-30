@@ -266,6 +266,7 @@ if op=="timeline" then
     phrase=a[9]:match("^w_([%w_]+)$")
     if phrase then
       requireThat(expand and timed,"BAD_QUERY")
+      if phrase:match("^az_") then areaGuard.media(phrase) end
       lead,tail=a[10]:match("^(%d+),(%d+)$")
       lead,tail=tonumber(lead),tonumber(tail)
       requireThat(lead and lead<=86400000 and tail and tail<=86400000,"BAD_QUERY")
@@ -343,7 +344,7 @@ if op=="timeline" then
     local right=tail==0 and last or noteIO.boundary(take,(finish+tail)/1000)
     requireThat(start<finish and left<=first and last<=right and left>-math.huge and right<math.huge,"MIDI_UNAVAILABLE")
     page.note_window={start_ppq=first,end_ppq=last,start_ms=start,end_ms=finish,
-      before_ms=lead,after_ms=tail,region_ref=w.info.region_ref}
+      before_ms=lead,after_ms=tail,region_ref=w.info.region_ref,area_ref=w.info.area_ref}
     w.left,w.right=left,right
     return w
   end
@@ -437,6 +438,7 @@ if op=="timeline" then
             checkTime()
             requireThat(r.ValidatePtr2(proj,it,"MediaItem*") and r.ValidatePtr2(proj,take,"MediaItem_Take*")
               and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
+            if within and within.track then requireThat(r.GetMediaItemTrack(it)==within.track,"AREA_TRACK_MISMATCH") end
             if within and within.verify then within.verify() end
             local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
             requireThat(ok and current==source[3]
@@ -567,6 +569,7 @@ if op=="timeline" then
     end
     if more or token~="-" then hash=fold(hash,tempoIO.read(pageGuard)) end
     if selection or arranged or phrase then
+      areaGuard.verify()
       for i,row in ipairs(rows) do
         if row.item then checks[i](pageGuard) end
       end
@@ -587,6 +590,7 @@ if op=="timeline" then
     return result
   end
   local out,total=array(),0
+  local areaPageCheck
   result[field]=out
   if view=="items" then
     local match=id=="-"
@@ -619,7 +623,10 @@ if op=="timeline" then
     local snapshot,take,verify=midiPage(result,id,offset,limit,phrase and budget or nil)
     out,total=result[field],result.total
     if timed then for _,row in ipairs(out) do projectEvent(take,row) end end
-    if verify then verify(budget);budget() end
+    if verify then
+      if areaGuard.rows then areaPageCheck=function() areaGuard.verify();verify(budget);budget() end
+      else verify(budget);budget() end
+    end
     if snapshot then hash=fold(hash,snapshot) end
   elseif view=="tempo" and id=="-" then
     local version,points,initial=tempoIO.read()
@@ -633,6 +640,7 @@ if op=="timeline" then
   if result.item and (total>limit or token~="-") then
     hash=fold(fold(hash,result.item.item_version),tempoIO.read())
   end
+  if areaPageCheck then areaPageCheck() end
   local tag="i"..string.format("%016x",hash)
   requireThat(token==tag or (offset==0 and token=="-"),"STALE_CURSOR")
   requireThat(offset<=total,"BAD_OFFSET")

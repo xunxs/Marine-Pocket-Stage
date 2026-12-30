@@ -4,10 +4,10 @@ import re
 from jsonschema import Draft202012Validator
 
 from marine_point import _finite, _match, _revision, target_command
-from marine_schema import (DEFS, FX, LISTEN_CUE, MAX_TRIAL_VARIABLES, NOTE_REF, OBSERVATION_REF, PARAM, PLAN,
+from marine_schema import (DEFS, FX, LISTEN_CUE, LOCAL_RENDER_MS, MAX_TRIAL_VARIABLES, NOTE_REF, OBSERVATION_REF, PARAM, PLAN,
                            POINT_TARGETS, PROJECT, ROUND, START, TRACK)
 
-_TARGETS = {k: v for k, v in POINT_TARGETS.items() if k not in ("marker", "region")}
+_TARGETS = {k: v for k, v in POINT_TARGETS.items() if k not in ("marker", "region", "area")}
 _TARGETS["item"] = ("item_ref",)
 _STATUS = {"listen_feedback", "listen_moments", "listen_cue", "local_trials"}
 _CUE = Draft202012Validator(LISTEN_CUE)
@@ -267,7 +267,7 @@ def _clip(data, block, fields):
     start, length = block.get("start_ms"), block.get("duration_ms")
     position = block.get("position")
     keys = {"position", "source", "start_ms", "duration_ms"}
-    if (not _integer(start, 0, START["maximum"]) or not _integer(length, 20, 4000)
+    if (not _integer(start, 0, START["maximum"]) or not _integer(length, 20, 4000 if position == "pre_fx" else LOCAL_RENDER_MS)
             or position not in ("pre_fx", "master", "post_fx", "post_fader")
             or block.get("source") not in ("project", "in_mix")):
         return False

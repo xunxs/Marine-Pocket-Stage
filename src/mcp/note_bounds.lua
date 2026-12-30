@@ -45,13 +45,19 @@ local function endpoint(take,time,mapped)
         "MIDI_UNAVAILABLE")
   return at,actual,string.pack("ddd",pos,mid,actual),pos
 end
-local function pair(bits,code)
-  check(#bits==33 and bits:match("^[pm]%x+$"),code)
+local function pair(bits,code,placement)
+  check(#bits==33 and bits:match(placement and "^[pmwq]%x+$" or "^[pm]%x+$"),code)
   local a,b=bits:sub(2,17),bits:sub(18)
-  if bits:sub(1,1)=="m" then
+  local tag=bits:sub(1,1)
+  if tag~="p" then
     local x,y=unpackValue(a),unpackValue(b)
+    if tag=="q" then
+      x,y=math.tointeger(x),math.tointeger(y)
+      check(x and y and x>=0 and x<100000000 and y>0 and y<=100000000,code)
+      return x,y,true,tag
+    end
     check(x>=0 and x<=86400000 and y>0 and y<=86400000,code)
-    return x,y,true
+    return x,y,true,tag=="w" and tag or nil
   end
   local x,y=tonumber(a,16),tonumber(b,16)
   check(x>=0 and y>x and y<=0xffffffff,code)
@@ -74,8 +80,14 @@ local function noteWindow(take,within,snapshot,item)
   local text={}
   if window~="-" then
     local region=window:match("^rg_")
+    local area=window:match("^az_")
     local first,last,ms
-    if region then
+    if area then
+      check(item and item.track_ref,"AREA_TRACK_MISMATCH")
+      w.area,w.track=areaGuard.media(window,item.track_ref)
+      first,last,ms=w.area.start_seconds*1000,w.area.end_seconds*1000,true
+      info.area_ref=window
+    elseif region then
       w.region=markerIO.resolve(window)
       first,last,ms=w.region.start_seconds*1000,w.region.end_seconds*1000,true
       info.region_ref=window
@@ -84,6 +96,7 @@ local function noteWindow(take,within,snapshot,item)
     if ms then
       info.start_ms,info.end_ms=first,last
       local function bounds()
+        if area then return boundary(take,w.area.start_seconds),boundary(take,w.area.end_seconds) end
         return boundary(take,first/1000),boundary(take,last/1000)
       end
       w.start_ppq,w.end_ppq=bounds()
@@ -97,7 +110,7 @@ local function noteWindow(take,within,snapshot,item)
         local lo,hi=bounds()
         check(lo==w.start_ppq and hi==w.end_ppq,"PLAN_CHANGED")
       end
-      text[1]=string.format("%s工程 ms [%.15g, %.15g)",region and "区域 " or "",first,last)
+      text[1]=string.format("%s工程 ms [%.15g, %.15g)",area and "框选 " or region and "区域 " or "",first,last)
     else
       w.start_ppq,w.end_ppq=first,last
       info.start_ppq,info.end_ppq=first,last
@@ -204,16 +217,46 @@ local function guard(take,info,within,at,snapshot,count)
   local original=source()
   local hash=fnv(5381,original..w.itemBounds..string.pack("dd",w.start_ppq or 0,w.end_ppq or 0))
   local placements={}
-  local function position(ms,duration)
+  local function insideItem(index,from,to)
+    local first,last=info.start_ms/1000,(info.start_ms+info.length_ms)/1000
+    local tolerance=math.max(1,math.abs(last))*2^-48
+    if from<first-tolerance or to>last+tolerance then
+      error({error="NOTE_OUTSIDE_WINDOW",edit_index=index,field="within",outside_item=true},0)
+    end
+  end
+  -- w and q apply only to new notes. Anchor them at the actual window,
+  -- even if the visible item starts later. A beat offset uses two project
+  -- QN endpoints, never a duration extrapolated from the initial tempo.
+  local function position(offset,duration,anchor,index)
     local start=info.start_ms/1000
-    local from,to=start+ms/1000,start+(ms+duration)/1000
-    local a,first,left,x=endpoint(take,from)
-    local b,last,right,y=endpoint(take,to)
+    local from,to,lo,hi,proof
+    if anchor then
+      check(w.start_ppq,"INVALID_NOTE_WINDOW")
+      local row=w.area or w.region
+      local origin=row and row.start_seconds or w.info.start_ms and w.info.start_ms/1000 or seconds(take,w.start_ppq)
+      if anchor=="q" then
+        local base=finite(r.TimeMap2_timeToQN(proj,origin))
+        local function edge(tick)
+          local qn=base+tick/960
+          local ppq=finite(r.MIDI_GetPPQPosFromProjQN(take,qn))
+          local time=tick==0 and origin or seconds(take,ppq)
+          check(math.abs(finite(r.TimeMap2_timeToQN(proj,time))-qn)<1e-8,"MIDI_UNAVAILABLE")
+          return time,ppq
+        end
+        from,lo=edge(offset)
+        to,hi=edge(offset+duration)
+      else from,to=origin+offset/1000,origin+(offset+duration)/1000 end
+      insideItem(index,from,to)
+      proof=string.pack("ddd",origin,from,to)
+    else from,to=start+offset/1000,start+(offset+duration)/1000 end
+    local a,first,left,x=endpoint(take,from,lo)
+    local b,last,right,y=endpoint(take,to,hi)
     check(a<b,"MIDI_RESOLUTION")
     check(last>first,"MIDI_UNAVAILABLE")
+    if anchor then insideItem(index,first,last) end
     return {a=a,b=b,x=boundary(take,from,x),y=boundary(take,to,y),
-            start_ms=ms,duration_ms=duration,actual_start_ms=(first-start)*1000,
-            actual_duration_ms=(last-first)*1000,proof=left..right}
+            anchor=anchor,offset=offset,length=duration,actual_start_ms=(first-start)*1000,
+            actual_duration_ms=(last-first)*1000,proof=(proof or "")..left..right}
   end
   if at then
     check(#at>0 and #at%37==0,"INVALID_NOTE")
@@ -222,16 +265,20 @@ local function guard(take,info,within,at,snapshot,count)
       local id=at:sub(pos,pos+3)
       local index=id:match("^%x+$") and tonumber(id,16)
       check(index and index>previous and index<=count,"INVALID_NOTE")
-      local a,b,ms=pair(at:sub(pos+4,pos+36),"INVALID_NOTE")
+      local a,b,timed,anchor=pair(at:sub(pos+4,pos+36),"INVALID_NOTE",true)
       local t
-      if ms then
-        check(a+b<=86400000 and a+b<=info.length_ms+1e-7,"INVALID_NOTE")
-        t=position(a,b)
+      if timed then
+        check(anchor=="q" or a+b<=86400000 and (anchor or a+b<=info.length_ms+1e-7),"INVALID_NOTE")
+        t=position(a,b,anchor,index)
         hash=fnv(hash,t.proof)
       else t={a=a,b=b} end
       if not w.example then
-        w.example={edit_index=index,start_ppq=t.a,end_ppq=t.b,start_ms=t.start_ms,duration_ms=t.duration_ms,
+        w.example={edit_index=index,start_ppq=t.a,end_ppq=t.b,
                    actual_start_ms=t.actual_start_ms,actual_duration_ms=t.actual_duration_ms}
+        if anchor=="q" then w.example.offset_tick,w.example.duration=a,b
+        elseif timed then
+          w.example[anchor and "offset_ms" or "start_ms"],w.example.duration_ms=a,b
+        end
       end
       placements[index],previous=t,index
     end
@@ -240,8 +287,8 @@ local function guard(take,info,within,at,snapshot,count)
   function w.checkTiming()
     check(source()==original,"SOURCE_BOUNDS_CHANGED")
     if w.verify then w.verify() end
-    for _,t in pairs(placements) do
-      if t.proof then check(position(t.start_ms,t.duration_ms).proof==t.proof,"PLAN_CHANGED") end
+    for index,t in pairs(placements) do
+      if t.proof then check(position(t.offset,t.length,t.anchor,index).proof==t.proof,"PLAN_CHANGED") end
     end
   end
   function w.fail(e,code,field,outside)

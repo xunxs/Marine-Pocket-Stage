@@ -4,11 +4,13 @@ import struct
 import threading
 
 from bridge import MAX_REQUEST, MIDI_REQUEST
+from marine_areas import area_track, valid_area_window
 from marine_phrase import note_limits, note_pair, prepare_notes
 from marine_schema import (
-    AUDIO_OPTIONS, AUDITION_DEFAULTS, BATCH, BATCH_HELP, CONTROL_AUDITIONS, LENGTH, LISTEN_RECIPIENTS,
+    AUDIO_OPTIONS, AUDITION_DEFAULTS, BATCH, BATCH_HELP, CANDIDATE_MS, CONTROL_AUDITIONS, LENGTH,
+    LISTEN_RECIPIENTS, LOCAL_RENDER_MS,
     MAX_CC, MAX_NOTES, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_TRIAL_VARIABLES, MIDI_MS, NAME_BYTES,
-    NOTE_AUDITIONS, NOTE_FIELDS, PLAN, REGION_HELP, REGION_TOKEN, REGION_WINDOW,
+    NOTE_AUDITIONS, NOTE_FIELDS, NOTE_OFFSETS, PLAN, REGION_HELP, REGION_TOKEN, REGION_WINDOW,
     POSITIONS, RENDER, SEND_MODES, SHAPES, SOURCE, SOURCE_BUILD, SOURCE_CODES, SOURCE_HELP, START,
     TAP_HELP, TRIAL_UNITS,
 )
@@ -352,7 +354,8 @@ def _midi_command(op):
     # A separate non-hex token forces older Actions to reject the
     # whole clip, including with a trailing CC/transpose extension.
     extra = "pb," + bend_data(op["pitch_bend"], "tick") + "," if "pitch_bend" in op else ""
-    bounds = ("ms," + packed([op["start_ms"], op["duration_ms"]]) if "start_ms" in op else
+    bounds = ("area," + op["area_ref"] if "area_ref" in op else
+              "ms," + packed([op["start_ms"], op["duration_ms"]]) if "start_ms" in op else
               f"{int(op['start_tick'])},{int(op['length_ticks'])}")
     return (f"M,{op['track_ref']},{bounds},"
             f"{extra}{name_arg(op['name'])},{notes}" + midi_fields(op))
@@ -382,7 +385,8 @@ def _note_payload(i, op, scoped):
                                    reason="Supply a strictly increasing [min, max] pair.")
             count = f"{span:04x}" if grouped else ""
             slots.append(f"{len(edits)+1:04x}{count}{code}" + struct.pack(">dd", lo, hi).hex())
-        if "start_ppq" in edit or "start_ms" in edit:
+        offset = NOTE_OFFSETS.keys() & edit.keys()
+        if "start_ppq" in edit or "start_ms" in edit or offset:
             if "start_ppq" in edit and edit["start_ppq"] >= edit["end_ppq"]:
                 return _step_error(i, "INVALID_NOTE", "replace_within" if replacing else "edits", j, "end_ppq",
                                    reason="end_ppq must exceed start_ppq.")
@@ -393,6 +397,8 @@ def _note_payload(i, op, scoped):
                  + 16 * ("insert" in edit) + 32 * ("remove" in edit))
         values = [int(edit.get(k, 0xffffffff if k in ("tick", "duration") else 255))
                   for k in (*NOTE_FIELDS, "channel")]
+        if offset:
+            values[1] = 0xffffffff  # A window-relative duration travels in the tagged pair.
         extra = ""
         if relative:
             flags |= 64 * ("shift_ms" in edit) | 128 * ("velocity_delta" in edit)
@@ -521,7 +527,8 @@ def _source_receipt(data, requested, kind):
 
 def _region_spec(w):
     bounds = ",".join(str(int(x)) for x in w["within_ms"]) if "within_ms" in w else "-,-"
-    return f"{w['region_ref']},{bounds},{int(w.get('before_ms', 0))},{int(w.get('after_ms', 0))}"
+    token = w.get("area_ref") or w["region_ref"]
+    return f"{token},{bounds},{int(w.get('before_ms', 0))},{int(w.get('after_ms', 0))}"
 
 
 def _resolve_region(bridge, ref, w, single):
@@ -530,34 +537,53 @@ def _resolve_region(bridge, ref, w, single):
     Selection is live UI state, not a project revision. An old or incomplete
     reader must never turn this into an unguarded absolute audition.
     """
-    target = w.get("region_ref")
+    area = "area_ref" in w
+    label = "area" if area else "region"
+    field = label + "_ref"
+    target = w.get(field)
     path = ["listen"] if single else ["scope", "render"]
 
-    def fail(reason, field="region_ref"):
-        return dict(error="INVALID_ARGUMENTS", reason=reason, path=path+[field])
+    def fail(reason, where=field):
+        return dict(error="INVALID_ARGUMENTS", reason=reason, path=path+[where])
 
-    if (not isinstance(target, str) or (target != "selected" and not re.fullmatch(REGION_TOKEN, target))
-            or "start_ms" in w or "duration_ms" in w):
+    if area:
+        if "region_ref" in w:
+            return fail(REGION_HELP)
+        if not area_track(target, ref):
+            return dict(error="STALE_AREA", path=path+[field])
+    elif not isinstance(target, str) or target != "selected" and not re.fullmatch(REGION_TOKEN, target):
+        return fail(REGION_HELP)
+    if "start_ms" in w or "duration_ms" in w:
         return fail(REGION_HELP)
     if w.get("position") not in POSITIONS:
         return fail(TAP_HELP, "position")
     if "within_ms" in w and w["within_ms"][0] >= w["within_ms"][1]:
-        return fail("Use [from,to) relative to this region with from < to.", "within_ms")
-    d = bridge.query("timeline region_window " + _region_spec(w), ref)
+        return fail("Use [from,to) relative to this range with from < to.", "within_ms")
+    local = w.get("recipient", "local") == "local"
+    limit = LOCAL_RENDER_MS if local else LENGTH["maximum"]
+    d = bridge.query("timeline region_window " + _region_spec(w) + (" local" if local else ""), ref)
     if d.get("error") == "BAD_QUERY":
-        return {"error": "MARKER_STATE_UNAVAILABLE"}
+        return {"error": "AREA_UNAVAILABLE" if area else "MARKER_STATE_UNAVAILABLE"}
     if "error" in d:
-        return {**d, "path": path + ["within_ms" if d["error"] == "BAD_REGION_WINDOW" else "region_ref"]}
-    region = d.get("region")
-    token = region.get("region_ref") if isinstance(region, dict) else None
+        where = "within_ms" if d["error"] in ("BAD_REGION_WINDOW", "BAD_AREA_WINDOW") else field
+        return {**d, "path": path + [where]}
+    resolved = d.get(label)
+    if not isinstance(resolved, dict) or ("region" if area else "area") in d:
+        return {"error": "INVALID_RESPONSE"}
+    token = resolved.get(field)
     start, length = d.get("start_ms"), d.get("duration_ms")
-    if (d.get("project_ref") != ref or not isinstance(token, str) or not re.fullmatch(REGION_TOKEN, token)
-            or not token.startswith("rg_" + ref[2:] + "_")
-            or ("_u_" not in token if target == "selected" else token != target)
+    if area:
+        if token != target or not valid_area_window(resolved, ref):
+            return {"error": "INVALID_RESPONSE"}
+    elif (not isinstance(token, str) or not re.fullmatch(REGION_TOKEN, token)
+          or not token.startswith("rg_" + ref[2:] + "_")
+          or ("_u_" not in token if target == "selected" else token != target)):
+        return {"error": "INVALID_RESPONSE"}
+    if (d.get("project_ref") != ref
             or type(start) is not int or not 0 <= start <= START["maximum"]
-            or type(length) is not int or not LENGTH["minimum"] <= length <= LENGTH["maximum"]
-            or region.get("within_ms") != w.get("within_ms")
-            or any(region.get(k) != w.get(k, 0) for k in ("before_ms", "after_ms"))):
+            or type(length) is not int or not LENGTH["minimum"] <= length <= limit
+            or resolved.get("within_ms") != w.get("within_ms")
+            or any(resolved.get(k) != w.get(k, 0) for k in ("before_ms", "after_ms"))):
         return {"error": "INVALID_RESPONSE"}
     return d
 
@@ -586,6 +612,12 @@ def _append_scope(parts, args, single, metrics_only):
     if not metrics_only and recipient not in RENDER["properties"]["recipient"]["enum"]:
         return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                 "path": ["listen", "recipient"] if single else ["scope", "render", "recipient"]}
+    duration = w.get("duration_ms", 0)
+    if duration * q["max_rounds"] > CANDIDATE_MS:
+        return {"error": "LOCAL_AUDITION_BUDGET", "state": "rejected", "writes_performed": 0,
+                "path": ["scope", "max_rounds"],
+                "details": {"duration_ms": duration, "max_rounds": CANDIDATE_MS // duration},
+                "next_step": f"Use up to {CANDIDATE_MS // duration} rounds for this window or shorten the audition."}
     if "source" in q or ("source" in w and (w["source"] not in SOURCE["enum"] or w.get("position") not in POSITIONS)):
         return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                 "path": ["listen", "source"] if single else ["scope", "render", "source"],
@@ -597,7 +629,7 @@ def _append_scope(parts, args, single, metrics_only):
         return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0,
                 "path": ["scope", "render", "position"] if w else ["scope", "render"],
                 "reason": "Missing " + missing + ". " + TAP_HELP}
-    if "region_ref" in w:
+    if "region_ref" in w or "area_ref" in w:
         suffix = ",region," + _region_spec(w) + suffix
     parts.append(f"q,{int(q['max_rounds'])},{int(q['duration_seconds'])},"
                  f"{int(q['delivery'] == 'apply_selected')},{int(w.get('start_ms', 0))},{int(w.get('duration_ms', 0))}{suffix}")
@@ -720,7 +752,8 @@ def _encode_plan(args, single, metrics_only):
         elif op["op"] == "fx.set_sample":
             parts.append(f"sample,{op['fx_ref']},{sample_fields(op)}")
         elif op["op"] == "item.insert_audio":
-            parts.append(f"w,{op['track_ref']},{int(op['start_ms'])},{name_arg(op['file'])}")
+            bounds = "area," + op["area_ref"] if "area_ref" in op else int(op["start_ms"])
+            parts.append(f"w,{op['track_ref']},{bounds},{name_arg(op['file'])}")
         elif op["op"] in ("item.insert_midi", "item.replace_midi"):
             parts.append(_midi_command(op))
         elif op["op"] == "item.edit_pitch_bend":
@@ -829,10 +862,26 @@ def preview(bridge, ref, args):
         resolved = _resolve_region(bridge, ref, w, single)
         if "error" in resolved:
             return {**resolved, "preview_only": True, "state": "rejected", "writes_performed": 0}
-        w = dict(w, region_ref=resolved["region"]["region_ref"],
-                 start_ms=resolved["start_ms"], duration_ms=resolved["duration_ms"])
+        w = dict(w, start_ms=resolved["start_ms"], duration_ms=resolved["duration_ms"])
+        if "area" in resolved:
+            if w["position"] != "master":
+                w.setdefault("track_ref", resolved["area"]["track_ref"])
+        else:
+            w["region_ref"] = resolved["region"]["region_ref"]
         args = dict(args, scope=dict(args["scope"], render=w))
     if not single:
+        if any("area_ref" in step for step in args["operations"]):
+            operations = list(args["operations"])
+            for index, op in enumerate(operations):
+                if "area_ref" not in op:
+                    continue
+                track = area_track(op["area_ref"], ref)
+                if not track:
+                    return _step_error(index + 1, "STALE_AREA", "area_ref")
+                operations[index] = dict(op, track_ref=track)
+                if op["op"] == "item.insert_midi":
+                    operations[index].setdefault("name", "MIDI")
+            args = dict(args, operations=operations)
         prepared = prepare_notes(bridge, ref, args, w.get("region_ref") if selected else None)
         if "error" in prepared:
             return {**prepared, "preview_only": True, "state": "rejected", "writes_performed": 0}
@@ -850,7 +899,8 @@ def preview(bridge, ref, args):
             data = {"error": "INVALID_RESPONSE"}
     if resolved and "error" not in data:
         output, scope = data.get("window"), data.get("scope")
-        if (not _matches_render(output, scope, w) or data.get("region") != resolved["region"]
+        if (not _matches_render(output, scope, w)
+                or any(data.get(k) != resolved.get(k) for k in ("region", "area"))
                 or output.get("end_ms") != w["start_ms"] + w["duration_ms"]
                 or scope.get("delivery") != args["scope"].get("delivery", AUDITION_DEFAULTS["delivery"])
                 or (single and (scope.get("max_rounds") != 0 or data.get("changes")))):

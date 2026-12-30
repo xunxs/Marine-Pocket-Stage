@@ -60,9 +60,64 @@ local function mixFacts(depend,number,fold)
   end
 end
 
+-- PT holds 12 decimals of time and 10 of BPM. A tempo setter after
+-- loading would move beat-attached items, selections and razor edits. Lift
+-- only exact round trips in the worker's own, freshly saved files, before
+-- opening them. All other bytes, including flags and plug-ins, pass through.
+local function exactTempo(file,pins)
+  if not pins then return end
+  local err="PLAN_CHANGED"
+  local restore,remaining={},0
+  for pin in pins:gmatch("([^;]+);") do
+    local i,t,b=pin:match("^(%d+),([^,]+),([^,]+)$")
+    i,t,b=tonumber(i),tonumber(t),tonumber(b)
+    requireOK(i and not restore[i] and t and b and math.abs(t)<math.huge and b>0 and b<math.huge,err)
+    restore[i]={t,b}
+    remaining=remaining+1
+  end
+  local data
+  do
+    local f <close> = requireOK(io.open(file,"rb"),"COPY_READBACK_FAILED")
+    data=f:read(16*1024*1024+1)
+  end
+  requireOK(remaining>0 and data and #data<=16*1024*1024,err)
+  local section="\n  <TEMPOENVEX"
+  local first=data:find(section,1,true)
+  local last=first and data:find("\n  >",first,true)
+  requireOK(last and not data:find(section,first+1,true),err)
+  local index=-1
+  local body=data:sub(first,last-1):gsub("(\n    PT )([^ ]+) ([^ ]+) ",function(prefix,time,bpm)
+    index=index+1
+    local p=restore[index]
+    if not p then return nil end
+    requireOK(time==string.format("%.12f",p[1]) and bpm==string.format("%.10f",p[2]),err)
+    remaining=remaining-1
+    return prefix..string.format("%.17g %.17g ",p[1],p[2])
+  end)
+  requireOK(remaining==0 and #data+#body-(last-first)<=16*1024*1024,err)
+  local f <close> = requireOK(io.open(file,"wb"),"COPY_SAVE_FAILED")
+  requireOK(f:write(data:sub(1,first-1),body,data:sub(last)) and f:flush(),"COPY_SAVE_FAILED")
+end
+
+-- A saved time selection loses precision beyond the 14th decimal. Check
+-- the reopened value before restoring it. Run once per actual open only,
+-- never during a recheck: a later gesture must invalidate the plan.
+local function restoreSelection(proof)
+  local times=proof and proof:match("_times([^_]+)")
+  if not times then return end
+  local a,b=times:match("^([^,]+),([^,]+)$")
+  a,b=tonumber(a),tonumber(b)
+  local function matches(v,exact)
+    return v==exact or v==tonumber(string.format("%.14f",exact))
+  end
+  local x,y=r.GetSet_LoopTimeRange2(0,false,false,0,0,false)
+  requireOK(a and b and a<b and matches(x,a) and matches(y,b),"STALE_AREA")
+  if x~=a or y~=b then r.GetSet_LoopTimeRange2(0,true,false,a,b,false) end
+end
+
 -- The host may still be interpolating from the old wet mix after a successful
 -- parameter readback. Load the edited state as the initial state for frame 0.
-local function reloadMix(n,request,copy)
+local function reloadMix(n,request,copy,pins,proof)
   copy.recheck=mixFacts
   local expected=evaluate(request,copy)
   requireOK(type(expected)=="string" and expected~="","COPY_READBACK_FAILED")
@@ -77,9 +132,11 @@ local function reloadMix(n,request,copy)
     local f <close> = requireOK(io.open(file,"rb"),"COPY_SAVE_FAILED")
     requireOK((f:seek("end") or 0)>0,"COPY_SAVE_FAILED")
   end
+  exactTempo(file,pins)
   requireOK(pcall(r.Main_openProject,"noprompt:"..file),"COPY_REOPEN_FAILED")
   local _,loaded=r.EnumProjects(-1,"")
   requireOK(loaded:gsub("\\","/")==file and r.GetPlayState()==0,"COPY_REOPEN_FAILED")
+  restoreSelection(proof)
   requireOK(evaluate(request,copy)==expected,"COPY_RELOAD_CHANGED")
   if copy.verifyTakes then
     -- The original item pointers no longer exist. Use the same complete
@@ -327,18 +384,26 @@ local function attachMix(request)
   end
 end
 local function run(n,request)
-  if n>0 then r.Main_openProject("noprompt:"..project) end
+  local proof=request:match("^%S+ %S+ %S+ (%S+)")
+  local pins=proof and proof:match("_exact([^_]+)")
+  if n==0 and pins then
+    local _,boot=r.EnumProjects(-1,"")
+    requireOK(boot:gsub("\\","/")==root.."clock.rpp" and r.GetPlayState()==0,"COPY_NOT_READY")
+    exactTempo(project,pins)
+  end
+  if n>0 or pins then r.Main_openProject("noprompt:"..project) end
   local _,path=r.EnumProjects(-1,"")
   requireOK(path:gsub("\\","/")==project and r.GetPlayState()==0,"COPY_NOT_READY")
   local phase=request:match("^%S+ %S+ (%S+) ")
   local output=n==0 and phase=="commit" and request:find(" y,",1,true)
   requireOK(output or phase==(n==0 and "begin" or "trial"),"BAD_JOB")
+  if not output then restoreSelection(proof) end
   local copy={controls={}}
   local data=evaluate(request,copy)
   requireOK(not data.error,data.error)
   requireOK((output and data.state=="file_ready") or data.state=="authorized" or data.state=="applied" or
     data.state=="already_satisfied","COPY_WRITE_FAILED")
-  local staged=copy.wet and reloadMix(n,request,copy)
+  local staged=copy.wet and reloadMix(n,request,copy,pins,proof)
   -- Keep load-warning detection active through the last project open, never
   -- through the render dialog itself.
   requireOK(os.remove(root..n..".request"),"COPY_NOT_READY")
@@ -355,10 +420,15 @@ local function run(n,request)
     mode=({master=0,post_fx=8195,post_fader=3})[w.position]
     requireOK(mode,"BAD_RENDER_TARGET")
     if w.track_ref then
+      -- A stem intentionally changes selection only in the disposable
+      -- worker. Bind the original members before that change, then keep
+      -- checking their tracks, media layers and actual time selection.
+      local selected=copy.verifyAreas and copy.verifyAreas(true)
       local t=r.GetTrack(0,w.track_number-1)
       requireOK(t and r.GetTrackGUID(t):gsub("[{}%-]","")==w.track_ref:sub(-32),"TRACK_CHANGED")
       r.SetOnlyTrackSelected(t)
       requireOK(r.CountSelectedTracks(0)==1 and r.GetSelectedTrack(0,0)==t,"TRACK_CHANGED")
+      copy.areaSelection=selected
     end
   end
   local function field(name,value)
@@ -405,7 +475,17 @@ local function run(n,request)
     requireOK(target:sub(1,#root)==root and tonumber(suffix)==(w.track_number or 0),"RENDER_TARGET_MISMATCH")
     requireOK(not r.file_exists(target),"OUTPUT_EXISTS")
   end
-  if copy.verifyTakes then requireOK(pcall(copy.verifyTakes),"COPY_READBACK_FAILED") end
+  if copy.verifyAreas then copy.verifyAreas(true) end
+  if copy.verifyTakes then
+    local ok,err=pcall(copy.verifyTakes)
+    if not ok and copy.verifyAreas and type(err)=="table" then error(err,0) end
+    requireOK(ok,"COPY_READBACK_FAILED")
+  end
+  if copy.verifyAreas and w.track_ref then
+    local t=r.GetTrack(0,w.track_number-1)
+    requireOK(t and r.CountSelectedTracks(0)==1 and r.GetSelectedTrack(0,0)==t
+      and r.GetTrackGUID(t):gsub("[{}%-]","")==w.track_ref:sub(-32),"TRACK_CHANGED")
+  end
   local finish=w.source=="in_mix" and attachMix(request)
   r.Main_OnCommand(42230,0)
   if finish then finish() end

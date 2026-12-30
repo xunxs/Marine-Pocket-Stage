@@ -11,7 +11,7 @@ from marine_preview import _render_targets_error, _step_error
 
 _RECOVER_PLAN = ("Do not replay. Query marine_changes_status with the original key, compare plan_id, "
                  "then re-read affected objects and any output files.")
-_AUDITION_TAP = "To audition, set scope.render with position and start_ms + duration_ms or region_ref. " + TAP_HELP
+_AUDITION_TAP = "To audition, set scope.render with position and start_ms + duration_ms, region_ref or area_ref. " + TAP_HELP
 _DISPLAY_REASON = {
     "BAD_DISPLAY_VALUE": "Use a number in a supported unit matching the control, e.g. 3 ms or 0.003 secs.",
     "DISPLAY_UNIT_UNAVAILABLE": "Cannot verify this unit. Check display_unit if present (dB and dBTP differ).",
@@ -71,7 +71,7 @@ ERROR_NEXT_STEPS = {
     "AMBIGUOUS_BEND": "The target or result would be indistinguishable from another point at this source position.",
     "INVALID_PPQ_WINDOW": "Supply both start_ppq and end_ppq, with start_ppq < end_ppq, in raw take PPQ.",
     "AMBIGUOUS_NOTE": "Check overlapping notes at this channel and pitch in REAPER. Do not guess an index.",
-    "INVALID_NOTE_WINDOW": "Within needs increasing raw start_ppq/end_ppq, absolute start_ms/end_ms, or one region_ref. "
+    "INVALID_NOTE_WINDOW": "Within needs increasing raw start_ppq/end_ppq, absolute start_ms/end_ms, one region_ref or one same-track area_ref. "
                            "Only ordinary patches may omit time and use keep_note_refs or allow alone.",
     "NOTE_PROTECTED": "Leave this note intact, including on removal. Use an unprotected target inside the agreed window.",
     "NOTE_OUTSIDE_WINDOW": "Keep both ends inside the item and window before and after the edit, including rounding. "
@@ -121,13 +121,20 @@ ERROR_NEXT_STEPS = {
     "SEND_CONTROLLED": "Inspect the send volume envelope and automation modes in REAPER. Leave existing automation intact.",
     "SEND_BELOW_RESOLUTION": "REAPER cannot preserve this send level change as a separate undo step.",
     "STALE_REGION": "Read marine_timeline_get with view=markers. Check the original region still exists before previewing again.",
+    "AREA_UNAVAILABLE": "Read marine_project_get with context=['areas'] on matching builds. Unknown does not mean empty.",
+    "STALE_AREA": "Re-read context=['areas']. Compare the track, source and time before previewing again.",
+    "AREA_CHANGED": "The frame changed. Check the user's current frames with context=['areas'] before a new preview.",
+    "AREA_TRACK_MISMATCH": "Use the item on the same track as the media area. Check its item_refs in context=['areas'].",
+    "AREA_NOT_EDITABLE": "Check editable and reason in context=['areas']. Only full-height ordinary media areas are writable.",
+    "AREA_TOO_SHORT": "The whole audio file must fit. Choose a longer area or a shorter file. No automatic trimming.",
+    "BAD_AREA_WINDOW": "Use within_ms=[from,to] relative to the area start. Include before_ms and after_ms. Use 20–16000 ms locally, 20–4000 ms for metrics_only or mcp_client.",
     "REGION_CHANGED": "Read marine_timeline_get with view=markers. Check the region number, name and range before previewing again.",
     "MARKER_STATE_UNAVAILABLE": "Marker state is unknown. Check timeline.marker_state in full project features and matching builds.",
     "MARKER_UNAVAILABLE": "REAPER could not read the marker list reliably. Do not infer an empty selection.",
     "REGION_SELECTION_CHANGED": "The region selection changed. Check view=markers with selected_only=true before a fresh preview.",
     "NO_SELECTED_REGION": "Select a region in REAPER or use its region_ref from view=markers. A point marker has no duration.",
     "AMBIGUOUS_REGION": "Check view=markers with selected_only=true. Specify one region_ref if the intended region is clear.",
-    "BAD_REGION_WINDOW": "Use the region or within_ms=[from,to] relative to its start. Include before_ms and after_ms in the 20–4000 ms limit. The audible start must be at or after zero.",
+    "BAD_REGION_WINDOW": "Use the region or within_ms=[from,to] relative to its start. Include before_ms and after_ms. Use 20–16000 ms locally, 20–4000 ms for metrics_only or mcp_client. The audible start must be at or after zero.",
     "TEMPO_CHANGED": "Read marine_timeline_get with view=tempo. Review the tempo map and preview with the current tempo_version only if the edit still applies.",
     "PLAN_CHANGED": "Review the affected targets and preview remaining changes again. Do not resubmit the old plan.",
     "RACK_OUTPUT_UNAVAILABLE": "The MIX+ output JSFX is missing or differs from this build. Check the Pocket Stage and MCP versions and the installed Rack Output before rendering again.",
@@ -349,22 +356,32 @@ def _argument_error(name, args, err):
     elif err.validator == "oneOf" and name == PREVIEW:
         reason = _exclusive_reason(err, path)
     if name == DECK_POINT and err.validator in ("oneOf", "dependentRequired", "additionalProperties"):
-        reason = ("Use one track_ref, track_refs, fx_ref (optionally with param_ref), marker_ref, region_ref, "
+        reason = ("Use one track_ref, track_refs, fx_ref (optionally with param_ref), marker_ref, region_ref, area_ref, "
                   "or both source_ref and destination_ref with source_channels and destination_channels. "
                   "Optional reference takes a different target in the same project. No free text.")
     if name == PREVIEW and not path and err.validator in ("oneOf", "not"):
         path = ["listen"] if "listen" in args else ["operations"]
         reason = "Provide operations with optional scope, or listen alone."
     if name == PREVIEW and path in (["listen"], ["scope", "render"]) and isinstance(value, dict):
-        if "region_ref" in value and "position" not in value:
+        refs = value.keys() & {"region_ref", "area_ref"}
+        if refs and "position" not in value:
             path.append("position")
             reason = TAP_HELP
-        elif ("region_ref" not in value and REGION_WINDOW.keys() & value.keys()
-              or "region_ref" in value and ("start_ms" in value or "duration_ms" in value)):
-            path.append("region_ref")
+        elif ((not refs and REGION_WINDOW.keys() & value.keys()) or len(refs) > 1
+              or refs and ("start_ms" in value or "duration_ms" in value)):
+            path.append("area_ref" if "area_ref" in refs else "region_ref")
             reason = REGION_HELP
     if name == PREVIEW and path[-1:] == ["region_ref"] and "within" not in path:
         reason = REGION_HELP
+    if name == PREVIEW and path[-1:] == ["area_ref"]:
+        reason = "Use one current area_ref from marine_project_get context=['areas'] without other time fields."
+    if (name == PREVIEW and isinstance(value, dict) and "area_ref" in value
+            and value.get("op") in ("item.insert_midi", "item.insert_audio")):
+        conflicts = ("track_ref", "start_tick", "length_ticks", "start_ms", "duration_ms")
+        conflict = next((k for k in conflicts if k in value), None)
+        if conflict:
+            path.append(conflict)
+            reason = "area_ref already sets the destination and placement. Omit track_ref and item timing."
     if name == PREVIEW and path == ["listen", "position"] and TAP_HELP not in reason:
         reason += ". " + TAP_HELP
     if name == PREVIEW and path == ["scope"] and err.validator == "anyOf":
@@ -430,7 +447,7 @@ def _argument_error(name, args, err):
             reason = NOTE_TIMING_HELP
     elif name == "marine_timeline_get" and "within" in args:
         reason = ("Use within alone on notes or selected_notes, optionally with before_ms and after_ms. "
-                  "Give absolute start_ms/end_ms, raw start_ppq/end_ppq or one region_ref. References are automatic.")
+                  "Give absolute start_ms/end_ms, raw start_ppq/end_ppq, one region_ref or one same-track area_ref. References are automatic.")
     error = {"error": "INVALID_ARGUMENTS", "path": path, "reason": reason}
     if path[-1:] == ["source"]:
         if name == "marine_audio_measure":
@@ -493,7 +510,7 @@ def _preview_guidance(data, args):
                         "and round to distinct source pulses. Use a complete pair per note: tick + duration "
                         "or start_ms + duration_ms."}
             if op.get("op") == "item.edit_notes" and ("replace_within" in op or any(
-                    "start_ms" in e or "start_ppq" in e for e in op.get("edits", ()))):
+                    {"start_ms", "start_ppq", "offset_ms", "offset_tick"} & e.keys() for e in op.get("edits", ()))):
                 return {**data, "next_step": NOTE_TIMING_HELP + " Both endpoints must fit and round to distinct pulses."}
             if op.get("op") == "item.edit_notes" and any("shift_ms" in edit or "shift_ms_range" in edit for edit in op.get("edits", ())):
                 hint = ("Check the source PPQ grid. A nonzero shift_ms must move at least one source pulse. "

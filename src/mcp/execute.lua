@@ -151,6 +151,10 @@ local function fillMidi(take,step,verify)
   -- Timing conversion may be expensive. A newly created take is still
   -- editable during those host calls, even if the event bytes did not move.
   if step.creating then
+    if step.area then
+      areaGuard.verify(true)
+      live(step.dst)
+    end
     pools=nil
     verify(step)
     if scope then
@@ -399,6 +403,7 @@ function audioEdit.insertClip(step)
   check(src,"SOURCE_UNAVAILABLE")
   local ready,err=pcall(function()
     audioEdit.clipSource(step,src)
+    if step.area then areaGuard.verify(true) end
     audioEdit.ownClip(step)
   end)
   if not ready then r.PCM_Source_Destroy(src);error(err,0) end
@@ -425,24 +430,28 @@ function audioEdit.insertClip(step)
   end
   r.UpdateItemInProject(it)
   local file=audioEdit.ownClip(step)
-  return {op="item.insert_audio",track_ref=step.dst.actual,item_ref=c.id,item_version=c.version,
+  return {op="item.insert_audio",track_ref=step.dst.actual,area_ref=step.area and step.area.area_ref,
+    item_ref=c.id,item_version=c.version,
     file=file,sha256=step.media.public.sha256,name=c.facts.name,start_seconds=c.facts.D_POSITION,
     length_seconds=c.facts.D_LENGTH}
 end
 local function insertClip(t,step)
+  -- Resolve the area map before the final vacancy and permissions checks.
+  if step.area and step.checkProject then step.checkProject() end
   local count=r.CountTrackMediaItems(t)
   local existing={}
-  if not step.notes or scope then
-    clipSpace(step.dst,step.start,step.start+step.length,nil,true)
+  if not step.notes or scope or step.area then
+    clipSpace(step.dst,step.start,step.start+step.length,nil,true,step.area)
     for i=0,count-1 do existing[r.GetTrackMediaItem(t,i)]=true end
   end
   if step.notes then
-    if step.checkProject then step.checkProject() end
+    if step.checkProject and not step.area then step.checkProject() end
     if scope then check(newMidiGrid()==newTakes.grid,"MIDI_AUDITION_CHANGED") end
     live(step.dst)
     uncertain=true
     step.item=r.CreateNewMIDIItemInProj(t,step.start,step.start+step.length,false)
   else
+    if step.area then live(step.dst) end
     uncertain=true
     step.item=r.AddMediaItemToTrack(t)
   end
@@ -505,7 +514,7 @@ local function insertClip(t,step)
       check(step.heard==image,"MIDI_AUDITION_CHANGED")
     end
   end
-  return {op="item.insert_midi",track_ref=step.dst.actual,
+  return {op="item.insert_midi",track_ref=step.dst.actual,area_ref=step.area and step.area.area_ref,
           item_ref=itemRef(it),item_version=itemVersion(it),name=name,start_seconds=step.start,length_seconds=step.length,
           note_count=step.notes and #step.notes,transpose_semitones=step.pitch,cc_changes=step.cc and #step.cc,
           bends_inserted=step.bends and #step.bends,event_summary=step.counts and step.counts.event_summary,
@@ -1022,9 +1031,12 @@ local function writeBatch()
   for i,step in ipairs(steps) do
     result.failed_step=i
     if result.region and not renderCopy then markerIO.resolve(result.region.region_ref,true) end
+    -- Rescanning native selection traverses other tracks. Always do it
+    -- before checking this step's item, pool, lock and write permissions.
+    areaGuard.verify(true)
     -- An earlier setter can add a dormant pooled take elsewhere without
     -- changing the target's chunk or the project revision.
-    if step.pool and (i>1 or step.guarded) then pools=nil end
+    if step.pool and (i>1 or step.guarded or areaGuard.rows) then pools=nil end
     sampler.guard()
     checkSelection()
     verified[i]=mutate(step)
@@ -1047,6 +1059,7 @@ local function writeBatch()
   end
 end
 local function verifyBatch()
+  areaGuard.verify(true)
   for _,o in pairs(objects) do
     if not o.removed then
       local t=live(o)
@@ -1058,13 +1071,21 @@ local function verifyBatch()
   pools=nil
   for i,step in ipairs(steps) do
     result.failed_step=i
+    if step.area and step.item then
+      local slack=math.max(1,step.area.end_seconds)*2^-48
+      check(r.ValidatePtr2(proj,step.item,"MediaItem*")
+        and math.abs(r.GetMediaItemInfo_Value(step.item,"D_POSITION")-step.start)<=slack
+        and math.abs(r.GetMediaItemInfo_Value(step.item,"D_LENGTH")-step.length)<=slack,"ITEM_READBACK_FAILED")
+    end
     if step.clip then
-      clipSpace(step.dst,step.start,step.start+step.length,step.item,true)
+      clipSpace(step.dst,step.start,step.start+step.length,step.item,true,step.area)
       audioEdit.ownClip(step)
     elseif step.audio then
       audioEdit.check(step,true)
     elseif step.takeGuid then
-      if scope and step.item then clipSpace(step.dst,step.start,step.start+step.length,step.item,true) end
+      if (scope or step.area) and step.item then
+        clipSpace(step.dst,step.start,step.start+step.length,step.item,true,step.area)
+      end
       verifyMidi(step)
     elseif step.kind=="main" then
       verifyMain(step)
@@ -1168,7 +1189,7 @@ local released=not locked or pcall(r.PreventUIRefresh,-1)
 local ended=pcall(r.Undo_EndBlock2,proj,title,-1)
 pcall(r.TrackList_AdjustWindows,false)
 pcall(r.UpdateArrange)
-if ok and (newTakes or noteIO.verifyGuarded) then
+if ok and (newTakes or noteIO.verifyGuarded or areaGuard.rows) then
   -- Closing the undo block can trigger later edits. The block is closed:
   -- do not compensate over a new owner, and never publish stale audio.
   -- Check the entire selection, including co-requested gain and FX values

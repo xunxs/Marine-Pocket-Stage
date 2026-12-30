@@ -3,17 +3,23 @@ import math
 import re
 import struct
 
-from marine_schema import (DEFS, NOTE_GRANTS, NOTE_STARTS, NOTE_VARIANT_ROUNDS, PLAN, PROJECT,
+from marine_areas import area_track, same_area_track
+from marine_schema import (DEFS, NOTE_GRANTS, NOTE_OFFSETS, NOTE_STARTS, NOTE_VARIANT_ROUNDS, PLAN, PROJECT,
                            REGION_TOKEN, VERSION)
 
 
 def note_pair(w, *, placement=False):
     """Two source endpoints or two doubles. No tempo math on the client."""
+    if placement:
+        if "offset_tick" in w:
+            return "q" + struct.pack(">dd", w["offset_tick"], w["duration"]).hex()
+        if "offset_ms" in w:
+            return "w" + struct.pack(">dd", w["offset_ms"], w["duration_ms"]).hex()
     if "start_ppq" in w:
         return "p" + struct.pack(">QQ", int(w["start_ppq"]), int(w["end_ppq"])).hex()
     if "start_ms" in w:
         return "m" + struct.pack(">dd", w["start_ms"], w["duration_ms" if placement else "end_ms"]).hex()
-    return w.get("region_ref", "-")
+    return w.get("area_ref", w.get("region_ref", "-"))
 
 
 def note_limits(w):
@@ -31,6 +37,10 @@ def _pin(bridge, project, w, path, selected=None):
         a, b = "start_" + unit, "end_" + unit
         if a in w and not w[a] < w[b]:
             return dict(error="INVALID_NOTE_WINDOW", path=[*path, b], reason=f"{b} must exceed {a}.")
+    if "area_ref" in w:
+        if not area_track(w["area_ref"], project):
+            return dict(error="STALE_AREA", path=[*path, "area_ref"])
+        return w
     if (token := w.get("region_ref")) is None:
         return w
     if token == "selected":
@@ -82,9 +92,13 @@ def prepare_notes(bridge, project, args, selected=None):
             continue
         path = ["operations", i, "within"]
         window = op.get("within", {})
+        if not window.keys() & set(NOTE_STARTS) and any(
+                NOTE_OFFSETS.keys() & row.keys() for row in op.get("edits", ())):
+            return dict(error="INVALID_NOTE_WINDOW", path=path,
+                        reason="An offset starts at within. Supply area_ref, region_ref or explicit window bounds.")
         if ("replace_within" in op or variants) and not window.keys() & set(NOTE_STARTS):
             return dict(error="INVALID_NOTE_WINDOW", path=path,
-                        reason="Use start_ppq + end_ppq, absolute start_ms + end_ms or region_ref.")
+                        reason="Use start_ppq + end_ppq, absolute start_ms + end_ms, region_ref or area_ref.")
         if "within" not in op:
             continue
         for k, ref in enumerate(window.get("keep_note_refs", ())):
@@ -181,7 +195,8 @@ def valid_context_page(page, window, target, selected, arranged, validate_notes)
             or not w["start_ms"] < w["end_ms"] or not w["start_ppq"] < w["end_ppq"]
             or any(w.get(k) != v for k, v in window.items())
             or any(w.get(k) != window.get(k, 0) for k in ("before_ms", "after_ms"))
-            or w.get("region_ref") != window.get("region_ref")):
+            or any(w.get(k) != window.get(k) for k in ("region_ref", "area_ref"))
+            or "area_ref" in window and not same_area_track(window["area_ref"], target)):
         return False
     lo, hi = w["start_ppq"], w["end_ppq"]
     for row in notes:

@@ -74,7 +74,15 @@ if fit.pointMode then
   local function trackNumber(tr)
     return string.format("%02d",floor(model.number(tr,"IP_TRACKNUMBER",0)))
   end
+  local function seconds(n)
+    local s=tostring(n)
+    return tonumber(s)==n and s or string.format("%.17g",n)
+  end
   local function summary(row)
+    if row.area then
+      local a=row.area
+      return "TR "..trackNumber(row.tr).." / "..seconds(a.a).."-"..seconds(a.b).." S"
+    end
     if row.mark then return (row.kind=="marker" and "M" or "R")..row.mark.num.." / "..fmt_time(row.mark.a) end
     if row.tracks then return #row.tracks.." TRACKS / TR "..trackNumber(row.tracks[1]) end
     if row.src then return "TR "..trackNumber(row.src).." > "..trackNumber(row.dst).." / "..model.pairName(row.from-1).." > "..model.pairName(row.to-1) end
@@ -101,7 +109,7 @@ if fit.pointMode then
   end
   local function checked(row,initial)
     if not row then return true end
-    if row.mark then return initial or resolve(row.payload)~=nil end
+    if row.mark or row.area then return initial or resolve(row.payload)~=nil end
     local ok,id=pcall(witness,row,initial)
     if not ok or not id then return false end
     if initial then row.witness=id end
@@ -182,6 +190,9 @@ if fit.pointMode then
   function P:track(x,y,w,h,tr,id)
     self:box(x,y,w,h,{kind="track",tr=tr,guid=id or model.guid(tr)})
   end
+  function P:area(x,y,w,h,v,mode)
+    self:box(x,y,w,h,{kind="area",tr=v.track,guid=v.guid,ids={v.guid},mode=mode,areaStamp=v.stamp})
+  end
   function P:fx(x,y,w,h,tr,idx,id)
     if id then self:box(x,y,w,h,{kind="fx",tr=tr,idx=idx,id=id}) end
   end
@@ -249,7 +260,7 @@ if fit.pointMode then
       local reply=listen("tap "..P.token)
       if reply~="project" then
         local n,ms=reply:match("^ok (%d+) (%d+)$")
-        if not n or tonumber(n)>20 or tonumber(ms)>=4000 then return listenError(reply) end
+        if not n or tonumber(n)>20 or tonumber(ms)>=16000 then return listenError(reply) end
         return work:notice((n=="0" and "ORIG" or "R"..n).." / ~"..ms.." MS")
       end
     end
@@ -307,6 +318,7 @@ if fit.pointMode then
        or old.cat~=b.cat or old.from~=b.from or old.to~=b.to or old.param~=b.param
        or old.paramIdent~=b.paramIdent or old.paramName~=b.paramName then return false end
     if b.mark then return b.guid and work.index==P.version end
+    if b.kind=="area" then return b.mode==old.mode and b.areaStamp==old.areaStamp end
     if b.kind=="send" then return b.witness and b.witness==old.witness end
     if b.members then
       if not b.tracks or #b.tracks==0 or #old.members~=#b.members then return false end
@@ -357,7 +369,7 @@ if fit.pointMode then
   -- current view, once, so a wheel event can immediately scroll away.
   function P:scroll(c,indices,ns)
     local row=self.seek and self.view
-    if not row then return end
+    if not row or row.area then return end
     local index
     if c.id=="TRACKS" and row.tr then
       -- The three-column layout draws TRACKS before CHAIN and ROUTING.
@@ -384,7 +396,9 @@ if fit.pointMode then
   -- Prefer the precise visible control. Fall back to its instance,
   -- enclosing rack or track only when that control isn't on screen.
   local function rank(b,row)
-    if b.kind=="track" then
+    if b.kind=="area" and row.area then
+      return b.tr==row.tr and b.mode==row.area.mode and b.areaStamp==row.area.stamp and 4
+    elseif b.kind=="track" and not row.area then
       if row.tracks then
         for _,tr in ipairs(row.tracks) do if tr==b.tr then return 1 end end
       elseif row.tr==b.tr or row.dst==b.tr then return 1 end
@@ -433,6 +447,7 @@ if fit.pointMode then
     work:notice(P.hint)
     if work.search or work.cargo or work.routingDrag or work.mixCapture then return end
     P.seek=row.tr~=nil
+    if row.area and work.finderOpen and work.showAreaPoint then work:showAreaPoint(row) end
     if row.mark and work.page=="MARK" then
       -- Marker-manager edits can also leave scanMap's revision unchanged.
       work:scanMap()
@@ -477,6 +492,10 @@ if fit.pointMode then
         detail("共 "..#ids.." 轨")
         for i=1,#ids,12 do detail(table.concat(ids,"  ",i,min(i+11,#ids))) end
       end
+    elseif row.area then
+      local a=row.area
+      detail(track(row.tr))
+      detail((a.mode=="r" and "剃刀框" or "选轨 × 时间选区").."   "..seconds(a.a).." – "..seconds(a.b).." 秒")
     elseif row.mark then
       local m=row.mark
       detail((row.kind=="marker" and "标记 " or "区域 ")..m.num.."   "..label(m.text))
@@ -531,7 +550,7 @@ if fit.pointMode then
     if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
     local through=tonumber(stamp:match("%.(%d+)$"))
     ms,start=tonumber(ms),tonumber(start)
-    if not through or through>20 or ms<20 or ms>4000 or start>86400000 then return end
+    if not through or through>20 or ms<20 or ms>16000 or start>86400000 then return end
     local function checked(i,x,y)
       return tonumber(i)<=through and (x=="0" and y=="0" or tonumber(x)<tonumber(y) and tonumber(y)<=ms)
     end
@@ -587,7 +606,7 @@ if fit.pointMode then
     if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
     local through=tonumber(stamp:match("%.(%d+)$"))
     ms=tonumber(ms)
-    if not through or through>20 or ms<20 or ms>4000 then return end
+    if not through or through>20 or ms<20 or ms>16000 then return end
     local items,last={}
     while rest~="" do
       local id,n,a,b,estimate,note,tail=rest:match("^([1-9]%d*) (%d+) (%d+) (%d+) ([01]) ([^\n]*)\n(.*)$")
@@ -697,7 +716,7 @@ if fit.pointMode then
       id,wipe=momentMenu(rows)
       rows[#rows+1]="#播放时，用"..gesture.."时间数字或 MCP 键，记下瞬间"
     end
-    rows[#rows+1]="#"..gesture.."轨道、FX、参数、发送或接收"
+    rows[#rows+1]="#"..gesture.."轨道、剃刀框、FX、参数、发送或接收"
     rows[#rows+1]="#也可指向 MARK 行、ENV 最近参数或已冻结的 HOLD 键（最多 80 轨）"
     rows[#rows+1]="#收起掌机会清除双方指认"..(self.p2 and "和工程播放瞬间" or "").."，工程和选轨保持原样"
     GFX.x,GFX.y=fit:point(x,23)

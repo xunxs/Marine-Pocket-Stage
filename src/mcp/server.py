@@ -21,7 +21,7 @@ from mcp.server.stdio import stdio_server
 from bridge import Bridge, MAX_REPLY, MAX_REQUEST, MIDI_REQUEST, request_scope
 from marine_schema import (
     AUDIO_OPTIONS, BATCH, CONTEXT, DEFS, DENSE_POINTS, ENVELOPE_DEFAULT, FX_NAMES_PAGE, FX_PAGE, FX_PAGE_DEFAULT,
-    LENGTH, LISTEN, MAX_AUDIO_TRACKS, MAX_CC, MAX_DIGEST_ITEMS, MAX_DISPLAY_AT, MAX_FX_TRACKS, MAX_MIDI_ITEMS,
+    CANDIDATE_MS, LENGTH, LISTEN, LOCAL_RENDER_MS, MAX_AUDIO_TRACKS, MAX_CC, MAX_DIGEST_ITEMS, MAX_DISPLAY_AT, MAX_FX_TRACKS, MAX_MIDI_ITEMS,
     MAX_NOTES, MAX_PAGE, MAX_POINTS, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_ROUTES, MAX_TEMPO,
     MAX_TIMELINE, MAX_TRIAL_VARIABLES, MEASURE_SOURCE, NAME_BYTES, OPERATIONS, PLAN, POSITIONS,
     DECK_POINT, PREVIEW, PROJECT, REFS, RENAMES, RENDER, ROUND, ROUTING_DEFAULT, SCOPE, SHAPES, SOURCE,
@@ -34,6 +34,7 @@ from marine_preview import (
 from marine_errors import ERROR_NEXT_STEPS, _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
 from marine_waveform import waveform, waveform_error
 from marine_recheck import recheck_batches
+from marine_areas import valid_areas
 from marine_point import point_at, valid_deck_context
 from marine_phrase import candidate_page, context_filter, valid_context_page
 from marine_collab import project_command, suggest_clip, valid_local_status, valid_observations, without_shared_status
@@ -422,6 +423,8 @@ def _project_request(bridge, args, full):
             or "observation" in result and "error" in result):
         return {"error": "INVALID_RESPONSE"}
     if "error" in result:
+        if result["error"] == "BAD_QUERY" and context and "areas" in context:
+            return {"error": "AREA_UNAVAILABLE"}
         if result["error"] == "BAD_QUERY" and (command.startswith("observe ") or context and "deck_changes" in context):
             return {"error": "OBSERVATION_UNSUPPORTED"}
         if result["error"] == "BAD_QUERY" and context and "deck_moments" in context:
@@ -450,6 +453,11 @@ def _project_request(bridge, args, full):
                         "next_step": "Check project.context in full=true features. Use matching host and server builds."}
             if not isinstance(result.get("context"), dict) or result["context"].keys() != set(context):
                 return {"error": "INVALID_RESPONSE"}
+            if "areas" in context:
+                if "project.areas" not in result["features"]:
+                    return {"error": "AREA_UNAVAILABLE"}
+                if not valid_areas(result):
+                    return {"error": "INVALID_RESPONSE"}
             if ("deck_point" in context or "deck_moments" in context) and not valid_deck_context(result):
                 return {"error": "INVALID_RESPONSE"}
         if not valid_observations(result, args):
@@ -472,6 +480,7 @@ def _project_request(bridge, args, full):
                               "tracks_page": MAX_PAGE, "envelope_page": MAX_PAGE, "timeline_page": MAX_TIMELINE,
                               "routing_page": MAX_ROUTES, "fx_installed_page": FX_PAGE,
                               "audio_tracks": MAX_AUDIO_TRACKS, "audio_ms": LENGTH["maximum"], "rounds": ROUND["maximum"],
+                              "local_render_ms": LOCAL_RENDER_MS, "candidate_ms": CANDIDATE_MS,
                               "pre_roll_ms": RENDER["properties"]["pre_roll_ms"]["maximum"],
                               "task_seconds": SCOPE["properties"]["duration_seconds"]["maximum"],
                               "synth_files": 8, "preview_operations": BATCH, "rename_operations": RENAMES,
@@ -489,6 +498,9 @@ def _project_request(bridge, args, full):
                       audio_positions=["pre_fx"] if audio else [],
                       render_positions=POSITIONS if enabled else [],
                       task_scope=enabled)
+        if "project.areas" in result.get("features", ()):
+            result["limits"].update(areas_per_source=128, area_item_refs=4, area_tracks=4096,
+                                    area_items_per_source=16384)
         if "render_scan_ms" in result:
             result["limits"].update(render_scan_ms=result.pop("render_scan_ms"), render_snapshot_bytes=8*1024*1024)
     return result
@@ -866,7 +878,7 @@ _VERIFIED_KEYS = {
     "value_normalized", "value_display", "bypassed", "effective_enabled",
     "enabled", "source_ref", "destination_ref", "source_first",
     "destination_first", "destination_channel_count", "position", "send_midi",
-    "item_ref", "item_version", "region", "number", "start_ms",
+    "item_ref", "item_version", "region", "area_ref", "number", "start_ms",
     "end_ms", "stem", "path", "sample_peak_dbfs", "rms_dbfs", "note_count",
     "cc_count", "cc_changes", "field", "undo_label", "length_ms", "muted",
     *AUDIO_OPTIONS, "preserve_pitch", "source_length_ms",

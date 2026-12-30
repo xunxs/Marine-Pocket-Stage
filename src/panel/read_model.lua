@@ -287,6 +287,30 @@ local function stamp(s)
   for i=1,#s do h=(h~s:byte(i))*0x100000001b3 end
   return string.format("%016x",h)
 end
+--@@AREA_READ@@
+
+-- A Razor edit has no persistent GUID. Resolve the track *and* the
+-- geometry witness, including the other areas in this source. Neither
+-- moving a Razor edge nor changing a time selection has to bump revision.
+local function pointArea(proj,s,row,check)
+  local mode,id=s.mode,s.areaStamp
+  pointCheck((mode=="r" or mode=="s") and type(id)=="string" and #id==16 and id:match("^[0-9a-f]+$"))
+  pointCheck(readAreas,"unavailable")
+  local areas=readAreas(proj,mode,check)
+  check()
+  pointCheck(areas.state=="ok" or areas.state=="none",areas.state=="unsupported" and "unsupported" or "unavailable")
+  for _,v in ipairs(areas.rows) do
+    if v.stamp==id and v.guid==row.tokens[1] then
+      pointCheck(v.track==row.tr)
+      pointCheck(v.editable and v.kind=="media" and v.track_mode=="normal","unsupported")
+      pointCheck(not row.area,"ambiguous")
+      row.area={mode=mode,stamp=id,a=v.start_seconds,b=v.end_seconds}
+    end
+  end
+  pointCheck(row.area)
+  return mode.." "..id
+end
+
 local function markIdentity(proj,index)
   if not rawget(r,"GetRegionOrMarker") or not rawget(r,"GetSetRegionOrMarkerInfo_String") then return end
   local x=r.GetRegionOrMarker(proj,index,"")
@@ -483,6 +507,7 @@ local function decodePoint(payload)
   for k in payload:gmatch("%S+") do p[#p+1]=k end
   local s={kind=p[2],ids={p[3]}}
   if s.kind=="tracks" then s.ids={table.unpack(p,3)}
+  elseif s.kind=="area" then s.mode,s.areaStamp=p[4],p[5]
   elseif s.kind=="fx" or s.kind=="param" then
     s.fxId=p[4]
     if s.kind=="param" then s.param=tonumber(p[6]) end
@@ -508,7 +533,7 @@ local function resolvePoint(proj,input,tree)
   if kind=="marker" or kind=="region" then
     body=pointMark(proj,s,row,check)
   else
-    pointCheck(kind=="track" or kind=="tracks" or kind=="fx" or kind=="param" or kind=="send","unsupported")
+    pointCheck(kind=="track" or kind=="tracks" or kind=="area" or kind=="fx" or kind=="param" or kind=="send","unsupported")
     local function trackId(t)
       pointCheck(t and r.ValidatePtr2(proj,t,"MediaTrack*"))
       local id=pointId(guid(t))
@@ -557,6 +582,7 @@ local function resolvePoint(proj,input,tree)
     body=table.concat(tokens," ")
     row.tr,row.tokens,row.members,row.positions=tracks[1],tokens,tracks,positions
     if kind=="tracks" then row.tracks=tracks
+    elseif kind=="area" then body=body.." "..pointArea(proj,s,row,check)
     elseif kind=="fx" or kind=="param" then body=body.." "..pointFx(s,row,tree,check)
     elseif kind=="send" then
       row.src,row.dst=tracks[1],tracks[2]
@@ -609,6 +635,7 @@ local function samePoint(a,b)
   end
   if a.kind~=b.kind then return false end
   if a.mark then return a.mark.guid==b.mark.guid end
+  if a.area then return a.tr==b.tr and a.area.a==b.area.a and a.area.b==b.area.b end
   if a.kind=="send" then
     return a.src==b.src and a.dst==b.dst and a.from==b.from and a.to==b.to
   end
@@ -619,6 +646,7 @@ local observePoint,pointChanges
 --@@POINT_CHANGES@@
 
 return {
+  readAreas=readAreas, readAreaTrack=readAreaTrack,
   observePoint=observePoint, pointChanges=pointChanges,
   point=point, pointParts=pointParts, samePoint=samePoint,
   markGuid=markGuid, sendIds=sendIds, pointSend=pointSend,

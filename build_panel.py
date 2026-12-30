@@ -13,6 +13,7 @@ def assemble():
     for tag, file in (
         ("TABLES", "tables_snippet.lua"),
         ("READ_MODEL", "read_model.lua"),
+        ("AREA_READ", "area_read.lua"),
         ("POINT_CHANGES", "point_changes.lua"),
         ("WRITE_MODEL", "write_model.lua"),
         ("WORKFLOW", "workflow.lua"),

@@ -17,6 +17,10 @@ DELTA = {"type": "number", "minimum": -12, "maximum": 6,
          "description": "dB added to the track's CURRENT fader position. Use target_db for a fixed level."}
 START = {"type": "integer", "minimum": 0, "maximum": 86400000}
 LENGTH = {"type": "integer", "minimum": 20, "maximum": 4000}
+# A private audition can cover several bars. Client transfers, measurements
+# and pre-FX windows keep their original duration and response budget.
+LOCAL_RENDER_MS = 16000
+CANDIDATE_MS = 80000
 ROUND = {"type": "integer", "minimum": 1, "maximum": 20}
 LOCAL = {"type": "string", "pattern": "^local_[a-zA-Z0-9_]{1,40}$"}
 KEY = {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$",
@@ -111,15 +115,22 @@ NOTE_REF = {"type": "string", "pattern": "^n[a-f0-9]{16}_[a-f0-9]{12}$", "maxLen
 # Onsets in a note payload use item-relative ms. A protection/read window
 # uses absolute project ms. PPQ pairs always use raw take coordinates.
 RAW_PPQ = {"type": "integer", "minimum": 0, "maximum": 0xffffffff}
-NOTE_AT = {**MIDI_MS, "start_ppq": RAW_PPQ, "end_ppq": RAW_PPQ}
-NOTE_PLACEMENT = [*midi_timing("tick", "duration"), {"required": ["start_ppq", "end_ppq"]}]
+NOTE_OFFSETS = {"offset_tick": NOTE_FIELDS["tick"], "offset_ms": MIDI_MS["start_ms"]}
+NOTE_AT = {**MIDI_MS, "start_ppq": RAW_PPQ, "end_ppq": RAW_PPQ, **NOTE_OFFSETS}
+# An update may leave one original tick endpoint alone. A new note and any
+# other time base need a complete pair with exactly one clock and origin.
+NOTE_PAIRS = {"start_ppq": "end_ppq", "start_ms": "duration_ms", "offset_tick": "duration", "offset_ms": "duration_ms"}
+NOTE_PLACEMENT = [{"required": ["tick", "duration"]}, *exclusive(*NOTE_PAIRS)]
 NOTE_TIME_RULE = {"if": {"anyOf": exclusive(*NOTE_AT)},
-                  "then": {"oneOf": midi_timing("start_ppq", "end_ppq"),
-                           "not": {"anyOf": exclusive("tick", "duration", "shift_ms", "shift_ms_range")}}}
+                  "then": {"oneOf": exclusive(*NOTE_PAIRS),
+                           "allOf": [{"oneOf": exclusive("end_ppq", "duration_ms", "duration")}],
+                           "dependentRequired": {k: [v] for k, v in NOTE_PAIRS.items()},
+                           "not": {"anyOf": exclusive("tick", "shift_ms", "shift_ms_range")}}}
 NOTE_FLAGS = {"channel": NOTE_CHANNEL, "selected": {"type": "boolean"}, "muted": {"type": "boolean"}}
 NOTE_BODY = {**NOTE_FIELDS, **NOTE_AT, **NOTE_FLAGS}
 NOTE_TIMING_HELP = ("Insert with pitch, velocity and one pair. tick + duration at 960/QN, "
                     "start_ms + duration_ms from item start, or exact raw start_ppq + end_ppq. "
+                    "For new notes only, offset_tick + duration or offset_ms + duration_ms counts from within start. "
                     "Existing notes also accept a complete ms or raw PPQ pair. No mixing or clipping.")
 NOTE_EDIT = fields([], {**NOTE_BODY, "insert": {"const": True}, "remove": {"const": True},
     "note_ref": NOTE_REF,
@@ -148,7 +159,7 @@ NOTE_EDIT = fields([], {**NOTE_BODY, "insert": {"const": True}, "remove": {"cons
                                        "velocity_range", "velocity_delta_range")}},
            {"oneOf": exclusive("note_ref", "note_refs"), "required": ["remove"], "maxProperties": 2},
            {"oneOf": exclusive("note_ref", "note_refs"), "minProperties": 2, "not": {"anyOf": [
-               *exclusive("insert", "remove"), {"required": ["tick", "shift_ms"]},
+               *exclusive("insert", "remove", *NOTE_OFFSETS), {"required": ["tick", "shift_ms"]},
                {"required": ["velocity", "velocity_delta"]},
                {"required": ["shift_ms_range"], "anyOf": exclusive("tick", "shift_ms")},
                {"required": ["velocity_range"], "anyOf": exclusive("velocity", "velocity_delta")},
@@ -225,28 +236,32 @@ LAYER = fields(["wave", "hz"], {
     "gain_db": {"type": "number", "minimum": -96, "maximum": 0},
     "pan": {"type": "number", "minimum": -1, "maximum": 1}})
 REGION_TOKEN = r"rg_[a-f0-9]{32}_[a-f0-9]{32}_[esu]_[a-f0-9]{16}"
-REGION_HELP = ("Use start_ms + duration_ms, or region_ref from view=markers or 'selected' for the only "
-               "selected region. Position required for regions. Audible window 20–4000 ms.")
+AREA_TOKEN = r"az_[a-f0-9]{32}_[rs]_[a-fA-F0-9]{32}_[a-f0-9]{16}"
+AREA = {"type": "string", "pattern": "^" + AREA_TOKEN + "$"}
+REGION_HELP = ("Use start_ms + duration_ms, region_ref from view=markers ('selected' for a unique selection), "
+               "or area_ref from context=['areas']. References need position. 20–16000 ms local with position, otherwise 20–4000 ms.")
 REGION_WINDOW = {
     "region_ref": {"type": "string", "pattern": "^(?:selected|" + REGION_TOKEN + ")$", "description": REGION_HELP},
-    "within_ms": {**array(START, 2, 2), "description": "Optional [from,to) ms relative to the region start."},
+    "area_ref": {**AREA, "description": "Use the visible area for time. Track taps default to its track."},
+    "within_ms": {**array(START, 2, 2), "description": "Optional [from,to) ms relative to the referenced start."},
     **{k: {"type": "integer", "minimum": 0, "maximum": 4000,
-          "description": "Audible context around the region or excerpt."} for k in ("before_ms", "after_ms")},
+          "description": "Audible context around the referenced time or excerpt."} for k in ("before_ms", "after_ms")},
 }
 NOTE_GRANTS = ("onset", "duration", "pitch", "velocity", "channel", "muted", "selected", "insert", "remove")
 NOTE_LIMITS = {
     "start_ms": MIDI_MS["start_ms"], "end_ms": MIDI_MS["start_ms"],
     "start_ppq": RAW_PPQ, "end_ppq": RAW_PPQ,
     "region_ref": {"type": "string", "pattern": REGION_WINDOW["region_ref"]["pattern"]},
+    "area_ref": AREA,
 }
-NOTE_STARTS = ("start_ppq", "start_ms", "region_ref")
+NOTE_STARTS = ("start_ppq", "start_ms", "region_ref", "area_ref")
 NOTE_LIMIT_RULES = {
     "dependentRequired": {a + unit: [b + unit] for unit in ("_ppq", "_ms")
                           for a, b in (("start", "end"), ("end", "start"))},
     "oneOf": exclusive(*NOTE_STARTS),
 }
 NOTE_CONTEXT = fields([], {**NOTE_LIMITS, "before_ms": START, "after_ms": START}, **NOTE_LIMIT_RULES,
-    description="Notes intersecting [start,end) plus context. Absolute project ms, raw PPQ, or region_ref "
+    description="Notes intersecting [start,end) plus context. Absolute project ms, raw PPQ, same-track area_ref or region_ref "
                 "('selected' pins the only selected region). Includes timing, refs, within relation "
                 "and fully_in_item. Notes crossing either edge are protected.")
 NOTE_WITHIN = fields([], {**NOTE_LIMITS,
@@ -254,12 +269,17 @@ NOTE_WITHIN = fields([], {**NOTE_LIMITS,
     "allow": {**array({"enum": list(NOTE_GRANTS)}, len(NOTE_GRANTS)), "uniqueItems": True}},
     minProperties=1, **{"if": {"anyOf": exclusive(*NOTE_LIMITS)}, "then": NOTE_LIMIT_RULES},
     description="Only wholly contained notes before and after each change. [start,end) in absolute project ms, "
-                "raw PPQ or region_ref ('selected' pins a unique region). keep_note_refs locks originals. "
+                "raw PPQ, same-track area_ref or region_ref ('selected' pins a unique region). keep_note_refs locks originals. "
                 "allow limits changes to listed fields/actions. Granting insert and remove permits replacement.")
-WINDOW_RULE = {"if": {"required": ["region_ref"]},
-               "then": {"required": ["position"], "not": {"anyOf": exclusive(*WINDOW)}},
+WINDOW_RULE = {"allOf": [{"if": {"anyOf": [{"not": {"required": ["position"]}},
+                                          {"required": ["recipient"], "properties": {"recipient": {"not": {"const": "local"}}}}]},
+                          "then": {"properties": {"duration_ms": LENGTH}}}],
+               "if": {"anyOf": exclusive("region_ref", "area_ref")},
+               "then": {"oneOf": exclusive("region_ref", "area_ref"),
+                        "required": ["position"], "not": {"anyOf": exclusive(*WINDOW)}},
                "else": {"required": list(WINDOW), "not": {"anyOf": exclusive("within_ms", "before_ms", "after_ms")}}}
-RENDER = fields([], {**WINDOW, **REGION_WINDOW, "source": SOURCE,
+RENDER = fields([], {"start_ms": START, "duration_ms": {**LENGTH, "maximum": LOCAL_RENDER_MS},
+                         **REGION_WINDOW, "source": SOURCE,
                          "position": {"enum": POSITIONS,
                                       "description": "post_fx is after the full track FX chain and before the fader."},
                          "track_ref": ref("track"),
@@ -271,14 +291,15 @@ RENDER = fields([], {**WINDOW, **REGION_WINDOW, "source": SOURCE,
                 oneOf=[{"not": {"anyOf": exclusive("position", "track_ref", "recipient", "pre_roll_ms", "source")}},
                        {"required": ["position"], "properties": {"position": {"const": "master"}},
                         "not": {"required": ["track_ref"]}},
-                       {"required": ["position", "track_ref"],
+                       {"required": ["position"], "anyOf": exclusive("track_ref", "area_ref"),
                         "properties": {"position": {"enum": ["post_fx", "post_fader"]}}}])
 LISTEN_RECIPIENTS = {"local": "0", "mcp_client": "1", "metrics_only": "m"}
 LISTEN = fields(["position"], {**RENDER["properties"],
                 "recipient": {"enum": list(LISTEN_RECIPIENTS), "default": "local"}}, **WINDOW_RULE, oneOf=RENDER["oneOf"][1:],
                 description="Preview listen alone. Apply needs authorization and never edits. local keeps playback in REAPER. "
                             "metrics_only closes with audio.baseline, no playback or WAV. mcp_client returns the approved WAV and closes.")
-TAP_HELP = "Use master without track_ref, or post_fx or post_fader with track_ref."
+TAP_HELP = ("Use master without track_ref, or post_fx or post_fader with track_ref. "
+            "Only area_ref can supply the tapped track implicitly.")
 MEASURE_HELP = ("Only pre_fx here. For post_fx (before fader), post_fader or master use marine_changes_preview "
                 "with listen (recipient=metrics_only for levels alone) or scope.render. Rendering requires authorization.")
 SCOPE_FIELDS = list(AUDITION_DEFAULTS)
@@ -416,16 +437,25 @@ OPERATIONS = {
         oneOf=exclusive("value_normalized", "range_normalized", "value_display"),
         description="To audition fixed values add scope.render with start_ms, duration_ms and position. "
                     "Apply renders one candidate without a proposal. Default compare_only cannot write."),
-    "item.insert_audio": operation({"track_ref": ref("target"), "start_ms": ref("ms"),
+    "item.insert_audio": operation({
         "file": {**WAV_NAME,
                  "description": "Whole WAV relative to the saved project's Media folder, e.g. 鼓组/Kit A/Kick 01.wav. "
                                 "Up to 8 subfolders, 80 characters per folder or stem, 256 UTF-8 bytes total. "
-                                "Use / or backslash. Check verified.file and sha256."}}),
-    "item.insert_midi": operation({"track_ref": ref("target"), "name": NAME, "notes": ref("notes")},
-        {"start_tick": TICK, "length_ticks": {**TICK, "minimum": 1}, **MIDI_MS, **MIDI_OPTIONS,
+                                "Use / or backslash. Check verified.file and sha256."}},
+        {"track_ref": ref("target"), "start_ms": ref("ms"), "area_ref": AREA},
+        **{"if": {"required": ["area_ref"]}, "then": {"not": {"anyOf": exclusive("track_ref", "start_ms")}},
+           "else": {"required": ["track_ref", "start_ms"]}},
+        description="Use track_ref and start_ms, or area_ref alone for placement at its start. The full WAV must fit."),
+    "item.insert_midi": operation({"notes": ref("notes")},
+        {"track_ref": ref("target"), "name": NAME, "area_ref": AREA,
+         "start_tick": TICK, "length_ticks": {**TICK, "minimum": 1}, **MIDI_MS, **MIDI_OPTIONS,
          "cc": {**ref("cc"), "items": {"properties": {"value": {"type": "integer"}}}},
-         "pitch_bend": ref("pitch_bend")}, oneOf=midi_timing("start_tick", "length_ticks"),
-        description="Place the item using project start_tick + length_ticks or start_ms + duration_ms. "
+         "pitch_bend": ref("pitch_bend")},
+        **{"if": {"required": ["area_ref"]},
+           "then": {"not": {"anyOf": exclusive("track_ref", "start_tick", "length_ticks", *MIDI_MS)}},
+           "else": {"required": ["track_ref", "name"], "oneOf": midi_timing("start_tick", "length_ticks")}},
+        description="Use area_ref from context=['areas'] to fill one empty media area (name defaults to MIDI). "
+                    "Or supply track_ref, name and project start_tick + length_ticks or start_ms + duration_ms. "
                     "Notes use item-relative times. CC and bends keep item-relative ticks. "
                     "Use positioned scope.render to hear a new item first on a track with free space. "
                     "Requires midi.audition_insert. Only apply_selected can write a trial."),
@@ -550,7 +580,7 @@ PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "
 PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
 CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
-           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point", "deck_moments", "deck_changes"]
+           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point", "deck_moments", "deck_changes", "areas"]
 
 # A temporary visual cue is observable. Keep it out of the read-only project query
 # and the plan/apply workflow. Older hosts keep their original catalog.
@@ -559,17 +589,17 @@ POINT_SEND = ("source_ref", "destination_ref", "source_channels", "destination_c
 POINT_TARGETS = {
     "track": ("track_ref",), "tracks": ("track_refs",), "fx": ("fx_ref",),
     "param": ("fx_ref", "param_ref"), "send": POINT_SEND,
-    "marker": ("marker_ref",), "region": ("region_ref",),
+    "marker": ("marker_ref",), "region": ("region_ref",), "area": ("area_ref",),
 }
 POINT_FIELDS = {
     "track_ref": TRACK, "track_refs": {**REFS, "maxItems": 80}, "fx_ref": FX, "param_ref": PARAM,
     "source_ref": TRACK, "destination_ref": TRACK, "source_channels": DEFS["pair"],
     "destination_channels": DEFS["pair"],
     "marker_ref": {"type": "string", "pattern": "^mk_[a-f0-9]{32}_[a-f0-9]{32}_[es]_[a-f0-9]{16}$"},
-    "region_ref": {"type": "string", "pattern": "^" + REGION_TOKEN + "$"},
+    "region_ref": {"type": "string", "pattern": "^" + REGION_TOKEN + "$"}, "area_ref": AREA,
 }
 POINT_FORM = {
-    "oneOf": exclusive("track_ref", "track_refs", "fx_ref", "source_ref", "marker_ref", "region_ref"),
+    "oneOf": exclusive("track_ref", "track_refs", "fx_ref", "source_ref", "marker_ref", "region_ref", "area_ref"),
     "dependentRequired": {"param_ref": ["fx_ref"], "source_ref": list(POINT_SEND[1:]),
                           **{k: ["source_ref"] for k in POINT_SEND[1:]}},
 }
@@ -579,7 +609,7 @@ OBSERVATION_REF = {"type": "string", "pattern": "^ob_[a-f0-9]{32}$",
                    "description": "Compare this client's observation.ref with now. Net changes only, author unknown."}
 OBSERVE = {
     "anyOf": [{"const": "deck_point"}, fields([], {
-        **{k: v for k, v in POINT_FIELDS.items() if k not in ("marker_ref", "region_ref")},
+        **{k: v for k, v in POINT_FIELDS.items() if k not in ("marker_ref", "region_ref", "area_ref")},
         "item_ref": DEFS["item"]},
         oneOf=exclusive("track_ref", "track_refs", "fx_ref", "item_ref", "source_ref"),
         dependentRequired=POINT_FORM["dependentRequired"])],
@@ -590,8 +620,8 @@ OBSERVE = {
 LISTEN_CUE = fields(["plan_id", "idempotency_key"], {
     "plan_id": PLAN, "idempotency_key": {"type": "string", "pattern": KEY["pattern"]},
     "revision": {"type": "integer", "minimum": 0, "maximum": 2**53 - 2},
-    "round": {**ROUND, "minimum": 0}, "offset_ms": {"type": "integer", "minimum": 0, "maximum": 3999},
-    "end_offset_ms": {"type": "integer", "minimum": 1, "maximum": 4000}, "withdraw": {"const": True}},
+    "round": {**ROUND, "minimum": 0}, "offset_ms": {"type": "integer", "minimum": 0, "maximum": LOCAL_RENDER_MS - 1},
+    "end_offset_ms": {"type": "integer", "minimum": 1, "maximum": LOCAL_RENDER_MS}, "withdraw": {"const": True}},
     oneOf=[{"required": ["round", "offset_ms", "end_offset_ms"], "not": {"required": ["withdraw"]}},
            {"required": ["withdraw", "revision"], "maxProperties": 4, "properties": {"revision": {"minimum": 1}}}],
     description="Silent suggestion on this active comparison. [offset_ms,end_offset_ms) relative to a completed "
@@ -617,7 +647,9 @@ TOOLS = [
          "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {
              "observe": OBSERVE, "since": OBSERVATION_REF,
              "context": {**array({"enum": CONTEXT}, len(CONTEXT)), "uniqueItems": True,
-                         "description": "Fresh snapshot. Check truncated. deck_point gives the user's target and optional reference, "
+                         "description": "Fresh snapshot. areas separates Razor edits from time selection × selected tracks. "
+                                        "Use area_ref for placement, within, listening or pointing. Check state. "
+                                        "Check truncated. deck_point gives the user's target and optional reference, "
                                         "independent of selection. deck_moments lists up to 16 playback gestures, oldest first. "
                                         "deck_changes reads a shared demonstration. Check revision_changed. No authorization."},
              "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 3), "uniqueItems": True,
@@ -764,7 +796,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Use within to limit or replace_within to refill. scope.note_variants branches from completed rounds. "
     "Edit bends by ref or insert. 14 bits do not specify pitch. "
     f"{AUDITION_HELP} Ranges need scope. {TRIAL_COST} {LISTEN_HELP} "
-    "listen or positioned scope.render accepts region_ref, including 'selected'. "
+    "listen or positioned scope.render accepts area_ref or region_ref, including 'selected' for regions. "
     "source on listen, positioned scope.render or project.render. " + SOURCE["description"], {
         **PLAN_FIELDS, "scope": {"type": "object", "additionalProperties": True}, "listen": {"type": "object"},
         "operations": array({"type": "object", "required": ["op"], "additionalProperties": True,

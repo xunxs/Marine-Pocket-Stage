@@ -212,7 +212,8 @@ struct Offline {
             in>>q>>spec;
             unsigned seconds,count,write,ms;
             if(std::sscanf(q.c_str(),"q,%u,%u,%u,%u,%u",&count,&seconds,&write,&start,&ms)!=5 ||
-               ms<20 || ms>4000 || spec.rfind("r,",0)!=0)return false;
+               ms<20 || ms>localRenderMs || count>20 || count*ms>candidateMs || spec.rfind("r,",0)!=0 ||
+               (ms>4000 && (spec.back()!='0' || p.sharesAudio || p.metricsOnly)))return false;
             auto i=spec.find(',',2),j=spec.find(',',i+1),last=spec.rfind(',');
             if(i>=j || j>last || last+2!=spec.size())return false;
             preRoll=0;
@@ -282,6 +283,15 @@ struct Offline {
             std::ofstream(snapshot)<<"<REAPER_PROJECT 0.1 \"7.86/x64\" 0\n>\n";
         }else saveCopy(bound,snapshot.u8string().c_str(),0);
         if(!current() || !fs::is_regular_file(snapshot) || fs::file_size(snapshot)>16*1024*1024)return false;
+        // The same worker prepares snapshot and wet reloads. On a map that
+        // needs the lost decimal digits, do this before loading plug-ins.
+        if(p.evidence.find("_exact")!=std::string::npos){
+            snapshot=root/"clock.rpp";
+            std::ofstream blank(snapshot);
+            blank<<"<REAPER_PROJECT 0.1 \"7.86/x64\" 0\n>\n";
+            blank.close();
+            if(!blank)return false;
+        }
         job=CreateJobObjectW(nullptr,nullptr);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

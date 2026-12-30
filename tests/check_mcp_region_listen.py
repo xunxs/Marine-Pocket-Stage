@@ -52,6 +52,12 @@ def listen(h, **changes):
 
 def test_contract():
     valid = Validator(server.definition("listen"))
+    for duration in (4000, 4001, 16000, 16001):
+        clip = dict(position="master", start_ms=0, duration_ms=duration)
+        assert valid.is_valid(clip) == (duration <= 16000)
+        for recipient in ("mcp_client", "metrics_only", "local"):
+            allowed = 16000 if recipient == "local" else 4000
+            assert valid.is_valid(dict(clip, recipient=recipient)) == (duration <= allowed)
     for extra in [{}, dict(within_ms=[300, 900]), dict(before_ms=50, after_ms=125, recipient="metrics_only")]:
         valid.validate({**TAP, **extra})
     schema = Validator(next(x.inputSchema for x in server.catalog_for(True) if x.name == PREVIEW))
@@ -108,10 +114,14 @@ def test_bounds():
     assert listen(h, region_ref=rows[2]["region_ref"], within_ms=[0, 20])["error"] == "BAD_REGION_WINDOW"
     assert listen(h, region_ref=rows[2]["region_ref"], within_ms=[0, 600])["window"] == fractional
     long = rows[3]["region_ref"]
-    err = listen(h, region_ref=long)
+    for recipient in ("metrics_only", "mcp_client"):
+        err = listen(h, region_ref=long, recipient=recipient)
+        assert err["error"] == "BAD_REGION_WINDOW" and err["details"]["max_duration_ms"] == 4000
+    assert listen(h, region_ref=long)["window"]["duration_ms"] == 5690
     assert err["error"] == "BAD_REGION_WINDOW" and err["details"]["region_usable_ms"] == 5690
     assert listen(h, region_ref=long, within_ms=[1000, 5000])["window"]["start_ms"] == 2730
-    assert listen(h, region_ref=long, within_ms=[1000, 5000], after_ms=1)["error"] == "BAD_REGION_WINDOW"
+    assert listen(h, region_ref=long, within_ms=[1000, 5000], after_ms=1)["window"]["duration_ms"] == 4001
+    assert listen(h, region_ref=long, within_ms=[1000, 5000], after_ms=1, recipient="mcp_client")["error"] == "BAD_REGION_WINDOW"
     g.cues[2].B_UISEL = 0
     assert listen(h)["error"] == "NO_SELECTED_REGION"
     assert listen(h, region_ref=rows[1]["region_ref"])["state"] == "previewed"

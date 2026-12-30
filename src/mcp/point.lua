@@ -37,6 +37,11 @@ local function input(first,last)
     requireThat(n==4 and from:match("^[1-9]%d?%d?$") and to:match("^[1-9]%d?%d?$"),"BAD_QUERY")
     if not track(id) or not track(extra) then return end
     s.from,s.to=tonumber(from),tonumber(to)
+  elseif kind=="area" then
+    requireThat(n==1,"BAD_QUERY")
+    local mode,token,stamp=id:match("^az_"..key.."_([rs])_(%x+)_([a-f0-9]+)$")
+    if not mode or #token~=32 or #stamp~=16 then return end
+    s.mode,s.ids[1],s.areaStamp=mode,token,stamp
   elseif kind=="marker" or kind=="region" then
     requireThat(n==1,"BAD_QUERY")
     local tag=kind=="region" and "rg_" or "mk_"
@@ -76,6 +81,15 @@ local function resolve(target)
       out.name,out.number,out.start_ms=visible(m.label),m.num,m.a*1000
       if region then out.end_ms=m.b*1000 end
     end
+  elseif obj.area then
+    if observing then return unsupported end
+    local area=obj.area
+    local id=table.concat({"az",key,area.mode,obj.tokens[1],area.stamp},"_")
+    local row,t=areaIO.resolve(id)
+    if t~=obj.tr or row.start_seconds~=area.a or row.end_seconds~=area.b then return stale end
+    if not row.editable then return unsupported end
+    describe("track",obj.tr,1)
+    out.area_ref,out.start_ms,out.end_ms=id,row.start_ms,row.end_ms
   elseif kind=="tracks" then
     out.track_refs=array()
     for i,t in ipairs(obj.tracks) do out.track_refs[i]=describe(nil,t,i) end

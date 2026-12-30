@@ -71,6 +71,7 @@
 | param | 机架固定参数或 ENV 最近触参 | `fx_ref` 和 `param_ref` |
 | send | 普通立体声发送或接收 | `source_ref`、`destination_ref`、`source_channels`、`destination_channels`。方向按实际发送填写，声道如 `[1,2]` 到 `[3,4]` |
 | marker、region | MARK 的点或区域行 | 时间线给出的 `marker_ref` 或 `region_ref`。传具体引用，省去猜测同名同号对象 |
+| area | TRACKS → RAZOR → AREAS 中可用的范围行 | [`area_ref`](#框选一段)，可作目标或参考 |
 
 插件的 `fx_slots` 从 1 起逐层列位置，参数 `index` 从 0 起，掌机编号从 1 起。名称、位置和编号只供辨认。硬件输出、主轨、输入和片段 FX、裸文件路径及自定义文本不在此接口内。发出新提示时，用当下唯一符合两端与声道的连接。多条完全相同的映射会被拒绝。提示发出后，原位删掉再建的同映射连接不会接替原提示。
 
@@ -131,6 +132,7 @@
 | `deck_point` | [掌机主动指认](#掌机双向指认)，可附一处参考，独立于当前选中对象。 |
 | `deck_moments` | [播放中指过的瞬间](#播放瞬间)，按手势顺序保留最近 16 次。 |
 | `deck_changes` | [主动分享的示范](#示范与交接)，含限定范围内两次读取的净变化。 |
+| `areas` | [框选一段](#框选一段)，分别看原生剃刀选区和已选轨上的时间选区。 |
 | `time_selection`、`loop_range` | 各自的 `start_seconds`、`end_seconds`。`active` 表示区间长度大于零，不能据此判断循环播放开关。 |
 | `edit_cursor`、`play_cursor` | 各自的 `position_seconds` 和 `position_qn`（四分音符）。播放光标的 `state` 为 `playing`、`paused` 或 `stopped`。停止时只返回状态。录音另看工程的 `recording`。 |
 | `selected_tracks` | `rows` 最多 256 行，每行有 `track_ref` 和 `number`。普通轨从 1 起。主轨为 `"master"` 和 0，仅可用它查询主轨 FX 树。 |
@@ -140,6 +142,40 @@
 两个选择列表都报告 `total` 和 `truncated`。未选中时 `total=0`、`rows=[]`。截断时只返回前述上限内的对象，不能作为完整名单。两项 FX 读取只检查对应的链，在一次请求内共用 512 个节点的预算。宿主未报告对象时返回 `state="none"`，窗口仍开但已失焦为 `unfocused`，无法核实为 `unavailable`。`unsupported` 的 `kind` 区分 `take`、`input` 和 `monitoring`，不提供普通轨 FX 引用。
 
 这些读数反映请求当时的界面。`revision` 未变时，选择、光标和焦点仍可能变化。需要当前状态时重新查询。引用方便核对对象，不会把选中、聚焦或触碰变成写入授权。预览仍需显式指定目标，参数能否写入请查 `marine_fx_list`。
+
+## 框选一段
+
+“在这几条空轨上补鼓，留出中间那一拍。” 可以直接在编排区画框，也能在[掌机借用几段片段的时间](guide.md#在空轨上画框)。READ 下传 `marine_project_get({"context":["areas"]})`，无需打开掌机或先指认。`full:true` 的 `features` 中可查 `project.areas`。
+
+| `context.areas` 的来源 | 怎样看 |
+| --- | --- |
+| `razor` | REAPER 原生剃刀框。每轨每段单列，保留空隙，无需另选轨或拉时间选区。 |
+| `selection` | 时间选区 × 已选轨，每条选中轨共用一段。MASTER 单独标在 `master_selected`，不生成目标行。 |
+
+两组各看 `state`。`ok` 时看 `rows`，每组最多 128 行。`none` 表示没有范围。`limit`、`unsupported`、`unavailable` 时看 `reason`，不能推断为空，也不要拿另一组补齐。两组或[指认](#掌机双向指认)指向不同地方时，按用户说的来源核对。
+
+每行用 `area_ref` 引用，按 `track_ref`、轨号、名称和起止秒数核对。另有工程毫秒、四分音符位置、小节、拍和拍号。普通轨媒体框的 `item_count` 只计该轨与 `[起点, 终点)` 相交的片段，分层时也按全轨时间计。`item_refs` 最多列 4 个，`item_refs_truncated=true` 时可按轨查 `marine_timeline_get` 的 `items` 页。片段数不能说明是否发声。
+
+**能用在哪儿**　只用 `editable=true` 的普通轨整高媒体框。包络、MASTER、文件夹父轨、固定分层、自由排列、局部高度及媒体编辑分组生效或不明的范围只供查看，原因见 `reason`。不自动展开到子轨或同组轨。可用的框也不授予写入或取音权限。
+
+- **空框新建**　每个空框一项 `item.insert_midi`，用 `area_ref` 定轨、起点和长度，省去 `track_ref` 和片段时间。`name` 默认 `MIDI`，`notes` 从片段起点计。分开的框分别写，别把间隔包进去。`item.insert_audio` 也可传 `area_ref` 和工程 `Media` 下的 `file`，从框头放入完整 WAV。过长报 `AREA_TOO_SHORT`，不会裁剪。两类插入都拒绝实际片段重叠。
+- **已有 MIDI 只动中间**　给同轨片段的 `notes` 查询和 `item.edit_notes` 各传 `"within":{"area_ref":"<框引用>"}`。沿用同次读取的片段引用、版本和快照。只补音时用 `edits` 插入，可加 `"allow":["insert"]` 限定权限。[跨界音保留](#限定音符编辑范围)。同一片段每批只改一次，若要分框处理，下一批先重读。
+- **跟钢琴一起听**　把下面 `marine_changes_preview` 示例中的工程和两个空框引用换成实际值。假设鼓轨已接好音源，钢琴也送到主输出。获准后在临时副本试两个框，试听只取第一个框的时间。想单听同一时段的钢琴，可用 `post_fader` 并在 `render` 里另给钢琴的 `track_ref`。
+
+```json
+{
+  "project_ref": "<工程引用>",
+  "operations": [
+    {"op":"item.insert_midi","area_ref":"<框一>","notes":[{"tick":0,"duration":120,"pitch":36,"velocity":90}]},
+    {"op":"item.insert_midi","area_ref":"<框二>","notes":[{"tick":0,"duration":120,"pitch":38,"velocity":72}]}
+  ],
+  "scope": {"render":{"position":"master","area_ref":"<框一>"}}
+}
+```
+
+READ 可检查预览，不能渲染或写入。上例获准后默认只比较，写回要预先获准 `apply_selected` 并明确选定一轮候选。只听现状可单用 [`listen`](#单次试听)。框一的试听时间不限制操作清单，听到钢琴也不授权改钢琴。
+
+**改框后重读**　每个引用都绑定同一来源的整组范围。即使 `revision` 不变，移动另一块、改选轨或调整时间选区也可能使相应来源的旧引用失效。遇 `STALE_AREA`、`AREA_CHANGED` 或 `AREA_UNAVAILABLE`，重新查 `areas`，核对来源、轨道、边界和内容后再预览。若已提交，先按原键查结果。`AREA_TRACK_MISMATCH` 要核对目标片段与框是否同轨，`AREA_NOT_EDITABLE` 要检查 `reason`。
 
 ## 统一提交，按需了解
 
@@ -164,8 +200,8 @@
 | 想知道什么 | 请求方式 |
 | --- | --- |
 | 轨上原始媒体的电平 | `marine_audio_measure` 仅接受 `pre_fx` |
-| 某轨或总线的 FX 输出 | [单次试听](#单次试听)用 `listen.position="post_fx"`，多轮比较用 `scope.render.position="post_fx"`。都要给出 `track_ref`，取整条轨道 FX 链之后、推子之前的信号 |
-| 某轨推子改动后的声音 | `post_fader` 和 `track_ref` |
+| 某轨或总线的 FX 输出 | [单次试听](#单次试听)用 `listen.position="post_fx"`，多轮比较用 `scope.render.position="post_fx"`。用 `track_ref` 指定轨道，或默认取 `area_ref` 所在轨。取整条 FX 链之后、推子之前的信号 |
+| 某轨推子改动后的声音 | `post_fader`，选轨同上 |
 | 整体混音与母带处理 | `master`，省略 `track_ref`。Master FX 不开放写入 |
 
 `track.set_gain` 指定 `track_ref`，再从以下三个字段中选一个。以初始推子 −4 dB 为例。
@@ -215,8 +251,13 @@
 ```
 
 - `"selected"` 要求恰好一个已选区域，点标记不计。没有或多选分别报 `NO_SELECTED_REGION`、`AMBIGUOUS_REGION`。可直接用列表里的具体 `region_ref`。从选中列表取的引用要求该区域仍在选中集合内，普通列表的引用与之后的选择无关。预览固定身份、编号、名称和起止时间。遇到 `REGION_SELECTION_CHANGED`、`STALE_REGION` 或 `REGION_CHANGED` 时核对意图再预览，旧计划不会改听另一区域。
-- `listen` 和带 `position` 的 `scope.render` 共用定位方式。区域引用与绝对的 `start_ms`、`duration_ms` 二选一。长区域可加 `"within_ms":[0,2000]` 只听开头两秒。两个偏移均从实际区域起点计，左闭右开，必须在区域内。起点向上、终点向下取整至毫秒，再加 `before_ms`、`after_ms`。这两段会听到相邻的真实音频，选发送时也会一并发送。另设的 `pre_roll_ms` 只在本机预热。
-- 最终试听窗口须从工程零点或之后开始，总长 20–4000 ms。超限报 `BAD_REGION_WINDOW`，查看 `details` 后自行选择范围。用 `region` 核对原始区域，用 `window` 核对实际取音。写在 `listen` 或 `scope.render` 里的区域只界定试听。要[限制音符改动](#限定音符编辑范围)，另在操作的 `within` 里指定。
+- `listen` 和带 `position` 的 `scope.render` 可用 `region_ref`、[`area_ref`](#框选一段) 或绝对的 `start_ms` 加 `duration_ms`，三选一。用 `region` 或 `area` 核对原范围，用 `window` 核对实际取音。试听只界定听到的声音。要[限制音符改动](#限定音符编辑范围)，另在操作的 `within` 里指定。
+
+### 试听时长和轮次
+
+- 带 `position` 且在本机听（默认 `recipient="local"`）时，每段 20–16000 ms。比较最多 20 轮，最终窗口毫秒数 × `max_rounds` 不超过 80000。原版不占候选轮数。例如 120 BPM、4/4 下四小节长 8 秒，可连续听完，最多试 10 轮。
+- 发送 WAV（`mcp_client`）、单次只测指标（`listen.recipient="metrics_only"`）或不带 `position` 的 `scope.render` 仍限 20–4000 ms。未指定 `position` 时用绝对起点和时长。
+- 长框或区域可用 `within_ms` 分段听。例如 8 秒的范围可分成 `[0,4000]` 和 `[4000,8000]`。两个偏移都从实际起点计，左闭右开，必须落在原范围内。起点向上、终点向下取整至毫秒，再加 `before_ms`、`after_ms`。前后文计入时长，发送 WAV 时也包含它们。`pre_roll_ms` 只在本机预热。最终窗口不能早于工程零点。遇 `BAD_AREA_WINDOW` 或 `BAD_REGION_WINDOW`，查看 `details` 后调整范围。
 
 ### 单次试听
 
@@ -229,7 +270,7 @@
 }
 ```
 
-- `master` 取主控。单轨或总线可选 `post_fx`（整条 FX 链后、推子前）或 `post_fader`（推子后），同时给出 `track_ref`。乐器后面还有效果器时，`post_fx` 包含这些处理。时长 20 至 4000 ms。
+- `master` 取主控，省略 `track_ref`。单轨或总线可选 `post_fx`（整条 FX 链后、推子前）或 `post_fader`（推子后）。用 `area_ref` 时默认取框所在轨，也可另给 `track_ref` 跨轨听。其他定位方式取单轨时必须指定 `track_ref`。乐器后面还有效果器时，`post_fx` 包含这些处理。
 - 从音符中途起渲可能重新触发乐器。若音符在 500 ms 开始，可用 `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` 从 470 ms 起渲，只取 510 至 574 ms。按音符起点和前段声音对效果器的影响选择预热时长。默认 0，最多为 4000 和 `start_ms` 中较小的值。预热不计入指标和交付。
 - 在 ASK 或 AUTO 下，照常用 `marine_changes_apply` 提交计划 ID 和本次唯一的请求键。`confirmation` 反映预览时的设置，实际以提交时的宿主权限为准。已弹出的确认窗不会因切到 AUTO 自动获批。临时 B 始终要在本机确认。若审批或渲染仍在进行，按 `next_step` 继续。丢答先查原键状态。READ 只能预览。
 
@@ -689,11 +730,12 @@ asyncio.run(main())
 
 ### 限定音符编辑范围
 
-`midi.note_window` 支持分别指定读、写范围。两处 `within` 都可用工程绝对毫秒（`start_ms`、`end_ms`）、源 PPQ（`start_ppq`、`end_ppq`）或 `region_ref`，三选一，范围左闭右开。`region_ref="selected"` 固定唯一选中的区域。要沿用读到的区域，可传回 `note_window.region_ref`，换选或改动区域后先核对。
+`midi.note_window` 支持分别指定读、写范围。两处 `within` 都可用工程绝对毫秒（`start_ms`、`end_ms`）、源 PPQ（`start_ppq`、`end_ppq`）、`region_ref` 或[同轨框 `area_ref`](#框选一段)，四选一，范围左闭右开。`region_ref="selected"` 固定唯一选中的区域。要沿用读到的区域，可传回 `note_window.region_ref`，换选或改动区域后先核对。
 
 - **读前后文**　给 `marine_timeline_get` 的 `notes` 或 `selected_notes` 加 `within`。可在其中加 `before_ms`、`after_ms` 扩展阅读范围。按相交取音符，附时间、快照和可用引用。不能同时传顶层 PPQ 筛选或 `note_refs=false`。每颗音的 `within` 相对未扩展的窗口标为 `before`、`inside`、`crossing` 或 `after`，`fully_in_item` 标明是否完整落在片段内。
 - **限定改动**　另给 `item.edit_notes` 加 `within`。原音和改后音都须完整落在窗口与可见片段内。跨界音可读、保留，不自动裁剪。用同一快照的 `keep_note_refs` 锁定要保留的音。`allow` 可列 `onset`、`duration`、`pitch`、`velocity`、`channel`、`muted`、`selected`、`insert`、`remove`，省略时允许全部。普通 `edits` 也能只设保留音或允许项，省略时间范围。同时允许插入和移除，就能删掉未保护的音再换成新音。
-- **听一段**　`scope.render` 独立决定试听范围与取音位置。读写可以覆盖较长的区域，试听仍限 20–4000 ms。听到的前后文不会扩大改动权限。
+- **从框头补音**　指定时间窗后，`edits` 里的新音或 `replace_within` 的新音可用 `offset_tick` 加 `duration`（每四分音符 960 tick），或 `offset_ms` 加 `duration_ms`，从 `within` 的起点算。例如 `{"insert":true,"offset_ms":250,"duration_ms":80,"pitch":36,"velocity":90}` 在框头后 250 ms 添一颗音。重定位已有音仍用片段或源坐标。
+- **听一段**　`scope.render` 独立决定试听范围与取音位置。读写可以覆盖比[试听窗口](#试听时长和轮次)更长的区域。听到的前后文不会扩大改动权限。
 
 有 `midi.replace_within` 时，在同一项 `item.edit_notes` 中保留片段引用、版本、快照和带时间的 `within`，用 `replace_within` 替代 `edits`。新音符逐颗给出 `pitch`、`velocity` 和一对时间字段，省略 `insert`。可向空窗补音。**`"replace_within":[]` 会清除所有通道中完整落在窗口与片段内的未保护音符**，不受读取页、通道筛选或音符选中状态限制。跨界音、指定保留音、CC 和弯音保留。遇到配对歧义会拒绝。移除与插入都计入批内音符上限。
 
@@ -863,7 +905,7 @@ result = await a.select(chosen_round)
 
 ## 用毫秒新建或整段替换
 
-`item.insert_midi` 可用工程绝对 `start_ms` 和 `duration_ms` 定位新片段，或沿用 `start_tick` 和 `length_ticks`。新建和 `item.replace_midi` 的每颗音可以单独选用 `tick` 与 `duration`，或用片段起点起算的 `start_ms` 与 `duration_ms`。毫秒可以带小数，两个端点分别经工程速度映射换算，不需要假定每拍的秒数。音符的两种单位不能在同一颗上混填。重叠的同通道同音高目标会被拒绝。
+`item.insert_midi` 可用工程绝对 `start_ms` 和 `duration_ms` 定位新片段，或沿用 `start_tick` 和 `length_ticks`。也可用 [`area_ref`](#框选一段) 直接定位整段。新建和 `item.replace_midi` 的每颗音可以单独选用 `tick` 与 `duration`，或用片段起点起算的 `start_ms` 与 `duration_ms`。毫秒可以带小数，两个端点分别经工程速度映射换算，不需要假定每拍的秒数。音符的两种单位不能在同一颗上混填。重叠的同通道同音高目标会被拒绝。
 
 例如要把一个片段的全部音符换成以下两颗，给同一计划附上有明确取音位置的 `scope.render` 就能先听。保留控制器、弯音等非音符事件。新表中的音符默认通道 1、未选中、不静音。原有谱面含歧义音时，需由调用者明确决定新的完整内容。试听不会自动裁掉任何尾音。
 

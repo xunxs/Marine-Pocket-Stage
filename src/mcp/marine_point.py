@@ -3,6 +3,7 @@
 import math
 import re
 
+from marine_areas import area_track
 from marine_schema import POINT_FIELDS, POINT_TARGETS, PROJECT
 
 _MAX_SAFE = 2**53 - 1
@@ -40,7 +41,7 @@ def target_command(kind, fields, project=None):
     for ref in out:
         if ref.startswith("t_") and ref[2:14] != prefix:
             return None
-        if ref.startswith(("mk_", "rg_")) and (not project or ref[3:35] != project[2:]):
+        if ref.startswith(("mk_", "rg_", "az_")) and (not project or ref[3:35] != project[2:]):
             return None
     if kind == "send" and out[0].lower() == out[1].lower():
         return None
@@ -55,6 +56,8 @@ def _identity(kind, row):
     if kind in ("fx", "param"):
         index = int(row["param_ref"][1:].split("_")[0]) if kind == "param" else None
         return kind, row["fx_ref"].lower(), index
+    if kind == "area":
+        return kind, row["area_ref"]
     if kind in ("marker", "region"):
         return kind, row[kind + "_ref"].rsplit("_", 2)[0]
     return (kind, row["source_ref"].lower(), row["destination_ref"].lower(),
@@ -77,7 +80,7 @@ def _valid_object(row, project):
     if not isinstance(kind, str) or not target_command(kind, row, project):
         return False
     keys = {"kind", "state", *POINT_TARGETS[kind]}
-    roles = ("source", "destination") if kind == "send" else ("track",) if kind in ("track", "fx", "param") else ()
+    roles = ("source", "destination") if kind == "send" else ("track",) if kind in ("track", "fx", "param", "area") else ()
     for role in roles:
         keys.update((role + "_number", role + "_name"))
         n = row.get(role + "_number", 1)
@@ -106,6 +109,12 @@ def _valid_object(row, project):
             if (type(row.get("index")) is not int or row["index"] != int(row["param_ref"][1:].split("_")[0])
                     or not isinstance(row.get("param_name", ""), str)):
                 return False
+    if kind == "area":
+        keys.update(("track_ref", "start_ms", "end_ms"))
+        if (row.get("track_ref") != area_track(row["area_ref"], project)
+                or not _finite(row.get("start_ms")) or not _finite(row.get("end_ms"))
+                or row["start_ms"] >= row["end_ms"]):
+            return False
     if kind in ("marker", "region"):
         keys.update(("name", "number", "start_ms"))
         if kind == "region":

@@ -93,7 +93,7 @@ do
       rows[#rows+1]="#只比对指定目标的起点与终点，双指认不含参考对象"
       local function offer(text,payload,incoming)
         local obj=contents(payload)
-        if not obj or obj.mark then return end
+        if not obj or obj.mark or obj.area then return end
         local title=summary(obj)
         option("从"..text.."开始示范  ·  "..title,function()
           if incoming and call("get")~=incoming or not incoming and self.sent~=payload then return fail("stale") end

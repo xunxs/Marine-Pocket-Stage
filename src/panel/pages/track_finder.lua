@@ -350,11 +350,13 @@ local function draw(self,state,c)
   if not c:begin(count,controls) then return end
   if state.pick and (state.pick<=c.at or state.pick>c.finish+1) then state.pick=nil end
   if c.wide then
-    local bw=min(94,floor(c.room*.46))
+    local room=c.room-57
+    local bw=min(94,floor(room*.46))
     local key=c:chip("ALL",state.trackMode,bw,"FILTER TRACKS")
     if key then self:trackFilter(false,key==2);return end
-    key=c:chip("FOLDER",state.folderName,min(171,c.room-bw-4),"FILTER FOLDER")
+    key=c:chip("FOLDER",state.folderName,min(171,room-bw-4),"FILTER FOLDER")
     if key then self:trackFilter(true,key==2);return end
+    if focus.areaKey(self,c.cx,286,53,19) then return end
   end
   local guard=self:trackPressGuard(state,c)
   if count==0 then return c:empty(matches and "NO MATCHES" or "NO TRACKS") end

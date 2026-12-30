@@ -17,7 +17,9 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 ## 这一拍，想怎么改？
 
-**只动中间那颗。** 在 REAPER 里选中区域，告诉连接到 MARINE 的 AI “首尾别动，中间这颗轻一点，连前后一起听”。你可以[指定保留音和允许改的属性](docs/mcp-primitives.md#限定音符编辑范围)，让它[从喜欢的一版接着试](docs/mcp-primitives.md#从任一版继续改音符)。在 Windows 上这样[试听音符修改](docs/mcp-primitives.md#先试听音符编辑)默认只比较。事先允许写入、再明确选定候选，工程才会改变。
+**这里补鼓，中间留空。** 空轨上也能画框。Windows 默认在编排区按住 Alt 拖右键，按住 Shift＋Alt 再拖右键追加。也可以在掌机 [TRACKS → RAZOR](docs/guide.md#在空轨上画框) 借用几段钢琴的起止，给多条鼓轨画框。连上 Windows MCP 就能说“只补这几个框，跟钢琴一起听，钢琴别动”。[怎么看框和试听](docs/mcp-primitives.md#框选一段)
+
+**只动中间那颗。** 框住已有 MIDI 的中间一段，说“首尾别动，中间这颗轻一点，连前后一起听”。你可以[指定保留音和允许改的属性](docs/mcp-primitives.md#限定音符编辑范围)，让它[从喜欢的一版接着试](docs/mcp-primitives.md#从任一版继续改音符)。在 Windows 上这样[试听音符修改](docs/mcp-primitives.md#先试听音符编辑)默认只比较。事先允许写入、再明确选定候选，工程才会改变。
 
 **这一小段，你听。** AI 可以[在掌机上指一段声音](docs/mcp-primitives.md#指给对方听)。停下走带，点 **MCP → 只听这段** 或 **反馈这段**。你也可以[在时间线上做标记](docs/mcp-primitives.md#时间线批注和区域试听)，或者[亲手调给它看](docs/mcp-primitives.md#示范与交接)。反馈不会自动播放、写入或分享音频。
 

@@ -1098,6 +1098,7 @@ local function closeDeck(stop)
   if canvas.present and canvas.api.ReleaseRow then canvas.api.ReleaseRow() end
   was_down,was_rdown,drag_mode=false,false,nil
   work.cargo,work.scrollGrab,work.sampleSplit,work.mixCapture=nil,nil,nil,nil
+  work.areaPress=nil
   fit.drag,work.pending,work.down,work.left,work.right=nil,nil,false,false,false
   if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","deckHidden","1",false) end
   GFX.quit()
@@ -2623,6 +2624,7 @@ local function loop()
   -- Optional signal history records while playing even when the finder is closed.
   work:trackHistoryTick(now)
   local ch, chcp = GFX.getchar()
+  if work.areaPress then work:areaTick(ch) end
   -- Esc or sync can end a send before this frame reaches the hovered control.
   -- Consume only the wheel that arrived during the drag.
   if work.routingDrag and (GFX.mouse_wheel or 0)~=0 then GFX.mouse_wheel=0 end
@@ -2688,6 +2690,7 @@ local function loop()
   elseif ch==27 and work.compare then work:cancelMix();ch=0
   elseif ch==27 and (work.preview or work.dragBpm) then work:clearTempo();ch=0
   elseif ch==27 and work:leaveLibrary() then ch=0
+  elseif ch==27 and work:leaveAreas() then ch=0
   elseif ch==27 and fit.focused then fit:setFocus(false);ch=0
   elseif ch==27 then
     closeDeck((GFX.mouse_cap & 8)~=0)

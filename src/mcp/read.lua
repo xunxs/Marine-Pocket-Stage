@@ -36,9 +36,10 @@ local function encode(x,exact)
     return "["..table.concat(parts,",").."]"
   end
   for k,v in pairs(x) do
-    local text=encode(v,exact==true or k=="observation" or k=="deck_changes" or k=="note_window")
+    local text=encode(v,exact==true or k=="observation" or k=="deck_changes" or k=="note_window"
+      or k=="area" or k=="areas")
     if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms
-        or x.revision_changed~=nil
+        or x.revision_changed~=nil or x.area_ref
         or k=="value_normalized")
       and type(v)=="number" and tonumber(text)~=v then
       text=string.format("%.17g",v)
@@ -156,6 +157,7 @@ local function read()
     return row
   end
 --@@MARKERS@@
+--@@AREAS@@
 --@@AUDIO@@
   -- Only the host can supply a root. Older extensions reject this query.
   local function sampleRoot()
@@ -224,7 +226,10 @@ local function read()
     end
     if type(rawget(r,"MarineRead_TrialAdjust"))=="function" then result.features[#result.features+1]="audio.local_trials" end
     result.features[#result.features+1]="changes.recheck"
-    if a[6]=="context" then result.features[#result.features+1]="project.context" end
+    if a[6]=="context" then
+      result.features[#result.features+1]="project.context"
+      result.features[#result.features+1]="project.areas"
+    end
     if type(deckBridge)=="function" then result.features[#result.features+1]="deck.point" end
     if deckPair then
       result.features[#result.features+1]="deck.pair"
@@ -480,6 +485,17 @@ local function reply()
     end
   end
   local body=encode(data)
+  -- An observation and a shared demonstration can already take most of a
+  -- frame. Never return a partial selection. Leave space for auto_approve.
+  if data.context and data.context.areas and #body+32>replyLimit then
+    for key,source in pairs(data.context.areas) do
+      if source.state=="ok" then
+        data.context.areas[key]={state="limit",reason="reply_bytes",total=source.total,rows=array()}
+      end
+    end
+    body=encode(data)
+    if #body+32>replyLimit then return encode({error="RESULT_TOO_LARGE"}) end
+  end
   if data.journal_operations and #body+135>replyLimit then
     data.journal_operations=nil
     body=encode(data)

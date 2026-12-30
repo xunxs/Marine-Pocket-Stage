@@ -38,6 +38,7 @@ if proposing then
 end
 -- Only explicit source choices carry a suffix. Older Actions reject them.
 local choice,monitor
+areaGuard.plan(first)
 if a[first] and (a[first]:find("^q,") or a[first]:find("^y,render,") or a[first]:find("^y,stems,")) then
   choice=a[first]:match(",([pb])$")
   if choice then a[first]=a[first]:sub(1,-3) end
@@ -51,7 +52,9 @@ if a[first] and a[first]:sub(1,2)=="q," then
   scope={max_rounds=rounds,duration_seconds=seconds,ranges=array(),
          delivery=write=="1" and "apply_selected" or "compare_only"}
   if length~="0" then
-    scope.render=window(start,length)
+    local private=a[first+1] and a[first+1]:match("^r,.*,0$")
+    scope.render=window(start,length,private and localRenderMs)
+    requireThat(scope.render.duration_ms*rounds<=80000,"LOCAL_AUDITION_BUDGET")
     if a[first+1] and a[first+1]:sub(1,2)=="r," then
       first=first+1
       local pos,id,share=a[first]:match("^r,([%a_]+),([%w_%-]+),([01m])$")
@@ -78,10 +81,11 @@ if a[first] and a[first]:sub(1,2)=="q," then
   requireThat(not (choice or range) or native,"BAD_SCOPE")
   if range then
     -- Never let a later phase resolve the word "selected" to another object.
-    requireThat(range:match("^rg_"),"BAD_SCOPE")
-    local region,at,ms=regionWindow(range)
-    requireThat(at==native.start_ms and ms==native.duration_ms,"REGION_CHANGED")
-    result.region=region
+    requireThat(range:match("^rg_") or range:match("^az_"),"BAD_SCOPE")
+    local region,at,ms=regionWindow(range,native.recipient=="local" and localRenderMs)
+    requireThat(at==native.start_ms and ms==native.duration_ms,region.area_ref and "AREA_CHANGED" or "REGION_CHANGED")
+    if region.area_ref then result.area,areaGuard.render=region,range
+    else result.region=region end
   end
   if scope.render and not native then reader.audioSource(proj,nil,false) end
   first=first+1
@@ -567,6 +571,7 @@ local function inspectRender(native)
   end
 end
 if result.region then depend(result.region.region_ref) end
+if result.area then depend(areaGuard.render) end
 if native then inspectRender(native) end
 if native and eventBatch then depend(renderTempo()) end
 local function add(kind,item,detail,step)
@@ -681,6 +686,7 @@ if renderCopy and renderCopy.recheck then
   end
   renderCopy.recheck(depend,number,fold)
   check(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
+  areaGuard.verify()
   return table.concat(dependencies)
 end
 -- Each slot belongs to the immutable plan. A proposal supplies only numbers.
@@ -1564,6 +1570,11 @@ if scope then
       notes[2]=notes[2]..string.format("区域 %d%s，包含前 %d ms、后 %d ms 的实际音频。",region.number,
         region.within_ms and " 片段" or "",region.before_ms,region.after_ms)
       if scope.delivery=="apply_selected" then notes[2]=notes[2].."区域仅限试听，写入对象见改动清单。" end
+    elseif result.area then
+      local area=result.area
+      notes[2]=notes[2]..string.format("试听时段来自第 %d 轨框选%s，包含前 %d ms、后 %d ms 的实际音频。",
+        area.number,area.within_ms and "的一部分" or "",area.before_ms,area.after_ms)
+      if scope.delivery=="apply_selected" then notes[2]=notes[2].."此处仅指定试听时间，写入对象见改动清单。" end
     end
     if native.pre_roll_ms then
       notes[2]=notes[2]..string.format("本机提前渲染 %d ms 预热，预热段不计入指标、不试听、不发送。",native.pre_roll_ms)
@@ -1579,6 +1590,7 @@ if scope then
 elseif #steps==0 and not (checking and (#satisfiedRoutes>0 or #satisfiedGains>0 or #satisfiedFx>0
     or #satisfiedEnvelopes>0 or #audioEdit.satisfied>0)) then
   checkSelection()
+  areaGuard.verify()
   result.state="already_satisfied";return result
 end
 -- Length-prefixed facts, not a whole-project revision. Keep this private.
@@ -1628,7 +1640,20 @@ if native then
     -- Only a bounded audition may carry a serialization clock in its private
     -- proof. Ordinary file exports and project saves keep the raw guard.
     local previous=scope and (expected and expected:match("^[^_]+_([^_]+)") or "")
-    local tag=renderStamp(false,previous,renderCurrent)
+    local precise=noteImage and {} or nil
+    local tag=renderStamp(false,previous,renderCurrent,precise)
+    -- A time selection can also lose digits on save. Do not round its
+    -- identity or retarget to whatever is selected in the worker.
+    for id,entry in pairs(areaGuard.rows or {}) do
+      if id:match("^az_%x+_s_") then
+        local l,h=entry.row.start_seconds,entry.row.end_seconds
+        if l~=tonumber(string.format("%.14f",l)) or h~=tonumber(string.format("%.14f",h)) then
+          tag=tag..string.format("_times%.17g,%.17g",l,h)
+        end
+        break
+      end
+    end
+    if precise and #precise>0 then tag=tag.."_exact"..table.concat(precise) end
     renderCurrent()
     if exporting then tag=string.format("%016x",fold(fold(5381,tag),exporting)) end
     local now=reader.audioSource(proj,choice,true)
@@ -1658,11 +1683,12 @@ if checking and evidence~=expected then return reject("PLAN_CHANGED") end
 if result.region then markerIO.resolve(result.region.region_ref) end
 if variants then
   local page=variants.page and variants.read()
+  areaGuard.verify()
   variants.recheck()
   renderCurrent()
   checkSelection()
   if page then return page end
-end
+else areaGuard.verify() end
 if initial then return {state="proposal_checked",writes_performed=0} end
 if op=="commit" and steps[1] and steps[1].kind=="file" then
   result.state="file_ready"
@@ -1701,6 +1727,7 @@ if op=="begin" or (op=="trial" and not renderCopy) then
       lines[i]=string.format("%s %.17g %.17g %s",slot.unit,slot.min,slot.max,label)
     end
     r.MarineRead_TrialAdjust("ranges "..table.concat(lines,"\n"))
+    areaGuard.verify()
   end
   result.state=op=="begin" and "authorized" or "candidate"
   return result

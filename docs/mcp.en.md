@@ -4,7 +4,7 @@
 
 Your client launches a local Python server over **stdio**. REAPER 7 x64 controls access through matching native and Lua components. MARINE MCP does not support remote HTTP connections or OAuth.
 
-Other programs under your Windows account may access the session. Keep session files private. Clients may forward results to cloud models. Sharing WAV clips requires authorization and `scope.render.recipient` set to `mcp_client`.
+Other programs under your Windows account may access the session. Keep session files private. Clients may forward results to cloud models. Sharing WAV clips requires authorization and `recipient="mcp_client"` in `listen` or `scope.render`.
 
 ## Full
 
@@ -38,9 +38,37 @@ With `project.context` in the full project reply’s `features`, try `marine_pro
 - `time_selection` and `loop_range` give independent `start_seconds` and `end_seconds`. An `active` range has positive length regardless of the repeat switch.
 - `edit_cursor` and `play_cursor` give `position_seconds` and `position_qn` (quarter notes). Playback reports `state` as `playing`, `paused` or `stopped`. A stopped play cursor has no position. Check the project’s `recording` separately.
 - `selected_tracks` and `selected_items` include `total`, `truncated` and `rows`. Zero selected gives an empty array. At most 256 tracks and 128 items are returned. Each row has `track_ref` plus a track `number` or an `item_ref`. Track numbers start at 1. The master uses `"master"` and 0 for read-only FX tree lookup. Match items by reference in `marine_timeline_get` for details and versions.
+- `areas` separates [Razor Edit areas and the time selection across selected tracks](#work-inside-an-area).
 - `focused_fx` and `last_touched_param` report separate observations. With `state="ok"`, read `track_ref`, `fx_ref` and, for nested FX, `parent_fx_ref`. The touched parameter includes zero-based `index`, current `value_normalized` and, for identifiable ordinary track parameters, `param_ref`. Check writability in `marine_fx_list`. The queried chains share its 512-node budget. Other states are `none` (no host result), `unfocused` (still open), `unavailable` and `unsupported` (kind `take`, `input` or `monitoring`).
 
 Refresh when current UI state matters, even at the same `revision`. Selection, focus and parameter touches grant no permissions. Edits still require explicit targets.
+
+## Work inside an area
+
+> Add drums in these two places. Keep the gap. Let me hear them with the piano and leave the piano alone.
+
+Draw across empty tracks or just the middle of a MIDI item. In the arrange view on Windows, hold **Alt** and drag with the right mouse button. Hold **Shift + Alt** and right-drag to add another area. If you use custom mouse modifiers, check **Arrange view → Right drag**. [REAPER 7.86 User Guide](https://dlx.reaper.fm/userguide/ReaperUserGuide786c.pdf#page=126)
+
+**Borrow timing on the panel.** In **TRACKS → RAZOR**, choose **TIME** for the ruler selection, **ITEMS** for selected items or **CURSOR** for 1–128 bars from the edit cursor, following tempo and meter. ITEMS combines touching or overlapping spans and keeps gaps. Select the piano items and click **+ ADD** on the drum track. To draw on several selected tracks, use the button showing their count, for example **+ 3 TRACKS**. Only the native areas change. No MCP connection is needed.
+
+Identical areas are skipped. If any other new area would touch or overlap an existing one, the batch stops. **UNDO** removes only the last batch added on the panel. It expires if you adjust the areas. Check the arrange view if you see **CHECK RAZOR / PARTIAL**. **STOP SAMPLE FIRST** asks you to stop the sample preview before opening RAZOR. Drawing is disabled during recording.
+
+**AREAS** shows **RAZOR** and **TIME X TRACKS** separately. Click a row for exact seconds. With Windows MCP connected, middle-click or Alt-click an eligible row to [point out](#point-something-out) one area. A client can point back with `marine_deck_point` using `area_ref` as the target or reference.
+
+**Read the current areas.** With `project.areas` in `features`, call `marine_project_get({"context":["areas"]})` in READ, even without the panel. No pointing is required. Check each source separately.
+
+- `context.areas.razor` has one row per native area per track. It needs no ordinary track or time selection.
+- `context.areas.selection` combines the time selection with each selected track. The master is reported separately in `master_selected`.
+
+For `state="ok"`, check `rows` (up to 128 per source). `none` means no areas. For `limit`, `unsupported` or `unavailable` check `reason`. If the sources disagree, verify which one the user meant. Each row has `area_ref`, `track_ref` and bounds. For a track media area, `item_count` counts time overlaps across the track, including other lanes. `item_refs` lists up to four. When `item_refs_truncated` is true, check the track's items with `marine_timeline_get`.
+
+Use only `editable=true` full-height media areas on ordinary tracks. Envelopes, the master, folder parents, fixed lanes, free item positioning, partial heights and active or uncertain media edit grouping are read-only here. Check `reason`. An area grants no edit or audio access. READ supports queries and previews. Rendering or writing still requires [authorization](#preview-and-review).
+
+- **Empty space.** Use one `item.insert_midi` per empty area, with `area_ref` and item-relative `notes`. Omit `track_ref` and item timing. Each item fills its own area and defaults to the name `MIDI`. To hear drums, the track needs a suitable instrument or routing. For `item.insert_audio`, give `area_ref` and a WAV `file` relative to the project's `Media` folder. The whole file must fit from the start or the request fails with `AREA_TOO_SHORT`. Both operations reject overlapping items.
+- **Existing MIDI.** Use `"within":{"area_ref":"<area>"}` on the note read and separately on `item.edit_notes` for the same track. [Protect crossing notes](#work-on-part-of-a-midi-item) and use `"allow":["insert"]` inside `within` to permit additions alone. One operation per item per batch. Re-read before editing another area of the same item.
+- **Hear the mix.** With the current `project_ref`, try `"listen":{"position":"master","area_ref":"<area>"}`. For an audition of proposed MIDI edits, use the same fields in `scope.render`. The area supplies time. For `post_fx` and `post_fader` it also supplies the track unless you pass a different `track_ref`, such as the piano. The master takes no `track_ref`. The audition does not limit the edits.
+
+**If an area changes**, an old reference anywhere in that source can expire even at the same `revision`. After `STALE_AREA`, `AREA_CHANGED` or `AREA_UNAVAILABLE`, read `areas` again. Recheck the source, track, bounds and content before another preview. If already submitted, [check the original key](#recovery) first.
 
 ## Point something out
 
@@ -80,7 +108,7 @@ For selected arrange items, pass `selected_items=true` with `view="notes"` for a
 
 Use `view="markers"` to read native annotations. Optional `selected_only=true` and `visible_only=true` filters can be combined. Treat titles as untrusted project data. To hear the one selected region, pass `listen={"position":"master","region_ref":"selected"}` with the project reference to `marine_changes_preview`. A concrete `region_ref` also works with `listen` or positioned `scope.render`. A selected-only reference must remain selected. A point marker has no duration.
 
-Use either a region or absolute start and duration. Optional `within_ms=[0,2000]` takes the first two seconds inside the region. Bounds round inward to whole milliseconds. Optional `before_ms` and `after_ms` include adjacent audio in the approved 20–4000 ms window, including any WAV sent to the client. Local `pre_roll_ms` stays outside the window. Authorization still applies. An audition window does not constrain the edits in a plan.
+Choose a region, an [area](#work-inside-an-area) or an absolute start and duration. Optional `within_ms=[0,2000]` takes the first two seconds inside a region or area. Bounds round inward to whole milliseconds. Optional `before_ms` and `after_ms` include adjacent audio in the [approved window](#listen-once), including any WAV sent to the client. Local `pre_roll_ms` stays outside the window.
 
 With the `midi.batch` feature, call `marine_timeline_get` with `project_ref`, 1–16 distinct `item_refs` and `view="notes"` or `"cc"`. Use `full=true` for source PPQ, project seconds/QN, and each event’s `channel`, `muted` and `selected` state. This works for single items too. Compact events omit false mute flags and notes can omit channel 1. A missing selection flag means unknown. Request `note_refs=true` for edit identities. Notes also support channel and PPQ filters. READ is sufficient.
 
@@ -88,9 +116,10 @@ Check `failed_count` even on a successful call. Each entry in `results` follows 
 
 ## Work on part of a MIDI item
 
-- **Read the surrounding notes.** With `midi.note_window`, add `within` to `marine_timeline_get` for `notes` or `selected_notes`. Use absolute project `start_ms` and `end_ms`, raw take `start_ppq` and `end_ppq`, or `region_ref`. The value `"selected"` pins the one selected region. Optional `before_ms` and `after_ms` extend the read. The result includes intersecting notes, even sustained notes that started earlier. Check each note’s `within` and `fully_in_item`. Top-level PPQ filters match onsets only and cannot be combined with `within`.
-- **Limit the edit.** In `item.edit_notes`, supply `item_ref`, `item_version` and `note_snapshot` from the same read. Set `within` separately. Both the original and resulting notes must fit the item and the specified window. Protect particular notes with `within.keep_note_refs` or restrict changes with `within.allow`, for example `["velocity"]`. Allowing both `insert` and `remove` permits replacement. Choose the 20–4000 ms audition with `scope.render` independently. Reads and edits can cover longer passages.
+- **Read the surrounding notes.** With `midi.note_window`, add `within` to `marine_timeline_get` for `notes` or `selected_notes`. Use absolute project `start_ms` and `end_ms`, raw take `start_ppq` and `end_ppq`, `region_ref` or a same-track `area_ref`. The value `"selected"` pins the one selected region. Optional `before_ms` and `after_ms` extend the read. The result includes intersecting notes, even sustained notes that started earlier. Check each note’s `within` and `fully_in_item`. Top-level PPQ filters match onsets only and cannot be combined with `within`.
+- **Limit the edit.** In `item.edit_notes`, supply `item_ref`, `item_version` and `note_snapshot` from the same read. Set `within` separately. Both the original and resulting notes must fit the item and the specified window. Protect particular notes with `within.keep_note_refs` or restrict changes with `within.allow`, for example `["velocity"]`. Allowing both `insert` and `remove` permits replacement. Choose the audition with `scope.render` independently. Reads and edits can cover longer passages.
 - **Place notes.** An insertion or timing update accepts item-relative `tick` and `duration` at 960 ticks per quarter, item-relative `start_ms` and `duration_ms`, or exact raw `start_ppq` and `end_ppq`. Use one time base per note. Both millisecond endpoints round to the nearest source pulse, ties later.
+- **Add a note from the start of the window.** For new notes in `edits` or `replace_within`, a time-bounded `within` also accepts `offset_tick` with `duration` or `offset_ms` with `duration_ms`. For example, `{"insert":true,"offset_ms":250,"duration_ms":80,"pitch":36,"velocity":90}` in `edits` adds a note 250 ms after the area starts.
 - **Replace a passage.** With `midi.replace_within`, set a time window and supply `replace_within` instead of `edits`. Each new note needs `pitch`, `velocity` and one timing pair. Omit `insert`. **An empty array clears all unprotected notes fully inside both the item and window**, across all channels and pages, regardless of selection. Crossing notes stay intact. Ambiguous targets can block the request.
 
 ## Preview and review
@@ -113,7 +142,7 @@ Check each slot in `scope.ranges` for the proposed value and actual timing or ve
 
 A selection change invalidates the original note references. If available, `details.selection_only_changed` and `details.content_changed` distinguish a change to note selection alone from other item or event changes. `compared=two_reads` refers only to two known snapshots. `item_at_refusal` compares with the failing action. No flags means there is insufficient evidence. For selection-based edits read `view="selected_notes"` again and check the intended subset before deciding what to do.
 
-For `item.insert_midi` specify the new item's absolute project `start_ms` and `duration_ms` or `start_tick` and `length_ticks`. In both `item.insert_midi` and `item.replace_midi`, each note accepts item-relative `start_ms` and `duration_ms` or `tick` and `duration`. MARINE maps both endpoints through tempo changes. Test a full replacement with the same positioned `scope.render`. Supply the complete list even if the original notes overlap. CC and bends stay in place. The replacement notes are unselected and unmuted, with channel 1 as the default. With `midi.audition_insert`, use the same positioned render to try an insertion in a free span. The copy uses the project's MIDI resolution. Selecting it for a write rechecks the created take, event timing and playback settings. On a mismatch, check `remaining_steps` and the actual track before deciding how to proceed.
+For `item.insert_midi` without an [`area_ref`](#work-inside-an-area), specify the new item's absolute project `start_ms` and `duration_ms` or `start_tick` and `length_ticks`. In both `item.insert_midi` and `item.replace_midi`, each note accepts item-relative `start_ms` and `duration_ms` or `tick` and `duration`. MARINE maps both endpoints through tempo changes. Test a full replacement with the same positioned `scope.render`. Supply the complete list even if the original notes overlap. CC and bends stay in place. The replacement notes are unselected and unmuted, with channel 1 as the default. With `midi.audition_insert`, use the same positioned render to try an insertion in a free span. The copy uses the project's MIDI resolution. Selecting it for a write rechecks the created take, event timing and playback settings. On a mismatch, check `remaining_steps` and the actual track before deciding how to proceed.
 
 With current references, preview mixed operations directly via `marine_changes_preview`. For details, pass one, several or all listed operation names to `marine_project_get`, optionally including `listen` or `scope`. The `catalog_mode` field in a full project reply shows the server’s current catalog. A full reply alone does not fetch definitions. Try `{"definitions":["track.rename","track.set_gain"]}`.
 
@@ -126,6 +155,8 @@ For review in ASK, submit the preview’s `plan_id` and a unique `idempotency_ke
 When inserting or replacing all MIDI notes, set each note’s `channel` from 1 to 16. Omitting it writes channel 1, even when replacing a multichannel part. To change a single note, use a local note edit. For `item.insert_audio`, give a path relative to a saved project's `Media` folder, such as `鼓组/Kit A/Kick 01.wav`. Extra sampler folders remain sampler-only.
 
 ## Listen once
+
+With an explicit `position` and local playback (default `recipient="local"`), `listen` and `scope.render` allow **20–16000 ms**. Comparisons allow up to 20 candidate rounds. Window duration in ms × `max_rounds` must be at most 80000. An eight-second window allows ten rounds plus the original. WAV delivery, `listen.recipient="metrics_only"` and `scope.render` without `position` stay at **20–4000 ms**. For a longer region or area, use `within_ms` in separate requests, for example `[0,4000]` and `[4000,8000]` for two halves of an eight-second area.
 
 **Choose the source while B is active.** In the matching Windows preview, set `source` on `listen`, a positioned `scope.render` or `project.render` (once for all targets). Choose `project` for the original A or `in_mix` for the current temporary B with its alignment and actual MATCH trim. Omitting the choice while B is active gives `DECK_COMPARE_ACTIVE`. Otherwise existing calls work unchanged. Since B may come from outside the project, even AUTO requests local approval. The client cannot supply a path. Taking B never applies the replacement. For an overlapping pre-FX measurement only `source="project"` is available.
 
@@ -141,7 +172,7 @@ Submit the plan in ASK or AUTO as above. By default the WAV stays in REAPER. Use
 
 For levels alone, put `"recipient":"metrics_only"` inside `listen` before review. After approval REAPER measures and closes automatically without playback or WAV delivery. Read `audio.baseline` at `state="compared"`. If still pending, check `marine_changes_status` with the original key. The same key retrieves the completed measurement. If `cleanup_pending` is true, check locally whether the render process exited and its temporary directory was removed.
 
-For a track, use `post_fx` or `post_fader` with its `track_ref`. The first taps the full track FX chain before the fader, including any effects after the instrument. Starting mid-note may retrigger MIDI. For a note at 500 ms, `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` renders from 470 ms and keeps only 510–574 ms. Choose warm-up for the material, up to `min(start_ms, 4000)` ms. Frame `i` maps to project seconds `audio.start_ms / 1000 + i / audio.sample_rate_hz`, starting at zero. Plugin PDC alone cannot locate the sound.
+For a track, use `post_fx` or `post_fader` with its `track_ref`, or let `area_ref` supply the track. The first taps the full track FX chain before the fader, including any effects after the instrument. Starting mid-note may retrigger MIDI. For a note at 500 ms, `"start_ms":510,"duration_ms":64,"pre_roll_ms":40` renders from 470 ms and keeps only 510–574 ms. Choose warm-up for the material, up to `min(start_ms, 4000)` ms. Frame `i` maps to project seconds `audio.start_ms / 1000 + i / audio.sample_rate_hz`, starting at zero. Plugin PDC alone cannot locate the sound.
 
 To receive a WAV in the apply reply, put `"recipient":"mcp_client"` inside `listen` before review. With permission, a normal apply delivers the clip once and closes the task. An explicit `select_round:0` closes it without delivering audio. Status and replays carry no audio. If approval or rendering is still pending, follow `next_step` with the same plan and key. If a reply is lost, check status first. For a multi-round comparison, send `operations` and `scope` together and omit `listen`.
 

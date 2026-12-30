@@ -1,10 +1,11 @@
 -- Approved additions only. No arbitrary plug-in names, absolute paths or RPP chunks.
 local stock={ReaEQ=true,ReaComp=true,ReaLimit=true,ReaDelay=true,
              ReaVerbate=true,ReaSynth=true,ReaGate=true}
-local function clipSpace(o,start,finish,ignore,liveOnly)
+local function clipSpace(o,start,finish,ignore,liveOnly,area)
   check(start>=0 and finish>start and finish<=86400,"INVALID_ITEM_BOUNDS")
-  local function free(pos,len)
-    check(pos+len<=start+1e-8 or pos>=finish-1e-8,"ITEM_OVERLAP")
+  local function free(pos,len,anchored)
+    local tolerance=(area or anchored) and math.max(1,finish)*2^-48 or 1e-8
+    check(pos+len<=start+tolerance or pos>=finish-tolerance,"ITEM_OVERLAP")
   end
   if not o.new or liveOnly then
     for i=0,r.CountTrackMediaItems(o.t)-1 do
@@ -14,8 +15,8 @@ local function clipSpace(o,start,finish,ignore,liveOnly)
   end
   if liveOnly then return end
   o.clips=o.clips or {}
-  for _,bounds in ipairs(o.clips) do free(bounds[1],bounds[2]) end
-  o.clips[#o.clips+1]={start,finish-start}
+  for _,bounds in ipairs(o.clips) do free(bounds[1],bounds[2],bounds[3]) end
+  o.clips[#o.clips+1]={start,finish-start,area}
   depend(string.format("%.17g,%.17g",start,finish))
 end
 local audioEdit={satisfied={}}
@@ -123,7 +124,7 @@ local function parseNotes(data,step)
       local hash=noteIO.fnv(5381,string.pack("dd",start,stop))
       for _,n in ipairs(notes) do
         if n.ms then hash=noteIO.fnv(hash,string.pack("dd",ticks(n.ms),ticks(n.ms+n.duration)))
-        elseif scope then
+        elseif scope or step.area then
           hash=noteIO.fnv(hash,string.pack("dd",r.TimeMap2_QNToTime(proj,start+n.pos/960),
             r.TimeMap2_QNToTime(proj,start+n.finish/960)))
         end
@@ -156,6 +157,12 @@ local function sourceTiming(take,step,tail,verify)
     return at,actual
   end
   if step.checkProject then step.checkProject() end
+  local left,right
+  if step.area then
+    left=noteIO.boundary(take,step.area.start_seconds)
+    right=noteIO.boundary(take,step.area.end_seconds)
+    check(left<right,"MIDI_RESOLUTION")
+  end
   if step.it then
     check(r.GetMediaItemInfo_Value(step.it,"D_POSITION")*1000==step.before.start_ms and
       r.GetMediaItemInfo_Value(step.it,"D_LENGTH")*1000==step.before.length_ms,"ITEM_CHANGED")
@@ -163,8 +170,11 @@ local function sourceTiming(take,step,tail,verify)
     -- Configured resolution and actual source mapping must agree, including
     -- when a short item's native end marker is beyond the visible edge.
     check(math.abs(ppq(0))<1e-5 and math.abs(ppq(960)-newTakes.grid)<1e-5,"MIDI_AUDITION_CHANGED")
+  end
+  if not step.it and (scope or step.area) then
     local function at(tick)
       local p=noteIO.exact(take,step.qn+tick/960)
+      check(not left or p>=left and p<right,"MIDI_RESOLUTION")
       hash=noteIO.fnv(hash,string.pack("i8d",p,seconds(p)))
     end
     for _,e in ipairs(step.cc or {}) do at(e.tick) end
@@ -196,6 +206,9 @@ local function sourceTiming(take,step,tail,verify)
       if scope then hash=noteIO.fnv(hash,string.pack("dd",seconds(a),seconds(b))) end
     end
     check(a>=0 and b>a and b<=0x7fffffff and (not tail or b<=tail),"MIDI_RESOLUTION")
+    -- A legal request on a fractional edge can still round outside the
+    -- actual selection at this take's resolution. Never shorten it silently.
+    check(not left or a>=left and b<=right,"NOTE_OUTSIDE_WINDOW")
     local lane=n.ch*128+n.pitch
     check(a>=(ends[lane] or 0),"NOTE_OVERLAP")
     ends[lane]=b
@@ -441,6 +454,8 @@ local function planEdit(spec)
   end
   local within,at
   if data:match("^notes,") then data,within,at=noteIO.splitNotes(data) end
+  local area=within and within:match("^(az_[%w_]+),")
+  if area then step.area=areaGuard.media(area,before.track_ref,o.t) end
   local event,snapshot,edits=data:match("^(%a+),([ms]%x+),(%x+)$")
   if replace then
     check(within,"INVALID_NOTE_WINDOW")
@@ -709,16 +724,33 @@ local function planInsert(spec)
   local step={dst=o}
   local item={track_ref=id}
   local detail
+  if body:match("^area,") then
+    local token,rest=body:match("^area,(az_[%w_]+),(.+)$")
+    check(token,"BAD_QUERY")
+    check(not o.new,"AREA_TRACK_MISMATCH")
+    step.area=areaGuard.media(token,id,o.t)
+    step.start,item.area_ref,body=step.area.start_seconds,token,rest
+    depend(token)
+  end
   if kind=="w" then
-    local ms,hex=body:match("^(%d+),(%x+)$")
-    check(ms,"BAD_QUERY")
-    step.start=tonumber(ms)/1000
+    local hex
+    if step.area then hex=body:match("^(%x+)$")
+    else
+      local ms
+      ms,hex=body:match("^(%d+),(%x+)$")
+      if ms then step.start=tonumber(ms)/1000 end
+    end
+    check(hex,"BAD_QUERY")
     inspectWav(step,decode(hex))
+    if step.area then
+      check(step.start+step.length<=step.area.end_seconds+math.max(1,step.area.end_seconds)*2^-48,"AREA_TOO_SHORT")
+    end
     item.op,item.file,item.sha256="item.insert_audio",step.media.public.file,step.media.public.sha256
     detail="插入 Media/"..item.file.." [SHA-256 "..item.sha256.."]"
   else
     local options
-    local tick,len,rest=body:match("^(%d+),(%d+),(.+)$")
+    local tick,len,rest
+    if not step.area then tick,len,rest=body:match("^(%d+),(%d+),(.+)$") end
     if rest then
       tick,len=tonumber(tick),tonumber(len)
       check(tick<=100000000 and len>0 and len<=100000000,"INVALID_MIDI")
@@ -726,13 +758,18 @@ local function planInsert(spec)
       step.start=r.TimeMap2_QNToTime(proj,step.qn)
       step.length=r.TimeMap2_QNToTime(proj,(tick+len)/960)-step.start
     else
-      local start,duration
-      start,duration,rest=body:match("^ms,(%x+),(%x+),(.+)$")
-      check(rest,"INVALID_MIDI")
-      start,duration=unpackValue(start),unpackValue(duration)
-      check(start>=0 and duration>0 and start+duration<=86400000,"INVALID_ITEM_BOUNDS")
+      if step.area then
+        step.length,rest=step.area.end_seconds-step.start,body
+        check(step.start>=0 and step.length>0 and step.area.end_seconds<=86400,"INVALID_ITEM_BOUNDS")
+      else
+        local start,duration
+        start,duration,rest=body:match("^ms,(%x+),(%x+),(.+)$")
+        check(rest,"INVALID_MIDI")
+        start,duration=unpackValue(start),unpackValue(duration)
+        check(start>=0 and duration>0 and start+duration<=86400000,"INVALID_ITEM_BOUNDS")
+        step.start,step.length=start/1000,duration/1000
+      end
       step.timed,step.msBounds=true,true
-      step.start,step.length=start/1000,duration/1000
       step.qn=r.TimeMap2_timeToQN(proj,step.start)
       len=(r.TimeMap2_timeToQN(proj,step.start+step.length)-step.qn)*960
       check(len>0 and len<=100000000,"INVALID_MIDI")
@@ -745,6 +782,7 @@ local function planInsert(spec)
     check(hex,"INVALID_MIDI")
     step.name=decode(hex)
     step.notes=parseNotes(data,step)
+    if step.area and not scope then depend(noteIO.fnv(5381,spec)) end
     if scope then
       if not newTakes then
         newTakes={grid=newMidiGrid()}
@@ -771,7 +809,10 @@ local function planInsert(spec)
     step.counts={bends_inserted=item.bends_inserted,event_summary=item.event_summary}
     detail=detail.." · "..item.event_summary
   end
-  clipSpace(o,step.start,step.start+step.length)
+  if step.area then
+    detail=detail..string.format(" · 框选 [%.15g, %.15g) s",step.start,step.area.end_seconds)
+  end
+  clipSpace(o,step.start,step.start+step.length,nil,nil,step.area)
   item.start_seconds,item.length_seconds=step.start,step.length
   add("clip",item,string.format("%s · %.3f s + %.3f s → %s",detail,step.start,step.length,caption(o)),step)
 end

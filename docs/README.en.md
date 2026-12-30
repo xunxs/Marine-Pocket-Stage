@@ -13,6 +13,8 @@
 
 **Pocket Stage 5.2.0** · **IN MIX → TRANS** now aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. With [MARINE MCP 1.3.0](mcp.en.md#work-on-a-sound-together), point out a moment or show the change you made by hand. You decide which feedback to share.
 
+**“Add drums here. Leave the gaps.”** Draw across empty tracks in REAPER. On Windows, Alt-right-drag makes a Razor Edit area and Shift-Alt-right-drag adds another. Or use [TRACKS → RAZOR](mcp.en.md#work-inside-an-area) to borrow the timing of a few piano items. With Windows MCP, ask to hear the drums with the piano and leave the piano untouched.
+
 **Hear a note edit first** · Select notes in the piano roll on Windows and ask to hear them 12.5 ms earlier and 10 velocity units softer. [Compare the result](mcp.en.md#preview-and-review) in a temporary copy. The original stays unchanged by default. For levels alone, a measurement can close automatically. You can [limit the edit](mcp.en.md#work-on-part-of-a-midi-item) to the middle hit while listening to the surrounding phrase, then build on a version you liked. If the model points to an excerpt on the deck, you choose whether to play it or send feedback.
 
 **Hear B and keep A.** While comparing a sample in IN MIX on Windows, [choose the source](mcp.en.md) for an MCP audition or export. Confirm B in REAPER to hear its current alignment and MATCH trim. The original take stays in place.

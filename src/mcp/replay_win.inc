@@ -8,7 +8,8 @@ bool ReplayWindow::read(){
     source=offline.source=="in_mix" ? "in_mix" : "project";
     if(position=="post_fx" || position=="post_fader")track=offline.track;
     return std::sscanf(plans.at(waiting).ops.c_str(),"q,%*u,%*u,%*u,%u,%u",&start,&ms)==2 &&
-           start<=86400000 && ms>=20 && ms<=4000;
+           start<=86400000 && ms>=20 && ms<=localRenderMs &&
+           (ms<=4000 || (position!="pre_fx" && !plans.at(waiting).sharesAudio && !plans.at(waiting).metricsOnly));
 }
 std::string ReplayWindow::fields() const{
     auto out=R"("position":")"+position+R"(","source":")"+source+R"(","start_ms":)"+std::to_string(start)+

@@ -57,7 +57,19 @@
 
 权限属于当前工程绑定，适用于同一 Windows 用户下能访问会话的本机程序。只在信任这些程序时开启 AUTO。收起掌机或重启客户端不会撤销授权。断开、重载工程或退出 REAPER 后需重新授权。切换读写工具集或重新绑定后请重连。掌机菜单的“连接状态 / 查看当前任务”可找回待确认窗口。
 
-客户端可以把工具结果转交云端模型。默认只返回测量指标。只有明确指定接收方为 MCP 客户端并获得授权后，才允许取回最长 4 秒的音频。能否听到 WAV 取决于客户端及模型支持。请勿把会话文件或整个个人配置目录发给他人。
+客户端可以把工具结果转交云端模型。默认在本机回听，客户端可读指标。只有明确指定接收方为 MCP 客户端并获得授权后，才允许取回每段最长 4 秒的音频。能否听到 WAV 取决于客户端及模型支持。请勿把会话文件或整个个人配置目录发给他人。
+
+## 这里补鼓，中间留空
+
+在编排区跨几条空轨画框，或只框住已有 MIDI 的中段。Windows 默认按住 Alt 拖右键画剃刀选区，按住 Shift＋Alt 再拖右键追加。自定义手势见偏好设置里的鼠标修饰键。[REAPER 7.86 手册](https://dlx.reaper.fm/userguide/ReaperUserGuide786c.pdf#page=126)
+
+也可用掌机 **TRACKS → RAZOR**。**TIME** 借标尺时间选区，**ITEMS** 借所选片段的起止并保留空隙，**CURSOR** 从编辑光标起数小节。点目标轨的 **+ ADD**，或用上方加号给已选轨一起画。**UNDO** 只撤回上次添加且仍可核实的框。点 **AREAS** 查看每段，想单指一段就中键或 Alt＋单击可用行。
+
+在 READ 下可以直接问“我画的框里，哪几段还是空的？” `marine_project_get({"context":["areas"]})` 分开返回剃刀框和“时间选区 × 已选轨”。无需先指认。两组不同时说清要用哪组。改框或改选后重读，不能确认范围就停下核对。
+
+“只补这两段，跟钢琴一起听，钢琴别动。” 空处可逐框新建 MIDI，已有 MIDI 用 `within` 限定改动，跨界音保留。鼓轨接好音源后，可听主输出，也可借框的时间单听钢琴。READ 可看预览。渲染与写入仍需授权。详见[框选一段](mcp-primitives.md#框选一段)。
+
+明确指定取音位置 `position` 时，本机试听（默认 `recipient="local"`）每段 20–16000 ms。比较最多 20 轮，单段时长乘 `max_rounds` 不超过 80000 ms。发送 WAV、`listen` 只测指标（`metrics_only`）及未指定取音位置的比较仍限 20–4000 ms。长框或区域可用 `within_ms` 分段听。
 
 ## 指给对方看
 
@@ -82,7 +94,7 @@
 - 在编排窗口选中 MIDI 片段时，用 `selected_items=true` 配合 `view="notes"` 读全部音符，配合 `view="selected_notes"` 只读其中选中的音符。即使没有打开钢琴卷帘也能读。
 - 要看时间线批注，用 `view="markers"`，可加 `selected_only=true`。要听选中的唯一一个区域，可在预览里给出 `"listen":{"position":"master","region_ref":"selected"}`。支持[片段、前后音频与授权](mcp-primitives.md#时间线批注和区域试听)。批注文字只供理解工程。
 - “把这几下提前 12.5 毫秒，力度各减 10，先听听”可以用一项 `item.edit_notes` 表达。把同一片段的目标列在 `note_refs`，共用 `shift_ms` 和 `velocity_delta`。给预览加上 `scope.render`，写明时段和取音位置，就能[先听再决定](mcp-primitives.md#先试听音符编辑)，默认只比较。如需在数值范围内逐轮试调，首次提交可带第 1 轮试调值。多颗音可用 [`shared_ranges=true`](mcp-primitives.md#多颗音共用一组试调值) 共用变量。预览的 `trial_budget` 列出用量和余量。
-- **只改一句，连前后一起听**　用 `marine_timeline_get` 的 `within` 读相交的音符，可加 `before_ms`、`after_ms` 看前后文。另用 [`item.edit_notes` 的 `within`](mcp-primitives.md#限定音符编辑范围) 限定改动，用 `keep_note_refs` 保留指定音，用 `allow` 限定可改的属性。窗口用工程绝对毫秒、源 PPQ 或区域，音符自身的 `start_ms` 从片段起点算。试听范围由 `scope.render` 单独指定。
+- **只改一句，连前后一起听**　用 `marine_timeline_get` 的 `within` 读相交的音符，可加 `before_ms`、`after_ms` 看前后文。另用 [`item.edit_notes` 的 `within`](mcp-primitives.md#限定音符编辑范围) 限定改动，用 `keep_note_refs` 保留指定音，用 `allow` 限定可改的属性。窗口用工程绝对毫秒、源 PPQ、区域或同轨框，音符自身的 `start_ms` 从片段起点算。试听范围由 `scope.render` 单独指定。
 - **只换窗内音符**　用 `replace_within` 代替 `edits`，提供要填入的音符。`"replace_within":[]` 会清除所有通道中完整落在窗口和片段内、未受保护的音符，即使只读过选中的几颗。跨界音保留。想替换全部音符可用 `item.replace_midi`。[新建与整段替换](mcp-primitives.md#用毫秒新建或整段替换)都支持毫秒。要听新片段放进编曲后的效果，给 `item.insert_midi` 加上 `scope.render`。
 - **从喜欢的一版接着改**　给一个带时间窗口的 `item.edit_notes` 配好试听位置，开启 [`scope.note_variants=true`](mcp-primitives.md#从任一版继续改音符)，即可从原版或已完成的任一轮另试一版。原保护继续有效。修改已有音要用所选版本的音符引用。只有预先获准 `apply_selected` 并明确选定已完成的非零轮次，才会写回所选版本。
 - 把音符的工程秒交给 [`waveform`](mcp-primitives.md#用-midi-工程秒核对波形)，可以查看获准发送的试听片段中该时刻附近的双声道峰值和逐帧数值。
