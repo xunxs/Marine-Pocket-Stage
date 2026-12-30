@@ -1,20 +1,86 @@
-// One pair of targets on the UI thread. No project handles, names, history
-// or connection credentials cross the panel API. Lua validates target types.
+// A target (optionally with a reference) in each direction, plus explicit
+// playback cues. All are transient and owned by the same UI-thread surface.
+// No project handles, names or connection credentials cross this API.
 namespace point {
 static constexpr size_t maxTarget=4096;
 // Explicit close/rebind is immediate. This only collects an abandoned panel.
 // Synchronous REAPER menus block the deck's defer loop while a user reads.
 static constexpr ULONGLONG abandonedAfterMs=120000;
 static constexpr auto unavailable="unavailable";
+// A short list of cues for the current surface. No samples, clock polling or
+// inferred reaction-time offset. Two taps on a loop can have the same position.
+struct Moments {
+    struct Tap {
+        uint64_t id;
+        ULONGLONG when;
+        long long us,ppm;
+        int revision,repeat;
+    };
+    static constexpr size_t capacity=16;
+    std::vector<Tap> taps;
+    uint64_t dropped=0;
+    std::string reply;
+
+    const char *list(){
+        const auto now=GetTickCount64();
+        reply="m1 "+std::to_string(dropped);
+        for(const auto &t:taps){
+            reply+=" "+std::to_string(t.id)+" "+std::to_string(t.us)+" "+std::to_string(t.revision)+
+                " "+std::to_string(t.ppm)+" "+std::to_string(t.repeat)+" "+std::to_string(now-t.when);
+        }
+        return reply.c_str();
+    }
+    const char *remove(std::string_view latest,bool all){
+        if(taps.empty() || latest!=std::to_string(taps.back().id))return "changed";
+        if(all)taps.clear();else taps.pop_back();
+        if(taps.empty())dropped=0;
+        return "ok";
+    }
+    const char *add(Tap t){
+        const bool full=taps.size()==capacity;
+        reply="ok "+std::to_string(t.id)+" "+std::to_string(t.us)+" "+
+            std::to_string(std::min(taps.size()+1,capacity))+" "+std::to_string(dropped+full);
+        taps.push_back(t);
+        if(full){taps.erase(taps.begin());++dropped;}
+        return reply.c_str();
+    }
+};
+
 static struct {
     std::string token,shared,offered;
     ULONGLONG heartbeat=0,serial=0;
+    Moments moments;
 } panel;
 
 // Checked by current() before every access, including a late heartbeat.
 static void expire(){
     if(GetCurrentThreadId()!=uiThread || panel.token.empty())return;
     if(!enabled() || stale || GetTickCount64()-panel.heartbeat>=abandonedAfterMs)panel={};
+}
+
+// Query only on button-down. GetPlayPositionEx reports what is audible,
+// unlike GetPlayPosition2Ex (the block being prepared) or the edit cursor.
+static const char *tap(){
+    const auto token=panel.token;
+    if(!lookup || !playState || !audioRevision)return "changed";
+    auto position=reinterpret_cast<double (*)(void*)>(lookup("GetPlayPositionEx"));
+    auto speed=reinterpret_cast<double (*)(double,void*)>(lookup("Master_GetPlayRateAtTime"));
+    auto repeat=reinterpret_cast<int (*)(void*,int)>(lookup("GetSetRepeatEx"));
+    if(!position || !speed || !repeat)return "changed";
+    const auto transport=playState();
+    if(transport&4)return "recording";
+    if((transport&3)!=1)return "stopped";
+    const int revision=audioRevision(bound);
+    const auto when=GetTickCount64();
+    const auto seconds=position(bound);
+    if(!std::isfinite(seconds) || std::abs(seconds)>9e9)return "changed";
+    const auto rate=speed(seconds,bound);
+    const auto loop=repeat(bound,-1);
+    if(!std::isfinite(rate) || rate<.000001 || rate>9e9 || (loop!=0 && loop!=1) ||
+       revision<0 || revision!=audioRevision(bound) || transport!=playState())return "changed";
+    if(!current() || panel.token!=token)return unavailable;
+    static uint64_t sequence=0; // No ID reuse on clear or reopening this panel.
+    return panel.moments.add({++sequence,when,std::llround(seconds*1e6),std::llround(rate*1e6),revision,loop});
 }
 
 // A callback may close and reopen the panel while a fixed Action resolves
@@ -34,35 +100,47 @@ struct Request {
     ~Request(){request=nullptr;}
 };
 
+static constexpr std::string_view with=" with ";
 static bool valid(std::string_view target){
     return !target.empty() && target.size()<=maxTarget && target.front()!=' ' && target.back()!=' ' &&
-        target.find("  ")==target.npos &&
+        target.find("  ")==target.npos && target.find(with)==target.npos &&
         target.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ{} _.-")==target.npos;
+}
+static bool validPair(std::string_view payload){
+    auto at=payload.find(with);
+    if(at==payload.npos)return false;
+    auto b=payload.substr(0,at),a=payload.substr(at+with.size());
+    return a!=b && a.substr(0,3)=="p1 " && b.substr(0,3)=="p1 " && valid(a) && valid(b);
 }
 static const char *call(const char *input) try {
     if(GetCurrentThreadId()!=uiThread || !input || !enabled() || !current())return unavailable;
-    constexpr size_t limit=6+32+1+maxTarget; // "share " + token + space + target
+    constexpr size_t limit=5+32+1+2*maxTarget+with.size(); // pair + surface + B with A
     std::string_view cmd(input,strnlen(input,limit+1));
     if(cmd.size()>limit)return unavailable;
+    if(cmd=="features")return "p2";
     if(cmd=="open"){
         auto id=nonce();
         if(id.empty())return unavailable;
-        panel={std::move(id),{},{},GetTickCount64(),0};
+        panel={};
+        panel.token=std::move(id);
+        panel.heartbeat=GetTickCount64();
         return panel.token.c_str();
     }
     if(panel.token.empty())return unavailable;
     auto sep=cmd.find(' ');
     auto verb=cmd.substr(0,sep);
     auto rest=sep==cmd.npos ? std::string_view{} : cmd.substr(sep+1);
-    if(cmd=="read" || verb=="offer"){
+    const bool read=cmd=="read" || cmd=="moments";
+    if(read || verb=="offer" || verb=="offer_pair"){
         // Use the same request/peer deadline as the live audio reader.
         if(!active || !taken || !actionReply.empty() || !request || request->token!=panel.token ||
            !measureLive(request->id))return unavailable;
-        if(cmd=="read"){
+        if(read){
             if(request->verb!="project")return unavailable;
+            if(cmd=="moments")return panel.moments.list();
             return panel.shared.empty() ? "none" : panel.shared.c_str();
         }
-        if(request->verb!="point" || !valid(rest))return unavailable;
+        if(request->verb!="point" || !(verb=="offer" ? valid(rest) : validPair(rest)))return unavailable;
         auto serial=panel.serial+1;
         panel.offered=std::to_string(serial)+" "+std::string(rest);
         panel.serial=serial;
@@ -77,13 +155,19 @@ static const char *call(const char *input) try {
             std::snprintf(status,sizeof(status),"ok %llu",panel.offered.empty() ? 0 : panel.serial);
             return status;
         }
+        if(verb=="tap")return tap();
+        if(verb=="list")return panel.moments.list();
         if(verb=="get")return panel.offered.empty() ? "none" : panel.offered.c_str();
         if(verb=="clear"){panel.shared.clear();return "ok";}
         if(verb=="close"){panel={};return "ok";}
         return unavailable;
     }
     rest.remove_prefix(space+1);
-    if(verb=="share" && valid(rest)){panel.shared=rest;return "ok";}
+    if(verb=="pop" || verb=="wipe")return panel.moments.remove(rest,verb=="wipe");
+    if((verb=="share" && valid(rest)) || (verb=="pair" && validPair(rest))){
+        panel.shared=rest;
+        return "ok";
+    }
     if(verb=="dismiss"){
         if(panel.offered.empty() || rest!=std::to_string(panel.serial))return "stale";
         panel.offered.clear();
@@ -92,5 +176,5 @@ static const char *call(const char *input) try {
     return unavailable;
 }catch(...){return unavailable;}
 static void *args(void **a,int n){return (void*)(n==1 && a ? call((const char*)a[0]) : unavailable);}
-static char def[]="const char*\0const char*\0command\0Exchange temporary MARINE targets for this project and panel.\0";
+static char def[]="const char*\0const char*\0command\0Exchange temporary targets and playback cues for this project and panel.\0";
 }

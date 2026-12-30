@@ -81,6 +81,96 @@ static string action(const string &cmd,const string &op){
 }
 static string readPoint(){return action("project point","read");}
 static string offer(const string &value){return action("point fixture","offer "+value);}
+static int transport,version;
+static double heard,speedAt;
+static int sampleCount;
+static bool drift;
+static double when(void *project){
+    CHECK(project==tab);
+    ++sampleCount;
+    if(drift)++version;
+    return heard;
+}
+static double speed(double seconds,void *project){
+    CHECK(project==tab && seconds==heard);
+    return speedAt;
+}
+static int loop(void *project,int query){
+    CHECK(project==tab && query==-1);
+    return 1;
+}
+static void pairsAndMoments(){
+    bindHost();
+    CHECK(call("features")=="p2");
+    auto t=openPanel();
+    const string left="p1 track "+string(32,'A'),right="p1 track "+string(32,'B');
+    const string both=right+" with "+left;
+    auto pair=[&](const string &v){return call("pair "+t+" "+v);};
+    auto show=[&](const string &v){return action("point pair","offer_pair "+v);};
+    CHECK(pair(both)=="ok" && readPoint()==both);
+    CHECK(show(both)=="ok" && call("get "+t)=="1 "+both);
+    CHECK(offer(both)==denied && call("share "+t+" "+both)==denied);
+    CHECK(call("offer_pair "+both)==denied && action("project deck_point","offer_pair "+both)==denied);
+    for(auto bad:{left,left+" with "+left,both+" with "+right,right+" with  "+left,
+                  both+"%",string("p1 ")+string(4094,'a')+" with "+right}){
+        CHECK(pair(bad)==denied && show(bad)==denied);
+    }
+    CHECK(call("get "+t)=="1 "+both && readPoint()==both);
+    auto big="p1 tracks"+string(80*33,'a');
+    CHECK(pair(big+" with "+big+"b")=="ok" && show(big+" with "+big+"b")=="ok");
+    CHECK(call("share "+t+" "+left)=="ok" && readPoint()==left);
+    CHECK(offer(right)=="ok" && call("get "+t)=="3 "+right);
+    std::puts("Atomic target + reference, long pairs, old single replacement and invalid halves OK");
+
+    auto moments=[](){return action("project deck_moments","moments");};
+    auto tap=[&](){return call("tap "+t);};
+    CHECK(moments()=="m1 0" && call("moments")==denied);
+    CHECK(action("point fixture","moments")==denied && tap()=="changed");
+    lookup=[](const char *s)->void*{
+        if(!std::strcmp(s,"GetPlayPositionEx"))return (void*)when;
+        if(!std::strcmp(s,"Master_GetPlayRateAtTime"))return (void*)speed;
+        if(!std::strcmp(s,"GetSetRepeatEx"))return (void*)loop;
+        return nullptr;
+    };
+    audioRevision=[](void *p){CHECK(p==tab);return version;};
+    playState=[](){return transport;};
+    for(int state:{0,2,3,4,5,6,7}){
+        transport=state;
+        CHECK(tap()==((state&4) ? "recording" : "stopped"));
+    }
+    CHECK(call("list "+t)=="m1 0" && !sampleCount);
+    transport=1;version=12;speedAt=.75;
+    heard=NAN;CHECK(tap()=="changed");
+    heard=-.0123456;speedAt=0.;CHECK(tap()=="changed");
+    speedAt=2.;drift=true;CHECK(tap()=="changed" && moments()=="m1 0");drift=false;
+    CHECK(tap()=="ok 1 -12346 1 0");
+    CHECK(moments().find("m1 0 1 -12346 13 2000000 1 ")==0);
+    speedAt=.75;
+    for(int i=2;i<=18;++i){
+        heard=(i%3)*.5;
+        CHECK(tap().find("ok "+std::to_string(i)+" ")==0);
+    }
+    transport=0;
+    const int visits=sampleCount;
+    auto records=moments();
+    CHECK(records.find("m1 2 3 0 13 750000 1 ")==0 && std::count(records.begin(),records.end(),' ')==97);
+    CHECK(call("pop "+t+" 17")=="changed" && call("wipe "+t+" 017")=="changed");
+    CHECK(call("pop "+t+" 18")=="ok" && call("wipe "+t+" 18")=="changed");
+    CHECK(call("wipe "+t+" 17")=="ok" && moments()=="m1 0" && sampleCount==visits);
+    CHECK(readPoint()==left && call("get "+t)=="3 "+right);
+    transport=1;CHECK(tap()=="ok 19 0 1 0");
+    CHECK(call("clear "+t)=="ok" && moments().find("m1 0 19 ")==0);
+    auto old=t;t=openPanel();
+    CHECK(call("tap "+old)=="stale" && call("list "+old)=="stale" && moments()=="m1 0");
+    CHECK(tap()=="ok 20 0 1 0");
+    point::panel.heartbeat-=point::abandonedAfterMs;
+    CHECK(moments()==denied && call("list "+t)==denied);
+    t=openPanel();CHECK(moments()=="m1 0" && tap()=="ok 21 0 1 0");
+    observer.begin(false,&observer);
+    CHECK(call("list "+t)==denied && point::panel.moments.taps.empty());
+    disconnect();CloseHandle(peer);peer=nullptr;
+    std::puts("Playback-only cues, rate, loops, bounded overflow, stale menus, close and invalidation OK");
+}
 int main(){
     CHECK(vararg && api("API_MarineRead_Point") && api("APIdef_MarineRead_Point"));
     CHECK((const char*)vararg(nullptr,1)==denied && (const char*)vararg(nullptr,0)==denied);
@@ -189,6 +279,7 @@ int main(){
     CHECK(call("share "+fresh+" "+track)=="ok");
     disconnect();CloseHandle(peer);
     CHECK(call("open")==denied && point::panel.shared.empty() && point::panel.token.empty());
+    pairsAndMoments();
     std::puts("Reentrant replacement, stale panel, heartbeat, reload, observed tab switch, rebind and disconnect OK");
 }
 """
