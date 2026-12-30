@@ -3,7 +3,7 @@ import re
 
 from marine_schema import (
     AUDITION_OPS, BATCH_HELP, DENSE_POINTS, FX_NAMES_PAGE, FX_PAGE, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
-    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, PREVIEW,
+    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, POINT, PREVIEW,
     REGION_HELP, REGION_WINDOW, SOURCE_HELP, TAP_HELP, TRIAL_COST,
 )
 from marine_preview import _render_targets_error, _step_error
@@ -24,6 +24,10 @@ _DISPLAY_FALLBACK = (" For writable continuous fx.set_param, use only a verified
 
 
 ERROR_NEXT_STEPS = {
+    "DECK_POINT_UNAVAILABLE": "Check that Pocket Stage is open on the bound project. No acknowledgement from the user.",
+    "DECK_POINT_UNSUPPORTED": "Check deck.point in full project features. Use matching Windows host, deck and service builds.",
+    "DECK_POINT_STALE": "Re-read the object in this project. Never substitute another row by name or position.",
+    "DECK_POINT_AMBIGUOUS": "The target is not unique. Check both endpoints and stereo pairs for sends.",
     "WAVEFORM_REQUIRES_SHARED_LISTEN": "Use waveform on apply only for a single listen with recipient=mcp_client. "
                                       "For an approved comparison add waveform to marine_audio_listen instead.",
     "NO_ACTIVE_MIDI_EDITOR": "Focus the intended MIDI editor, use selected_items=true for an intended arrange selection, "
@@ -314,6 +318,9 @@ def _argument_error(name, args, err):
             reason = "Whitespace is not allowed."
     elif err.validator == "oneOf" and name == PREVIEW:
         reason = _exclusive_reason(err, path)
+    if name == POINT and err.validator in ("oneOf", "dependentRequired", "additionalProperties"):
+        reason = ("Use one track_ref, track_refs, fx_ref (optionally with param_ref), marker_ref, region_ref, "
+                  "or both source_ref and destination_ref with source_channels and destination_channels. No free text.")
     if name == PREVIEW and not path and err.validator in ("oneOf", "not"):
         path = ["listen"] if "listen" in args else ["operations"]
         reason = "Provide operations with optional scope, or listen alone."

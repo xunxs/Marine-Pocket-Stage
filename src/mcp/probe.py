@@ -75,7 +75,7 @@ async def read(client, name, project=None, **args):
     Return structuredContent intact, including per-item failures. Tool errors
     raise RuntimeError with the original diagnostic.
     """
-    if name.startswith("marine_changes_") or name == "marine_audio_listen":
+    if name.startswith("marine_changes_") or name in ("marine_audio_listen", "marine_deck_point"):
         raise ValueError("Use a project data query with the marine_project_get result")
     if "project_ref" in args or "revision" in args:
         raise ValueError("Omit project_ref= and revision=. " + _PROJECT_HINT)

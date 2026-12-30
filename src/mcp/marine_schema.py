@@ -496,13 +496,42 @@ PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "
 PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
 CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
-           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param"]
+           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point"]
+
+# A temporary visual cue is observable. Keep it out of the read-only project query
+# and the plan/apply workflow. Older hosts keep their original catalog.
+POINT = "marine_deck_point"
+POINT_SEND = ("source_ref", "destination_ref", "source_channels", "destination_channels")
+POINT_TARGETS = {
+    "track": ("track_ref",), "tracks": ("track_refs",), "fx": ("fx_ref",),
+    "param": ("fx_ref", "param_ref"), "send": POINT_SEND,
+    "marker": ("marker_ref",), "region": ("region_ref",),
+}
+POINT_FIELDS = {
+    "track_ref": TRACK, "track_refs": {**REFS, "maxItems": 80}, "fx_ref": FX, "param_ref": PARAM,
+    "source_ref": TRACK, "destination_ref": TRACK, "source_channels": DEFS["pair"],
+    "destination_channels": DEFS["pair"],
+    "marker_ref": {"type": "string", "pattern": "^mk_[a-f0-9]{32}_[a-f0-9]{32}_[es]_[a-f0-9]{16}$"},
+    "region_ref": {"type": "string", "pattern": "^" + REGION_TOKEN + "$"},
+}
+POINT_TOOL = types.Tool(
+    name=POINT,
+    description="Point out one target on the user's Pocket Stage. Replaces the last suggestion. No selection, "
+                "playback or project edit. Use fx_ref with param_ref for a knob. Sends need both stereo pairs. "
+                "Read the user's point via marine_project_get context=[\"deck_point\"].",
+    annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                      idempotentHint=False, openWorldHint=False),
+    inputSchema=fields(["project_ref"], {"project_ref": PROJECT, **POINT_FIELDS, "full": {"type": "boolean"}},
+                       oneOf=exclusive("track_ref", "track_refs", "fx_ref", "source_ref", "marker_ref", "region_ref"),
+                       dependentRequired={"param_ref": ["fx_ref"], "source_ref": list(POINT_SEND[1:]),
+                                          **{k: ["source_ref"] for k in POINT_SEND[1:]}}),
+)
 
 TOOLS = [
     tool("marine_project_get", "Check binding, permissions, transport, tempo, meter and length. saved means the project has a file path. "
          "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {
              "context": {**array({"enum": CONTEXT}, len(CONTEXT)), "uniqueItems": True,
-                         "description": "Fresh project.context snapshot. Check truncated on selections. No implicit edit targets."},
+                         "description": "Fresh snapshot. deck_point is what the user pointed out, independent of selection. Check truncated. No edit authorization."},
              "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 2), "uniqueItems": True,
                              "description": "Any preview op names, 'listen' or 'scope'."}
          }),
@@ -727,6 +756,8 @@ def _compact_review(t):
 LIGHT_REVIEW = [_compact_review(t) for t in REVIEW_TOOLS]
 
 
-def catalog_for(enabled, on_demand=False):
+def catalog_for(enabled, on_demand=False, *, deck=False):
     tools = [LIGHT_PREVIEW if t.name == PREVIEW else t for t in TOOLS] if on_demand else TOOLS
+    if deck:
+        tools = tools + [POINT_TOOL]
     return tools + (LIGHT_REVIEW if on_demand else REVIEW_TOOLS) if enabled else tools

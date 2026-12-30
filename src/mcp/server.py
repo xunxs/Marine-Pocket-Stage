@@ -24,7 +24,7 @@ from marine_schema import (
     LENGTH, LISTEN, MAX_AUDIO_TRACKS, MAX_CC, MAX_DIGEST_ITEMS, MAX_DISPLAY_AT, MAX_FX_TRACKS, MAX_MIDI_ITEMS,
     MAX_NOTES, MAX_PAGE, MAX_POINTS, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_ROUTES, MAX_TEMPO,
     MAX_TIMELINE, MAX_TRIAL_VARIABLES, MEASURE_SOURCE, NAME_BYTES, OPERATIONS, PLAN, POSITIONS,
-    PREVIEW, PROJECT, REFS, RENAMES, RENDER, ROUND, ROUTING_DEFAULT, SCOPE, SHAPES, SOURCE,
+    POINT, PREVIEW, PROJECT, REFS, RENAMES, RENDER, ROUND, ROUTING_DEFAULT, SCOPE, SHAPES, SOURCE,
     TIMELINE_DEFAULT, TRACKS_DEFAULT, VERSION, _AUDIO_ITEM_DETAILS, catalog_for, definition,
 )
 from marine_preview import (
@@ -34,6 +34,7 @@ from marine_preview import (
 from marine_errors import _RECOVER_PLAN, _argument_error, _error_next_step, _preview_guidance
 from marine_waveform import waveform, waveform_error
 from marine_recheck import recheck_batches
+from marine_point import point_at, valid_point
 
 
 def paged(bridge, ref, args, command, limit, filter_key):
@@ -396,6 +397,8 @@ def _project_request(bridge, args, full):
         return {"error": "INVALID_ARGUMENTS", "path": ["context"]}
     result = bridge.query("project " + ",".join(context) if context else "project")
     if "error" in result:
+        if result["error"] == "BAD_QUERY" and context and "deck_point" in context:
+            return {"error": "DECK_POINT_UNSUPPORTED"}
         hint = {
             "NOT_BOUND": "Open the matching REAPER profile, select the target project and choose MCP READ in Pocket Stage. Then retry marine_project_get.",
             "BINDING_CHANGED": "Restart this stdio server and fetch a new project_ref. Do not reuse plans.",
@@ -415,11 +418,13 @@ def _project_request(bridge, args, full):
                         "next_step": "Check project.context in full=true features. Use matching host and server builds."}
             if not isinstance(result.get("context"), dict) or result["context"].keys() != set(context):
                 return {"error": "INVALID_RESPONSE"}
+            if "deck_point" in context and not valid_point(result["context"]["deck_point"], result.get("project_ref")):
+                return {"error": "INVALID_RESPONSE"}
         result.pop("host_ticks", None)
         if names:
             result["definitions"] = {key: definition(key) for key in names}
         enabled = result.get("read_only") is False
-        tools = catalog_for(enabled)
+        tools = catalog_for(enabled, deck="deck.point" in result.get("features", ()))
         audio = result.pop("pre_fx_available", False)
         automatic = enabled and result.get("auto_approve") is True
         permissions = ["read", "request_review"] if enabled else ["read"]
@@ -637,6 +642,8 @@ def _request(bridge, name, args, full, deadline=None):
     ref = args.get("project_ref")
     if name == "marine_project_get":
         return _project_request(bridge, args, full)
+    if name == POINT:
+        return point_at(bridge, args)
     if name == "marine_changes_status" and "batches" in args:
         return recheck_batches(bridge, args)
     if name in ("marine_changes_apply", "marine_changes_status"):
@@ -1158,10 +1165,10 @@ async def run(profile, on_demand=False):
         # A ready Future can resume inside a cancelled SDK scope before
         # Task.cancelling() changes. Stop before a list reply or a cold call.
         await checkpoint_if_cancelled()
-        return catalog_for(info.get("read_only") is False, on_demand)
+        return catalog_for(info.get("read_only") is False, on_demand, deck="deck.point" in info.get("features", ()))
 
     # Both listings use the full contract. SDK validation alone gives text-only errors.
-    validators = {t.name: Draft202012Validator(t.inputSchema) for t in catalog_for(True)}
+    validators = {t.name: Draft202012Validator(t.inputSchema) for t in catalog_for(True, deck=True)}
 
     def dispatch(name, args):
         if name not in validators:
