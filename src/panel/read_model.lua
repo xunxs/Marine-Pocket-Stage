@@ -615,7 +615,11 @@ local function samePoint(a,b)
   return a.tr==b.tr and a.id==b.id and a.param==b.param
 end
 
+local observePoint,pointChanges
+--@@POINT_CHANGES@@
+
 return {
+  observePoint=observePoint, pointChanges=pointChanges,
   point=point, pointParts=pointParts, samePoint=samePoint,
   markGuid=markGuid, sendIds=sendIds, pointSend=pointSend,
   guid=guid, guidOf=guidOf, name=name, number=get_tr_num,

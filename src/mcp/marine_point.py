@@ -13,9 +13,9 @@ def _match(spec, value):
     return isinstance(value, str) and re.fullmatch(spec["pattern"], value) is not None
 
 
-def _target(kind, fields, project):
+def target_command(kind, fields, project=None):
     """The same closed vocabulary goes to the Action and comes back in its receipt."""
-    if kind not in POINT_TARGETS or not _match(PROJECT, project):
+    if kind not in POINT_TARGETS or project is not None and not _match(PROJECT, project):
         return None
     out = []
     for key in POINT_TARGETS[kind]:
@@ -36,10 +36,11 @@ def _target(kind, fields, project):
             out.append(value)
         else:
             return None
+    prefix = project[2:14] if project else out[0][2:14]
     for ref in out:
-        if ref.startswith("t_") and ref[2:14] != project[2:14]:
+        if ref.startswith("t_") and ref[2:14] != prefix:
             return None
-        if ref.startswith(("mk_", "rg_")) and ref[3:35] != project[2:]:
+        if ref.startswith(("mk_", "rg_")) and (not project or ref[3:35] != project[2:]):
             return None
     if kind == "send" and out[0].lower() == out[1].lower():
         return None
@@ -73,7 +74,7 @@ def _valid_object(row, project):
     if not isinstance(row, dict) or row.get("state") != "ok":
         return False
     kind = row.get("kind")
-    if not isinstance(kind, str) or not _target(kind, row, project):
+    if not isinstance(kind, str) or not target_command(kind, row, project):
         return False
     keys = {"kind", "state", *POINT_TARGETS[kind]}
     roles = ("source", "destination") if kind == "send" else ("track",) if kind in ("track", "fx", "param") else ()
@@ -179,7 +180,7 @@ def point_at(bridge, args):
     for i, fields in enumerate(targets):
         keys = fields.keys() if isinstance(fields, dict) else set()
         kind = next((k for k, names in POINT_TARGETS.items() if keys == set(names)), None)
-        target = _target(kind, fields, project)
+        target = target_command(kind, fields, project) if _match(PROJECT, project) else None
         if not target:
             reason = "Use one target with references from this project binding."
             if kind == "send":

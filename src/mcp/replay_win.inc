@@ -3,6 +3,37 @@
 static std::string replayStamp(){
     return std::to_string(gallery)+"."+std::to_string(task.rounds.size());
 }
+bool ReplayWindow::read(){
+    position=offline.position.empty() ? "pre_fx" : offline.position;
+    source=offline.source=="in_mix" ? "in_mix" : "project";
+    return std::sscanf(plans.at(waiting).ops.c_str(),"q,%*u,%*u,%*u,%u,%u",&start,&ms)==2 &&
+           start<=86400000 && ms>=20 && ms<=4000;
+}
+std::string ListenMoments::field() const{
+    const auto &w=window;
+    auto out=R"("listen_moments":{"revision":)"+std::to_string(revision)+
+        R"(,"position":")"+w.position+R"(","source":")"+w.source+R"(","start_ms":)"+std::to_string(w.start)+
+        R"(,"duration_ms":)"+std::to_string(w.ms);
+    if(!w.track.empty())out+=R"(,"track_ref":")"+w.track+"\"";
+    out+=R"(,"items":[)";
+    for(const auto &m:items){
+        if(out.back()!='[')out+=",";
+        out+=R"({"id":)"+std::to_string(m.id)+R"(,"round":)"+std::to_string(m.round)+
+             R"(,"offset_ms":)"+std::to_string(m.offset)+R"(,"project_ms":)"+std::to_string(w.start+m.offset)+
+             R"(,"clock":")"+(m.estimate ? "playback_elapsed_estimate" : "manual")+"\"";
+        if(m.end)out+=R"(,"end_offset_ms":)"+std::to_string(m.end)+R"(,"project_end_ms":)"+std::to_string(w.start+m.end);
+        if(!m.intent.empty()){
+            out+=R"(,"intent":")";
+            for(char c:m.intent){
+                if(c=='"' || c=='\\')out+='\\';
+                out+=c;
+            }
+            out+='"';
+        }
+        out+="}";
+    }
+    return out+"]}";
+}
 static const char *localReplay(const char *choice){
     if(GetCurrentThreadId()!=uiThread || !choice || executing || !task.active || !stillValid() ||
        plans.at(waiting).listenOnce || audition.baseline.empty() || !offline.reply.empty())return "";
@@ -10,12 +41,11 @@ static const char *localReplay(const char *choice){
     // when it opened, including the last completed round and its monitor gain.
     auto stamp=replayStamp();
     if(!*choice){
-        unsigned start=0,ms=0;
-        if(std::sscanf(plans.at(waiting).ops.c_str(),"q,%*u,%*u,%*u,%u,%u",&start,&ms)!=2 || !ms)return "";
+        ReplayWindow w;
+        if(!w.read())return "";
         const auto peak=std::max(task.localPeak,audition.monitorPeak());
         static std::string menu;
-        menu=stamp+" "+(offline.position.empty() ? "pre_fx" : offline.position)+" "+
-             std::to_string(start)+" "+std::to_string(ms)+" "+(offline.source=="in_mix" ? "in_mix" : "project")+
+        menu=stamp+" "+w.position+" "+std::to_string(w.start)+" "+std::to_string(w.ms)+" "+w.source+
              " "+std::to_string(std::lround(200*std::log10(Audition::localScale/32767./peak)));
         return menu.c_str();
     }

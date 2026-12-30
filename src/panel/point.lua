@@ -48,6 +48,7 @@ if fit.pointMode then
     work.point,self.token,self.project,self.paused=nil,nil,nil,nil
     self.shown,self.boxes,self.press,self.sent=nil,nil,nil,nil
     self.p2,self.armed=nil,nil
+    self.demoKey,self.demo,self.sharedDemo=nil,nil,nil
     self.serial,self.view,self.hint,self.seek,self.root,self.due="0",nil,nil,nil,nil,0
     work.rackNext=nil
   end
@@ -131,6 +132,10 @@ if fit.pointMode then
         if #token~=32 or not token:match("^[a-f0-9]+$") then return end
         self.project,self.token,self.serial=work.proj,token,"0"
         self.p2=call("features")=="p2" and model.pointParts~=nil and model.samePoint~=nil
+        if self.p2 and model.observePoint then
+          local key=call("demo_key")
+          if #key==32 and key:match("^[a-f0-9]+$") then self.demoKey=key end
+        end
         work.point,work.rackNext=self,nil
       end
       local answer=call("ping")
@@ -162,6 +167,7 @@ if fit.pointMode then
   end
   function P:tip(now)
     if self.p2 and work.msg and now<work.untilTime then return work.msg end
+    if self.demo then return "DEMO / CLICK MCP TO REVIEW" end
     if self.serial~="0" then return "POINT / RIGHT: VIEW" end
     return self.p2 and "MID: TIME / RIGHT: POINT" or "MCP / RIGHT: POINT"
   end
@@ -222,10 +228,27 @@ if fit.pointMode then
     local ms=math.abs(n)//1000
     return string.format("%s%02d:%02d.%03d",n<0 and "-" or "",ms//60000,ms//1000%60,ms%1000)
   end
+  local function listen(cmd,text)
+    local ok,reply=pcall(r.MarineRead_ListenMoment,cmd,text or "")
+    return ok and type(reply)=="string" and reply or ""
+  end
+  local function listenError(reply)
+    if reply=="stale" then return lost(reply) end
+    work:notice(({stopped="START PLAYBACK FIRST",playing="STOP REPLAY FIRST",transport="STOP TRANSPORT FIRST",
+      full="16 MARKS / REMOVE ONE",invalid="CHECK TIME OR TEXT"})[reply] or "REOPEN MCP / CHECK TASK")
+  end
   local function tap(box)
     -- Sample the host on button-down against the last painted layout.
     -- A changed revision during playback is normal. A remapped key isn't.
     if box.layout~=fit.parts or not work:same() then return fail() end
+    if r.MarineRead_ListenMoment then
+      local reply=listen("tap "..P.token)
+      if reply~="project" then
+        local n,ms=reply:match("^ok (%d+) (%d+)$")
+        if not n or tonumber(n)>20 or tonumber(ms)>=4000 then return listenError(reply) end
+        return work:notice((n=="0" and "ORIG" or "R"..n).." / ~"..ms.." MS")
+      end
+    end
     local reply=call("tap")
     if reply=="stale" then return lost(reply) end
     if reply=="recording" then return work:notice("REC / NO TIME SAVED") end
@@ -465,6 +488,7 @@ if fit.pointMode then
   end
   -- Empty or malformed snapshots never supply a deletion handle. Keep
   -- the native decimal IDs verbatim, even beyond Lua's integer range.
+--@@DEMONSTRATION@@
   local function moments()
     local data=call("list")
     if #data>2200 then return end
@@ -491,6 +515,83 @@ if fit.pointMode then
       rows[#rows+1]="#  "..table.concat(times,"    ",i,min(i+2,#times))
     end
     return id,wipe
+  end
+  -- A note is only ever passed as data, never a menu label or command.
+  local function listenList(data,stamp)
+    if #data>5000 then return end
+    local ticket,ms,playing,rest=data:match("^(%d+%.%d+%.%d+%.%d+%.[01]) (%d+) ([01])\n(.*)$")
+    if not ticket or ticket:sub(1,#stamp+1)~=stamp.."." then return end
+    local through=tonumber(stamp:match("%.(%d+)$"))
+    ms=tonumber(ms)
+    if not through or through>20 or ms<20 or ms>4000 then return end
+    local items,last={}
+    while rest~="" do
+      local id,n,a,b,estimate,note,tail=rest:match("^([1-9]%d*) (%d+) (%d+) (%d+) ([01]) ([^\n]*)\n(.*)$")
+      if not id or #items>=16 or last and (#id<#last or #id==#last and id<=last)
+          or tonumber(n)>through or tonumber(a)>=ms or tonumber(b)>ms
+          or b~="0" and (tonumber(b)<=tonumber(a) or estimate=="1")
+          or #note>240 or note:find("%c") or not utf8.len(note) then return end
+      local label=(n=="0" and "原版" or "第 "..n.." 轮").."    "..(estimate=="1" and "约 " or "")..
+        a..(b=="0" and "" or "–"..b).." ms"..(note=="" and "" or "    有意图")
+      items[#items+1]={id=id,n=n,a=a,b=b=="0" and "" or b,note=note,label=label}
+      rest,last=tail,id
+    end
+    return items,ticket,ms,through,playing=="1"
+  end
+  function P:listenMenu(mode,x,stamp)
+    local token,api=self.token,r.MarineRead_ListenMoment
+    local function valid()
+      return token and self.token==token and api==r.MarineRead_ListenMoment and
+        fit.pointMode()==mode and work:same() and work.proj==self.project
+    end
+    if not valid() then return listenError() end
+    local data=listen("list "..token.." "..stamp)
+    local items,ticket,ms,through,playing=listenList(data,stamp)
+    if not items then return listenError(data) end
+    local function show(rows)
+      GFX.x,GFX.y=fit:point(x,23)
+      return GFX.showmenu(table.concat(rows,"|")) or 0
+    end
+    local function change(op,args,text,msg)
+      if not valid() then return listenError() end
+      local reply=listen(op.." "..token.." "..ticket..(args and " "..args or ""),text)
+      if reply~="ok" then return listenError(reply) end
+      work:notice(msg)
+    end
+    local rows={"#回听瞬间  "..#items.."/16  ·  比较发起人查询时可见，任务结束清除",
+      "#回听时中键或 Alt+单击时间或 MCP 键，按已播毫秒估算，未校正延迟",
+      "#不代表偏好、授权或选定版本。停下后点一条可查看、微调或撤回",
+      (playing or #items==16) and "#手动标记时间或范围…" or "手动标记时间或范围…"}
+    for _,item in ipairs(items) do rows[#rows+1]=(playing and "#" or "")..item.label end
+    if #items>0 and not playing then rows[#rows+1]="清空回听瞬间" end
+    local pick=show(rows)
+    if pick<4 or playing or pick==4 and #items==16 then return end
+    if not valid() then return listenError() end
+    if #items>0 and pick==5+#items then
+      if show({"#只清空本次比较的回听瞬间","确认清空","取消"})==2 then
+        change("wipe",nil,nil,"REPLAY MARKS CLEARED")
+      end
+      return
+    end
+    local item=items[pick-4]
+    if item then
+      local action=show({"#"..item.label,"查看或修改时间与意图…","撤回这一条"})
+      if action==3 then return change("drop",item.id,nil,"REPLAY MARK REMOVED") end
+      if action~=2 then return end
+    elseif pick~=4 then return end
+    if not valid() or not r.GetUserInputs then return listenError() end
+    local sep=string.char(31)
+    local title=item and item.label or "标记回听瞬间"
+    local version=item and "" or "轮次 0–"..through.."（0 原版）,"
+    local values=item and table.concat({item.a,item.b,item.note},sep) or "0"..sep..sep..sep
+    local ok,s=r.GetUserInputs(title.." · 比较发起人可见",item and 3 or 4,
+      version.."片内起点 ms 0–"..(ms-1)..",终点 ms 可空 ≤"..ms..",意图 ≤240 字节 可空,extrawidth=240,separator="..sep,values)
+    if not ok or item and s==values then return end
+    if item then s=item.n..sep..s end
+    local n,a,b,text=s:match("^(%d+)"..sep.."(%d+)"..sep.."(%d*)"..sep.."(.*)$")
+    if not n or tonumber(n)>through or tonumber(a)>=ms or b~="" and (tonumber(b)<=tonumber(a) or tonumber(b)>ms)
+       or #text>240 or text:find("%c") or not utf8.len(text) then return listenError("invalid") end
+    change("set",table.concat({item and item.id or "0",n,a,b=="" and "0" or b}," "),text,"REPLAY MARK SAVED")
   end
   local function details(rows,row,ref,mine,armed)
     local whose=mine and "#我的" or "#对方的"
@@ -531,7 +632,7 @@ if fit.pointMode then
     end
     rows[#rows+1]="#"..gesture.."轨道、FX、参数、发送或接收"
     rows[#rows+1]="#也可指向 MARK 行、ENV 最近参数或已冻结的 HOLD 键（最多 80 轨）"
-    rows[#rows+1]="#收起掌机会清除双方指认"..(self.p2 and "和瞬间" or "").."，工程和选轨保持原样"
+    rows[#rows+1]="#收起掌机会清除双方指认"..(self.p2 and "和工程播放瞬间" or "").."，工程和选轨保持原样"
     GFX.x,GFX.y=fit:point(x,23)
     local choice=GFX.showmenu(table.concat(rows,"|"))
     if not choice or choice==0 then return end

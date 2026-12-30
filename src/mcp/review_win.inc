@@ -8,6 +8,7 @@ struct Plan {
     bool sharesAudio=false; // Part of the immutable preview, even after the operation text is released.
     unsigned requested=0;
     std::string readback;
+    ULONG localOwner=0; // A local trial's ordinary receipt can itself contain the edited values.
 };
 static bool reviewed=false;
 // A host-only choice for this open project binding. A reconnect can start
@@ -44,6 +45,24 @@ struct ListenFeedback {
                (round ? R"(,"round":)"+std::to_string(round) : "")+"}";
     }
 };
+struct ReplayWindow {
+    unsigned start=0,ms=0;
+    std::string position,source,track;
+    bool read();
+};
+struct ListenMoments {
+    struct Item {
+        uint64_t id;
+        unsigned round,offset,end;
+        bool estimate;
+        std::string intent;
+    };
+    std::vector<Item> items;
+    uint64_t revision=0;
+    ReplayWindow window;
+    std::string reply;
+    std::string field() const;
+};
 struct Task {
     ULONG owner=0;
     unsigned limit=0;
@@ -54,6 +73,11 @@ struct Task {
     double localPeak=1;
     ListenFeedback feedback;
     std::string feedbackTicket;
+    unsigned heard=0; // Last successful play, including original (0). Independent of focus.
+    ListenMoments moments;
+    std::string adjustRanges;
+    std::map<unsigned,std::string> localTrials; // Includes a pending render, private until completed.
+    unsigned localSeen=0;
 };
 static Task task;
 static uint64_t gallery=0; // Invalidate a menu left open across reviews.
@@ -96,6 +120,7 @@ static void dismiss(){
 }
 static void finishComparison(Plan &p){
     p.result=R"({"state":"compared","writes_performed":0,"selected_round":0})";
+    p.localOwner=0; // Baseline and clean cancellations carry no local values.
     if(!audition.summary.empty())p.result=extend(p.result,audition.summary);
     p.ops.clear();p.evidence.clear();
     dismiss();
@@ -149,7 +174,10 @@ static void cancel(const char *code,const char *state){
             extend(failure("OUTPUT_PARTIAL","partial"),std::string("\"cause\":\"")+code+"\"") : failure(code,state));
         return;
     }
-    if(!waiting.empty())plans.at(waiting).result=failure(code,state);
+    if(!waiting.empty()){
+        auto &p=plans.at(waiting);
+        p.result=failure(code,state);p.localOwner=0;
+    }
     dismiss();
 }
 static bool stillValid(){
@@ -277,9 +305,11 @@ static bool playReview(unsigned index){
     // The pre-FX estimator has no worker. Recheck its baseline stem bytes
     // without replacing either the latest trial or the local replay choice.
     if(!currentAudio(offline.process ? take : nullptr))return false;
-    if(!take)return audition.listen(audition.baseline,std::max(task.localPeak,audition.monitorPeak()));
-    if(!audition.listen(take->samples,task.localPeak))return false;
-    showRound(index);
+    bool played=take ? audition.listen(take->samples,task.localPeak) :
+                       audition.listen(audition.baseline,std::max(task.localPeak,audition.monitorPeak()));
+    if(!played)return false;
+    task.heard=index;
+    if(take)showRound(index);
     return true;
 }
 static void countdown(){
@@ -553,14 +583,20 @@ static bool token(const std::string &s){
 static std::string submit(const std::string &id,const std::string &key,ULONG caller,const std::string &first);
 // No new targets or executable commands are accepted after the local decision.
 // The same review slot, client handle, key, clock and cancellation paths stay live.
-static std::string advance(const std::string &verb,const std::string &args,ULONG caller){
+static std::string advance(const std::string &verb,const std::string &args,ULONG caller,
+                           const std::string &localTrial={}){
     if(!reviewed)return failure("READ_ONLY");
     std::string id,key,values,extra;
     std::istringstream input(args);
     unsigned round=0;
     if(!(input>>id>>key) || !token(id) || !token(key) ||
        (verb!="stop" && !(input>>round)) ||
-       (verb=="propose" && !(input>>values)) || input>>extra)return failure("BAD_QUERY");
+       (verb=="propose" && !(input>>values)))return failure("BAD_QUERY");
+    bool marked=false;
+    if(input>>extra){
+        if(verb!="select" || !round || args!=id+" "+key+" "+std::to_string(round)+" local")return failure("BAD_QUERY");
+        marked=true;
+    }
     auto it=plans.find(id);
     auto used=keys.find(key);
     if(used==keys.end()){
@@ -575,6 +611,7 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     if(used->second!=id)return failure("IDEMPOTENCY_CONFLICT");
     if(it==plans.end() || it->second.key!=key)return failure("COMPLETION_UNVERIFIED","unknown");
     auto &p=it->second;
+    if(p.localOwner && p.localOwner!=caller)return failure("WRONG_CLIENT","unknown");
     if(id!=waiting || !stillValid())return linked(id,p);
     if(task.owner!=caller)return failure("WRONG_CLIENT");
     if(verb=="stop"){
@@ -584,6 +621,9 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     if(verb=="propose" && round==1 && !task.first.empty() && task.first!="-")
         return values==task.first ? linked(id,p) : failure("ROUND_CONFLICT");
     if(!task.active || !offline.output.empty())return failure("NOT_AUTHORIZED");
+    // Even identical numbers do not make another author's trial a retry.
+    bool local=task.localTrials.count(round)!=0;
+    if(verb=="propose" && local)return failure("ROUND_CONFLICT");
     if(verb=="propose" && round && round<=task.rounds.size()){
         auto &prior=task.rounds[round-1];
         return values==prior.values ? prior.reply : failure("ROUND_CONFLICT");
@@ -606,6 +646,8 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     bool select=verb=="select";
     if(select){
         if(round>task.rounds.size())return failure("UNKNOWN_ROUND");
+        if(local && (!marked || round>task.localSeen))return failure("LOCAL_TRIAL_UNSEEN");
+        if(!local && marked)return failure("ROUND_CONFLICT");
         values=task.rounds[round-1].values;
     }else{
         if(round>task.limit)return failure("ROUND_LIMIT");
@@ -631,9 +673,14 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
             if(checked.find(R"("state":"authorized")")!=checked.npos)return trial;
             trial=std::move(checked);
         }
+        if(!localTrial.empty())p.localOwner=caller;
         p.result=trial;
         dismiss();
     }else if(!select){
+        if(!localTrial.empty()){
+            p.localOwner=caller;
+            task.localTrials.emplace(round,localTrial);
+        }
         queueTrial(p,round,values,trial);
         countdown();
     }else{
@@ -651,6 +698,7 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
         }
         if(write && !audio.empty())p.result=extend(p.result,audio);
         p.result=extend(p.result,"\"selected_round\":"+std::to_string(round));
+        if(!local)p.localOwner=0;
         p.ops.clear();p.evidence.clear();
     }
     return linked(id,p);
@@ -713,9 +761,9 @@ static std::string handle(const std::string &cmd,ULONG caller){
     auto pos=cmd.find(' ');
     auto verb=cmd.substr(0,pos);
     auto args=pos==std::string::npos ? std::string() : cmd.substr(pos+1);
-    if(verb=="project"){
+    if(verb=="project" || verb=="observe"){
         // Only the host supplies permissions, audio availability and support for context.
-        if(args.find(' ')!=args.npos)return R"({"error":"BAD_QUERY"})";
+        if((args.find(' ')==args.npos)!=(verb=="project"))return R"({"error":"BAD_QUERY"})";
         std::string query=reviewed ? "project reviewed" : "project read";
         query+=audioReady ? " pcm context" : " - context";
         if(!args.empty())query+=" "+args;
@@ -786,6 +834,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
                    "\",\"writes_performed\":0,"+requested+"}";
         }
         if(p.key.empty() || key!="k"+p.key)return failure("IDEMPOTENCY_CONFLICT","unknown");
+        if(p.localOwner && p.localOwner!=caller)return failure("WRONG_CLIENT","unknown");
         auto body=linked(id,p);
         if(body.size()+requested.size()+2>512*1024)return body;
         if(p.readback.empty())return extend(body,requested);
@@ -802,11 +851,26 @@ static std::string handle(const std::string &cmd,ULONG caller){
         if(!token(args))return failure("BAD_QUERY");
         auto found=keys.find(args);
         if(found==keys.end())return failure("UNKNOWN_REQUEST","not_found");
-        auto result=linked(found->second,plans.at(found->second));
+        const auto &p=plans.at(found->second);
+        if(p.localOwner && p.localOwner!=caller)return failure("WRONG_CLIENT","unknown");
+        auto result=linked(found->second,p);
         // Deliberately outside linked(): no history, cached proposal replies,
         // apply retries, other clients or unrelated status keys inherit it.
-        if(task.active && task.owner==caller && found->second==waiting && task.feedback.revision)
-            return extend(std::move(result),task.feedback.field());
+        if(task.active && task.owner==caller && found->second==waiting){
+            std::string rows;
+            unsigned seen=0;
+            for(const auto &[round,item]:task.localTrials)if(round<=task.rounds.size()){
+                if(!rows.empty())rows+=',';
+                rows+=item;
+                seen=round;
+            }
+            if(!rows.empty())result=extend(std::move(result),R"("local_trials":[)"+rows+"]");
+            if(task.moments.revision)result=extend(std::move(result),task.moments.field());
+            if(task.feedback.revision)result=extend(std::move(result),task.feedback.field());
+            // Never acknowledge a local proposal hidden by the frame limit.
+            if(result.size()>maxReply)return failure("RESULT_TOO_LARGE","unknown");
+            task.localSeen=seen;
+        }
         return result;
     }
     auto sep=args.find(' ');
@@ -827,6 +891,8 @@ static std::string submit(const std::string &id,const std::string &key,ULONG cal
     auto used=keys.find(key);
     if(used!=keys.end()){
         if(used->second!=id)return failure("IDEMPOTENCY_CONFLICT");
+        const auto owner=plans.at(id).localOwner;
+        if(owner && owner!=caller)return failure("WRONG_CLIENT","unknown");
         return linked(id,plans.at(id));
     }
     auto it=plans.find(id);

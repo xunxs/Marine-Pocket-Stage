@@ -1633,6 +1633,39 @@ if op=="commit" and steps[1] and steps[1].kind=="file" then
   return result
 end
 if op=="begin" or (op=="trial" and not renderCopy) then
+  -- Local display only. Send the verified slot order on this one Action,
+  -- outside the public reply and proof. The host still submits just values.
+  if op=="begin" and not renderCopy and scope.render and #scope.ranges>0 and r.MarineRead_TrialAdjust then
+    local lines,byOp={},{}
+    local function quote(s) return shortQuote(visibleTitle(json(s))) end
+    for i,step in ipairs(steps) do byOp[step.operation]=i end
+    for i,slot in ipairs(scope.ranges) do
+      local n=byOp[slot.operation_index]
+      local step,row=steps[n],changes[n]
+      local label=string.format("操作 %d · #%d %s",slot.operation_index,step.dst.row.number,quote(step.dst.row.name))
+      if slot.unit=="normalized" then
+        local path,node={},step.node
+        while node and node.id~="" do table.insert(path,1,node.pos);node=node.parent end
+        label=label..string.format(" / FX %s %s / 参数 %d %s · 原值 %.12g",
+          table.concat(path,"/"),quote(row.fx_name),step.k+1,quote(row.name),row.before)
+        if slot.display_at_min then
+          label=label.." · 两端显示 "..quote(slot.display_at_min).." / "..quote(slot.display_at_max)
+        end
+      elseif slot.unit=="delta_db" then
+        label=label..string.format(" / 推子原值 %.12g dB",row.before_db)
+      else
+        local first=slot.notes and slot.notes[1] or slot
+        local key=tonumber(first.note_ref:sub(-12),16)
+        local group=slot.notes and string.format("共 %d 颗音，从第 %d 项开始 · 首音",#slot.notes,slot.edit_index)
+          or string.format("第 %d 项",slot.edit_index)
+        label=label..string.format(" / 片段 …%s · %s · 通道 %d PPQ %d 音高 %d",
+          row.item_ref:sub(-8),group,((key>>8)&15)+1,key>>16,key&255)
+        if first.source_velocity then label=label.." · 原力度 "..first.source_velocity end
+      end
+      lines[i]=string.format("%s %.17g %.17g %s",slot.unit,slot.min,slot.max,label)
+    end
+    r.MarineRead_TrialAdjust("ranges "..table.concat(lines,"\n"))
+  end
   result.state=op=="begin" and "authorized" or "candidate"
   return result
 end

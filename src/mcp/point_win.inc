@@ -1,6 +1,7 @@
 // A target (optionally with a reference) in each direction, plus explicit
 // playback cues. All are transient and owned by the same UI-thread surface.
-// No project handles, names or connection credentials cross this API.
+// Surface references and shared deltas never contain connection credentials.
+// Service observations belong to the caller, independent of the UI surface.
 namespace point {
 static constexpr size_t maxTarget=4096;
 // Explicit close/rebind is immediate. This only collects an abandoned panel.
@@ -47,15 +48,22 @@ struct Moments {
 };
 
 static struct {
-    std::string token,shared,offered;
+    std::string token,shared,offered,demonstration;
     ULONGLONG heartbeat=0,serial=0;
     Moments moments;
 } panel;
 
+// Private endpoint samples never travel over the pipe. At most 8 per
+// binding (16 MiB total), with a caller check even for a valid reference.
+struct Endpoint { ULONG owner; std::string ref,data; };
+static std::vector<Endpoint> endpoints;
+static constexpr size_t maxSample=2*1024*1024, maxDemo=180*1024;
+
 // Checked by current() before every access, including a late heartbeat.
 static void expire(){
-    if(GetCurrentThreadId()!=uiThread || panel.token.empty())return;
-    if(!enabled() || stale || GetTickCount64()-panel.heartbeat>=abandonedAfterMs)panel={};
+    if(GetCurrentThreadId()!=uiThread)return;
+    if(!enabled() || stale){endpoints.clear();panel={};}
+    else if(!panel.token.empty() && GetTickCount64()-panel.heartbeat>=abandonedAfterMs)panel={};
 }
 
 // Query only on button-down. GetPlayPositionEx reports what is audible,
@@ -91,8 +99,9 @@ struct Request {
     uint64_t id;
     std::string_view verb;
     std::string token;
-    Request(uint64_t id,std::string_view command):id(id),verb(command.substr(0,command.find(' '))){
-        if((verb=="point" || verb=="project") && !panel.token.empty()){
+    ULONG owner;
+    Request(uint64_t id,std::string_view command,ULONG caller):id(id),verb(command.substr(0,command.find(' '))),owner(caller){
+        if(verb=="observe" || ((verb=="point" || verb=="project") && !panel.token.empty())){
             token=panel.token;
             request=this;
         }
@@ -114,10 +123,28 @@ static bool validPair(std::string_view payload){
 }
 static const char *call(const char *input) try {
     if(GetCurrentThreadId()!=uiThread || !input || !enabled() || !current())return unavailable;
-    constexpr size_t limit=5+32+1+2*maxTarget+with.size(); // pair + surface + B with A
+    constexpr size_t normal=5+32+1+2*maxTarget+with.size();
+    const bool remember=std::strncmp(input,"remember ",9)==0;
+    const size_t limit=remember ? maxSample+9 : std::strncmp(input,"demo_share ",11)==0 ? maxDemo+44 : normal;
     std::string_view cmd(input,strnlen(input,limit+1));
     if(cmd.size()>limit)return unavailable;
     if(cmd=="features")return "p2";
+    if(cmd=="collaboration")return "c1";
+    if(remember || cmd.substr(0,7)=="recall "){
+        if(!active || !taken || !actionReply.empty() || !request || request->verb!="observe" ||
+           !request->owner || !measureLive(request->id))return unavailable;
+        if(!remember){
+            auto ref=cmd.substr(7);
+            for(auto &s:endpoints)if(s.owner==request->owner && s.ref==ref)return s.data.c_str();
+            return "expired";
+        }
+        auto ref=nonce();
+        if(ref.empty() || cmd.substr(9,2)!="o1")return unavailable;
+        Endpoint sample{request->owner,"ob_"+ref,std::string(cmd.substr(9))};
+        if(endpoints.size()==8)endpoints.erase(endpoints.begin());
+        endpoints.emplace_back(std::move(sample));
+        return endpoints.back().ref.c_str();
+    }
     if(cmd=="open"){
         auto id=nonce();
         if(id.empty())return unavailable;
@@ -130,13 +157,14 @@ static const char *call(const char *input) try {
     auto sep=cmd.find(' ');
     auto verb=cmd.substr(0,sep);
     auto rest=sep==cmd.npos ? std::string_view{} : cmd.substr(sep+1);
-    const bool read=cmd=="read" || cmd=="moments";
+    const bool read=cmd=="read" || cmd=="moments" || cmd=="demo_read";
     if(read || verb=="offer" || verb=="offer_pair"){
         // Use the same request/peer deadline as the live audio reader.
         if(!active || !taken || !actionReply.empty() || !request || request->token!=panel.token ||
            !measureLive(request->id))return unavailable;
         if(read){
-            if(request->verb!="project")return unavailable;
+            if(request->verb!="project" && request->verb!="observe")return unavailable;
+            if(cmd=="demo_read")return panel.demonstration.empty() ? "none" : panel.demonstration.c_str();
             if(cmd=="moments")return panel.moments.list();
             return panel.shared.empty() ? "none" : panel.shared.c_str();
         }
@@ -155,6 +183,8 @@ static const char *call(const char *input) try {
             std::snprintf(status,sizeof(status),"ok %llu",panel.offered.empty() ? 0 : panel.serial);
             return status;
         }
+        if(verb=="demo_key")return session.c_str(); // Public project identity, never the pipe secret.
+        if(verb=="demo_clear"){panel.demonstration.clear();return "ok";}
         if(verb=="tap")return tap();
         if(verb=="list")return panel.moments.list();
         if(verb=="get")return panel.offered.empty() ? "none" : panel.offered.c_str();
@@ -163,6 +193,10 @@ static const char *call(const char *input) try {
         return unavailable;
     }
     rest.remove_prefix(space+1);
+    if(verb=="demo_share" && rest.size()<=maxDemo && rest.substr(0,2)=="o1"){
+        panel.demonstration=rest;
+        return "ok";
+    }
     if(verb=="pop" || verb=="wipe")return panel.moments.remove(rest,verb=="wipe");
     if((verb=="share" && valid(rest)) || (verb=="pair" && validPair(rest))){
         panel.shared=rest;

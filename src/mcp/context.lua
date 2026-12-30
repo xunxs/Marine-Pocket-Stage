@@ -1,13 +1,13 @@
 -- UI state can change without advancing the project revision. Sample only the
 -- requested fields in this Action. No handles or selection survive the read.
-local function deckPoint()
+local function deckPoint(observing)
 --@@POINT@@
 end
 if op=="point" then
   result.tracks,result.deck_point=nil,deckPoint()
   return result
 end
-requireThat(a[6]=="context" and not a[8],"BAD_QUERY")
+requireThat(a[6]=="context" and (not a[8] or a[8]=="observe" or a[8]=="since"),"BAD_QUERY")
 local context={}
 local function finite(v)
   return type(v)=="number" and math.abs(v)<math.huge
@@ -136,20 +136,26 @@ local function fxContext(mode)
   end
   return row
 end
-for field in (a[7]..","):gmatch("(.-),") do
+for field in (a[8] and a[7]=="-" and "" or a[7]..","):gmatch("(.-),") do
   requireThat(not context[field],"BAD_QUERY")
   if field=="time_selection" or field=="loop_range" then context[field]=range(field=="loop_range")
   elseif field=="selected_tracks" or field=="selected_items" then context[field]=selection(field=="selected_items")
   elseif field=="edit_cursor" or field=="play_cursor" then context[field]=cursor(field=="play_cursor")
   elseif field=="focused_fx" then context[field]=fxContext(1)
   elseif field=="last_touched_param" then context[field]=fxContext(0)
-  elseif field=="deck_point" or field=="deck_moments" then context[field]=true
+  elseif field=="deck_point" or field=="deck_moments" or field=="deck_changes" then context[field]=true
   else requireThat(false,"BAD_QUERY") end
 end
 -- Resolve last so that a point cannot take the FX budget away from the
 -- existing context fields. Reuse only the tree read in this same Action.
-if context.deck_point then context.deck_point=deckPoint() end
+local deckPayload
+if context.deck_point then context.deck_point,deckPayload=deckPoint() end
 if context.deck_moments then context.deck_moments=deckMoments() end
+if a[8] or context.deck_changes then
+  ;(function()
+--@@OBSERVATION@@
+  end)()
+end
 requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
-result.tracks,result.context=nil,context
+result.tracks,result.context=nil,next(context) and context or nil
 return result

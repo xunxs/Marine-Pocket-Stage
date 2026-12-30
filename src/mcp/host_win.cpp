@@ -335,6 +335,8 @@ static std::string invokeLua(const std::string &command,bool verifyStems=false){
 
 #include "review_win.inc"
 #include "replay_win.inc"
+#include "listen_moment_win.inc"
+#include "trial_adjust_win.inc"
 #include "sample_picker_win.inc"
 
 static Measurement measurement;
@@ -378,7 +380,7 @@ static void dispatch(uint64_t id){
     }
     if(!current()){clearMeasurement();finish(id,"{\"error\":\"PROJECT_CHANGED\"}");return;}
     executing=true;
-    point::Request request(id,cmd);
+    point::Request request(id,cmd,caller);
     auto res=stopAt ? measure(id,cmd,caller,stopAt) : handle(cmd,caller);
     executing=false;
     if(measurement.id){
@@ -523,6 +525,7 @@ static LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     LRESULT themed=0;
+    if(win==adjust::ui.w && adjust::message(msg,wp,lp,themed))return themed;
     auto ui=win==infoUI.w ? &infoUI : win==reviewUI.w ? &reviewUI : nullptr;
     if(ui && ui->message(msg,wp,lp,themed))return themed;
     if(reviewMessage(win,msg,wp,lp))return 0;
@@ -611,6 +614,10 @@ static struct Registration {const char *key;void *value;} apis[]={
     {"APIdef_MarineRead_Replay",localReplayDef},
     {"API_MarineRead_ListenFeedback",(void*)localFeedback},{"APIvararg_MarineRead_ListenFeedback",(void*)localFeedbackArgs},
     {"APIdef_MarineRead_ListenFeedback",localFeedbackDef},
+    {"API_MarineRead_ListenMoment",(void*)listenMoment},{"APIvararg_MarineRead_ListenMoment",(void*)listenMomentArgs},
+    {"APIdef_MarineRead_ListenMoment",listenMomentDef},
+    {"API_MarineRead_TrialAdjust",(void*)adjust::call},{"APIvararg_MarineRead_TrialAdjust",(void*)adjust::args},
+    {"APIdef_MarineRead_TrialAdjust",adjust::def},
     {"hookcommand",(void*)command},{"toggleaction",(void*)state},
     {"projectconfig",&observer}
 };

@@ -37,10 +37,10 @@ struct ReviewUI {
     HWND w=nullptr;
     const MarineColors *colors=nullptr;
     int dpi=96,reviewHeight=352;
-    enum Mode { Preview, Status, Review };
+    enum Mode { Preview, Status, Review, Adjust };
     Mode mode=Review;
     bool running=false;
-    bool compact()const{return mode!=Review;}
+    bool compact()const{return mode==Preview || mode==Status;}
     HFONT body=nullptr,key=nullptr;
     int px(int v)const{return MulDiv(v,dpi,96);}
     int width()const{return compact() ? 428 : 660;}
@@ -76,7 +76,25 @@ struct ReviewUI {
         };
         int right=width()-14;
         place(6,key,width()-35,5,width()-7,27);
-        if(compact()){
+        if(mode==Adjust){
+            reviewHeight=378;
+            place(11,key,12,38,right,69);
+            place(21,body,22,86,193,110);
+            place(22,body,22,113,193,310); // Source round
+            place(23,body,22,153,193,177);
+            place(24,body,22,180,193,306); // Adjustable slots
+            place(25,key,209,86,right-9,110);
+            place(12,body,209,114,right-9,177);
+            place(26,body,209,180,right-9,205);
+            place(27,body,209,210,right-9,235);
+            place(28,body,209,246,452,278);
+            place(29,key,466,245,right-9,279);
+            place(30,body,209,282,right-9,307);
+            place(13,body,14,footer(),303,footer()+34);
+            place(4,key,304,footer(),418,footer()+34);
+            place(2,key,426,footer(),508,footer()+34);
+            place(3,key,516,footer(),right,footer()+34);
+        }else if(compact()){
             place(11,body,16,35,right,63);
             place(10,body,12,64,width()-12,footer()-12);
         }else{
@@ -94,16 +112,18 @@ struct ReviewUI {
             // Keep the native scroll control on long batches only.
             if(lines*metrics.tmHeight+2<=px(footer()-23)-px(89))ShowScrollBar(edit,SB_VERT,FALSE);
         }
-        int y=footer();
-        place(13,body,17,y,mode==Status ? 290 : compact() ? 188 : 222,y+34);
-        place(4,key,224,y,306,y+34);
-        place(7,key,314,y,347,y+34);
-        place(5,key,351,y,435,y+34);
-        place(8,key,439,y,472,y+34);
-        int primary=right-(compact() ? 114 : 166);
-        if(running || mode==Status)place(2,key,primary,y,right,y+34);
-        else place(2,key,primary-(compact() ? 98 : 119),y,primary-10,y+34);
-        place(3,key,primary,y,right,y+34);
+        if(mode!=Adjust){
+            int y=footer();
+            place(13,body,17,y,mode==Status ? 290 : compact() ? 188 : 222,y+34);
+            place(4,key,224,y,306,y+34);
+            place(7,key,314,y,347,y+34);
+            place(5,key,351,y,435,y+34);
+            place(8,key,439,y,472,y+34);
+            int primary=right-(compact() ? 114 : 166);
+            if(running || mode==Status)place(2,key,primary,y,right,y+34);
+            else place(2,key,primary-(compact() ? 98 : 119),y,primary-10,y+34);
+            place(3,key,primary,y,right,y+34);
+        }
         for(auto f:old)if(f)DeleteObject(f);
 
         int cx=px(width()),cy=px(height());
@@ -120,8 +140,9 @@ struct ReviewUI {
         mode=kind;running=false;
         colors=marineColors();
         RECT r{};GetWindowRect(mainWindow,&r);
-        w=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,className,caption,
-            WS_POPUP|WS_CLIPCHILDREN,(r.left+r.right)/2,(r.top+r.bottom)/2,1,1,mainWindow,nullptr,module,nullptr);
+        auto owner=kind==Adjust ? reviewWindow : mainWindow;
+        w=CreateWindowExW(WS_EX_TOOLWINDOW|(kind==Adjust ? 0 : WS_EX_NOACTIVATE),className,caption,
+            WS_POPUP|WS_CLIPCHILDREN,(r.left+r.right)/2,(r.top+r.bottom)/2,1,1,owner,nullptr,module,nullptr);
         return w;
     }
     HWND child(const wchar_t *kind,const wchar_t *text,int id,DWORD style=0){
@@ -316,7 +337,7 @@ struct ReviewUI {
     bool message(UINT msg,WPARAM wp,LPARAM lp,LRESULT &result){
         if(msg==WM_NCDESTROY){releaseFonts();w=nullptr;return false;}
         if(msg==WM_DPICHANGED){layout(HIWORD(wp),(RECT*)lp);return true;}
-        if(msg==WM_MOUSEACTIVATE){result=MA_NOACTIVATE;return true;}
+        if(msg==WM_MOUSEACTIVATE && mode!=Adjust){result=MA_NOACTIVATE;return true;}
         if(msg==WM_NCHITTEST){
             POINT p{(short)LOWORD(lp),(short)HIWORD(lp)};ScreenToClient(w,&p);
             result=p.y<px(32) && p.x<px(width()-35) ? HTCAPTION : HTCLIENT;
@@ -339,10 +360,11 @@ struct ReviewUI {
             else return false;
             result=TRUE;return true;
         }
-        if(msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLOREDIT){
+        if(msg==WM_CTLCOLORSTATIC || msg==WM_CTLCOLOREDIT || (mode==Adjust && msg==WM_CTLCOLORLISTBOX)){
             auto dc=(HDC)wp;auto &c=*colors;int id=GetDlgCtrlID((HWND)lp);
-            auto bg=id==12 ? c.panel : c.paper;
-            SetTextColor(dc,id==13 ? c.accent : id==12 ? c.ink : c.soft);
+            bool inner=mode==Adjust && (id==12 || id>=21);
+            auto bg=id==28 ? c.key : inner || id==12 ? c.panel : c.paper;
+            SetTextColor(dc,id==13 ? c.accent : inner || id==12 ? c.ink : c.soft);
             SetBkColor(dc,bg);SetDCBrushColor(dc,bg);
             result=(LRESULT)GetStockObject(DC_BRUSH);
             return true;

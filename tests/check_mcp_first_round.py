@@ -90,6 +90,7 @@ static std::string invokeLua(const std::string &cmd,bool verifyStems=false){
     std::replace(response.begin(),response.end(),'\x1e','\n');
     return response;
 }
+constexpr size_t maxReply=512*1024;
 struct Plan;
 bool usesMix(const Plan&);
 bool usesRack(const Plan&){return false;}
@@ -128,7 +129,7 @@ struct Offline{
     bool process=false,loading=false,ready=false,share=false;
     unsigned number=0,published=0;
     fs::path root,output;
-    std::string reply,values,midi,position="post_fx",source;
+    std::string reply,values,midi,position="post_fx",source,track;
     StemDelivery stems;
     std::vector<int> tones;
     std::string point(){return "";}

@@ -28,6 +28,7 @@ function r.MarineRead_Point(command)
   local verb,rest=command:match("^(%S+) ?(.*)$")
   calls[verb]=(calls[verb] or 0)+1
   if command=="features" then return version end
+  if command=="collaboration" then return "unavailable" end
   if command=="moments" then return moments end
   if command=="read" then return payload or "none" end
   if answer then return answer end
@@ -84,7 +85,7 @@ def matrix():
     h = Deck()
     for full in (True, False):
         reply = h.get(full=full)
-        assert "context" not in reply and h.calls == {"features": 1, "GetCursorPosition": 1}
+        assert "context" not in reply and h.calls == {"features": 1, "collaboration": 1, "GetCursorPosition": 1}
         if full:
             assert {"deck.point", "deck.pair", "deck.moments", "audio.listen_feedback"} <= set(reply["features"])
     assert h.context("edit_cursor")["position_seconds"] == 1.25 and "read" not in h.calls and "moments" not in h.calls

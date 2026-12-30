@@ -94,7 +94,7 @@ local function resolve(target)
       if kind=="param" then
         out.index=obj.param
         out.param_ref=paramRef(n,obj.param,{key=obj.paramIdent,name=obj.paramName})
-        if offer and out.param_ref~=target.paramRef then return stale end
+        if target.paramRef and out.param_ref~=target.paramRef then return stale end
         if not offer then out.param_name=visible(obj.paramName) end
       end
       if r.TrackFX_GetFXGUID(obj.tr,n.idx)~=n.id then return stale end
@@ -104,7 +104,10 @@ local function resolve(target)
 end
 
 local target,reference
-if offer then
+if observing and a[9]~="deck_point" then
+  target=input(9,#a)
+  if not target then return stale end
+elseif offer then
   requireThat(request==table.concat(a," "),"BAD_QUERY")
   -- A distinct prefix makes older Actions reject even a variable-length
   -- tracks target. A pair must never become an ordinary single offer.
@@ -122,6 +125,7 @@ if offer then
   end
   if not target then return stale end
 else
+  requireThat(not observing or #a==9,"BAD_QUERY")
   local ok,data=pcall(deckBridge,"read")
   if not ok or type(data)~="string" or data=="unavailable" then return unavailable end
   if data=="none" then return {state="none"} end
@@ -144,6 +148,7 @@ local function snapshot()
   requireThat(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
 end
 snapshot()
+if not offer then return out,obj.payload end
 if offer then
   local ok,answer=pcall(deckBridge,command)
   if not ok or answer~="ok" then return unavailable end

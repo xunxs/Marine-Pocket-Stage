@@ -130,6 +130,9 @@ do
         point:momentBox(x,3,w,21)
         if hot and right then point:menu(x) end
         -- Keep the full mode word, even on the portrait strip.
+        if point.demo then
+          rect(x-1,3,7,7,DEEP);rect(x,4,5,5,YELLOW_L)
+        end
         if point.serial~="0" or point.sent then
           local col=point.serial~="0" and (point.view and MINT or YELLOW_L) or PINK_L
           rect(x+w-6,3,7,7,DEEP);rect(x+w-5,4,5,5,col)
@@ -148,11 +151,28 @@ do
         else menu=menu.."|#绑定已保存的工程后可选择额外采样目录" end
         local rounds,stamp,count,feedback=replayMenu(mode)
         menu=menu..rounds
-        local pointChoice
+        local pointChoice,cueChoice,demoChoice,adjustChoice
+        local trial=r.MarineRead_TrialAdjust
+        local function append(text,separator)
+          local i=1
+          for _ in menu:gmatch("[^|]+") do i=i+1 end
+          menu=menu..(separator and "||" or "|")..text
+          return i
+        end
+        if stamp and count>0 and type(trial)=="function" then
+          local state=trial("check "..stamp)
+          if state=="ok" then adjustChoice=append("接着调…  ·  生成新试听轮")
+          elseif state=="fixed" then append("#固定候选  ·  不能调参")
+          elseif state=="limit" then append("#试听轮数已用完") end
+        end
         if point and mode>=2 and mode<=4 then
-          pointChoice=1
-          for _ in menu:gmatch("[^|]+") do pointChoice=pointChoice+1 end
-          menu=menu.."||指给对方看…    中键或 "..(onMac and "Option" or "Alt").."+单击"
+          local gesture="中键或 "..(onMac and "Option" or "Alt").."+单击"
+          if stamp and point.listenMenu and type(r.MarineRead_ListenMoment)=="function" then
+            cueChoice=append("回听瞬间…  ·  "..gesture.."记下")
+          end
+          pointChoice=append("指给对方看…    "..gesture,true)
+          local demo=point.demoLabel and point:demoLabel()
+          if demo then demoChoice=append(demo) end
         end
         menu=menu.."||#完全授权允许所有接入客户端写入、渲染和获取 WAV|#重开工程后失效，收起掌机不影响授权"
         if mode==4 then menu=menu.."|#切回逐批确认会终止正在执行的自动任务" end
@@ -161,6 +181,11 @@ do
         local express=feedback and choice==12+count
         if feedback and not express then feedback.close() end
         if express then feedback.show(mode,x)
+        elseif adjustChoice and choice==adjustChoice then
+          local ok=current()==mode and r.MarineRead_TrialAdjust==trial and trial("open "..stamp)
+          if ok~="ok" then work:notice(ok=="transport" and "STOP TRANSPORT FIRST" or "REOPEN MCP / CHECK TASK") end
+        elseif cueChoice and choice==cueChoice then point:listenMenu(mode,x,stamp)
+        elseif demoChoice and choice==demoChoice then point:demoMenu(mode,x)
         elseif pointChoice and choice==pointChoice then point:menu(x)
         elseif stamp and choice>=10 and choice<=11+count then
           local n=choice-10

@@ -15,7 +15,7 @@ end)()
 local function array() return setmetatable({},{__array=true}) end
 local compactJSON,trimEnvelopes
 local shortEscape={['"']='"',["\\"]="\\",["\b"]="b",["\f"]="f",["\n"]="n",["\r"]="r",["\t"]="t"}
-local function encode(x)
+local function encode(x,exact)
   if type(x)=="string" then
     return '"'..x:gsub('[%z\1-\31\\"]',function(c)
       if compactJSON and shortEscape[c] then return "\\"..shortEscape[c] end
@@ -25,16 +25,18 @@ local function encode(x)
   if type(x)=="number" then
     if x~=x or math.abs(x)==math.huge then return "null" end
     if compactJSON and math.tointeger(x) and not (x==0 and 1/x<0) then return tostring(math.tointeger(x)) end
-    return tostring(x)
+    local text=tostring(x)
+    if exact==true and tonumber(text)~=x then return string.format("%.17g",x) end
+    return text
   end
   if type(x)=="boolean" then return tostring(x) end
   local parts={}
   if getmetatable(x) then
-    for i,v in ipairs(x) do parts[i]=encode(v) end
+    for i,v in ipairs(x) do parts[i]=encode(v,exact) end
     return "["..table.concat(parts,",").."]"
   end
   for k,v in pairs(x) do
-    local text=encode(v)
+    local text=encode(v,exact==true or k=="observation" or k=="deck_changes")
     if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms
         or x.revision_changed~=nil
         or k=="value_normalized")
@@ -170,7 +172,12 @@ local function read()
     local ok,version=pcall(deckBridge,"features")
     deckPair=ok and version=="p2"
   end
+  local collaboration=false
   if op=="project" then
+    if deckPair and reader.observePoint then
+      local ok,version=pcall(deckBridge,"collaboration")
+      collaboration=ok and version=="c1"
+    end
     result.pre_fx_available=a[5]=="pcm"
     local state=r.GetPlayState()
     local name=r.GetProjectName(proj)
@@ -203,6 +210,12 @@ local function read()
     result.features[#result.features+1]="scope.fixed_audio"
     if rawget(r,"MarineRead_Replay") then result.features[#result.features+1]="audio.round_replay" end
     if type(rawget(r,"MarineRead_ListenFeedback"))=="function" then result.features[#result.features+1]="audio.listen_feedback" end
+    if collaboration then
+      result.features[#result.features+1]="project.observe"
+      result.features[#result.features+1]="deck.demo"
+    end
+    if type(rawget(r,"MarineRead_ListenMoment"))=="function" then result.features[#result.features+1]="audio.listen_moments" end
+    if type(rawget(r,"MarineRead_TrialAdjust"))=="function" then result.features[#result.features+1]="audio.local_trials" end
     result.features[#result.features+1]="changes.recheck"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
     if type(deckBridge)=="function" then result.features[#result.features+1]="deck.point" end
@@ -511,6 +524,13 @@ local function reply()
     end
   end
   return body
+end
+-- A rendered shared range can already fill a frame with per-note results.
+-- Budget for all 16 escaped annotations, the opinion and the task header,
+-- plus every possible local round (round 1 always comes from the client).
+if sharedReplyBytes>0 and data.state=="previewed" and data.scope and data.scope.render then
+  local extraRounds=math.max(0,data.scope.max_rounds-1)
+  sharedReplyBytes=sharedReplyBytes+16*1024+extraRounds*(64+25*#data.scope.ranges)
 end
 local encoded,value=pcall(reply)
 if not encoded then value='{"error":"READ_FAILED"}'

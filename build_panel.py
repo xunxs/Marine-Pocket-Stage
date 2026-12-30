@@ -13,6 +13,7 @@ def assemble():
     for tag, file in (
         ("TABLES", "tables_snippet.lua"),
         ("READ_MODEL", "read_model.lua"),
+        ("POINT_CHANGES", "point_changes.lua"),
         ("WRITE_MODEL", "write_model.lua"),
         ("WORKFLOW", "workflow.lua"),
         ("NAVIGATOR", "navigator.lua"),
@@ -32,6 +33,8 @@ def assemble():
         ("WHEEL", "wheel.lua"),
         ("MCP", "mcp.lua"),
         ("POINT_DECK", "point.lua"),
+        ("DEMONSTRATION", "demonstration.lua"),
+        ("OBSERVATION_WIRE", "observation_wire.lua"),
         ("PAGES", "pages.lua"),
         ("TOUCHED", "touched.lua"),
         ("REGISTRY", "page_registry.lua"),

@@ -115,12 +115,14 @@ def _actions(source, template):
 
 def assembled_actions():
     source = (HERE / "read.lua").read_text("utf8")
-    for tag, path in (("READ_MODEL", "../panel/read_model.lua"), ("FX", "fx.lua"),
+    for tag, path in (("READ_MODEL", "../panel/read_model.lua"),
+                      ("POINT_CHANGES", "../panel/point_changes.lua"), ("FX", "fx.lua"),
                       ("FX_STATE", "fx_state.lua"), ("SAMPLER", "sampler.lua"),
                       ("MARKERS", "markers.lua"),
                       ("AUDIO", "audio.lua"), ("STATE_CLOCK", "state_clock.lua"), ("TEMPORARY", "temporary.lua"),
                       ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("NOTE_EDITS", "note_edits.lua"),
                       ("CONTEXT", "context.lua"), ("POINT", "point.lua"),
+                      ("OBSERVATION", "observation.lua"), ("OBSERVATION_WIRE", "../panel/observation_wire.lua"),
                       ("ENVELOPES", "envelopes.lua"), ("RECEIPTS", "receipts.lua"),
                       ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),
                       ("INSERT", "insert.lua"), ("REMOVE", "remove.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):

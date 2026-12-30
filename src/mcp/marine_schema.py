@@ -433,7 +433,9 @@ for tag, spec in OPERATIONS.items():
 
 def definition(name):
     """A standalone schema for one step, or the scope and its optional proposal values."""
-    if name == "listen":
+    if name == "observe":
+        body = OBSERVE
+    elif name == "listen":
         body = LISTEN
     elif name == "scope":
         body = {**SCOPE, "description": f"{WRITE_HELP} {AUDITION_HELP} Supports {AUDITION_OPS}. "
@@ -496,7 +498,7 @@ PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "
 PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
 CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
-           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point", "deck_moments"]
+           "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point", "deck_moments", "deck_changes"]
 
 # A temporary visual cue is observable. Keep it out of the read-only project query
 # and the plan/apply workflow. Older hosts keep their original catalog.
@@ -519,6 +521,19 @@ POINT_FORM = {
     "dependentRequired": {"param_ref": ["fx_ref"], "source_ref": list(POINT_SEND[1:]),
                           **{k: ["source_ref"] for k in POINT_SEND[1:]}},
 }
+# Observing snapshots public object facts only at explicit read boundaries.
+# No pair, markers, follow-selection, parameter heuristics or approval.
+OBSERVATION_REF = {"type": "string", "pattern": "^ob_[a-f0-9]{32}$",
+                   "description": "Compare this client's observation.ref with now. Net changes only, author unknown."}
+OBSERVE = {
+    "anyOf": [{"const": "deck_point"}, fields([], {
+        **{k: v for k, v in POINT_FIELDS.items() if k not in ("marker_ref", "region_ref")},
+        "item_ref": DEFS["item"]},
+        oneOf=exclusive("track_ref", "track_refs", "fx_ref", "item_ref", "source_ref"),
+        dependentRequired=POINT_FORM["dependentRequired"])],
+    "description": "With permission, remember one endpoint for this binding. One track, track group, FX, FX parameter, "
+                   "stereo send, active MIDI item or deck_point target only. No polling, audio or edits. "
+                   "Last 8 endpoints per binding. Pass observation.ref as since. Read coverage before interpreting changes."}
 POINT_TOOL = types.Tool(
     name=DECK_POINT,
     description="Point out a target on Pocket Stage. With deck.pair, add a distinct reference using the same target fields. "
@@ -537,13 +552,14 @@ POINT_TOOL = types.Tool(
 TOOLS = [
     tool("marine_project_get", "Check binding, permissions, transport, tempo, meter and length. saved means the project has a file path. "
          "dirty is REAPER's modified flag. Neither compares file contents. full=true adds features, capabilities and per-tool limits.", {
+             "observe": OBSERVE, "since": OBSERVATION_REF,
              "context": {**array({"enum": CONTEXT}, len(CONTEXT)), "uniqueItems": True,
                          "description": "Fresh snapshot. Check truncated. deck_point gives the user's target and optional reference, "
                                         "independent of selection. deck_moments lists up to 16 playback gestures, oldest first. "
-                                        "Check dropped and revision_changed. Rate and repeat describe that moment. No authorization."},
-             "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 2), "uniqueItems": True,
-                             "description": "Any preview op names, 'listen' or 'scope'."}
-         }),
+                                        "deck_changes reads a shared demonstration. Check revision_changed. No authorization."},
+             "definitions": {**array({"type": "string", "minLength": 1}, len(OPERATIONS) + 3), "uniqueItems": True,
+                             "description": "Any preview op names, 'listen', 'scope' or 'observe'."}
+         }, **{"not": {"required": ["observe", "since"]}}),
     tool("marine_tracks_list", "Search by literal name substring. Keep filter and project when paging. "
          'Default: number (1-based) and name. name_contains includes track_ref. For bulk edits request fields=["track_ref"]. '
          "Use parent_name to resolve duplicates. full=true restores original fields.", {
@@ -740,8 +756,8 @@ REVIEW_TOOLS = [
          **{"if": {"required": ["full"]}, "else": {"maxProperties": 3}}),
     tool("marine_changes_status", "Use original key, match plan_id. full adds details and local_refs. "
          "wait_ms waits for state, phase or round changes. Respect retry_after_ms. "
-         "listen_feedback is opinion only, visible to the original client and key while active. "
-         "through_round is the last covered round. Feedback never authorizes edits or selects a round. "
+         "While active, listen_feedback and listen_moments are local opinions only. local_trials are completed human "
+         "rounds with values in scope.ranges order. Read status before selecting one. No feedback grants permission. "
          "History survives undo. Never replay missing or partial work. "
          "Or pass batches of plans with keys (omit key for unsubmitted previews) for history and fresh envelope "
          "and item.edit_notes checks. Expand differences by 1-based batch and operation.", {
@@ -765,10 +781,16 @@ def _compact_review(t):
 
 
 LIGHT_REVIEW = [_compact_review(t) for t in REVIEW_TOOLS]
+LIGHT_PROJECT = next(t for t in TOOLS if t.name == "marine_project_get").model_copy(deep=True)
+LIGHT_PROJECT.inputSchema["properties"]["observe"] = {
+    "anyOf": [{"const": "deck_point"}, {"type": "object", "minProperties": 1}],
+    "description": 'Explicit endpoint, e.g. {"fx_ref":...} or {"item_ref":...}. See definitions=["observe"]. '
+                   "No polling or writes. Last 8 per binding."}
 
 
 def catalog_for(enabled, on_demand=False, *, deck=False):
-    tools = [LIGHT_PREVIEW if t.name == PREVIEW else t for t in TOOLS] if on_demand else TOOLS
+    compact = {PREVIEW: LIGHT_PREVIEW, "marine_project_get": LIGHT_PROJECT}
+    tools = [compact.get(t.name, t) for t in TOOLS] if on_demand else TOOLS
     if deck:
         tools = tools + [POINT_TOOL]
     return tools + (LIGHT_REVIEW if on_demand else REVIEW_TOOLS) if enabled else tools

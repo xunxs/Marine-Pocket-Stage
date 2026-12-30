@@ -31,6 +31,15 @@ ERROR_NEXT_STEPS = {
     "DECK_POINT_AMBIGUOUS": "The target is not unique. Check both endpoints and stereo pairs for sends.",
     "WAVEFORM_REQUIRES_SHARED_LISTEN": "Use waveform on apply only for a single listen with recipient=mcp_client. "
                                       "For an approved comparison add waveform to marine_audio_listen instead.",
+    "LOCAL_TRIAL_UNSEEN": "Read marine_changes_status with the original key. Check local_trials before selecting a human round.",
+    "OBSERVATION_UNSUPPORTED": "Use a matching host and server with project.observe. See marine_project_get definitions=[\"observe\"].",
+    "OBSERVATION_EXPIRED": "The previous endpoint is unavailable to this client or binding. Confirm the target and start a new observation.",
+    "OBSERVATION_STALE": "The target changed or disappeared. Confirm its current references before observing it again.",
+    "OBSERVATION_AMBIGUOUS": "Cannot identify the intended object uniquely. Check the references and choose a narrower target.",
+    "OBSERVATION_LIMIT": "Use a smaller target such as one FX, parameter or MIDI item. No partial difference was returned.",
+    "OBSERVATION_TIMEOUT": "The endpoint read took too long. Narrow the scope or wait for REAPER to become idle.",
+    "OBSERVATION_UNAVAILABLE": "Check project, target and binding, then read again. Missing evidence does not imply no changes.",
+    "OBSERVATION_NONE": "No shared deck target. Point on Pocket Stage or specify a reference.",
     "NO_ACTIVE_MIDI_EDITOR": "Focus the intended MIDI editor, use selected_items=true for an intended arrange selection, "
                              "or supply confirmed item_ref or item_refs.",
     "SELECTED_ITEMS_UNAVAILABLE": "Cannot verify the arrange selection. Check midi.selected_items in full=true project "
