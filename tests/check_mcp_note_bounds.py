@@ -115,6 +115,36 @@ def check_middle():
     print("Short notes, crossing sustains, exact PPQ/ms edits, field permissions and retained bytes OK")
 
 
+def check_gap():
+    # All three audible, same-voice notes collapse to one display tick.
+    # The original two use distinct note-off encodings and flag bytes.
+    ppq = 46080
+    sides = [(4801, 1, "933c50"), (4802, 0, "933c00"),
+             (4803, 0x51, "b00b61"), (4803, 0, "ff0f4343425a200000000000"),
+             (4805, 0, "933c57"), (4806, 1, "833c27"), (ppq*6, 0, "b07b00")]
+    page = seed(sides, ppq)
+    keep = [ref(page, 4801), ref(page, 4805)]
+    fill = precise(page, pair(4803, 4804))+window(pair(4802, 4805), "080", keep)
+    full = sides[:4]+[(4803, 0, "933c4f"), (4804, 0, "833c00")]+sides[4:]
+    assert applied(fill, full)["notes_inserted"] == 1
+    # Read back the actual result. A second edit must use new identities.
+    page = server.invoke(Memory(), "marine_timeline_get", timeline)
+    assert len(page["notes"]) == 3 and len({n["note_ref"] for n in page["notes"]}) == 3
+    assert {(n["tick"], n["duration"], n["pitch"], n["channel"]) for n in page["notes"]} == {(100, 0, 60, 4)}
+    assert ref(page, 4801) != keep[0]
+    page = seed(full, ppq)
+    rejected("batch "+fill, "STALE_NOTE")
+    # Permission applies even when only the release flag would change.
+    select = change(page, ref(page, 4801), selected=True)
+    rejected("batch "+select+window("-", "008"), "NOTE_FIELD_DENIED")
+    keep = [ref(page, 4801), ref(page, 4805)]
+    rejected("batch "+select+window("-", keep=keep), "NOTE_PROTECTED")
+    updated = full.copy()
+    updated[4] = (4803, 0, "933c4c")
+    applied(change(page, ref(page, 4803), velocity=76)+window("-", "008", keep), updated)
+    print("Gap fill and fresh readback of three audible same-tick unisons, with independent release flags OK")
+
+
 def check_replacement():
     page = seed()
     chord = ref(page, 103, 3)
@@ -405,6 +435,7 @@ def check_audition():
 
 if __name__ == "__main__":
     check_middle()
+    check_gap()
     check_replacement()
     check_time()
     check_region()
