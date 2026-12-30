@@ -308,6 +308,52 @@ def exercise(root, out=None):
     safe()
     print("HOLD, single-member aliases, reordered groups, qualifier aliases, malformed pairs, day portrait OK")
 
+    # A modifier or another mouse button lifting must never manufacture
+    # a point. Try over the original control and after moving elsewhere.
+    key, clock = xy(563+fit.extra, 13), xy(331, 61)
+    other = find("track", lambda b: b.guid == h.guid(24))
+
+    def receipts():
+        return h.taps, h.shares, h.pairs, h.sent, h.popups
+
+    before = receipts()
+    for chord, held in ((72, 64), (68, 64), (80, 64), (96, 64), (124, 64),
+                        (65, 64), (66, 64), (67, 64), (83, 17), (25, 17), (21, 17), (49, 17)):
+        step(*key, chord)
+        step(*key, held)
+        step(*other, held)
+        step()
+        assert receipts() == before, (chord, held, receipts())
+    for chord in (1, 2, 3, 72):
+        step(-5, -5, chord, dt=.001)
+        step(*clock, 64)
+        step(*other, 64)
+        step()
+        assert receipts() == before, (chord, receipts())
+    for chord in (64, 17):
+        h.flags = 5
+        step(*clock, chord)
+        step()  # An unfocused window can report a spurious release.
+        h.flags = 7
+        step(*other, chord)
+        step(*key, 1)
+        step()
+        assert receipts() == before
+    step(*clock, 64, dt=.001)
+    assert h.taps == before[0]+1
+    h.flags = 5
+    step()
+    h.flags = 7
+    step(*key, 64)
+    step(*other, 64)
+    step(dt=.001)
+    step(*key, 16)
+    step(*key, 17, dt=.001)
+    assert h.taps == before[0]+2 and receipts()[1:] == before[1:]
+    step(dt=.001)
+    safe()
+    print("Physical press edges, chords, inactive window, re-entry and sub-frame releases OK")
+
     taps = h.taps
     p.resize(350, 760)
     click(xy(331, 61), 64)

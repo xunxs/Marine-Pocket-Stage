@@ -2708,7 +2708,8 @@ local function loop()
   if sweep then sweep:begin() end
   work:sampleIndexTick(now)
   if work.globalSearchTick then work:globalSearchTick(now) end
-  if now - last_draw >= 0.022 and (now-last_draw>=.075 or not backgroundMidi(ch)) then
+  if fit.pointDeck and fit.pointDeck:buttonEdge() or
+      now - last_draw >= 0.022 and (now-last_draw>=.075 or not backgroundMidi(ch)) then
     local dt = now - last_draw
     if dt > 0.12 then dt = 0.12 end
     last_draw = now

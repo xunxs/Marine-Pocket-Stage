@@ -235,25 +235,39 @@ if fit.pointMode then
     local time=us and momentTime(us)
     work:notice(time and tonumber(count)<=16 and "TIME "..count.." / "..time or "TIME UNAVAILABLE")
   end
+  -- Don't lose the initial chord (or a quick release) between repaints.
+  function P:buttonEdge()
+    local down=((GFX.mouse_cap or 0)&67)~=0
+    local changed=down~=(self.rawDown or false)
+    self.rawDown=down
+    return changed
+  end
+  local function focused()
+    return not GFX.getchar or GFX.getchar(65537)&2~=0
+  end
+  local function pressed(x,y)
+    -- The permission lamp can change before the next heartbeat. An
+    -- unavailable share must never fall through to bypass or open FX.
+    if not active() then return work:notice("POINT / CONNECT MCP") end
+    if not P.token then P.due=0;return fail("unavailable") end
+    local old=at(P.shown,x,y)
+    if old and old.kind=="moment" then return tap(old) end
+    P.press={x=x,y=y,old=old}
+    work.rackNext=nil
+  end
   function P:buttons(cap,x,y)
+    -- Track all three buttons even when another control owns the press.
+    -- A transient zero on blur cannot arm a second point on re-entry.
+    local fresh=not self.down
+    if cap&67~=0 then self.down=true
+    elseif self.down and focused() then self.down=nil end
     if self.held then
-      if cap&67==0 then self.held=nil end
+      if not self.down then self.held=nil end
     elseif model.point and not was_down and not was_rdown and not drag_mode and not work.mixCapture
         and not work.cargo and not work.scrollGrab and not (work.activeRack and work.activeRack.drag)
-        and (cap==64 or cap==17) then
+        and (cap&64~=0 or cap&17==17) then
       self.held=true
-      -- The permission lamp can change before the next heartbeat. An
-      -- unavailable share must never fall through to bypass or open FX.
-      if not active() then work:notice("POINT / CONNECT MCP")
-      elseif not self.token then self.due=0;fail("unavailable")
-      else
-        local old=at(self.shown,x,y)
-        if old and old.kind=="moment" then tap(old)
-        else
-          self.press={x=x,y=y,old=old}
-          work.rackNext=nil
-        end
-      end
+      if fresh and (cap==64 or cap==17) and focused() then pressed(x,y) end
     else return cap end
     -- Keep ownership through modifier-up, any additional mouse buttons
     -- and service disconnect, until the last button has been released.
