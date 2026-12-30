@@ -533,7 +533,8 @@ OBSERVE = {
         dependentRequired=POINT_FORM["dependentRequired"])],
     "description": "With permission, remember one endpoint for this binding. One track, track group, FX, FX parameter, "
                    "stereo send, active MIDI item or deck_point target only. No polling, audio or edits. "
-                   "Last 8 endpoints per binding. Pass observation.ref as since. Read coverage before interpreting changes."}
+                   "Last 8 endpoints per binding. Pass observation.ref as since. Check coverage. For changed MIDI notes, "
+                   "use observation.item and after.note_ref if unambiguous. Check note_edit_blockers before preview."}
 POINT_TOOL = types.Tool(
     name=DECK_POINT,
     description="Point out a target on Pocket Stage. With deck.pair, add a distinct reference using the same target fields. "

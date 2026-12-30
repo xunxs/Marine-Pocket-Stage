@@ -216,6 +216,13 @@ def _report(row, reply, args, *, demo=False):
         fields.add("since")
     item = row.get("item")
     if kind == "item" and not demo:
+        if "note_edit_blockers" in row:
+            reasons = row["note_edit_blockers"]
+            if (not _value("item", reasons, project) or reasons.keys() - {"looped", "play_rate", "source_offset_ms"}
+                    or reasons.get("looped") is False or reasons.get("play_rate") == 1
+                    or reasons.get("source_offset_ms") == 0):
+                return False
+            fields.add("note_edit_blockers")
         if "item" in row:
             if (not isinstance(item, dict) or item.keys() - {"item_ref", "item_version", "note_snapshot", "_note_stamp"}
                     or item.get("item_ref") != scope["item_ref"] or not _match(DEFS_ID, item.get("item_version"))

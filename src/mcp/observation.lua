@@ -63,6 +63,15 @@ local function handoffNotes()
     if row.kind=="note" and row.after then changed[#changed+1]=row.after end
   end
   if #changed==0 then return end
+  -- A reliable note identity does not imply a directly editable source.
+  -- Surface only known blockers at this endpoint. Preview still checks the
+  -- complete edit, including pools, locks, grouping and intervening edits.
+  local src=current.rows[current.order[1]].data
+  local blockers={}
+  if src.looped then blockers.looped=true end
+  if src.play_rate~=1 then blockers.play_rate=src.play_rate end
+  if src.source_offset_ms~=0 then blockers.source_offset_ms=src.source_offset_ms end
+  if next(blockers) then report.note_edit_blockers=blockers end
   if type(rawget(r,"MIDI_GetAllEvts"))~="function" then
     report.note_refs_unavailable=true
     return

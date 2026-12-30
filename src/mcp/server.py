@@ -338,7 +338,8 @@ def _proposal_refusal(bridge, data, plan, key):
             data.get("error") not in ("SCOPE_EXCEEDED", "BAD_VALUES", "ROUND_SEQUENCE", "ROUND_CONFLICT", "ROUND_LIMIT",
                                       "MIDI_RESOLUTION", "NOTE_OVERLAP")):
         return data
-    reason = {"MIDI_RESOLUTION": "The shift must move at least one source pulse. ",
+    reason = {"ROUND_CONFLICT": "That round is taken. Check marine_changes_status for any local_trials. ",
+              "MIDI_RESOLUTION": "The shift must move at least one source pulse. ",
               "NOTE_OVERLAP": "Avoid overlapping notes of the same pitch on the same channel. "}.get(data["error"], "")
     if data.get("task_state") == "previewed":
         return dict(data, next_round=1, next_step=reason + "No key or approval used. Check scope.ranges and correct round 1 on this plan.")

@@ -69,6 +69,8 @@ Try asking for the project tempo, time signature and track count. To review edit
 
 Set a channel per note when creating or replacing a MIDI part, or insert a WAV from a subfolder of the project’s `Media` directory. To [hear one short passage](mcp.en.md#listen-once), specify a time window and a signal point. Audio stays local unless sharing is requested and authorized.
 
+You can also [work on a sound together](mcp.en.md#work-on-a-sound-together). Show the model what changed when you turned a knob. Mark a specific moment in a particular mix, or take over an adjustable trial and make your own version. Each of these steps is optional.
+
 [Connection and recovery](mcp.en.md) · [Design principles in Chinese](mcp-architecture.md#三条设计哲学) · [Report a problem](https://github.com/xunxs/Marine-Pocket-Stage/issues)
 
 MARINE is an unofficial DJMAX RESPECT V fan project. Original project code is [MIT licensed](../LICENSE). Artwork, characters, screenshots and other assets have [separate terms](../NOTICE.md).

@@ -97,6 +97,30 @@
 - `position_seconds` 是掌机收到按下时 [REAPER 报告的播放位置](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetPlayPositionEx)。`playrate` 和 `repeat_enabled` 记录当时的速率与循环开关。没有扣除人的反应时间，也不承诺声卡端逐样本对齐。
 - `revision` 是当时的工程修订。`revision_changed` 只比较修订号。个别宿主操作可能不更新它，原时间也不会自动跟随剪辑移动。使用前按需核对当前对象。
 
+### 示范与交接
+
+**我来调一次。** 在配套 Windows 掌机上，指到轨道、HOLD 轨道组、效果器、参数或立体声发送。左击 MCP → 给对方示范，选自己的指认或对方的指认。双指认只取目标。自己在 REAPER 调整，再左击 MCP → 结束示范。菜单最多预览前 6 项。可以继续调整、放弃或明确分享本次范围内的全部变化。
+
+- `deck.demo` 支持 `marine_project_get({"context":["deck_changes"]})`。收到 `context.deck_changes.state="ok"` 时看 `scope`、`coverage` 和 `changes`。没有分享是 `none`，掌机不可用是 `unavailable`。确实比过且没有净变化才是 `ok` 且 `change_count=0`。
+- 同工程已连接的客户端均可查询已分享的示范。分享前的起点留在掌机，原有 READ 查询权限照旧。开始新示范、关闭掌机、解绑或到“我的示范”撤回，都会清除旧分享。不能收回客户端已取得的数据，也不撤销手动编辑。
+- `revision_changed` 只比较示范结束时与查询时的工程修订。旧报告不会自动刷新。要听调整前后的声音，在动手前和结束后各做一次已授权的[单次试听](#单次试听)，用相同的轨道、取音位置和时间窗，核对两端修订及 `monitor_gain_db`。示范没有录音，错过起点不能事后还原。
+
+**轮到我时，只看这一处。** 配套宿主在 `features` 中列出 `project.observe`。在用户同意的范围内，对 `marine_project_get` 指明 `observe`，以后可用 `since` 与当前比较。二者每次选其一。示范和观察可以各自使用。
+
+```json
+{"observe":{"item_ref":"<当前 MIDI 片段>"}}
+```
+
+```json
+{"since":"<上次返回的 observation.ref>"}
+```
+
+- 还可用 `observe:"deck_point"` 取用户当前指的目标，或传[单个指认](#掌机双向指认)的对象字段，省略 `project_ref`。不接受标记、区域或 `reference` 作为单独的观察范围。想看完整格式可传 `definitions:["observe"]`。
+- 首次只给范围、覆盖项、时间、修订和引用。后续 `observation.changes` 按对象给出 `added`、`removed` 或 `changed` 及可用的 `before`、`after`。用原引用仍能比较同一起点，换成新返回的 `ref` 可以接着比较。每个工程绑定共保留最近 8 个起点，限原客户端使用。关闭掌机不清除独立观察。遇 `OBSERVATION_EXPIRED` 需重新确认目标。
+- 只比较两次读取的净变化。中途调回原值可能看不出来，无法判定谁做了编辑。只看旋钮就用 `fx_ref` 和 `param_ref`。不读插件私有状态。轨道范围还可见发送和接收、片段、基础包络，通道事件与基础点报告有变化的跨度。自动化片段只计数。具体见 `coverage`。
+- 单查 MIDI 片段只看活动 take。音符按源起点 PPQ、通道、音高唯一匹配，移音可能显示为删除和新增。选择、形状、释放力度、文字和 SysEx 不计。可定位的更改或新增音符用 `after.note_ref` 搭配 `observation.item` 里的三个字段即可预览 `item.edit_notes`。遇 `ambiguous` 或 `note_refs_unavailable` 不猜。若有 `observation.note_edit_blockers`，可直接看到源循环、变速或偏移。即使没有该项，预览仍会核实来源、共享池、保护及版本。
+- 范围过大、超时或目标不再可靠时会报错，不能视作“没有变化”。一次最多返回 256 项差异，同时受响应大小限制。可改查单个片段、FX 或参数。再次提交写入仍需按最新对象预览并获准。
+
 ## 读取当前选择、光标和 FX
 
 `marine_project_get({"context":["selected_items","time_selection"]})` 可在 READ 下取得当前选中的片段和时间选区。按需组合下表中的任意几项，列表非空、名称不重复。可同时传 `definitions` 和 `full`。省略 `context` 时不附带这些数据，单独传 `full:true` 可从 `features` 的 `project.context` 判断是否支持。旧宿主可能返回 `PROJECT_CONTEXT_UNAVAILABLE`，不能据此认为没有选中对象。
@@ -105,6 +129,7 @@
 | --- | --- |
 | `deck_point` | [掌机主动指认](#掌机双向指认)，可附一处参考，独立于当前选中对象。 |
 | `deck_moments` | [播放中指过的瞬间](#播放瞬间)，按手势顺序保留最近 16 次。 |
+| `deck_changes` | [主动分享的示范](#示范与交接)，含限定范围内两次读取的净变化。 |
 | `time_selection`、`loop_range` | 各自的 `start_seconds`、`end_seconds`。`active` 表示区间长度大于零，不能据此判断循环播放开关。 |
 | `edit_cursor`、`play_cursor` | 各自的 `position_seconds` 和 `position_qn`（四分音符）。播放光标的 `state` 为 `playing`、`paused` 或 `stopped`。停止时只返回状态。录音另看工程的 `recording`。 |
 | `selected_tracks` | `rows` 最多 256 行，每行有 `track_ref` 和 `number`。普通轨从 1 起。主轨为 `"master"` 和 0，仅可用它查询主轨 FX 树。 |
@@ -742,6 +767,34 @@ asyncio.run(main())
 这表示“看到第 2 轮为止，我喜欢第 1 轮”。`revision` 是该任务的反馈变更序号。`choice` 还可为 `original`（原版）、`none`（都不满意）、`try_again`（再试试）、`withdrawn`（已撤回），这些值不带 `round`。后续完成第 3 轮也不扩大前一次表态的范围。打开菜单后若任务或轮次已变，请重新打开。
 
 表达偏好不会授予权限、发起下一轮、选择版本、交付音频或写回工程。仍须依据用户意图、原有授权与比较范围，另行决定是否继续、显式选轮或结束。
+
+### 回听瞬间
+
+`audio.listen_moments` 让你具体指出“第二版我喜欢这一小段”。在授权比较里回听原版或已完成轮时，中键或 Alt＋单击掌机时间数字或 MCP，记下当前版本和大致时间。回听停下后，左击 MCP → 回听瞬间。可以手动填时间或范围，补一句意图，修改、撤回或清空。最多保留 16 条，满后请先移除一条。每条意图可留空，最长 240 个 UTF-8 字节。
+
+原客户端带原键查 `marine_changes_status`。任务生效期间，`listen_moments` 包含变更序号 `revision`、取音位置、来源、起点、时长与 `items`。例如在 200 ms 开始的窗口中，以下两条意见指向同一个工程位置。
+
+```json
+[
+  {"id":1,"round":0,"offset_ms":125,"project_ms":325,"clock":"manual","intent":"原版的起音"},
+  {"id":2,"round":2,"offset_ms":125,"project_ms":325,"end_offset_ms":200,"project_end_ms":400,"clock":"manual","intent":"这里轻一点"}
+]
+```
+
+`round=0` 是原版。片内时间从零开始，起点在窗口内，终点可等于窗口时长。`clock=playback_elapsed_estimate` 按回听经过时间估算，未校正设备和人的反应延迟。`manual` 表示手填毫秒。普通工程播放记在 `deck_moments`。局部意见、整轮偏好和选轮相互独立，意见不会自动触发操作。比较结束后不再提供这些批注。
+
+### 接着调
+
+有 `audio.local_trials` 的配套宿主，在授权比较已有可调轮、仍有剩余轮次时提供 **MCP → 接着调**。停走带后选任一已完成的可调轮，拖动或精确输入，可还原单项、回听来源，或取消整个草稿。生成才占一轮，固定项原样保留。来源轮提供参数初值，实际试听每次从同一工程基线计算。超出范围、来源失效或他人抢先生成下一轮时，旧草稿不能覆盖新轮次。
+
+只有发起比较的客户端能在活动任务的 `marine_changes_status` 里看到已完成的本地轮。下面表示从第 1 轮取值，用户调出了第 2 轮。数值按原 `scope.ranges` 排列，结合每个变量的 `unit` 和目标理解。
+
+```json
+{"local_trials":[{"round":2,"from_round":1,"values":[-3.25]}]}
+```
+
+- 草稿留在本机。已提交的新轮在原授权内参与比较，只有已获准共享 WAV 时发起方才可取音。生成不等于选定。选中前先读本地轮状态，仍用原有 `select_round`。只有事先授权 `apply_selected` 且明确选定非零轮时才写入。选 0 保留原版。
+- 遇 `LOCAL_TRIAL_UNSEEN` 或 `ROUND_CONFLICT`，用原键看当前结果。本机已占的轮次即使数值相同也不算模型重试。可继续提案、选择已有版本或结束。任务结束后，活动列表清除，通常的执行回执仍可含已选数值。
 
 ### 按轮试听
 

@@ -89,6 +89,18 @@ def endpoints():
     report = h.get(since=start["ref"])["observation"]
     change, = report["changes"]
     assert change["kind"] == "note" and (change["before"]["velocity"], change["after"]["velocity"]) == (82, 72)
+    assert "note_edit_blockers" not in report
+    h.run("item.B_LOOPSRC=1;take.D_PLAYRATE=.75;take.D_STARTOFFS=.01")
+    check = dict(since=start["ref"])
+    blocked = h.get(**check)
+    reasons = blocked["observation"]["note_edit_blockers"]
+    assert reasons == dict(looped=True, source_offset_ms=10, play_rate=.75)
+    assert blocked["observation"]["changes"][0]["after"]["velocity"] == 72
+    for bogus in (dict(looped=1), dict(looped=False), dict(play_rate=1), dict(source_offset_ms=0),
+                  dict(file="hidden"), {}, None):
+        invalid = deepcopy(blocked)
+        invalid["observation"]["note_edit_blockers"] = bogus
+        assert not valid_observations(invalid, check)
     h.run('take.token=string.rep("F",32)')
     assert h.get(since=start["ref"])["error"] == "OBSERVATION_STALE"
     print("Endpoint identity, exact numeric change, private samples, immutable history, selection and handoff OK")
@@ -148,6 +160,16 @@ def local():
         trial = dict(new["local_trials"][0], **change)
         assert not valid_local_status(dict(new, local_trials=[trial]), "review")
     assert without_shared_status(new).keys() == new.keys() - {"listen_moments", "local_trials"}
+    class Local:
+        def query(self, cmd):
+            assert cmd == "status review"
+            return dict(new, scope=dict(new["scope"], max_rounds=4))
+
+    conflict = {"state": "rejected", "error": "ROUND_CONFLICT", "writes_performed": 0}
+    retry = server._proposal_refusal(Local(), conflict, new["plan_id"], "review")
+    assert retry["next_round"] == 3 and "marine_changes_status" in retry["next_step"]
+    assert "local_trials" in retry["next_step"] and "local_trials" not in retry
+    assert "loop" in server._error_next_step({"error": "UNSUPPORTED_MIDI_SOURCE"})["next_step"]
     print("Original, interval, pending or stale round, annotation bounds, value and client checks OK")
 
 

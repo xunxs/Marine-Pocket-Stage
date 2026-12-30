@@ -54,6 +54,8 @@ ERROR_NEXT_STEPS = {
     "DENSE_RANGE_TOO_LARGE": f"Choose a window containing at most {DENSE_POINTS} existing points.",
     "ENVELOPE_TOO_LARGE": "Check total points after replacement. The entire base envelope must fit 65536 points.",
     "INVALID_POINT": "Use strictly increasing times inside [start_ms,end_ms), also distinct and in range after conversion to seconds. Use nonzero tension only with bezier.",
+    "UNSUPPORTED_MIDI_SOURCE": "Check the active MIDI source. Direct note edits need an unlooped inline source "
+                               "at normal speed with zero offset. Keep the source intact. Other event constraints may apply.",
     "STALE_NOTE": "Repeat marine_timeline_get with the same target source, including selected_items=true if used. "
                   "For selected notes use view=selected_notes. "
                   "Otherwise use view=notes and note_refs=true. Check the original subset and refresh item_version, "
