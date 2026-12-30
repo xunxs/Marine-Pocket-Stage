@@ -198,6 +198,7 @@ local function read()
     if rawget(r,"MarineRead_Replay") then result.features[#result.features+1]="audio.round_replay" end
     result.features[#result.features+1]="changes.recheck"
     if a[6]=="context" then result.features[#result.features+1]="project.context" end
+    if type(rawget(r,"MarineRead_Point"))=="function" then result.features[#result.features+1]="deck.point" end
     result.track_count=count
     result.playing=(state&1)~=0
     result.paused=(state&2)~=0
@@ -280,7 +281,7 @@ local function read()
 --@@FX@@
 --@@TEMPO@@
 --@@TIMELINE@@
-    if op=="project" then
+    if op=="project" or op=="point" then
 --@@CONTEXT@@
     end
 --@@ENVELOPES@@

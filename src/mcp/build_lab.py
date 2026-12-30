@@ -120,7 +120,8 @@ def assembled_actions():
                       ("MARKERS", "markers.lua"),
                       ("AUDIO", "audio.lua"), ("STATE_CLOCK", "state_clock.lua"), ("TEMPORARY", "temporary.lua"),
                       ("TEMPO", "tempo.lua"), ("TIMELINE", "timeline.lua"), ("NOTE_EDITS", "note_edits.lua"),
-                      ("CONTEXT", "context.lua"), ("ENVELOPES", "envelopes.lua"), ("RECEIPTS", "receipts.lua"),
+                      ("CONTEXT", "context.lua"), ("POINT", "point.lua"),
+                      ("ENVELOPES", "envelopes.lua"), ("RECEIPTS", "receipts.lua"),
                       ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),
                       ("INSERT", "insert.lua"), ("REMOVE", "remove.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):
         source = _insert(source, tag, (HERE / path).read_text("utf8"))

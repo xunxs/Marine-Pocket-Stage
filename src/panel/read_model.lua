@@ -270,7 +270,297 @@ local function readFx(s,limit,consume)
   return root
 end
 
+-- A point contains identities only. Both Lua states resolve it against the
+-- current project on use. Native binds the short-lived payload to that tab.
+-- No host index, name or path is carried between the two states.
+local function pointCheck(ok,state)
+  if not ok then error({point=state or "stale"},0) end
+end
+local function pointId(raw)
+  if type(raw)~="string" then return end
+  if raw:sub(1,1)=="{" and raw:sub(-1)=="}" then raw=raw:sub(2,-2) end
+  if raw:match("^........%-....%-....%-....%-............$") then raw=raw:gsub("%-","") end
+  if #raw==32 and raw:match("^%x+$") and raw:find("[^0]") then return raw end
+end
+local function stamp(s)
+  local h=0xcbf29ce484222325
+  for i=1,#s do h=(h~s:byte(i))*0x100000001b3 end
+  return string.format("%016x",h)
+end
+local function markIdentity(proj,index)
+  if not rawget(r,"GetRegionOrMarker") or not rawget(r,"GetSetRegionOrMarkerInfo_String") then return end
+  local x=r.GetRegionOrMarker(proj,index,"")
+  if not x then return end
+  local ok,id=r.GetSetRegionOrMarkerInfo_String(proj,x,"GUID","",false)
+  id=ok and pointId(id)
+  if id then return id:lower(),x end
+end
+local function markGuid(proj,index)
+  local ok,id=pcall(markIdentity,proj,index)
+  if ok then return id end
+end
+local function pointMark(proj,s,row,check)
+  local region=s.kind=="region"
+  local mark=s.mark
+  local id=s.markId or mark and mark.guid
+  local mode=s.mode or "e"
+  pointCheck(mode=="e" or mode=="s" or region and mode=="u")
+  pointCheck(id and pointId(id)==id,"unavailable")
+  local total=r.CountProjectMarkers(proj)
+  local selected=0
+  local info=r.GetRegionOrMarkerInfo_Value
+  local function facts(x,index,expected)
+    local ok,label=r.GetSetRegionOrMarkerInfo_String(proj,x,"P_NAME","",false)
+    local n=math.tointeger(info(proj,x,"I_NUMBER"))
+    local a=info(proj,x,"D_STARTPOS")
+    local b=region and info(proj,x,"D_ENDPOS") or a
+    pointCheck(n and ok and type(label)=="string" and utf8.len(label) and b>=a
+      and math.abs(a*1000)<math.huge and math.abs(b*1000)<math.huge,"unavailable")
+    pointCheck(not expected or expected.a==a and expected.b==b and expected.label==label and expected.num==n)
+    return {guid=id,index=index,num=n,a=a,b=b,label=label,
+      text=label~="" and label or (region and "REGION " or "M")..n}
+  end
+  for i=0,total-1 do
+    if i%64==0 then check() end
+    local guid,x=markIdentity(proj,i)
+    pointCheck(guid,"unavailable")
+    local flag=info(proj,x,"B_ISREGION")
+    pointCheck(flag==0 or flag==1,"unavailable")
+    if (flag==1)==region then
+      if mode~="e" then
+        local chosen=info(proj,x,"B_UISEL")
+        pointCheck(chosen==0 or chosen==1,"unavailable")
+        if chosen==1 then selected=selected+1 elseif guid==id then pointCheck(false) end
+      end
+      if guid==id then
+        pointCheck(not row.mark,"ambiguous")
+        row.mark=facts(x,i,mark)
+      end
+    end
+  end
+  local v=row.mark
+  pointCheck(v and total==r.CountProjectMarkers(proj))
+  local guid,x=markIdentity(proj,v.index)
+  pointCheck(guid==id and info(proj,x,"B_ISREGION")==(region and 1 or 0))
+  pointCheck(mode~="u" or selected==1)
+  pointCheck(mode=="e" or info(proj,x,"B_UISEL")==1)
+  facts(x,v.index,v)
+  return id.." "..stamp(string.pack("jdd",v.num,v.a,v.b)..v.label)..(mode=="e" and "" or " "..mode)
+end
+
+local function pointFx(s,row,tree,check)
+  local tr=row.tr
+  local fx
+  if tree then fx=tree(tr,check)
+  else fx={tr=tr};readFx(fx,512,check) end
+  local id=s.fxId or pointId(s.id)
+  if not id and not s.id and s.idx then
+    for _,node in ipairs(fx.order) do if node.idx==s.idx then id=pointId(node.id) end end
+  end
+  pointCheck(id and pointId(id)==id)
+  local n
+  for _,node in ipairs(fx.order) do
+    local token=pointId(node.id)
+    pointCheck(token,"unavailable")
+    if token:lower()==id:lower() then
+      pointCheck(not n,"ambiguous")
+      n=node
+    end
+  end
+  pointCheck(n and (not s.idx or n.idx==s.idx) and pointId(n.id)==id)
+  row.id,row.idx,row.node,row.name=n.id,n.idx,n,n.name
+  local k,paramCount
+  local facts,slots={},{}
+  if s.kind=="param" then
+    k=math.tointeger(s.param)
+    pointCheck(k and k>=0 and k<=999999999)
+    pointCheck(r.TrackFX_GetOffline(tr,n.idx)==false and n.ident~="","unavailable")
+    paramCount=math.tointeger(r.TrackFX_GetNumParams(tr,n.idx))
+    pointCheck(paramCount and k<paramCount)
+    local b=fxBinding(tr,n,k)
+    pointCheck(b and (not s.paramIdent or b.key==s.paramIdent) and (not s.paramName or b.name==s.paramName))
+    row.param,row.paramIdent,row.paramName=k,b.key,b.name
+    facts[1]=string.pack("js4s4",paramCount,b.key,b.name)
+  end
+  -- Positions are for display. Moving a slot within its container follows
+  -- the same GUID. Moving across a parent boundary invalidates the point.
+  local f=n
+  while f.id~="" do
+    local idx=f.parent.idx==-1 and f.pos-1 or tonumber(get(tr,f.parent.idx,"container_item."..(f.pos-1)))
+    pointCheck(idx==f.idx and (get(tr,idx,"fx_ident") or "")==f.ident
+      and r.TrackFX_GetFXGUID(tr,idx)==f.id)
+    facts[#facts+1]=string.pack("s4s4",f.id,f.ident)
+    table.insert(slots,1,f.pos)
+    f=f.parent
+  end
+  if k then
+    local ok,label=r.TrackFX_GetParamName(tr,n.idx,k,"")
+    local found,key=r.TrackFX_GetParamIdent(tr,n.idx,k,"")
+    pointCheck(ok and label==row.paramName and found and key==row.paramIdent
+      and r.TrackFX_GetNumParams(tr,n.idx)==paramCount and r.TrackFX_GetOffline(tr,n.idx)==false
+      and r.TrackFX_GetParamFromIdent(tr,n.idx,key)==k and r.TrackFX_GetFXGUID(tr,n.idx)==n.id)
+  end
+  row.slots=table.concat(slots,".")
+  return pointId(n.id).." "..stamp(table.concat(facts))..(k and " "..k or "")
+end
+
+local function pointSend(proj,row,check)
+  local src,dst,from,to=row.src,row.dst,row.from,row.to
+  local function pair(k) return k and k>=1 and k<=127 and k%2==1 end
+  pointCheck(src~=dst and pair(from) and pair(to),"unsupported")
+  local get=r.GetTrackSendInfo_Value
+  local function unique(t,cat,other,key)
+    local n=r.GetTrackNumSends(t,cat)
+    pointCheck(n>=0 and n<=512,"unavailable")
+    local idx
+    for i=0,n-1 do
+      if i%64==0 then check() end
+      local peer=get(t,cat,i,key)
+      pointCheck(peer and r.ValidatePtr2(proj,peer,"MediaTrack*"),"unavailable")
+      if peer==other then
+        local a,b=get(t,cat,i,"I_SRCCHAN"),get(t,cat,i,"I_DSTCHAN")
+        pointCheck(math.tointeger(a) and math.tointeger(b),"unavailable")
+        if a==from-1 and b==to-1 then
+          pointCheck(not idx,"ambiguous")
+          idx=i
+        end
+      end
+    end
+    pointCheck(idx and n==r.GetTrackNumSends(t,cat))
+    return idx
+  end
+  -- Sends have no GUID. Use the same two native witnesses as readSend
+  -- even for a receive, so delete/recreate at the same slot cannot match.
+  local function witness(t,cat,i)
+    local function envelope(field)
+      local env=get(t,cat,i,field)
+      pointCheck(env and r.ValidatePtr2(proj,env,"TrackEnvelope*"),"unavailable")
+      local ok,id=r.GetSetEnvelopeInfo_String(env,"GUID","",false)
+      id=ok and pointId(id)
+      pointCheck(id,"unavailable")
+      return id
+    end
+    local vol,pan=envelope("P_ENV:<VOLENV"),envelope("P_ENV:<PANENV")
+    pointCheck(vol~=pan and get(t,cat,i,"P_SRCTRACK")==src and get(t,cat,i,"P_DESTTRACK")==dst
+      and get(t,cat,i,"I_SRCCHAN")==from-1 and get(t,cat,i,"I_DSTCHAN")==to-1)
+    return vol.." "..pan
+  end
+  row.idx=unique(src,0,dst,"P_DESTTRACK")
+  row.receive=unique(dst,-1,src,"P_SRCTRACK")
+  local id=witness(src,0,row.idx)
+  pointCheck(id==witness(dst,-1,row.receive))
+  return string.format("%d %d %s",from,to,id)
+end
+
+local function decodePoint(payload)
+  pointCheck(#payload<=4096)
+  local p={}
+  for k in payload:gmatch("%S+") do p[#p+1]=k end
+  local s={kind=p[2],ids={p[3]}}
+  if s.kind=="tracks" then s.ids={table.unpack(p,3)}
+  elseif s.kind=="fx" or s.kind=="param" then
+    s.fxId=p[4]
+    if s.kind=="param" then s.param=tonumber(p[6]) end
+  elseif s.kind=="send" then s.ids[2],s.from,s.to=p[4],tonumber(p[5]),tonumber(p[6])
+  elseif s.kind=="marker" or s.kind=="region" then s.markId,s.mode=p[3],p[5] end
+  -- Compare the entire canonical payload after resolving all witnesses.
+  return s
+end
+
+local function resolvePoint(proj,input,tree)
+  local payload=type(input)=="string" and input
+  local s=payload and decodePoint(payload) or input
+  local kind=s.kind
+  local row={kind=kind}
+  local start=r.time_precise()
+  pointCheck(proj and proj==r.EnumProjects(-1,""))
+  local version=r.GetProjectStateChangeCount(proj)
+  local function check()
+    pointCheck(r.time_precise()-start<.25,"unavailable")
+    pointCheck(proj==r.EnumProjects(-1,"") and version==r.GetProjectStateChangeCount(proj))
+  end
+  local body
+  if kind=="marker" or kind=="region" then
+    body=pointMark(proj,s,row,check)
+  else
+    pointCheck(kind=="track" or kind=="tracks" or kind=="fx" or kind=="param" or kind=="send","unsupported")
+    local function trackId(t)
+      pointCheck(t and r.ValidatePtr2(proj,t,"MediaTrack*"))
+      local id=pointId(guid(t))
+      pointCheck(id,"unavailable")
+      return id
+    end
+    local ids,handles=s.ids,s.tracks or {s.tr}
+    if kind=="send" then
+      if not ids then
+        local tr,cat,i=s.tr,s.cat,s.idx
+        trackId(tr)
+        pointCheck(cat==0 or cat==-1,"unsupported")
+        pointCheck(i>=0 and i<r.GetTrackNumSends(tr,cat))
+        local function field(k) return r.GetTrackSendInfo_Value(tr,cat,i,k) end
+        handles={field("P_SRCTRACK"),field("P_DESTTRACK")}
+        pointCheck(handles[cat==0 and 1 or 2]==tr and (not s.peer or handles[cat==0 and 2 or 1]==s.peer))
+        row.from,row.to=field("I_SRCCHAN")+1,field("I_DSTCHAN")+1
+      else row.from,row.to=s.from,s.to end
+    end
+    local n=#(ids or handles)
+    pointCheck(n>=1 and n<=80 and (kind=="tracks" or n==(kind=="send" and 2 or 1)),"unsupported")
+    local tracks,tokens,want={},{},{}
+    for i=1,n do
+      local id=ids and ids[i] or trackId(handles[i])
+      pointCheck(id and pointId(id)==id)
+      pointCheck(not want[id:lower()],"ambiguous")
+      tokens[i],want[id:lower()]=id,i
+    end
+    local count=r.CountTracks(proj)
+    local positions={}
+    for i=0,count-1 do
+      if i%64==0 then check() end
+      local t=r.GetTrack(proj,i)
+      local id=pointId(guid(t))
+      pointCheck(id,"unavailable")
+      local j=want[id:lower()]
+      if j then
+        pointCheck(not tracks[j],"ambiguous")
+        tracks[j],positions[j]=t,i
+      end
+    end
+    for i=1,n do
+      pointCheck((ids or tracks[i]==handles[i]) and trackId(tracks[i])==tokens[i])
+    end
+    pointCheck(kind~="track" or not s.id or pointId(s.id)==tokens[1])
+    body=table.concat(tokens," ")
+    row.tr,row.tokens=tracks[1],tokens
+    if kind=="tracks" then row.tracks=tracks
+    elseif kind=="fx" or kind=="param" then body=body.." "..pointFx(s,row,tree,check)
+    elseif kind=="send" then
+      row.src,row.dst=tracks[1],tracks[2]
+      body=body.." "..pointSend(proj,row,check)
+      pointCheck(not s.idx or s.idx==(s.cat==0 and row.idx or row.receive))
+    end
+    for i=1,n do
+      pointCheck(r.GetTrack(proj,positions[i])==tracks[i] and trackId(tracks[i])==tokens[i])
+    end
+    pointCheck(count==r.CountTracks(proj))
+  end
+  check()
+  row.payload="p1 "..kind.." "..body
+  pointCheck(not payload or payload==row.payload)
+  return row
+end
+local function point(...)
+  local ok,v=pcall(resolvePoint,...)
+  if ok then return v end
+  if type(v)=="table" then
+    if v.point then return nil,v.point end
+    if v.error=="AMBIGUOUS_FX" then return nil,"ambiguous" end
+    if v.error=="SNAPSHOT_CHANGED" then return nil,"stale" end
+  end
+  return nil,"unavailable"
+end
+
 return {
+  point=point, markGuid=markGuid,
   guid=guid, guidOf=guidOf, name=name, number=get_tr_num,
   pairName=pairName, sendOffset=sendOffset, sendSide=sendSide,
   modeName=modeName, channels=channels, canShrink=canShrink, fxSpec=R, fxGet=get, readFx=readFx,

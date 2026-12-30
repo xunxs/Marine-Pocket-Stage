@@ -152,5 +152,5 @@ local markerIO=(function()
     check(found,"STALE_REGION")
     return found
   end
-  return {supported=supported,page=page,resolve=resolve}
+  return {supported=supported,page=page,resolve=resolve,reference=reference}
 end)()
