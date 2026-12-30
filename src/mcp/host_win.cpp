@@ -192,7 +192,11 @@ static std::string ask(std::string data){
         data.erase(5,4);
         bytes-=extra;
     }else if(data.find(" A,")!=std::string::npos)return R"({"error":"BAD_ENVELOPE"})";
-    if(bytes>16384 && !(data.rfind("batch ",0)==0 &&
+    // Only MIDI payloads of a variant preview or a continuation use the
+    // larger frame. The dispatcher still verifies plan, parent and owner.
+    const bool variants=data.rfind("variants ",0)==0 && data.find(" e,")!=data.npos;
+    const bool notePatch=data.rfind("propose ",0)==0 && data.substr(data.rfind(' '),2)==" v";
+    if(bytes>16384 && !variants && !notePatch && !(data.rfind("batch ",0)==0 &&
         (data.find(" M,")!=std::string::npos || data.find(" E,")!=std::string::npos || data.find(" e,")!=std::string::npos)))
         return R"({"error":"BATCH_TOO_LARGE"})";
     uint64_t id;

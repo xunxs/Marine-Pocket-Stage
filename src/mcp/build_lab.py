@@ -124,7 +124,7 @@ def assembled_actions():
                       ("NOTE_BOUNDS", "note_bounds.lua"), ("CONTEXT", "context.lua"), ("POINT", "point.lua"),
                       ("OBSERVATION", "observation.lua"), ("OBSERVATION_WIRE", "../panel/observation_wire.lua"),
                       ("ENVELOPES", "envelopes.lua"), ("RECEIPTS", "receipts.lua"),
-                      ("CHANGES", "changes.lua"), ("PROJECT", "project.lua"),
+                      ("CHANGES", "changes.lua"), ("NOTE_VARIANTS", "note_variants.lua"), ("PROJECT", "project.lua"),
                       ("INSERT", "insert.lua"), ("REMOVE", "remove.lua"), ("EXECUTE", "execute.lua"), ("WRITE_MODEL", "../panel/write_model.lua")):
         source = _insert(source, tag, (HERE / path).read_text("utf8"))
     return _actions(source, (HERE / "render.lua").read_text("utf8"))

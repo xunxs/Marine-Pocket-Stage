@@ -580,6 +580,67 @@ static bool token(const std::string &s){
     return !s.empty() && s.size()<=64 && s.find_first_not_of(
         "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-")==std::string::npos;
 }
+static bool noteVariants(const std::string &ops){
+    return ops.size()>=9 && ops.compare(ops.size()-9,9,",variants")==0;
+}
+// A client supplies one patch, never an edit history. Reconstruct the
+// path from completed rounds of this one task. Only the dispatcher emits
+// '|', ':' and '~', and every ancestor carries its own copy-checked image.
+static const char *continueNotes(const Plan &p,unsigned round,std::string &patch){
+    auto end=patch.find('_');
+    if(patch.empty() || patch.front()!='v' || (end!=2 && end!=3) ||
+       patch.find_first_not_of("0123456789",1)!=end || patch.find_first_of("|:~")!=patch.npos)
+        return "BAD_VALUES";
+    const auto split=patch.find('_',end+1);
+    if(split==patch.npos || split==end+1 || split+1==patch.size())return "BAD_VALUES";
+    auto stamp=patch.substr(end+1,split-end-1);
+    if(stamp!="-" && (stamp.size()!=17 || stamp.front()!='v' ||
+                       stamp.find_first_not_of("0123456789abcdef",1)!=stamp.npos))return "STALE_CANDIDATE";
+    const auto parent=unsigned(std::stoi(patch.substr(1,end-1)));
+    if(patch.substr(1,end-1)!=std::to_string(parent))return "BAD_VALUES";
+    if(parent>=round || parent>task.rounds.size())return "UNKNOWN_ROUND";
+    std::string path="V"+waiting.substr(5);
+    if(parent){
+        const auto &source=task.rounds[parent-1];
+        if(source.midi.size()!=21 || source.midi.rfind("_midi",0)!=0)return "ROUND_UNAVAILABLE";
+        path=source.values+"~"+source.midi.substr(5);
+    }
+    path+="|"+std::to_string(round)+":";
+    if(p.ops.size()+path.size()+patch.size()>256*1024)return "ROUND_HISTORY_TOO_LARGE";
+    patch=path+patch;
+    return nullptr;
+}
+// Unlike status, this never marks a local trial seen or exposes the latest
+// receipt. An older, completed page remains readable during another render.
+static std::string candidateNotes(const std::string &args,ULONG caller){
+    if(!reviewed)return failure("READ_ONLY");
+    std::istringstream input(args);
+    std::string key,extra;
+    unsigned round,offset,limit;
+    if(!(input>>key>>round>>offset>>limit) || !token(key) || input>>extra || round>20 ||
+       !limit || limit>256 || args!=key+" "+std::to_string(round)+" "+std::to_string(offset)+" "+std::to_string(limit))
+        return failure("BAD_QUERY");
+    auto used=keys.find(key);
+    if(used==keys.end())return failure("UNKNOWN_REQUEST","not_found");
+    if(used->second!=waiting || !stillValid())return failure("ROUND_UNAVAILABLE");
+    if(task.owner!=caller)return failure("WRONG_CLIENT");
+    const auto &p=plans.at(waiting);
+    if(!task.active || !noteVariants(p.ops))return failure("NOT_AUTHORIZED");
+    if(audition.baseline.empty() || round>task.rounds.size())
+        return failure(!offline.reply.empty() && (round==offline.number ||
+                       (round==1 && !task.first.empty())) ? "RENDER_PENDING" : "ROUND_UNAVAILABLE");
+    if(usesRack(p) && !rackMatches()){cancel("RACK_OUTPUT_UNAVAILABLE","rejected");return failure("RACK_OUTPUT_UNAVAILABLE");}
+    const auto id=used->second;
+    const auto take=round ? p.evidence+task.rounds[round-1].midi+" "+task.rounds[round-1].values :
+                            p.evidence+" V"+id.substr(5);
+    auto page=invokeLua("variant "+take+" "+std::to_string(offset)+" "+std::to_string(limit)+" "+p.ops);
+    if(!stillValid() || waiting!=id)return failure("ROUND_UNAVAILABLE");
+    if(page.find(R"("state":"candidate")")==page.npos || page.find(R"("note_snapshot":"v)")==page.npos){
+        cancel("SOURCE_CHANGED","rejected");
+        return failure("SOURCE_CHANGED");
+    }
+    return extend(std::move(page),R"("plan_id":")"+id+R"(","idempotency_key":")"+key+"\"");
+}
 static std::string submit(const std::string &id,const std::string &key,ULONG caller,const std::string &first);
 // No new targets or executable commands are accepted after the local decision.
 // The same review slot, client handle, key, clock and cancellation paths stay live.
@@ -624,13 +685,19 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     // Even identical numbers do not make another author's trial a retry.
     bool local=task.localTrials.count(round)!=0;
     if(verb=="propose" && local)return failure("ROUND_CONFLICT");
+    const bool variants=noteVariants(p.ops);
+    auto same=[&](const std::string &prior){
+        if(!variants)return values==prior;
+        auto at=prior.rfind(':');
+        return at!=prior.npos && prior.compare(at+1,prior.npos,values)==0;
+    };
     if(verb=="propose" && round && round<=task.rounds.size()){
         auto &prior=task.rounds[round-1];
-        return values==prior.values ? prior.reply : failure("ROUND_CONFLICT");
+        return same(prior.values) ? prior.reply : failure("ROUND_CONFLICT");
     }
     if(!offline.reply.empty()){
         if(verb!="propose" || round!=offline.number)return failure("RENDER_PENDING");
-        return values==offline.values ? linked(id,p) : failure("ROUND_CONFLICT");
+        return same(offline.values) ? linked(id,p) : failure("ROUND_CONFLICT");
     }
     if(!round){
         // Keeping the baseline ends any active scope without running the writer.
@@ -652,6 +719,9 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     }else{
         if(round>task.limit)return failure("ROUND_LIMIT");
         if(round!=task.rounds.size()+1)return failure("ROUND_SEQUENCE");
+        if(variants){
+            if(auto err=continueNotes(p,round,values))return extend(failure(err),R"("proposal_only":true)");
+        }
     }
     if(usesRack(p) && !rackMatches()){
         cancel("RACK_OUTPUT_UNAVAILABLE","rejected");
@@ -662,9 +732,10 @@ static std::string advance(const std::string &verb,const std::string &args,ULONG
     auto trial=invokeLua("trial "+evidence+" "+values+" "+p.ops);
     if(!stillValid())return linked(id,p);
     if(trial.find("\"state\":\"candidate\"")==std::string::npos){
-        if(!select && (trial.find(R"("error":"SCOPE_EXCEEDED")")!=trial.npos ||
+        if(!select && !variants && (trial.find(R"("error":"SCOPE_EXCEEDED")")!=trial.npos ||
                        trial.find(R"("error":"BAD_VALUES")")!=trial.npos))return trial;
-        if(!select && (trial.find(R"("error":"MIDI_RESOLUTION")")!=trial.npos ||
+        if(!select && ((variants && trial.find(R"("proposal_only":true)")!=trial.npos) ||
+                       trial.find(R"("error":"MIDI_RESOLUTION")")!=trial.npos ||
                        trial.find(R"("error":"NOTE_OVERLAP")")!=trial.npos)){
             // A value inside an approved interval can still hit a neighbour
             // or round to no motion. Keep prior rounds only on a fresh source.
@@ -774,7 +845,11 @@ static std::string handle(const std::string &cmd,ULONG caller){
     if(verb=="clip" || verb=="clipbin" || verb=="cliponce")return clip(args,caller,verb!="clip",verb=="cliponce");
     if(verb=="measure" || verb=="point")return invokeLua(cmd);
     if(verb=="envelope" || verb=="timeline" || verb=="tracks" || verb=="fx" || verb=="routes" || verb=="preview")return invokeLua(cmd);
-    if(verb=="batch" || verb=="audition" || verb=="measureonce"){
+    if(verb=="candidate")return candidateNotes(args,caller);
+    if(verb=="batch" || verb=="variants" || verb=="audition" || verb=="measureonce"){
+        const bool variants=verb=="variants";
+        if(variants ? !noteVariants(args) || args.rfind("q,",0)!=0 : args.find(",variants")!=args.npos)
+            return failure("BAD_SCOPE");
         // The regular Lua verifier checks the render target, window and
         // compare-only scope. This variant must never carry an edit.
         const bool metricsOnly=verb=="measureonce",single=metricsOnly || verb=="audition";
@@ -788,7 +863,7 @@ static std::string handle(const std::string &cmd,ULONG caller){
             std::istringstream(args)>>header>>render;
             if(metricsOnly!=(render.rfind("r,",0)==0 && render.back()=='m'))return failure("BAD_SCOPE");
         }
-        if(!reviewed)return invokeLua(single ? "batch "+args : cmd);
+        if(!reviewed)return invokeLua(single || variants ? "batch "+args : cmd);
         std::string summary,evidence;
         auto res=invokeLua("prepare "+args);
         if(!unpack(res,evidence,summary))return res;
@@ -902,7 +977,7 @@ static std::string submit(const std::string &id,const std::string &key,ULONG cal
     if(!waiting.empty())return failure("BUSY");
     if(keys.size()>=256)return failure("SESSION_LIMIT");
     if(!first.empty() && GetTickCount64()<p.until){
-        if(p.ops.rfind("q,",0)!=0 || p.listenOnce)return failure("NO_PROPOSAL_SLOTS");
+        if(p.ops.rfind("q,",0)!=0 || p.listenOnce || noteVariants(p.ops))return failure("NO_PROPOSAL_SLOTS");
         // Validate the exact proposal without consuming a key. The ordinary
         // verify below still reviews the entire scope, including fixed items
         // and targets that happen to be satisfied by this particular round.
@@ -924,7 +999,7 @@ static std::string submit(const std::string &id,const std::string &key,ULONG cal
             else{
                 p.result="{\"state\":\"awaiting_confirmation\",\"writes_performed\":0}";
                 p.until=GetTickCount64()+reviewSeconds*1000;
-                if(!showReview(id,caller,summary,first)){
+                if(!showReview(id,caller,summary,noteVariants(p.ops) ? "V"+id.substr(5)+"|1" : first)){
                     dismiss();
                     if(p.result.find("awaiting_confirmation")!=std::string::npos)
                         p.result=failure("CONFIRMATION_UNAVAILABLE");

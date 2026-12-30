@@ -193,6 +193,7 @@ local function read()
         "routing.set_main_send","routing.send_modes","changes.delete","media.synthesize_batch","project.render_levels",
         "project.save_first","envelope.dense","routing.set_send","fx.set_sample","fx.set_preset","fx.copy","fx.state","render.streamed_preflight"}) do result.features[i]=v end
     result.features[#result.features+1]="midi.audition_notes"
+    result.features[#result.features+1]="midi.note_variants"
     result.features[#result.features+1]="midi.selected_notes"
     result.features[#result.features+1]="midi.selected_items"
     result.features[#result.features+1]="fx.param_suggestions"
@@ -313,7 +314,7 @@ local function read()
 --@@ENVELOPES@@
 --@@RECEIPTS@@
     if op=="preview" or op=="batch" or op=="prepare" or op=="verify" or op=="commit"
-      or op=="begin" or op=="trial" or op=="choose" then
+      or op=="begin" or op=="trial" or op=="choose" or op=="variant" then
       -- Keep planner and transaction locals separate from the assembled read queries.
       return (function()
 --@@CHANGES@@
@@ -453,7 +454,7 @@ if phase=="preview" or phase=="batch" or phase=="prepare" then
   data.writes_performed=0
 end
 if data.error and (phase=="preview" or phase=="batch" or phase=="prepare" or phase=="verify" or phase=="commit"
-    or phase=="begin" or phase=="trial" or phase=="choose") then
+    or phase=="begin" or phase=="trial" or phase=="choose" or phase=="variant") then
   if not data.state then
     data.state=((phase=="commit" or phase=="choose") and not ok and data.error=="READ_FAILED") and "unknown" or "rejected"
   end

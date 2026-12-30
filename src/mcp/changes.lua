@@ -2,6 +2,16 @@
 -- can supply the commit phase. Rebuild this plan from live facts each time.
 -- A first proposal must pass the same slot and note checks before the
 -- host takes a key or opens ASK. Stay in verify: no PCM, proof or write.
+local variants=a[#a]:sub(-9)==",variants" and {} or nil
+if op=="variant" then
+  -- A private page reuses the original proof, including the selected
+  -- round's MIDI stamp. It never enters the renderer or the writer.
+  requireThat(variants and not renderCopy and a[8],"BAD_QUERY")
+  variants.path=a[5]
+  variants.page={offset=tonumber(table.remove(a,6)),limit=tonumber(table.remove(a,6))}
+  op=variants.path:find("|",1,true) and "trial" or "begin"
+  if op=="begin" then table.remove(a,5) end
+end
 local initial=op=="verify" and a[5] and a[5]:match("^first,(.*)$")
 local proposing=initial or op=="trial" or op=="choose"
 local checking=op=="verify" or op=="commit" or op=="begin" or proposing
@@ -17,7 +27,10 @@ if proposing then
   local packed=initial or a[first] or ""
   requireThat(not initial or packed~="-","BAD_VALUES")
   -- Only the host's automatic fixed candidate has no variable values.
-  if packed~="-" then
+  if variants then
+    requireThat(not initial and packed:sub(1,1)=="V","BAD_VALUES")
+    variants.path=packed
+  elseif packed~="-" then
     for v in packed:gmatch("[^,]+") do values[#values+1]=v end
     requireThat(#values>0 and table.concat(values,",")==packed,"BAD_VALUES")
   end
@@ -75,6 +88,14 @@ if a[first] and a[first]:sub(1,2)=="q," then
 end
 requireThat(scope or not (proposing or op=="begin"),"BAD_SCOPE")
 local listenOnly=native and scope.max_rounds==0 and scope.delivery=="compare_only" and #a==first-1
+if variants then
+  requireThat(native and scope.max_rounds>=2 and #a==first and
+    a[first]:match("^e,[%w_]+,%x+,notes,[ms]%x+,") and a[first]:find(",within,",1,true) and
+    not a[first]:find(",vary,",1,true),"BAD_SCOPE")
+  a[first]=a[first]:sub(1,-10)
+  scope.note_variants=true
+  noteIO.variants=variants
+end
 requireThat(not native or native.recipient~="metrics_only" or listenOnly,"BAD_SCOPE")
 requireThat(listenOnly or ((not scope or scope.max_rounds>0) and #a>=first and #a-first<80),"BAD_BATCH_SIZE")
 local operationLimit=32
@@ -1259,6 +1280,10 @@ local function planEnvelope(spec)
   add("envelope",item,detail,step)
 end
 --@@PROJECT@@
+if variants then
+  depend("note_variants")
+--@@NOTE_VARIANTS@@
+end
 --@@INSERT@@
 --@@REMOVE@@
 local creates,gains=0,0
@@ -1498,7 +1523,7 @@ if scope then
   -- A positioned render can compare a fixed patch without any trial slots.
   -- Of the allowed native steps only a rename cannot change the sound.
   -- Fully satisfied patches still pass through the evidence check below.
-  if native and not listenOnly and #scope.ranges==0 then
+  if native and not listenOnly and not variants and #scope.ranges==0 then
     local satisfied=#steps==0 and (eventBatch or gains>0 or #satisfiedFx>0)
     local audible=false
     for _,step in ipairs(steps) do
@@ -1508,7 +1533,7 @@ if scope then
     scope.fixed_candidate=true
     scope.max_rounds=1
   end
-  check(listenOnly or scope.fixed_candidate or #scope.ranges>0,"EMPTY_SCOPE")
+  check(listenOnly or variants or scope.fixed_candidate or #scope.ranges>0,"EMPTY_SCOPE")
   check(not scope.render or native or gains>0,"RENDER_REQUIRES_GAINS")
   check(not initial or #scope.ranges>0,"NO_PROPOSAL_SLOTS")
   check(not proposing or #values==#scope.ranges,"BAD_VALUES")
@@ -1519,6 +1544,10 @@ if scope then
   else
     local purpose=scope.fixed_candidate and "授权后在副本中各渲染一次原版和固定候选。"
       or "授权后可试不同取值，本步不写入工程。"
+    if variants then
+      purpose="先在副本试听原版和下列第 1 轮。客户端可读取各版音符，在原版或已完成轮次上继续修改。"
+        .."每轮沿用下列音符范围、保留项与权限。"..variants.notice
+    end
     local decision=scope.delivery=="apply_selected" and
       "选原版不改工程。允许客户端选定已完成的一轮后一次写入全部改动（含固定项）。" or "仅比较，禁止写回。"
     table.insert(notes,1,purpose..decision..string.format("一次授权，最多 %d 轮，%d 秒。",scope.max_rounds,scope.duration_seconds))
@@ -1573,7 +1602,7 @@ if noteImage and proposing and not initial then
     end
   end
   -- Different requests may quantize to identical source bytes.
-  local image=string.format("%016x",noteIO.fnv(noteImage,table.concat(values,",")))
+  local image=string.format("%016x",noteIO.fnv(noteImage,variants and variants.path or table.concat(values,",")))
   local original,stamp=expected:match("^(.-)_midi(%x+)$")
   if op=="trial" and not renderCopy and not stamp then
     proof=image
@@ -1627,6 +1656,11 @@ if checking and evidence~=expected then return reject("PLAN_CHANGED") end
 -- Selection and annotations may change while reading plug-ins without a
 -- project revision. Verify again before delivering a plan or starting work.
 if result.region then markerIO.resolve(result.region.region_ref) end
+if variants and variants.page then
+  local page=variants.read()
+  checkSelection()
+  return page
+end
 if initial then return {state="proposal_checked",writes_performed=0} end
 if op=="commit" and steps[1] and steps[1].kind=="file" then
   result.state="file_ready"
