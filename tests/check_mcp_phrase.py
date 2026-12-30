@@ -113,6 +113,34 @@ def contexts():
     print("Source overlap vs onset, timed context, batch, selection, cursors, region drift and late take change OK")
 
 
+def window_protections():
+    # Context, editability and visibility are independent. A trimmed item
+    # can still have the complete source, including notes after its end.
+    seed()
+    g.it.D_LENGTH = 104.9 * .5 / PPQ
+    page = request(Memory(), READ, dict(LAB, within=dict(start_ppq=0, end_ppq=200)))
+    assert all(n["within"] == "inside" for n in page["notes"])
+    assert [n["fully_in_item"] for n in page["notes"]] == [True, True, True, True, False, False]
+    # The empty replacement has no new notes but can carry many protected
+    # references. It must use the MIDI size allowance, just like a patch.
+    count = 1401
+    events = [event for i in range(count) for event in ((i*2, 0, "903c50"), (i*2+1, 0, "803c00"))]
+    seed([*events, (PPQ*6, 0, "b07b00")])
+    read = dict(LAB, within=dict(start_ppq=0, end_ppq=2*count))
+    page = request(Memory(), READ, read)
+    refs = [note["note_ref"] for note in page["notes"]]
+    while "next_cursor" in page:
+        page = request(Memory(), READ, dict(read, cursor=page["next_cursor"]))
+        refs.extend(note["note_ref"] for note in page["notes"])
+    assert len(refs) == len(set(refs)) == count
+    clear = operation(page)
+    del clear["edits"]
+    clear.update(within=dict(read["within"], keep_note_refs=refs[:-1]), replace_within=[])
+    plan = request(Memory(), PREVIEW, dict(project_ref=project, operations=[clear]))
+    assert plan["changes"][0]["notes_removed"] == 1 and g.sets == g.blocks == 0, plan
+    print("Trimmed item visibility and large protected list with empty replacement OK")
+
+
 def edits():
     src = seed()
     k1, k2, k3 = ref(src, 100), ref(src), ref(src, 108)
@@ -213,5 +241,6 @@ def cues():
 if __name__ == "__main__":
     assert __debug__
     contexts()
+    window_protections()
     edits()
     cues()

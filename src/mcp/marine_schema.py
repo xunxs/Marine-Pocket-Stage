@@ -176,7 +176,8 @@ DEFS = {
     "replacement": {**array(fields(["pitch", "velocity"], NOTE_BODY, oneOf=NOTE_PLACEMENT,
                                    **NOTE_TIME_RULE), MAX_NOTES, 0),
                     "description": "Replace only fully enclosed unprotected notes. [] explicitly clears these. "
-                                   "Use a time window. Protected and crossing notes remain. " + NOTE_TIMING_HELP},
+                                   "Use a time window. Keep protected notes and any note extending "
+                                   "outside the item or the window. " + NOTE_TIMING_HELP},
     "bend_edits": array({"anyOf": [fields(BEND_INSERT, BEND_INSERT), fields(["bend_ref", "value14"], {
         "bend_ref": {"type": "string", "pattern": "^b[a-f0-9]{16}_[a-f0-9]{34}$", "maxLength": 52},
         "value14": BEND_POINT["value14"]})]}, MAX_CC),
@@ -244,7 +245,8 @@ NOTE_LIMIT_RULES = {
 }
 NOTE_CONTEXT = fields([], {**NOTE_LIMITS, "before_ms": START, "after_ms": START}, **NOTE_LIMIT_RULES,
     description="Notes intersecting [start,end) plus context. Absolute project ms, raw PPQ, or region_ref "
-                "('selected' pins the only selected region). Includes timing, refs and within relation. Read only.")
+                "('selected' pins the only selected region). Includes timing, refs, within relation "
+                "and fully_in_item. Notes crossing either edge are protected.")
 NOTE_WITHIN = fields([], {**NOTE_LIMITS,
     "keep_note_refs": {**array(NOTE_REF, MAX_NOTES), "uniqueItems": True},
     "allow": {**array({"enum": list(NOTE_GRANTS)}, len(NOTE_GRANTS)), "uniqueItems": True}},
@@ -756,7 +758,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values need continuous controls. Use value_display for named options. "
     "replace_midi replaces all notes. edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
-    "Use within to limit or replace_within to refill. scope.note_variants branches from heard rounds. "
+    "Use within to limit or replace_within to refill. scope.note_variants branches from completed rounds. "
     "Edit bends by ref or insert. 14 bits do not specify pitch. "
     f"{AUDITION_HELP} Ranges need scope. {TRIAL_COST} {LISTEN_HELP} "
     "listen or positioned scope.render accepts region_ref, including 'selected'. "

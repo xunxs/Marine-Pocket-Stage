@@ -335,7 +335,7 @@ if op=="timeline" then
   -- The same time predicate classifies a sustained note for reading and
   -- protects it on write. Context affects visibility, never permission.
   local function context(take,page)
-    local w=noteIO.noteWindow(take,phrase..",-,-")
+    local w=noteIO.noteWindow(take,phrase..",-,-",nil,page.item)
     local first,last=w.start_ppq,w.end_ppq
     local start=w.info.start_ms or r.MIDI_GetProjTimeFromPPQPos(take,first)*1000
     local finish=w.info.end_ms or r.MIDI_GetProjTimeFromPPQPos(take,last)*1000
@@ -370,8 +370,8 @@ if op=="timeline" then
       if arranged and expand then source[2]=arrange.snapshot(source[2],arranged) end
       snapshot=source[2]
     end
-    local within=phrase and context(take,page)
     page.item,page[field]=info,out
+    local within=phrase and context(take,page)
     if view=="cc" then
       eachCC(take,info,function(event,_,_,ppq,selected,mute)
         if total>=offset and #out<limit then
@@ -407,7 +407,10 @@ if op=="timeline" then
               row.channel,row.muted,row.selected=ch+1,mute,selected
               row.start_ppq,row.end_ppq=s,e
             end
-            if within then row.within=within.classify(s,e,ch+1,p) end
+            if within then
+              local relation,_,_,visible=within.classify(s,e,ch+1,p)
+              row.within,row.fully_in_item=relation,visible
+            end
             out[#out+1]=row
           end
         end
@@ -432,9 +435,9 @@ if op=="timeline" then
         if selection or arranged or within then
           recheck=function(checkTime)
             checkTime()
-            if within and within.verify then within.verify() end
             requireThat(r.ValidatePtr2(proj,it,"MediaItem*") and r.ValidatePtr2(proj,take,"MediaItem_Take*")
               and r.GetActiveTake(it)==take and itemRef(it)==target,"SNAPSHOT_CHANGED")
+            if within and within.verify then within.verify() end
             local ok,current=r.GetSetMediaItemTakeInfo_String(take,"GUID","",false)
             requireThat(ok and current==source[3]
               and (not selection or selectedIndices(take,info.note_count,checkTime)==indices)

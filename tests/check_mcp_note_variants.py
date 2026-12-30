@@ -507,7 +507,7 @@ def public_variants(host):
     one = status(candidate=dict(round=1))
     assert one == host.page(1) and zero == host.page(0), (one, zero)
     ambiguous = {k: v for k, v in one["notes"][0].items()
-                 if k not in ("note_ref", "end_ppq", "project_end_ms", "within", "kept")}
+                 if k not in ("note_ref", "end_ppq", "project_end_ms", "within", "kept", "fully_in_item")}
     ambiguous.update(ambiguous=True, editable=False)
     fake = dict(one, notes=[ambiguous, *one["notes"][1:]])
     with patch.object(host, "query", return_value=fake):
@@ -516,7 +516,14 @@ def public_variants(host):
             fake[unexpected] = 1
             assert status(candidate=dict(round=1))["error"] == "INVALID_RESPONSE"
             del fake[unexpected]
+        fake["error"] = "ROUND_UNAVAILABLE"
+        assert status(candidate=dict(round=1)) == {"error": "INVALID_RESPONSE"}
+        del fake["error"]
         ambiguous["end_ppq"] = -1
+        assert status(candidate=dict(round=1))["error"] == "INVALID_RESPONSE"
+    hidden = [dict(n, fully_in_item=False) if n["editable"] else n for n in one["notes"]]
+    assert hidden != one["notes"]
+    with patch.object(host, "query", return_value=dict(one, notes=hidden)):
         assert status(candidate=dict(round=1))["error"] == "INVALID_RESPONSE"
     assert status(candidate=dict(round=1, offset=2, limit=2))["next_offset"] == 4
     refuse(STATUS, dict(lookup, wait_ms=1, candidate=dict(round=1)))

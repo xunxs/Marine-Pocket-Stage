@@ -80,7 +80,7 @@ local function page(take,info,stream,window,round,parent,stamp)
     row.end_ppq,row.project_end_ms=at,time(at)
     check(row.project_end_ms>row.project_ms,"MIDI_UNAVAILABLE")
     row.ambiguous=nil
-    row.within,row.editable,row.kept=window.classify(a,at,ch,p,false)
+    row.within,row.editable,row.kept,row.fully_in_item=window.classify(a,at,ch,p,false)
     row.note_ref="n"..stamp:sub(2).."_"..string.format("%08x%02x%02x",a,ch-1,p)
   end)
   if offset+limit<out.total then out.next_offset=offset+limit end
@@ -89,7 +89,7 @@ end
 
 function variants.edit(take,info,raw,edits,relative,slots,report,within,at,snapshot)
   check(within and not slots,"BAD_SCOPE")
-  local window=noteIO.noteWindow(take,within,snapshot)
+  local window=noteIO.noteWindow(take,within,snapshot,info)
   check(window.start_ppq and window.end_ppq,"BAD_SCOPE")
   variants.notice=window.mask&0x180==0x180 and "允许插入和移除，范围内未保护的音符可删后换成新音。" or ""
   if not window.info.allow then

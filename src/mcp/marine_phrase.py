@@ -113,16 +113,22 @@ def _count(value, lo, hi):
 _PAGE_KEYS = {"plan_id", "project_ref", "idempotency_key", "state", "item_ref", "item_version", "note_snapshot",
               "round", "from_round", "writes_performed", "notes", "offset", "limit", "next_offset", "total"}
 _ONSET = {"start_ppq", "project_ms", "pitch", "velocity", "channel", "muted", "selected", "editable"}
-_COMPLETE = _ONSET | {"end_ppq", "project_end_ms", "note_ref", "within", "kept"}
+_COMPLETE = _ONSET | {"end_ppq", "project_end_ms", "note_ref", "within", "kept", "fully_in_item"}
 
 
 def candidate_page(bridge, key, spec):
     """Read one immutable round. This never accepts, acknowledges or applies it."""
     n, offset, limit = (int(spec.get(k, d)) for k, d in (("round", 0), ("offset", 0), ("limit", 128)))
     data = bridge.query(f"candidate {key} {n} {offset} {limit}")
-    if "error" in data:
-        return data
     invalid = {"error": "INVALID_RESPONSE"}
+    if "error" in data:
+        # A refusal is not a page. Never expose a cached candidate or an
+        # unrelated selection if a mismatched bridge mixes the two shapes.
+        if (data.keys() - {"error", "state", "writes_performed"} or not isinstance(data["error"], str)
+                or not _count(data.get("writes_performed", 0), 0, 0)
+                or data.get("state", "rejected") not in ("rejected", "not_found")):
+            return invalid
+        return data
     items, total, stamp = data.get("notes"), data.get("total"), data.get("note_snapshot")
     parent = data.get("from_round")
     if (data.keys() - _PAGE_KEYS or data.get("state") != "candidate" or data.get("idempotency_key") != key
@@ -153,8 +159,8 @@ def candidate_page(bridge, key, spec):
         if (note.keys() != _COMPLETE or not 0 <= start <= 0xffffffff or type(end) is not int or end <= start
                 or not _finite(note.get("project_end_ms")) or note["project_end_ms"] <= note["project_ms"]
                 or note.get("within") not in ("before", "after", "crossing", "inside")
-                or type(note.get("kept")) is not bool or note["editable"] and (
-                    note["kept"] or note["within"] != "inside")):
+                or type(note.get("kept")) is not bool or type(note.get("fully_in_item")) is not bool
+                or note["editable"] and (not note["fully_in_item"] or note["kept"] or note["within"] != "inside")):
             return invalid
         expected = f"n{stamp[1:]}_{start:08x}{note['channel']-1:02x}{note['pitch']:02x}"
         if expected in seen or expected != note.get("note_ref"):
@@ -181,7 +187,8 @@ def valid_context_page(page, window, target, selected, arranged, validate_notes)
         a, b = row["start_ppq"], row["end_ppq"]
         relation = ("before" if b <= lo else "after" if a >= hi else
                     "inside" if lo <= a and b <= hi else "crossing")
-        if (row.get("within") != relation or relation == "before" and not w["before_ms"]
+        if (type(row.get("fully_in_item")) is not bool or row.get("within") != relation
+                or relation == "before" and not w["before_ms"]
                 or relation == "after" and not w["after_ms"]):
             return False
     return True

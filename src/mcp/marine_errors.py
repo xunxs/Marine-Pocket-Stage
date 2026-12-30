@@ -74,7 +74,7 @@ ERROR_NEXT_STEPS = {
     "INVALID_NOTE_WINDOW": "Within needs increasing raw start_ppq/end_ppq, absolute start_ms/end_ms, or one region_ref. "
                            "Only ordinary patches may omit time and use keep_note_refs or allow alone.",
     "NOTE_PROTECTED": "Leave this note intact, including on removal. Use an unprotected target inside the agreed window.",
-    "NOTE_OUTSIDE_WINDOW": "Both ends must stay inside the window before and after the edit, including rounding. "
+    "NOTE_OUTSIDE_WINDOW": "Keep both ends inside the item and window before and after the edit, including rounding. "
                            "within uses project ms. Inserted notes use item-relative ms.",
     "NOTE_FIELD_DENIED": "Keep the proposed changes inside within.allow. Insert and remove are independent permissions.",
     "SOURCE_BOUNDS_CHANGED": "Check the item and its source length in REAPER before preparing a fresh edit.",

@@ -799,7 +799,10 @@ def _encode_plan(args, single, metrics_only):
     size = len(command) + 33  # ASCII wire command, session prefix and space
     # A dense list pays only for its own payload. Other bytes still have
     # their ordinary budget, including when clearing a large interval.
-    limit = MIDI_REQUEST if note_count or cc_count else min(MIDI_REQUEST, MAX_REQUEST + dense_bytes)
+    # Clearing a whole window carries no new notes. Its explicit keep list
+    # still belongs to a MIDI operation and has the same bounded frame.
+    midi = note_count or cc_count or any("replace_within" in op for op in args["operations"])
+    limit = MIDI_REQUEST if midi else min(MIDI_REQUEST, MAX_REQUEST + dense_bytes)
     if size > limit:
         return {"error": "BATCH_TOO_LARGE", "state": "rejected", "writes_performed": 0,
                 "request_bytes": size, "max_request_bytes": limit,
