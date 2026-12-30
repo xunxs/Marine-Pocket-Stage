@@ -100,7 +100,7 @@ print("All key lengths fit the previous receipt ceiling. Point dependency bytes 
 # Even with empty names a compact, read-only line plus its new field must
 # fit the old one. These examples include retained flags and high PPQ.
 events = (ROOT / "src/mcp/note_edits.lua").read_text("utf8")
-codec = action[action.index("local function encode(x)"):action.index("local function requireThat(")]
+codec = action[action.index("local function encode("):action.index("local function requireThat(")]
 lua.execute(codec + r'''
 local r={TimeMap2_timeToQN=function(_,s) return s end,
          MIDI_GetPPQPosFromProjQN=function(_,qn) return qn*3840 end}
@@ -220,7 +220,8 @@ print("Imported DEL titles fit without a partial code point, escape or falsely t
 
 # Private review carries JSON plus a second title. Vary the clock, the
 # edit counter and the prepare-only field across the same boundary.
-reply = action[action.index("local function reply()"):action.index("local encoded,value=pcall(reply)")]
+start = action.index("local function reply()")
+reply = action[start:action.index("\nend\n", start) + 4]
 lua.execute(codec + r'''
 local data,phase,proof,briefRead,briefTitles
 ''' + reply + r'''
