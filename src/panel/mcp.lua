@@ -77,6 +77,7 @@ do
       end
       local point=work.point
       if point and mode>=2 and mode<=4 then
+        point:momentBox(x,3,w,21)
         if hot and right then point:menu(x) end
         -- Keep the full mode word, even on the portrait strip.
         if point.serial~="0" or point.sent then
@@ -124,7 +125,7 @@ do
         end
         self.mcpPoll=nil
       end
-      if hot and point then return point.serial~="0" and "POINT / RIGHT: VIEW" or "MCP / RIGHT: POINT" end
+      if hot and point then return point:tip(now) end
       return hot and (mode==4 and "MCP AUTO / THIS PROJECT" or mode==5 and "MCP / REBIND PROJECT" or "MCP / PROJECT ACCESS")
     end
   end
