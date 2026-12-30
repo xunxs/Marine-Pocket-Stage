@@ -25,21 +25,23 @@ function r.TrackFX_GetNamedConfigParm(t,i,k)
   return config(t,i,k)
 end
 function r.TrackFX_GetFXName(t,i) return true,H.node(ids(t,i)).alias or "ReaEQ" end
+function r.TrackFX_GetParamName() return true,H.paramName or "Wet" end
 function r.GetTouchedOrFocusedFX()
   if H.touch then return true,0,-1,-1,H.node(H.touch).idx,0 end
   return false
 end
 function r.Track_GetPeakInfo(t) return (t==H.tracks[2] or t==H.tracks[24]) and .5 or 0 end
 function r.GetTrackNumSends(t,c)
+  if H.duplicate and (t==H.tracks[1] and c==-1 or t==H.tracks[3] and c==0) then return 2 end
   return (t==H.tracks[1] and (c==0 or c==-1) or t==H.tracks[2] and c==-1 or t==H.tracks[3] and c==0) and 1 or 0
 end
 function r.GetTrackSendInfo_Value(t,c,i,k)
-  assert(i==0 and r.GetTrackNumSends(t,c)==1)
+  assert(i<r.GetTrackNumSends(t,c))
   local j=c==0 and t.IP_TRACKNUMBER or t==H.tracks[1] and 3 or 1
   return ({P_SRCTRACK=H.tracks[j],P_DESTTRACK=H.tracks[j==1 and 2 or 1],
-    ["P_ENV:<VOLENV"]={ID=H.guid(200+j)},["P_ENV:<PANENV"]={ID=H.guid(210+j)},D_VOL=1,I_DSTCHAN=H.pair})[k] or 0
+    ["P_ENV:<VOLENV"]={ID=H.guid(200+j+i*20)},["P_ENV:<PANENV"]={ID=H.guid(210+j+i*20)},D_VOL=1,I_DSTCHAN=H.pair})[k] or 0
 end
-function r.GetSetEnvelopeInfo_String(env) return true,env.ID end
+function r.GetSetEnvelopeInfo_String(env) return true,H.guid(tonumber(env.ID,16)+(H.newSend or 0)) end
 H.selected={0,0}
 function r.EnumProjectMarkers3(_,i)
   if i>2 then return 0 end
@@ -267,6 +269,10 @@ def exercise(root, out=None):
     assert lit("param", lambda b: b.id == h.fxid.EQ)
     assert not lit("fx", lambda b: b.id == h.fxid.Drive)
     snap("01-rack")
+    before, h.paramName = h.version, "Reassigned"
+    step(dt=.8)
+    assert before == h.version and not w.point.view and not w.point.hint
+    h.paramName = None
     menu(2)
     assert not w.point.view and h.serial == 0 and h.sent
     rack.close(s)
@@ -275,6 +281,14 @@ def exercise(root, out=None):
     print("Nested rack MIX, MAP, pinned parameter and receive passed")
 
     tap("ROUTING")
+    for cat, button in ((0, 17), (-1, 64)):
+        xy = find("send", lambda b: b.cat == cat)
+        before, shares = h.version, h.shares
+        h.newSend = 1000
+        click(xy, button)
+        assert h.version == before and h.shares == shares
+        h.newSend = None
+        step(*xy)
     outgoing = send("send", lambda b: b.cat == 0)
     incoming = send("send", lambda b: b.cat == -1, 17)
     assert h.guid(2) in outgoing and h.guid(3) in incoming
@@ -283,6 +297,18 @@ def exercise(root, out=None):
     assert "轨道 03" in h.menu and "接收 1" in h.menu and w.point.view.src.ID == h.guid(3)
     assert lit("send", lambda b: b.cat == -1) and not lit("send", lambda b: b.cat == 0)
     snap("02-send")
+    before, h.newSend = h.version, 1000
+    step(dt=.8)
+    assert before == h.version and not w.point.view and not w.point.hint
+    assert not lit("send", lambda b: b.cat == -1)
+    h.newSend = None
+    menu(1)
+    assert w.point.view
+    h.duplicate = True
+    step(dt=.8)
+    assert h.version == before and not w.point.view
+    h.duplicate = None
+    print("Same-revision parameter rename, replacement before send/receive press, replacement and duplicate after reveal passed")
     h.pair = 2
     click(find("send"), 17)
     assert h.sent == incoming
@@ -414,6 +440,23 @@ def exercise(root, out=None):
     assert h.closes == closes+3
     print("Portrait, clean gestures, close, reopen, stale token, exit passed",
           "(UI fixture)" if h.fixture else "(shared read model)")
+
+    # TRACKS paints first in the three-column layout. It must leave the
+    # one-shot scroll request for the FX or route beside it.
+    columns = gfx.MOCK_LUA+HOST+RACK+TREE+MCP+FIXTURE+'\nH.prefs.rackLayout="columns";H.mode=2'
+    with patch.object(gfx, "MOCK_LUA", columns):
+        p = gfx.PanelPreview(str(script), scale=1, dock_size=(1200, 480), auto_dock=False)
+    h, w, fit = p.H, p.H.work, p.H.fit
+    h.root = str(root)
+    step()
+    assert w.offsets[2] == 0 and all(b.idx != 2 for b in w.point.shown.values() if b.kind == "fx")
+    h.serial, h.inbox = 1, last
+    if h.fixture:
+        h.inbox = p.rt.execute('return H.work.readModel.point(H.project,{kind="fx",tr=H.tracks[1],idx=2,id=H.fxid.Last}).payload')
+    menu(1)
+    assert w.offsets[2] == 1 and lit("fx", lambda b: b.idx == 2)
+    snap("06-columns")
+    print("Three-column reveal, FX 3 beyond first page passed")
 
 
 if __name__ == "__main__":

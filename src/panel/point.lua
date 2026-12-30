@@ -54,7 +54,49 @@ if fit.pointMode then
     if row.src then return "TR "..trackNumber(row.src).." > "..trackNumber(row.dst).." / "..model.pairName(row.from-1).." > "..model.pairName(row.to-1) end
     return "TR "..trackNumber(row.tr)..(row.slots and " / FX "..row.slots or "")..(row.param and " / P "..(row.param+1) or "")
   end
+  -- Even a delete and recreate at the same send index can leave the
+  -- project revision unchanged. Store immutable IDs with each painted row.
+  local function envelopes(tr,cat,i)
+    local function guid(key)
+      local env=r.GetTrackSendInfo_Value(tr,cat,i,key)
+      if not env or not r.ValidatePtr2(work.proj,env,"TrackEnvelope*") then return end
+      local ok,id=r.GetSetEnvelopeInfo_String(env,"GUID","",false)
+      return ok and id
+    end
+    local vol,pan=guid("P_ENV:<VOLENV"),guid("P_ENV:<PANENV")
+    if vol and pan then return vol.." "..pan end
+  end
+  -- Poll only the viewed parameter or the viewed send's two endpoint
+  -- lists. No project track enumeration or FX tree scan on this path.
+  local function witness(row)
+    if row.param then
+      local tr,n=row.tr,row.node
+      if not work:validTrack(tr) or r.TrackFX_GetFXGUID(tr,n.idx)~=n.id or r.TrackFX_GetOffline(tr,n.idx) then return end
+      local b=model.fxBinding(tr,n,row.param)
+      if b and b.key==row.paramIdent and b.name==row.paramName then return r.TrackFX_GetNumParams(tr,n.idx) end
+    elseif row.src then
+      local function side(tr,cat,i)
+        if not work:validTrack(tr) then return end
+        local count=r.GetTrackNumSends(tr,cat)
+        if i>=count or count>512 then return end
+        for j=0,count-1 do
+          local function get(key) return r.GetTrackSendInfo_Value(tr,cat,j,key) end
+          local match=get("P_SRCTRACK")==row.src and get("P_DESTTRACK")==row.dst
+            and get("I_SRCCHAN")==row.from-1 and get("I_DSTCHAN")==row.to-1
+          if match~=(j==i) then return end
+        end
+        return envelopes(tr,cat,i)
+      end
+      local src=side(row.src,0,row.idx)
+      if src==side(row.dst,-1,row.receive) then return src end
+    end
+  end
   local function view(row)
+    if not row and P.view and P.view.mark then work.index=nil end
+    if row and (row.src or row.param) then
+      local ok,id=pcall(witness,row)
+      if ok and id then row.witness=id else row=nil end
+    end
     P.view,P.hint=row,row and summary(row) or nil
     P.root=row and row.node
     while P.root and P.root.parent.idx~=-1 do P.root=P.root.parent end
@@ -94,6 +136,9 @@ if fit.pointMode then
       if not heartbeat and now<(self.nextCheck or 0) then self.seek,self.hint=nil,nil;return end
       self.nextCheck=now+.35
       view(resolve(self.view.payload))
+    elseif heartbeat and self.view and self.view.witness then
+      local ok,id=pcall(witness,self.view)
+      if not ok or id~=self.view.witness then view(nil) end
     end
   end
 
@@ -134,7 +179,8 @@ if fit.pointMode then
   end
   function P:route(x,y,w,h,tr,cat,idx,peer,from,to)
     if cat~=1 and peer then
-      self:box(x,y,w,h,{kind="send",tr=tr,idx=idx,cat=cat,peer=peer,from=from,to=to})
+      local ok,id=pcall(envelopes,tr,cat,idx)
+      self:box(x,y,w,h,{kind="send",tr=tr,idx=idx,cat=cat,peer=peer,from=from,to=to,witness=ok and id})
     end
   end
   -- Keep the hit map for a cached rack. A second layout pass replaces
@@ -178,6 +224,7 @@ if fit.pointMode then
        or old.cat~=b.cat or old.from~=b.from or old.to~=b.to or old.param~=b.param
        or old.paramIdent~=b.paramIdent or old.paramName~=b.paramName then return false end
     if b.mark then return b.guid and work.index==P.version end
+    if b.kind=="send" then return b.witness and b.witness==old.witness end
     if b.members then
       if not b.tracks or #b.tracks==0 or #old.members~=#b.members then return false end
       for i,id in ipairs(b.members) do
@@ -201,7 +248,14 @@ if fit.pointMode then
       b={kind="param",tr=b.tr,id=b.id,idx=b.idx,param=k,paramName=b.paramName,paramIdent=b.paramIdent}
     end
     local row,why=resolve(b)
-    if not row then return fail(why) end
+    if not row then
+      if b.mark then work.index=nil end
+      return fail(why)
+    end
+    if row.src then
+      local ok,id=pcall(witness,row)
+      if not ok or id~=b.witness then return fail() end
+    end
     if not active() or not work:same() then return lost() end
     local reply=call("share",row.payload)
     if reply~="ok" then return lost(reply) end
@@ -216,6 +270,8 @@ if fit.pointMode then
     if not row then return end
     local index
     if c.id=="TRACKS" and row.tr then
+      -- The three-column layout draws TRACKS before CHAIN and ROUTING.
+      if row.node and c.tr==row.tr or row.src and (c.tr==row.src or c.tr==row.dst) then return end
       index=model.number(row.tr,"IP_TRACKNUMBER",0)-1
     elseif c.id=="CHAIN" and c.tr==row.tr and row.node then
       index=self.root.idx
@@ -250,8 +306,8 @@ if fit.pointMode then
     elseif b.kind=="send" and row.src then
       return (b.cat==0 and b.tr==row.src and b.peer==row.dst and b.idx==row.idx or
           b.cat==-1 and b.tr==row.dst and b.peer==row.src and b.idx==row.receive)
-          and b.from==row.from-1 and b.to==row.to-1 and 4
-    elseif b.mark and row.mark then return b.guid==row.mark.guid and 4 end
+          and b.from==row.from-1 and b.to==row.to-1 and b.witness==row.witness and 4
+    elseif b.mark and row.mark then return b.kind==row.kind and b.guid==row.mark.guid and 4 end
   end
   function P:finish()
     self.shown=self.boxes
@@ -283,10 +339,13 @@ if fit.pointMode then
   end
   local function reveal(row)
     view(row)
+    if not P.view then return end
     work:notice(P.hint)
     if work.search or work.cargo or work.routingDrag or work.mixCapture then return end
     P.seek=row.tr~=nil
     if row.mark and work.page=="MARK" then
+      -- Marker-manager edits can also leave scanMap's revision unchanged.
+      work:scanMap()
       local region=row.kind=="region"
       for i,m in ipairs(region and work.regions or work.marks) do
         if m.index==row.mark.index and m.num==row.mark.num then
