@@ -233,7 +233,24 @@ def cues():
     for bad in (dict(track_ref=item.split("_i_")[0]), dict(reference={}), dict(listen_cue=dict(wanted, withdraw=True)),
                 dict(listen_cue=dict(link, withdraw=True))):
         refuse(DECK_POINT, dict(args, **bad))
-    assert request(host, DECK_POINT, dict(args, listen_cue=dict(wanted, end_offset_ms=20)))["error"] == "INVALID_RANGE"
+    short = request(host, DECK_POINT, dict(args, listen_cue=dict(wanted, end_offset_ms=20)))
+    assert short["error"] == "INVALID_RANGE" and "duration_ms" in short["next_step"]
+    # An offset can pass the schema yet exceed this particular audio file.
+    # Return an actionable refusal, never retry or fetch it as a side effect.
+    for code, hint in (("INVALID_RANGE", "duration_ms"), ("NOT_AUTHORIZED", "active comparison"),
+                       ("WRONG_CLIENT", "original client")):
+        sent.clear()
+
+        class Denied:
+            def query(self, cmd):
+                sent.append(cmd)
+                return {"error": code}
+
+        error = request(Denied(), DECK_POINT, args)
+        assert error["error"] == code and hint in error["next_step"] and len(sent) == 1, error
+        if code == "INVALID_RANGE":
+            assert error["path"] == ["listen_cue", "end_offset_ms"]
+    assert "mcp_client" in _error_next_step({"error": "AUDIO_NOT_AUTHORIZED"})["next_step"]
     for change in ({"position":"unknown"}, {"extra": 1}, {"round": 2}, {"revision": True},
                    {"project_ms": 1040}, {"duration_ms": 209}, {"end_offset_ms": 0}):
         saved = row

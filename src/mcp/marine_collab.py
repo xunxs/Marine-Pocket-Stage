@@ -302,6 +302,11 @@ def _cue_valid(data, completed):
             and _integer(cue["project_end_ms"]) and cue["project_end_ms"] == start + cue["end_offset_ms"])
 
 
+def _cue_range_error():
+    return dict(error="INVALID_RANGE", path=["listen_cue", "end_offset_ms"],
+                next_step="Use 0 <= offset_ms < end_offset_ms <= duration_ms, measured from the start of the approved clip.")
+
+
 def suggest_clip(bridge, args):
     """Offer a reference. There is no play command or path from a cue to a write."""
     project, cue = args.get("project_ref"), args.get("listen_cue")
@@ -312,8 +317,7 @@ def suggest_clip(bridge, args):
         suffix = "withdraw"
     else:
         if cue["offset_ms"] >= cue["end_offset_ms"]:
-            return dict(error="INVALID_RANGE", path=["listen_cue", "end_offset_ms"],
-                        next_step="Use increasing offsets inside this clip, measured from its start in ms.")
+            return _cue_range_error()
         suffix = " ".join(str(int(cue[k])) for k in ("round", "offset_ms", "end_offset_ms"))
     expected = int(cue.get("revision", 0))
     plan, key = cue["plan_id"], cue["idempotency_key"]
@@ -324,6 +328,8 @@ def suggest_clip(bridge, args):
     if "error" in data:
         if data.keys() != {"error"}:
             return invalid
+        if data["error"] == "INVALID_RANGE":
+            return _cue_range_error()
         if data["error"] == "BAD_QUERY":
             return {"error": "LISTEN_CUE_UNAVAILABLE"}
         return data
