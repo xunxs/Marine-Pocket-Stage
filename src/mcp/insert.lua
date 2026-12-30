@@ -585,9 +585,10 @@ local function planEdit(spec)
         if stamp~=snapshot and not (arranged and renderCopy and native and checking) then
           noteIO.stale("STALE_NOTE",it,before,chunk,version,snapshot)
         end
+        local verifyWindow
         if replace then
           local removed
-          edits,removed=noteIO.replaceNotes(take,raw,edits,within,8192-noteCount)
+          edits,removed,verifyWindow=noteIO.replaceNotes(take,raw,edits,within,8192-noteCount)
           noteCount=noteCount+removed
           summary=summary..string.format(" · 替换窗内音符，移除 %d 颗，保留跨界音与指定音符",removed)
         end
@@ -604,7 +605,8 @@ local function planEdit(spec)
         if within or at then
           step.guarded=true
           if writing then noteIO.verifyGuarded=true end
-          if replace then step.counts.replace_within=true end
+          if verifyWindow then verifyWindow() end
+          if replace and (not noteIO.variants or not noteIO.variants.skipFirst) then step.counts.replace_within=true end
           if step.counts._within then
             summary=summary.." · "..step.counts._within
             step.counts._within=nil

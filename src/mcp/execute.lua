@@ -562,12 +562,15 @@ local function editItem(step)
     step.itemId=step.before.item_ref
     step.playback=step.pitch or step.before.transpose_semitones
     midiOwner(step)
-    check(not step.raw or noteIO.read(take)==step.raw,"ITEM_CHANGED")
+    check(step.guarded or not step.raw or noteIO.read(take)==step.raw,"ITEM_CHANGED")
   end
   check(itemVersion(it)==step.before.item_version,"ITEM_CHANGED")
   if step.counts then
     protect(step.dst.t)
     checkSelection()
+    -- Even a protection/selection read can expose a newer event stream
+    -- while a serialized item chunk still describes the authorized one.
+    if step.guarded then check(noteIO.read(take)==step.raw,"ITEM_CHANGED") end
   end
   remember(step)
   if step.notes then

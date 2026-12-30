@@ -218,7 +218,10 @@ local function compose(raw,patch,added,chunkSize)
         depth[lane],edited[lane]=n-1,nil
       end
     end
-    if write then out[#out+1]=string.pack("i4Bs4",at-prior,flags,msg) end
+    if write then
+      check(at-prior>=-0x80000000 and at-prior<=0x7fffffff,"UNSUPPORTED_MIDI_SOURCE")
+      out[#out+1]=string.pack("i4Bs4",at-prior,flags,msg)
+    end
     prior=at
   end
   local at,pos,placed=0,1
@@ -297,7 +300,7 @@ local function shift(take,info,pos,ms,length)
   local actual=finite(r.MIDI_GetProjTimeFromPPQPos(take,at))
   local finish=finite(r.MIDI_GetProjTimeFromPPQPos(take,at+length))
   check((ms>0 and actual>old or ms<0 and actual<old) and finish>actual,"MIDI_UNAVAILABLE")
-  return at,(actual-old)*1000,string.pack("ddI4dd",old,ppq,at,actual,finish)
+  return at,(actual-old)*1000,string.pack("ddI4dd",old,ppq,at,actual,finish),target,ppq
 end
 local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot)
   local list,wanted={},{}
@@ -390,11 +393,7 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
   end
   for index,e in ipairs(list) do
     local on,off=e.on,e.off
-    if guard then
-      if on then guard.contains(e,on.at,off.at) end
-      guard.permit(e,8,not on)
-      guard.permit(e,9,e.remove)
-    end
+    if guard then guard.target(e) end
     if e.remove then
       patch[on.pos],patch[off.pos]=false,false
       counts.notes_removed=counts.notes_removed+1
@@ -403,6 +402,16 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
       local a=e.place and e.place.a or e.tick and exact(take,start+e.tick/960) or on.at
       local length=e.place and e.place.b-a or e.duration and exact(take,start+e.duration/960)-exact(take,start) or off.at-on.at
       local actual=e.shift
+      local function shifted(ms)
+        local p,delta,proof,time,ppq=shift(take,info,on.at,ms,length)
+        if guard then
+          local requested=bounds.boundary(take,time,ppq)
+          guard.contains(e,requested,requested+length)
+          guard.contains(e,p,p+length)
+        end
+        timing[#timing+1]={pos=on.at,ms=ms,length=length,proof=proof}
+        return p,delta,proof
+      end
       -- The plan binds both ends of each timing range and the tempo map.
       -- Recheck the chosen value itself at each write, including rollback.
       if e.offset then
@@ -410,18 +419,15 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
           if ms==0 then
             if guard then guard.contains(e,on.at,on.at+length) end
           else
-            local at,_,proof=shift(take,info,on.at,ms,length)
-            if guard then guard.contains(e,at,at+length) end
+            local at,_,proof=shifted(ms)
             check(at+length<=endPPQ+1e-5,"INVALID_NOTE")
-            timing[#timing+1]={pos=on.at,ms=ms,length=length,proof=proof}
             hash=fnv(hash,proof)
           end
         end
       end
       if e.shift and e.shift~=0 then
         local proof
-        a,actual,proof=shift(take,info,on.at,e.shift,length)
-        timing[#timing+1]={pos=on.at,ms=e.shift,length=length,proof=proof}
+        a,actual,proof=shifted(e.shift)
         if e.offset then chosen=fnv(chosen,proof)
         else hash=fnv(hash,proof) end
       end
@@ -441,17 +447,7 @@ local function edits(take,info,raw,data,relative,slots,report,within,at,snapshot
       end
       local velocity=e.vel or source+(e.delta or 0)
       check(velocity>=1 and velocity<=127,"INVALID_VELOCITY")
-      if guard and on then
-        local params=slots and slots[index]
-        guard.permit(e,1,a~=on.at or e.offset)
-        guard.permit(e,2,length~=off.at-on.at)
-        guard.permit(e,3,pitch~=on.msg:byte(2))
-        guard.permit(e,4,velocity~=source or params and (params.velocity or params.velocity_delta))
-        guard.permit(e,5,ch~=on.msg:byte(1)&15)
-        local changed=((e.flags~on.flags)|(e.flags~off.flags))&(e.flags>>2)
-        guard.permit(e,6,changed&2~=0)
-        guard.permit(e,7,changed&1~=0)
-      end
+      if guard and on then guard.update(e,a,length,pitch,velocity,ch,slots and slots[index]) end
       if report and on and (e.shift or e.delta or e.vel) then report(index,e,a,b,actual,source,velocity) end
       local changed=false
       local function endpoint(old,at,status,v,before)

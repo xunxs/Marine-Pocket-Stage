@@ -1,7 +1,9 @@
 -- One source-coordinate predicate for the read page, the approved write and
 -- every trial. Never infer permissions from the render window or page size.
-local fields={"onset","duration","pitch","velocity","channel","muted","selected","insert","remove"}
-local labels={"起音","时长","音高","力度","通道","静音","选中","插入","移除"}
+local fields={{"onset","起音"},{"duration","时长"},{"pitch","音高"},{"velocity","力度"},{"channel","通道"},
+              {"muted","静音"},{"selected","选中"},{"insert","插入"},{"remove","移除"}}
+local bits={}
+for i,field in ipairs(fields) do bits[field[1]]=1<<(i-1) end
 local function splitNotes(data)
   local body,within=data:match("^(notes,.-),within,(.*)$")
   local prefix,at=(body or data):match("^(.-),at,(.*)$")
@@ -23,6 +25,13 @@ local function pulse(take,time,mapped)
   check(math.abs(pos-finite(mapped))<1e-5 and math.abs(seconds(take,pos)-time)<1e-8,"MIDI_UNAVAILABLE")
   return pos
 end
+-- Unlike a destination, a window is never rounded to the nearest pulse.
+-- Remove inverse-map noise only at the time of an exact physical pulse.
+local function boundary(take,time,pos)
+  pos=pos or pulse(take,time)
+  local n=math.floor(pos+.5)
+  return math.abs(seconds(take,n)-time)<=math.max(1,math.abs(time))*2^-48 and n or pos
+end
 -- Existing and newly created items use the same nearest-pulse rule. A
 -- half pulse belongs to the later endpoint, including across a tempo step.
 local function endpoint(take,time,mapped)
@@ -34,7 +43,7 @@ local function endpoint(take,time,mapped)
   local actual=seconds(take,at)
   check(math.abs(at-pos)<=.50001 and math.abs(finite(r.MIDI_GetPPQPosFromProjTime(take,actual))-at)<1e-5,
         "MIDI_UNAVAILABLE")
-  return at,actual,string.pack("ddd",pos,mid,actual)
+  return at,actual,string.pack("ddd",pos,mid,actual),pos
 end
 local function pair(bits,code)
   check(#bits==33 and bits:match("^[pm]%x+$"),code)
@@ -67,15 +76,8 @@ local function noteWindow(take,within,snapshot)
     check(first<last,"INVALID_NOTE_WINDOW")
     if ms then
       info.start_ms,info.end_ms=first,last
-      -- A window is never rounded to the nearest pulse. Only remove float
-      -- noise when its physical time is already that of an exact pulse.
-      local function boundary(t)
-        local p=pulse(take,t)
-        local n=math.floor(p+.5)
-        return math.abs(seconds(take,n)-t)<=math.max(1,math.abs(t))*2^-48 and n or p
-      end
       local function bounds()
-        return boundary(first/1000),boundary(last/1000)
+        return boundary(take,first/1000),boundary(take,last/1000)
       end
       w.start_ppq,w.end_ppq=bounds()
       check(w.start_ppq<w.end_ppq,"INVALID_NOTE_WINDOW")
@@ -98,14 +100,15 @@ local function noteWindow(take,within,snapshot)
   if allow~="-" then
     local names=array()
     local displayed={}
-    for i,name in ipairs(fields) do
-      if mask&(1<<(i-1))~=0 then names[#names+1]=name;displayed[#names]=labels[i] end
+    for _,field in ipairs(fields) do
+      if mask&bits[field[1]]~=0 then names[#names+1]=field[1];displayed[#names]=field[2] end
     end
     info.allow=names
     text[#text+1]="仅限"..table.concat(displayed,"、")
   end
   if keep~="-" then
     check(keep:match("^%x+$") and #keep%12==0 and #keep//12<=8192,"INVALID_NOTE_WINDOW")
+    local preview={}
     for offset=1,#keep,12 do
       local id=keep:sub(offset,offset+11)
       local key=tonumber(id,16)
@@ -113,8 +116,10 @@ local function noteWindow(take,within,snapshot)
       check(not w.kept[key],"DUPLICATE_NOTE")
       info.keep_count=info.keep_count+1
       w.kept[key]={keep_index=info.keep_count,note_ref=snapshot and "n"..snapshot:sub(2).."_"..id}
+      if #preview<4 then preview[#preview+1]=string.format("%d/%d/%d",((key>>8)&15)+1,key>>16,key&255) end
     end
-    text[#text+1]=string.format("保护 %d 颗音",info.keep_count)
+    text[#text+1]=string.format("保护 %d 颗音（通道/PPQ/音高 %s%s）",info.keep_count,table.concat(preview," "),
+      info.keep_count>#preview and " …" or "")
   end
   w.description=table.concat(text," · ")
   local function classify(a,b)
@@ -127,7 +132,7 @@ local function noteWindow(take,within,snapshot)
   function w.classify(a,b,ch,p,ambiguous)
     local kind=classify(a,b)
     local kept=w.kept[identity(a,ch-1,p)]~=nil
-    return kind,kind=="inside" and not ambiguous and not kept and mask&0x17f~=0,kept
+    return kind,kind=="inside" and not ambiguous and not kept and mask&~bits.insert~=0,kept
   end
   return w
 end
@@ -159,8 +164,7 @@ local function replace(take,raw,edits,within,budget)
       rows[#rows+1]=string.format("%012x",e.key).."ffffffffffffffffffffff20"
     end
   end
-  if w.verify then w.verify() end
-  return table.concat(rows),#rows-1
+  return table.concat(rows),#rows-1,w.verify
 end
 
 -- Only source note endpoints may change. The raw terminal record is checked
@@ -171,18 +175,24 @@ local function guard(take,info,within,at,snapshot,count)
   local function source()
     local length,qn=r.GetMediaSourceLength(r.GetMediaItemTake_Source(take))
     check(finite(length)>0,"MIDI_UNAVAILABLE")
-    return string.pack("dB",length,qn and 1 or 0)
+    local start=r.TimeMap2_timeToQN(proj,info.start_ms/1000)
+    local finish=r.TimeMap2_timeToQN(proj,(info.start_ms+info.length_ms)/1000)
+    local origin,limit=r.MIDI_GetPPQPosFromProjQN(take,start),r.MIDI_GetPPQPosFromProjQN(take,finish)
+    check(finite(limit)>finite(origin),"MIDI_UNAVAILABLE")
+    return string.pack("dBdddd",length,qn and 1 or 0,start,finish,origin,limit)
   end
   local original=source()
   local hash=fnv(5381,original..string.pack("dd",w.start_ppq or 0,w.end_ppq or 0))
   local placements={}
   local function position(ms,duration)
     local start=info.start_ms/1000
-    local a,first,left=endpoint(take,start+ms/1000)
-    local b,last,right=endpoint(take,start+(ms+duration)/1000)
+    local from,to=start+ms/1000,start+(ms+duration)/1000
+    local a,first,left,x=endpoint(take,from)
+    local b,last,right,y=endpoint(take,to)
     check(a<b,"MIDI_RESOLUTION")
     check(last>first,"MIDI_UNAVAILABLE")
-    return {a=a,b=b,start_ms=ms,duration_ms=duration,actual_start_ms=(first-start)*1000,
+    return {a=a,b=b,x=boundary(take,from,x),y=boundary(take,to,y),
+            start_ms=ms,duration_ms=duration,actual_start_ms=(first-start)*1000,
             actual_duration_ms=(last-first)*1000,proof=left..right}
   end
   if at then
@@ -222,9 +232,28 @@ local function guard(take,info,within,at,snapshot,count)
     if w.start_ppq and (a<w.start_ppq or b>w.end_ppq) then w.fail(e,"NOTE_OUTSIDE_WINDOW","within") end
     check(a>=0 and a<b and b<=w.tail,"INVALID_NOTE")
   end
-  function w.permit(e,i,changed)
-    if changed and w.mask&(1<<(i-1))==0 then w.fail(e,"NOTE_FIELD_DENIED",fields[i]) end
+  local function permit(e,name,changed)
+    if changed and w.mask&bits[name]==0 then w.fail(e,"NOTE_FIELD_DENIED",name) end
+  end
+  function w.target(e)
+    if e.on then w.contains(e,e.on.at,e.off.at) end
+    if e.place and e.place.x then w.contains(e,e.place.x,e.place.y) end
+    permit(e,"insert",not e.on)
+    permit(e,"remove",e.remove)
+  end
+  function w.update(e,at,length,pitch,velocity,ch,params)
+    local on,off=e.on,e.off
+    permit(e,"onset",at~=on.at or e.offset)
+    permit(e,"duration",length~=off.at-on.at)
+    permit(e,"pitch",pitch~=on.msg:byte(2))
+    permit(e,"velocity",velocity~=on.msg:byte(3) or params and (params.velocity or params.velocity_delta))
+    permit(e,"channel",ch~=(on.msg:byte(1)&15))
+    -- Selection and mute presence bits apply to both endpoints. A changed
+    -- release flag also needs authorization when the onset already matches.
+    local changed=((e.flags~on.flags)|(e.flags~off.flags))&(e.flags>>2)
+    permit(e,"muted",changed&2~=0)
+    permit(e,"selected",changed&1~=0)
   end
   return w
 end
-return {split=splitNotes,window=noteWindow,guard=guard,endpoint=endpoint,replace=replace}
+return {split=splitNotes,window=noteWindow,guard=guard,endpoint=endpoint,replace=replace,boundary=boundary}

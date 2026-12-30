@@ -2,7 +2,9 @@
 import json
 import struct
 
-from check_mcp_relative_notes import Memory, g, lua, operation, prepare, project, query, rejected, server, timeline, wire
+from check_mcp_note_audition import propose, setup_copy
+from check_mcp_relative_notes import (Memory, g, lua, operation, prepare, project, query,
+                                      rejected, rename, server, timeline, wire)
 
 # At 3840 PPQ these three same-pitch notes all display with duration zero.
 # Left and right sustains cross opposite edges. A simultaneous chord shares
@@ -132,6 +134,7 @@ def check_replacement():
     for command, code in [
         (replace.replace(",180,", ",080,"), "NOTE_FIELD_DENIED"),
         (replace.replace(",180,", ",100,"), "NOTE_FIELD_DENIED"),
+        (clear.replace(",100,", ",080,"), "NOTE_FIELD_DENIED"),
         (replace.replace(guarded, ""), "INVALID_NOTE_WINDOW"),
         (replace.replace(guarded, window("-", "180")), "INVALID_NOTE_WINDOW"),
         (change(page, velocity=71)+guarded+",replace", "INVALID_NOTE"),
@@ -168,6 +171,10 @@ def check_time():
     seed()
     for a, b in ((start+.0001, end), (start, end-.0001)):
         rejected("batch "+update+window(pair(a, b, True)), "NOTE_OUTSIDE_WINDOW")
+    # Even if the destination rounds back inside, the requested time itself
+    # cannot exceed the authorized interval by a fraction of one pulse.
+    outside = pair(104*500/PPQ, 1.25*500/PPQ, True)
+    rejected("batch "+precise(page, outside)+window(pair(104, 105)), "NOTE_OUTSIDE_WINDOW")
     # Width and onset are orthogonal even when the caller supplies both
     # endpoints. The old nonzero release velocity and flags must survive.
     only_width = precise(page, pair(103, 105), target=middle)+window(allow="002")
@@ -218,8 +225,190 @@ def check_region():
     print("Frozen region identity and selected-region membership OK")
 
 
+def check_resolutions():
+    # The synthetic map changes from 120 to 60 BPM at project time 2s.
+    # A 200ms interval starting 1490ms into this item straddles the change.
+    for ppq in (96, 480, 960, 3840, 46080):
+        tail = (6*ppq, 0, "b07b00")
+        page = seed([tail], ppq)
+        command = precise(page, pair(1490, 200, True))+window(pair(1900, 2250, True))
+        a, b = int(2.98*ppq+.5), int(3.19*ppq+.5)
+        result = applied(command, [(a, 0, "933c4f"), (b, 0, "833c00"), tail])
+        sample = result["timing_example"]
+        assert sample["start_ppq"] == a and sample["end_ppq"] == b
+        assert abs(sample["actual_start_ms"]-500*a/ppq) < 1e-9
+        assert abs(sample["actual_duration_ms"]-(1500+1000*(b/ppq-3)-500*a/ppq)) < 1e-9
+        seed([tail], ppq)
+        commit, _ = prepare(command)
+        g.fault = "before"
+        result = json.loads(query(commit))
+        assert result["state"] == "rejected" and result["error"] == "PLAN_CHANGED", result
+        assert g.sets == 0 and g.physical() == packet([tail])
+    # A half-pulse tie resolves later. A narrower window cannot authorize
+    # the resulting endpoint merely by containing the continuous request.
+    page = seed([SOURCE[-1]])
+    half = precise(page, pair(100.5*500/PPQ, 1*500/PPQ, True))
+    hi = pair(500+100*500/PPQ, 500+101.75*500/PPQ, True)
+    rejected("batch "+half+window(hi), "NOTE_OUTSIDE_WINDOW")
+    applied(half, [(101, 0, "933c4f"), (102, 0, "833c00"), SOURCE[-1]])
+    print("Native resolution 96–46080, split tempo, half-pulse ties and prewrite drift OK")
+
+
+def check_failures():
+    page = seed()
+    update = change(page, velocity=74)
+    guard = window(allow="008", keep=(ref(page, 100),))
+    request = update+guard
+    for bad in ("-", "", "p0000000000000001", pair(102, 102), pair(102, 99), pair(0, 2**32)):
+        rejected("batch "+update+window(bad), "INVALID_NOTE_WINDOW")
+    for mask in ("000", "200", "fff", "ff", "0-1"):
+        rejected("batch "+update+window(allow=mask), "INVALID_NOTE_WINDOW")
+    for command in [update+",at,0000"+pair(102, 103), update+",at,0002"+pair(102, 103),
+                    update+",at,0001"+pair(102, 103)+"0001"+pair(104, 105),
+                    update+",at,0001"+pair(105, 105), update+",at,0001"+pair(102, 0, True),
+                    change(page, tick=45)+",at,0001"+pair(102, 103),
+                    change(page, remove=True)+",at,0001"+pair(102, 103),
+                    change(page, shift_ms=10)+",at,0001"+pair(102, 103)]:
+        rejected("batch "+command, "INVALID_NOTE")
+    failure = json.loads(query("batch "+change(page, pitch=90)+guard))
+    assert failure["operation_index"] == failure["edit_index"] == 1
+    assert failure["field"] == "pitch" and failure["note_ref"] == ref(page)
+    stale = guard[:-12]+"00000064033d"
+    failure = json.loads(query("batch "+update+stale))
+    assert failure["error"] == "STALE_NOTE" and failure["keep_index"] == 1
+    assert g.sets == g.blocks == 0
+    for fault, code in (("takes", "PROTECTED_ITEM"), ("pool", "SHARED_MIDI_SOURCE"), ("file", "UNSUPPORTED_MIDI_SOURCE")):
+        seed()
+        g.fault = fault
+        rejected("batch "+request, code)
+    for field, value in (("B_LOOPSRC", 1), ("D_STARTOFFS", .5), ("D_PLAYRATE", 2)):
+        seed()
+        g.it[field] = value
+        rejected("batch "+request, "UNSUPPORTED_MIDI_SOURCE")
+    bad = seed(SOURCE[:-1])
+    rejected("batch "+change(bad, velocity=74)+guard, "UNSUPPORTED_MIDI_SOURCE")
+    # Changing only an unrelated controller or release invalidates the snapshot.
+    for n, msg in ((3, "b10b41"), (15, "833c3c")):
+        seed()
+        commit, _ = prepare(request)
+        altered = SOURCE.copy()
+        altered[n] = (*altered[n][:2], msg)
+        seed(altered)
+        rejected(commit, "STALE_NOTE")
+    print("Malformed wire, actionable errors, source protections, stale release and CC OK")
+
+
+def check_ownership():
+    page = seed()
+    request = change(page, velocity=74)+window()
+    mixed = request+" "+wire(rename)
+    for fault, state in (("rename", "rolled_back"), ("takeover", "partial"), ("armed", "partial"),
+                         ("record", "partial"), ("global", "partial")):
+        seed()
+        commit, _ = prepare(mixed)
+        g.fault = fault
+        result = json.loads(query(commit))
+        assert result["state"] == state, result
+        if state == "rolled_back":
+            assert g.physical() == packet(SOURCE) and g.sets == 2
+        else:
+            assert 1 in result["remaining_steps"] and g.sets == 1
+            if fault == "takeover":
+                assert g.physical() == g.handed
+    seed()
+    command = change(page, velocity=85)+window()+" "+wire(rename)
+    commit, _ = prepare(command)
+    g.fault = "takeover"
+    result = json.loads(query(commit))
+    assert result["state"] == "rolled_back" and result["skipped"] == [1]
+    assert g.sets == 0 and g.physical() == g.handed
+    restore = lua.execute(r"""
+      local r=reaper
+      local close,source,begin=r.Undo_EndBlock2,r.GetMediaSourceLength,r.Undo_BeginBlock2
+      function r.Undo_BeginBlock2(...)
+        begin(...)
+        if fault=="newpool" then fault="pool" end
+      end
+      function r.Undo_EndBlock2(...)
+        close(...)
+        if fault=="late" then
+          it.raw=it.raw:gsub("\x93\x3c\x50","\x93\x3c\x17")
+          handed=physical()
+        end
+      end
+      function r.GetMediaSourceLength(...)
+        if fault=="source" and sets>0 then return 7,true end
+        return source(...)
+      end
+      return function() r.Undo_EndBlock2,r.GetMediaSourceLength,r.Undo_BeginBlock2=close,source,begin end
+    """)
+    for fault, code in (("late", "MIDI_READBACK_FAILED"), ("source", "SOURCE_BOUNDS_CHANGED"),
+                        ("newpool", "SHARED_MIDI_SOURCE")):
+        seed()
+        commit, _ = prepare(request)
+        g.fault = fault
+        result = json.loads(query(commit))
+        assert result["error"] == code, result
+        if fault == "newpool":
+            assert result["state"] == "rejected" and g.sets == 0 and g.physical() == packet(SOURCE)
+        else:
+            assert result["state"] == "partial" and result["remaining_steps"] == [1] and g.sets == 1
+            if fault == "late":
+                assert g.physical() == g.handed
+    restore()
+    print("Rollback, automation, new pool, satisfied target, source length and post-undo handover OK")
+
+
+def check_audition():
+    render = setup_copy()
+    page = seed()
+    middle = ref(page)
+    base = "q,3,120,1,0,4000 r,master,-,0 "+header(page)+middle[-12:]+"ff"*11+"00"
+    span = lambda tag, a, b: ",vary,0001"+tag+struct.pack(">dd", a, b).hex()
+    # The reviewed minimum leaves the note in range. An unsafe upper
+    # endpoint must fail before approval, even for the zero-shift example.
+    rejected("batch "+base+window()+span("s", 0, 1), "NOTE_OUTSIDE_WINDOW")
+    rejected("batch "+base+window(allow="008")+span("s", 0, 500/PPQ), "NOTE_FIELD_DENIED")
+    rejected("batch "+base+window(allow="001")+span("v", 85, 89), "NOTE_FIELD_DENIED")
+    command = base+window(allow="008")+span("v", 71, 89)
+    data = query("prepare "+command)
+    proof, body, title = data.split("\n", 2)
+    assert "源 PPQ [102, 106)" in title and "仅限力度" in title
+    assert json.loads(body)["scope"]["render"]["duration_ms"] == 4000
+    assert json.loads(query(f"begin {proof} {command}"))["state"] == "authorized"
+    pinned, trial = propose(f"{proof} {server.packed([78])} {command}")
+    assert trial["state"] == "candidate" and g.sets == 0
+    expected = SOURCE.copy()
+    expected[7] = (103, 3, "933c4e")
+    copy = lua.table(controls=lua.table())
+    assert render(project[2:]+" 0 trial "+pinned, copy).state == "applied"
+    assert g.physical() == packet(expected)
+    copy.verifyTakes()
+    lua.execute(r'it.raw=it.raw:gsub("\x93\x3c\x50","\x93\x3c\x17")')
+    assert not lua.eval("function(f) return (pcall(f)) end")(copy.verifyTakes)
+    seed()
+    rejected("choose "+pinned.replace(window(allow="008"), window(allow="108")), "PLAN_CHANGED")
+    captured = query("choose "+pinned+" @capture")
+    data, receipt = captured.split("\n", 1)
+    assert data.startswith("@readback ") and json.loads(receipt)["state"] == "applied"
+    assert g.physical() == packet(expected)
+    check = "recheck 1 0 64 - "+data.split(" ", 1)[1]
+    assert json.loads(query(check))["checks"][0]["state"] == "match"
+    seed()
+    row = json.loads(query(check))["checks"][0]
+    assert row["state"] == "different" and row["difference_count"] == 1
+    change_row, = row["differences"]
+    assert change_row["field"] == "note" and change_row["current"]["start_ppq"] == 103
+    assert change_row["receipt"]["velocity"] == 78 and change_row["current"]["velocity"] == 85
+    print("Wide render, permission/range binding, selected bytes, copy verification and receipt recheck OK")
+
+
 if __name__ == "__main__":
     check_middle()
     check_replacement()
     check_time()
     check_region()
+    check_resolutions()
+    check_failures()
+    check_ownership()
+    check_audition()
