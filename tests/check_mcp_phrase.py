@@ -1,4 +1,5 @@
 """Public phrase requests through the real schemas and assembled Actions, no installed profile."""
+import re
 from copy import deepcopy
 
 from jsonschema import Draft202012Validator as Validator
@@ -54,7 +55,15 @@ def refuse(name, args):
 def contexts():
     seed()
     lua.execute(SETUP)
-    mem = Memory()
+
+    class ReadBridge(Memory):
+        def query(self, command, ref=None):
+            # Same wire alphabet as ask() in host_win.cpp. A command the
+            # Lua parser understands must also reach it on Win64.
+            assert re.fullmatch(r"[0-9A-Za-z_ ,-]+", command), command
+            return super().query(command, ref)
+
+    mem = ReadBridge()
 
     def page(**kw):
         return request(mem, READ, {**LAB, "within": W, **kw})

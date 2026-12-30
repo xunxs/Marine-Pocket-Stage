@@ -263,7 +263,7 @@ if op=="timeline" then
     end
     channel=integer(a[11],16)
     requireThat(not channel or channel>=1,"BAD_QUERY")
-    phrase=a[9]:match("^w:([%w_]+)$")
+    phrase=a[9]:match("^w_([%w_]+)$")
     if phrase then
       requireThat(expand and timed,"BAD_QUERY")
       lead,tail=a[10]:match("^(%d+),(%d+)$")

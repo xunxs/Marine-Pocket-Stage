@@ -57,7 +57,7 @@ def context_filter(bridge, project, args):
     sides = ",".join(str(int(w.get(k, 0))) for k in ("before_ms", "after_ms"))
     channel = str(int(args["channel"])) if "channel" in args else "-"
     # Old Actions reject the non-numeric prefix instead of returning an unfiltered page.
-    return w, f" w:{note_pair(w)} {sides} {channel}"
+    return w, f" w_{note_pair(w)} {sides} {channel}"
 
 
 def prepare_notes(bridge, project, args, selected=None):
