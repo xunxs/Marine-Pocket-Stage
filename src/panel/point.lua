@@ -54,18 +54,6 @@ if fit.pointMode then
     if row.src then return "TR "..trackNumber(row.src).." > "..trackNumber(row.dst).." / "..model.pairName(row.from-1).." > "..model.pairName(row.to-1) end
     return "TR "..trackNumber(row.tr)..(row.slots and " / FX "..row.slots or "")..(row.param and " / P "..(row.param+1) or "")
   end
-  -- Even a delete and recreate at the same send index can leave the
-  -- project revision unchanged. Store immutable IDs with each painted row.
-  local function envelopes(tr,cat,i)
-    local function guid(key)
-      local env=r.GetTrackSendInfo_Value(tr,cat,i,key)
-      if not env or not r.ValidatePtr2(work.proj,env,"TrackEnvelope*") then return end
-      local ok,id=r.GetSetEnvelopeInfo_String(env,"GUID","",false)
-      return ok and id
-    end
-    local vol,pan=guid("P_ENV:<VOLENV"),guid("P_ENV:<PANENV")
-    if vol and pan then return vol.." "..pan end
-  end
   -- Poll only the viewed parameter or the viewed send's two endpoint
   -- lists. No project track enumeration or FX tree scan on this path.
   local function witness(row)
@@ -75,25 +63,15 @@ if fit.pointMode then
       local b=model.fxBinding(tr,n,row.param)
       if b and b.key==row.paramIdent and b.name==row.paramName then return r.TrackFX_GetNumParams(tr,n.idx) end
     elseif row.src then
-      local function side(tr,cat,i)
-        if not work:validTrack(tr) then return end
-        local count=r.GetTrackNumSends(tr,cat)
-        if i>=count or count>512 then return end
-        for j=0,count-1 do
-          local function get(key) return r.GetTrackSendInfo_Value(tr,cat,j,key) end
-          local match=get("P_SRCTRACK")==row.src and get("P_DESTTRACK")==row.dst
-            and get("I_SRCCHAN")==row.from-1 and get("I_DSTCHAN")==row.to-1
-          if match~=(j==i) then return end
-        end
-        return envelopes(tr,cat,i)
-      end
-      local src=side(row.src,0,row.idx)
-      if src==side(row.dst,-1,row.receive) then return src end
+      if not work:validTrack(row.src) or not work:validTrack(row.dst) then return end
+      local fresh={src=row.src,dst=row.dst,from=row.from,to=row.to}
+      model.pointSend(work.proj,fresh)
+      if fresh.idx==row.idx and fresh.receive==row.receive then return fresh.witness end
     end
   end
   local function view(row)
     if not row and P.view and P.view.mark then work.index=nil end
-    if row and (row.src or row.param) then
+    if row and row.param then
       local ok,id=pcall(witness,row)
       if ok and id then row.witness=id else row=nil end
     end
@@ -179,7 +157,7 @@ if fit.pointMode then
   end
   function P:route(x,y,w,h,tr,cat,idx,peer,from,to)
     if cat~=1 and peer then
-      local ok,id=pcall(envelopes,tr,cat,idx)
+      local ok,id=pcall(model.sendIds,work.proj,tr,cat,idx)
       self:box(x,y,w,h,{kind="send",tr=tr,idx=idx,cat=cat,peer=peer,from=from,to=to,witness=ok and id})
     end
   end
@@ -252,10 +230,7 @@ if fit.pointMode then
       if b.mark then work.index=nil end
       return fail(why)
     end
-    if row.src then
-      local ok,id=pcall(witness,row)
-      if not ok or id~=b.witness then return fail() end
-    end
+    if row.src and row.witness~=b.witness then return fail() end
     if not active() or not work:same() then return lost() end
     local reply=call("share",row.payload)
     if reply~="ok" then return lost(reply) end

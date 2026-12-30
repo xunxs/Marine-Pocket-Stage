@@ -67,8 +67,10 @@ def point_at(bridge, args):
     kind = next((k for k, names in POINT_TARGETS.items() if keys == set(names)), None)
     target = _target(kind, args, project)
     if not target:
-        return {"error": "INVALID_ARGUMENTS",
-                "reason": "Use current project refs. A send needs two consecutive stereo pairs, e.g. [1,2] to [3,4]."}
+        reason = "Use one target with references from this project binding."
+        if kind == "send":
+            reason += " Use odd/even stereo pairs, e.g. [1,2] to [3,4]."
+        return {"error": "INVALID_ARGUMENTS", "reason": reason}
     reply = bridge.query("point " + target, project)
     if reply.get("error") == "BAD_QUERY":
         return {"error": "DECK_POINT_UNSUPPORTED"}

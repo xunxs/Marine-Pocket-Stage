@@ -500,7 +500,7 @@ CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
 
 # A temporary visual cue is observable. Keep it out of the read-only project query
 # and the plan/apply workflow. Older hosts keep their original catalog.
-POINT = "marine_deck_point"
+DECK_POINT = "marine_deck_point"
 POINT_SEND = ("source_ref", "destination_ref", "source_channels", "destination_channels")
 POINT_TARGETS = {
     "track": ("track_ref",), "tracks": ("track_refs",), "fx": ("fx_ref",),
@@ -515,7 +515,7 @@ POINT_FIELDS = {
     "region_ref": {"type": "string", "pattern": "^" + REGION_TOKEN + "$"},
 }
 POINT_TOOL = types.Tool(
-    name=POINT,
+    name=DECK_POINT,
     description="Point out one target on the user's Pocket Stage. Replaces the last suggestion. No selection, "
                 "playback or project edit. Use fx_ref with param_ref for a knob. Sends need both stereo pairs. "
                 "Read the user's point via marine_project_get context=[\"deck_point\"].",

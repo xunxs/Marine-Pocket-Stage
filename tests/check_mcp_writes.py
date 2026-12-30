@@ -12,7 +12,7 @@ import win32gui
 import win32process
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from check_mcp import ROOT, host, Bridge, check_popup, compile_host
+from check_mcp import ROOT, host, Bridge, check_popup, compile_host, check_bound_tools
 
 
 def review(pid):
@@ -52,13 +52,13 @@ def decide(proc, accept=True, close=False):
 
 
 @asynccontextmanager
-async def reviewed_client(profile):
+async def reviewed_client(profile, *, deck=True):
     params = StdioServerParameters(command=sys.executable,
                                    args=[str(ROOT / "src/mcp/server.py"), "--profile", str(profile)])
     async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
         await client.initialize()
         tools = (await client.list_tools()).tools
-        assert len(tools) == 11 and [t.name for t in tools if not t.annotations.readOnlyHint] == ["marine_changes_apply"]
+        check_bound_tools(tools, reviewed=True, deck=deck)
 
         async def call(name, error=None, *, full_reply=False, **args):
             reply = await client.call_tool("marine_"+name, args)

@@ -59,6 +59,8 @@
 | `marine_envelope_get` | 指定轨道音量、声像或 FX 参数，读取时间段内的基础包络点、实际单位、曲线和写保护原因。每页最多 256 点 |
 | `marine_changes_preview` | 使用当前工程和目标引用，预览工程初始化、速度图、区域、轨道、片段、发送、FX（含旁通）、推子、包络、本地文件及任务范围。返回差异、潜在回路或已满足的状态 |
 
+支持 `deck.point` 的 Windows 宿主还会列出 `marine_deck_point`。它会在掌机上显示一条可忽略的提示，所以标为有界面副作用。READ 共 9 个工具，ASK 和 AUTO 共 12 个。除 `marine_changes_apply` 外没有工具能提交工程写入。双向用法见[掌机双向指认](mcp-primitives.md#掌机双向指认)。
+
 只查一条直接发送时可以先调用 `marine_routing_get`，无需先遍历工程。
 
 ```json

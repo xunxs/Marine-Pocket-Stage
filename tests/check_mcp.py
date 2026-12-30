@@ -14,6 +14,25 @@ from build_lab import make_profile, compile_host, install_deck
 from bridge import Bridge
 
 
+def check_bound_tools(tools, *, reviewed=False, deck=True):
+    """A visible deck cue is the only side effect available to a READ client."""
+    catalog = {t.name: t.annotations for t in tools}
+    expected = {"marine_project_get", "marine_tracks_list", "marine_timeline_get", "marine_routing_get",
+                "marine_envelope_get", "marine_fx_list", "marine_audio_measure", "marine_changes_preview"}
+    effects = set()
+    if deck:
+        expected.add("marine_deck_point")
+        effects.add("marine_deck_point")
+    if reviewed:
+        expected.update(("marine_audio_listen", "marine_changes_apply", "marine_changes_status"))
+        effects.add("marine_changes_apply")
+    assert len(tools) == len(expected) and catalog.keys() == expected
+    assert all(a.readOnlyHint is (name not in effects) for name, a in catalog.items())
+    if deck:
+        cue = catalog["marine_deck_point"]
+        assert cue.destructiveHint is False and cue.idempotentHint is False and cue.openWorldHint is False
+
+
 @contextmanager
 def host(exe, dll, cache, deck=None, size=200, audio=False, vst_dir=None, unsaved=False, langpack=None):
     profile = make_profile(dll, exe, cache, qa=True, tracks=size, audio=audio)
@@ -93,7 +112,7 @@ async def client(profile):
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         protocol = (await session.initialize()).protocolVersion
         tools = (await session.list_tools()).tools
-        assert len(tools) == 8 and all(t.annotations.readOnlyHint for t in tools)
+        check_bound_tools(tools)
 
         async def call(name, error=None, **args):
             reply = await session.call_tool("marine_" + name, args)
@@ -115,7 +134,7 @@ async def client(profile):
         project = await call("project_get", full=True)
         assert project["read_only"] and not project["writes"] and project["name"] == "lab.rpp"
         ref = project["project_ref"]
-        assert len(project["capabilities"]) == 8 and "marine_changes_preview" in project["capabilities"]
+        assert project["capabilities"] == [t.name for t in tools]
         assert project["saved"] and isinstance(project["dirty"], bool)
         limits = project["limits"]
         pages = {

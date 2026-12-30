@@ -95,50 +95,10 @@ function r.SetEditCurPos() H.seek=true end
 function r.SetOnlyTrackSelected() H.selectionChanged=true end
 """
 
-# The standalone UI branch can also run against a small set of host fixtures
-# until the shared read model is included in the build.
 ENTRY = r"""
 local H=_G.H
 H.work,H.fit=work,fit
-local model=work.readModel
-if not model.point then
-  local rows={}
-  function model.markGuid(_,i) return H.guid(i+300) end
-  function model.point(_,b)
-    if type(b)=="string" then
-      local body,mode=b:match("^(.-) ([su])$")
-      local row=rows[body or b]
-      if row and row.mark then
-        if H.label or H.shift or mode and H.selected[1]~=1 or mode=="u" and H.selected[2]==1 then return end
-        row.payload=b
-      end
-      return row
-    end
-    local row={kind=b.kind,tr=b.tr,id=b.id,idx=b.idx,tracks=b.tracks,mark=b.mark}
-    local ids={b.tr and b.tr.ID or b.mark and b.mark.guid}
-    if b.tracks then for i,t in ipairs(b.tracks) do ids[i]=t.ID end;row.tr=b.tracks[1] end
-    if b.kind=="fx" or b.kind=="param" then
-      local s={tr=b.tr}
-      model.readFx(s)
-      row.node=s.nodes[b.id]
-      if not row.node or row.node.idx~=b.idx then return nil end
-      row.name=row.node.name
-      local parts,n={},row.node
-      while n.pos do table.insert(parts,1,n.pos);n=n.parent end
-      row.slots=table.concat(parts,".")
-      row.param,row.paramIdent,row.paramName=b.param,b.paramIdent,b.paramName
-      ids[2]=b.id
-    elseif b.kind=="send" then
-      row.src,row.dst=b.cat==0 and b.tr or b.peer,b.cat==0 and b.peer or b.tr
-      row.from,row.to,row.receive=1,1,0
-      ids={row.src.ID,row.dst.ID}
-    end
-    row.payload="p1 "..b.kind.." "..table.concat(ids," ")
-    rows[row.payload]=row
-    return row
-  end
-  H.fixture=true
-end
+assert(work.readModel.point)
 """
 
 
@@ -438,8 +398,7 @@ def exercise(root, out=None):
     assert h.closes == closes+2 and h.opens == opens+3 and not w.point.sent and not w.point.view
     h.exit()
     assert h.closes == closes+3
-    print("Portrait, clean gestures, close, reopen, stale token, exit passed",
-          "(UI fixture)" if h.fixture else "(shared read model)")
+    print("Portrait, clean gestures, close, reopen, stale token, exit passed (shared read model)")
 
     # TRACKS paints first in the three-column layout. It must leave the
     # one-shot scroll request for the FX or route beside it.
@@ -451,8 +410,6 @@ def exercise(root, out=None):
     step()
     assert w.offsets[2] == 0 and all(b.idx != 2 for b in w.point.shown.values() if b.kind == "fx")
     h.serial, h.inbox = 1, last
-    if h.fixture:
-        h.inbox = p.rt.execute('return H.work.readModel.point(H.project,{kind="fx",tr=H.tracks[1],idx=2,id=H.fxid.Last}).payload')
     menu(1)
     assert w.offsets[2] == 1 and lit("fx", lambda b: b.idx == 2)
     snap("06-columns")

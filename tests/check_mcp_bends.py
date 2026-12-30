@@ -82,7 +82,7 @@ async def exercise(m, baseline, old_action):
     m.qa("review")
     m.bound(False)
     async with AsyncExitStack() as sessions:
-        call = await sessions.enter_async_context(n.reviewed_client(m.profile))
+        call = await sessions.enter_async_context(n.reviewed_client(m.profile, deck=not (baseline or old_action)))
         info = await call("project_get", full=True)
         ref = info["project_ref"]
         assert info["writes"] and info["confirmation_required"]
@@ -95,7 +95,7 @@ async def exercise(m, baseline, old_action):
             m.paths()
             m.qa("review")
             current = m.bound(False)
-            call = await sessions.enter_async_context(n.reviewed_client(m.profile))
+            call = await sessions.enter_async_context(n.reviewed_client(m.profile, deck=not (baseline or old_action)))
             assert (await call("project_get"))["project_ref"] == current["project_ref"] != ref
             ref = current["project_ref"]
             return call
@@ -184,7 +184,7 @@ async def readonly(m):
     async with n.stdio_client(params) as (read, write), n.ClientSession(read, write) as client:
         await client.initialize()
         catalog = (await client.list_tools()).tools
-        assert len(catalog) == 8 and all(t.annotations.readOnlyHint for t in catalog)
+        n.check_bound_tools(catalog)
         assert all(t.name != "marine_changes_apply" for t in catalog)
         info = (await client.call_tool("marine_project_get", {"full": True})).structuredContent
         assert "midi.edit_pitch_bend" in info["features"] and info["read_only"] and not info["writes"]

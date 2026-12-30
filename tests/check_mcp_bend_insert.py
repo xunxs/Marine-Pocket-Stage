@@ -454,7 +454,7 @@ async def permissions(m, old):
     async with n.stdio_client(params) as (read, write), n.ClientSession(read, write) as client:
         await client.initialize()
         tools = (await client.list_tools()).tools
-        assert len(tools) == 8 and all(t.annotations.readOnlyHint for t in tools)
+        n.check_bound_tools(tools, deck=not old)
         project = (await client.call_tool("marine_project_get", {"full": True})).structuredContent
         assert ("midi.insert_pitch_bend" in project["features"]) != old
         ref = dict(project_ref=project["project_ref"])
@@ -513,7 +513,7 @@ async def exercise(m, suite):
     m.qa("review")
     m.bound(False)
     async with AsyncExitStack() as sessions:
-        call = await sessions.enter_async_context(n.reviewed_client(m.profile))
+        call = await sessions.enter_async_context(n.reviewed_client(m.profile, deck=suite != "legacy"))
         project = await call("project_get", full=True)
         ref = project["project_ref"]
         assert project["writes"] and project["confirmation_required"]
@@ -533,7 +533,7 @@ async def exercise(m, suite):
             m.paths()
             m.qa("review")
             current = m.bound(False)
-            call = await sessions.enter_async_context(n.reviewed_client(m.profile))
+            call = await sessions.enter_async_context(n.reviewed_client(m.profile, deck=suite != "legacy"))
             assert (await call("project_get"))["project_ref"] == current["project_ref"] != ref
             ref = current["project_ref"]
 

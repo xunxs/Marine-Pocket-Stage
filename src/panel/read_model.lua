@@ -404,6 +404,23 @@ local function pointFx(s,row,tree,check)
   return pointId(n.id).." "..stamp(table.concat(facts))..(k and " "..k or "")
 end
 
+-- Sends have no GUID. Resolve the same two native envelope IDs in both
+-- directions, including when REAPER reuses the slot and project revision.
+local function sendIds(proj,t,cat,i)
+  local get=r.GetTrackSendInfo_Value
+  local function envelope(field)
+    local env=get(t,cat,i,field)
+    pointCheck(env and r.ValidatePtr2(proj,env,"TrackEnvelope*"),"unavailable")
+    local ok,id=r.GetSetEnvelopeInfo_String(env,"GUID","",false)
+    id=ok and pointId(id)
+    pointCheck(id,"unavailable")
+    return id
+  end
+  local vol,pan=envelope("P_ENV:<VOLENV"),envelope("P_ENV:<PANENV")
+  pointCheck(vol~=pan)
+  return vol.." "..pan
+end
+
 local function pointSend(proj,row,check)
   local src,dst,from,to=row.src,row.dst,row.from,row.to
   local function pair(k) return k and k>=1 and k<=127 and k%2==1 end
@@ -414,7 +431,7 @@ local function pointSend(proj,row,check)
     pointCheck(n>=0 and n<=512,"unavailable")
     local idx
     for i=0,n-1 do
-      if i%64==0 then check() end
+      if check and i%64==0 then check() end
       local peer=get(t,cat,i,key)
       pointCheck(peer and r.ValidatePtr2(proj,peer,"MediaTrack*"),"unavailable")
       if peer==other then
@@ -429,26 +446,17 @@ local function pointSend(proj,row,check)
     pointCheck(idx and n==r.GetTrackNumSends(t,cat))
     return idx
   end
-  -- Sends have no GUID. Use the same two native witnesses as readSend
-  -- even for a receive, so delete/recreate at the same slot cannot match.
   local function witness(t,cat,i)
-    local function envelope(field)
-      local env=get(t,cat,i,field)
-      pointCheck(env and r.ValidatePtr2(proj,env,"TrackEnvelope*"),"unavailable")
-      local ok,id=r.GetSetEnvelopeInfo_String(env,"GUID","",false)
-      id=ok and pointId(id)
-      pointCheck(id,"unavailable")
-      return id
-    end
-    local vol,pan=envelope("P_ENV:<VOLENV"),envelope("P_ENV:<PANENV")
-    pointCheck(vol~=pan and get(t,cat,i,"P_SRCTRACK")==src and get(t,cat,i,"P_DESTTRACK")==dst
+    local id=sendIds(proj,t,cat,i)
+    pointCheck(get(t,cat,i,"P_SRCTRACK")==src and get(t,cat,i,"P_DESTTRACK")==dst
       and get(t,cat,i,"I_SRCCHAN")==from-1 and get(t,cat,i,"I_DSTCHAN")==to-1)
-    return vol.." "..pan
+    return id
   end
   row.idx=unique(src,0,dst,"P_DESTTRACK")
   row.receive=unique(dst,-1,src,"P_SRCTRACK")
   local id=witness(src,0,row.idx)
   pointCheck(id==witness(dst,-1,row.receive))
+  row.witness=id
   return string.format("%d %d %s",from,to,id)
 end
 
@@ -560,7 +568,7 @@ local function point(...)
 end
 
 return {
-  point=point, markGuid=markGuid,
+  point=point, markGuid=markGuid, sendIds=sendIds, pointSend=pointSend,
   guid=guid, guidOf=guidOf, name=name, number=get_tr_num,
   pairName=pairName, sendOffset=sendOffset, sendSide=sendSide,
   modeName=modeName, channels=channels, canShrink=canShrink, fxSpec=R, fxGet=get, readFx=readFx,

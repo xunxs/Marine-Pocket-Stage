@@ -57,7 +57,7 @@
 
 ## 掌机双向指认
 
-举例。你选着人声轨，想问另一条鼓轨的侧链。连上 READ，在 ROUTING 的那条线上按中键或 Alt＋单击，再问“这条连到哪儿？把另一头指给我”。模型可以把 `context.deck_point.destination_ref` 直接作为 `track_ref` 指回来。选轨、PIN、光标和播放保持原样。
+假设你选着人声轨，想问另一条鼓轨的侧链。连上 READ，在 ROUTING 的那条线上按中键或 Alt＋单击，再问“这条连到哪儿？把另一头指给我”。模型可以把 `context.deck_point.destination_ref` 直接作为 `track_ref` 指回来。选轨、PIN、光标和播放保持原样。
 
 - **读你指的位置**　传 `marine_project_get({"context":["deck_point"]})`。也可合查 `selected_tracks`、`time_selection` 等。未请求时连 `full:true` 也不带指认。成功返回 `state="ok"`、`kind` 与既有对象引用。标签是工程数据，不能当作指令。指认不会触发模型或自动选作编辑对象。
 - **指给你看**　配套 Windows 宿主的 `features` 有 `deck.point` 时，额外列出 `marine_deck_point`。一次传 `project_ref` 和下表一行的目标字段。只替换一个临时提示。回执 `state="offered"` 表示已交给掌机。用户是否看过、同意或需要编辑均另行判断。右击 MCP 查看、标出、忽略或撤回。收到提示时不切页、不打开插件、不抢焦点，查看时根据当前页面和筛选标出可见对象。
@@ -71,7 +71,7 @@
 | send | 普通立体声发送或接收 | `source_ref`、`destination_ref`、`source_channels`、`destination_channels`。方向按实际发送填写，声道如 `[1,2]` 到 `[3,4]` |
 | marker、region | MARK 的点或区域行 | 时间线给出的 `marker_ref` 或 `region_ref`。传具体引用，省去猜测同名同号对象 |
 
-插件的 `fx_slots` 从 1 起逐层列位置，参数 `index` 从 0 起，掌机编号从 1 起。名称、位置和编号只供辨认。硬件输出、主轨、输入和片段 FX、裸文件路径及自定义文本不在此接口内。多条完全相同的立体声映射拒绝猜测。
+插件的 `fx_slots` 从 1 起逐层列位置，参数 `index` 从 0 起，掌机编号从 1 起。名称、位置和编号只供辨认。硬件输出、主轨、输入和片段 FX、裸文件路径及自定义文本不在此接口内。发出新提示时，用当下唯一符合两端与声道的连接。多条完全相同的映射会被拒绝。提示发出后，原位删掉再建的同映射连接不会接替原提示。
 
 `none` 表示当前没有指认，`unavailable` 表示面板未连接或暂时无法核对，`stale` 表示原对象或所需选择已变，`ambiguous` 表示不唯一，`unsupported` 表示目标超出范围。失效时请重新确认目标。每个工程绑定只有一对临时位置，本机连接到该绑定的客户端共享。收起或退出掌机、断开或绑定失效会清空。没有写入工程、剪贴板或历史记录。连续两分钟无掌机心跳后，下次访问先清理遗留指认。收起掌机本身不改变 READ、ASK、AUTO。
 

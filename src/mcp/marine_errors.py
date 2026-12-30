@@ -3,7 +3,7 @@ import re
 
 from marine_schema import (
     AUDITION_OPS, BATCH_HELP, DENSE_POINTS, FX_NAMES_PAGE, FX_PAGE, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
-    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, POINT, PREVIEW,
+    MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, OPERATIONS, DECK_POINT, PREVIEW,
     REGION_HELP, REGION_WINDOW, SOURCE_HELP, TAP_HELP, TRIAL_COST,
 )
 from marine_preview import _render_targets_error, _step_error
@@ -318,7 +318,7 @@ def _argument_error(name, args, err):
             reason = "Whitespace is not allowed."
     elif err.validator == "oneOf" and name == PREVIEW:
         reason = _exclusive_reason(err, path)
-    if name == POINT and err.validator in ("oneOf", "dependentRequired", "additionalProperties"):
+    if name == DECK_POINT and err.validator in ("oneOf", "dependentRequired", "additionalProperties"):
         reason = ("Use one track_ref, track_refs, fx_ref (optionally with param_ref), marker_ref, region_ref, "
                   "or both source_ref and destination_ref with source_channels and destination_channels. No free text.")
     if name == PREVIEW and not path and err.validator in ("oneOf", "not"):

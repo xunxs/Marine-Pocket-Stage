@@ -9,8 +9,9 @@ from mcp.client.stdio import stdio_client
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mcp"))
 import server
-from marine_schema import POINT, POINT_TOOL, catalog_for
+from marine_schema import DECK_POINT, POINT_TOOL, catalog_for
 from probe import read
+from check_mcp import check_bound_tools
 
 GET = "marine_project_get"
 KEY = "ab" * 16
@@ -41,12 +42,15 @@ def point(wire, args):
     return row
 
 
+UNSET = object()
+
+
 class Host:
     def __init__(self, profile=None):
         self.legacy = False
         self.user = point(*TARGETS[3])
         self.offers = 0
-        self.fake = None
+        self.fake = UNSET
 
     def query(self, command, project=None):
         result = dict(project_ref=PROJECT, revision="r9")
@@ -65,7 +69,8 @@ class Host:
             self.offers += 1
             if self.legacy:
                 return {"error": "BAD_QUERY"}
-            result["deck_point"] = self.fake or next(point(wire, row) for wire, row in TARGETS if command == "point " + wire)
+            result["deck_point"] = (self.fake if self.fake is not UNSET else
+                                    next(point(wire, row) for wire, row in TARGETS if command == "point " + wire))
         return result
 
 
@@ -76,24 +81,26 @@ def direct():
         for light in [False, True]:
             legacy = catalog_for(writes, light)
             current = catalog_for(writes, light, deck=True)
-            assert [t for t in current if t.name != POINT] == legacy
-            assert len(current) == len(legacy) + 1
+            assert [t for t in current if t.name != DECK_POINT] == legacy
+            check_bound_tools(legacy, reviewed=writes, deck=False)
+            check_bound_tools(current, reviewed=writes)
     arg = dict(project_ref=PROJECT, track_ref=A)
     for value in [point(*TARGETS[1]), dict(state="ok", kind="track", track_ref=B),
-                  {"state": "none", "track_ref": A}, {"state": "ok"}, {}, None]:
-        host.fake = value or {"state": "ok", "kind": "track", "track_ref": C, "fx_ref": FX}
-        assert server.invoke(host, POINT, arg)["error"] == "INVALID_RESPONSE"
+                  {"state": "none", "track_ref": A}, {"state": "ok", "kind": "track", "track_ref": A, "fx_ref": FX},
+                  {"state": "ok"}, {}, None]:
+        host.fake = value
+        assert server.invoke(host, DECK_POINT, arg)["error"] == "INVALID_RESPONSE"
     for state in ["none", "unavailable", "ambiguous", "stale", "unsupported"]:
         host.fake = host.user = dict(state=state)
         assert server.invoke(host, GET, dict(context=["deck_point"]))["context"]["deck_point"] == host.user
-        assert server.invoke(host, POINT, arg)["error"].startswith("DECK_POINT_")
+        assert server.invoke(host, DECK_POINT, arg)["error"].startswith("DECK_POINT_")
     for bad in [dict(index=2), dict(track_ref=C), dict(param_ref="x"), dict(parent_fx_ref=A + "_fx_" + "1"*32)]:
         host.user = dict(point(*TARGETS[3]), **bad)
         assert server.invoke(host, GET, dict(context=["deck_point"]))["error"] == "INVALID_RESPONSE"
     host.legacy = True
-    assert POINT not in server.invoke(host, GET, dict(full=True))["capabilities"]
+    assert DECK_POINT not in server.invoke(host, GET, dict(full=True))["capabilities"]
     assert server.invoke(host, GET, dict(context=["deck_point"]))["error"] == "DECK_POINT_UNSUPPORTED"
-    assert server.invoke(host, POINT, arg)["error"] == "DECK_POINT_UNSUPPORTED"
+    assert server.invoke(host, DECK_POINT, arg)["error"] == "DECK_POINT_UNSUPPORTED"
     print("Identity, stale responses, two modes and legacy host OK")
 
 
@@ -103,7 +110,7 @@ async def sdk(light):
         await client.initialize()
         tools = {t.name: t for t in (await client.list_tools()).tools}
         assert "marine_changes_apply" not in tools and tools[GET].annotations.readOnlyHint
-        ann = tools[POINT].annotations
+        ann = tools[DECK_POINT].annotations
         assert not (ann.readOnlyHint or ann.destructiveHint or ann.openWorldHint or ann.idempotentHint)
         p = await read(client, GET, full=True)
         assert "context" not in p and p["capabilities"] == list(tools) and p["permissions"] == ["read"]
@@ -111,7 +118,7 @@ async def sdk(light):
         human = (await read(client, GET, **args))["context"]["deck_point"]
         assert human == point(*TARGETS[3])
         for wire, target in TARGETS:
-            reply = await client.call_tool(POINT, dict(target, project_ref=PROJECT))
+            reply = await client.call_tool(DECK_POINT, dict(target, project_ref=PROJECT))
             assert not reply.isError and reply.structuredContent["state"] == "offered", reply
             assert reply.structuredContent["deck_point"] == point(wire, target)
         assert human == (await read(client, GET, **args))["context"]["deck_point"]
@@ -121,11 +128,11 @@ async def sdk(light):
                        dict(region_ref="selected"), dict(marker_ref=REGION), dict(source_ref=A),
                        dict(SEND, destination_channels=[1, 4]), dict(SEND, source_channels=[2, 3]),
                        dict(SEND, source_channels=[True, 2]), dict(SEND, destination_channels=[127, 129])]:
-            reply = await client.call_tool(POINT, dict(target, project_ref=PROJECT))
+            reply = await client.call_tool(DECK_POINT, dict(target, project_ref=PROJECT))
             assert reply.isError and reply.structuredContent["error"] == "INVALID_ARGUMENTS", reply
             assert "private_value" not in str(reply)
         try:
-            await read(client, POINT, p, track_ref=B)
+            await read(client, DECK_POINT, p, track_ref=B)
         except ValueError:
             pass
         else:

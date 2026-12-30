@@ -14,7 +14,7 @@ from unittest.mock import patch
 import win32process
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from check_mcp import host, Bridge, ROOT
+from check_mcp import host, Bridge, ROOT, check_bound_tools
 from check_mcp_writes import reviewed_client, decide, review
 from build_lab import make_audio
 
@@ -207,7 +207,7 @@ async def read_only(m):
     async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
         await client.initialize()
         catalog = (await client.list_tools()).tools
-        assert len(catalog)==8 and all(t.annotations.readOnlyHint for t in catalog)
+        check_bound_tools(catalog)
         assert all(t.name!="marine_changes_apply" for t in catalog)
         info = (await client.call_tool("marine_project_get",{"full":True})).structuredContent
         assert info["read_only"] and not info["writes"] and "midi.edit_notes" in info["features"]
@@ -613,7 +613,7 @@ async def exercise(m, baseline, old_action):
     m.paths()
     m.qa("review")
     m.bound(False)
-    async with reviewed_client(m.profile) as call:
+    async with reviewed_client(m.profile, deck=not (baseline or old_action)) as call:
         info = await call("project_get", full=True)
         ref = info["project_ref"]
         assert info["writes"] and info["confirmation_required"]

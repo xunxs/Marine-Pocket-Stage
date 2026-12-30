@@ -24,7 +24,7 @@ from marine_schema import (
     LENGTH, LISTEN, MAX_AUDIO_TRACKS, MAX_CC, MAX_DIGEST_ITEMS, MAX_DISPLAY_AT, MAX_FX_TRACKS, MAX_MIDI_ITEMS,
     MAX_NOTES, MAX_PAGE, MAX_POINTS, MAX_RENDER_MS, MAX_RENDER_TRACKS, MAX_ROUTES, MAX_TEMPO,
     MAX_TIMELINE, MAX_TRIAL_VARIABLES, MEASURE_SOURCE, NAME_BYTES, OPERATIONS, PLAN, POSITIONS,
-    POINT, PREVIEW, PROJECT, REFS, RENAMES, RENDER, ROUND, ROUTING_DEFAULT, SCOPE, SHAPES, SOURCE,
+    DECK_POINT, PREVIEW, PROJECT, REFS, RENAMES, RENDER, ROUND, ROUTING_DEFAULT, SCOPE, SHAPES, SOURCE,
     TIMELINE_DEFAULT, TRACKS_DEFAULT, VERSION, _AUDIO_ITEM_DETAILS, catalog_for, definition,
 )
 from marine_preview import (
@@ -642,7 +642,7 @@ def _request(bridge, name, args, full, deadline=None):
     ref = args.get("project_ref")
     if name == "marine_project_get":
         return _project_request(bridge, args, full)
-    if name == POINT:
+    if name == DECK_POINT:
         return point_at(bridge, args)
     if name == "marine_changes_status" and "batches" in args:
         return recheck_batches(bridge, args)
