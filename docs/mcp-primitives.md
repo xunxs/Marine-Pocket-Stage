@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.0 · 操作与限制
+# MARINE MCP 1.3.1-preview.1 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -174,6 +174,8 @@
 ```
 
 READ 可检查预览，不能渲染或写入。上例获准后默认只比较，写回要预先获准 `apply_selected` 并明确选定一轮候选。只听现状可单用 [`listen`](#单次试听)。框一的试听时间不限制操作清单，听到钢琴也不授权改钢琴。
+
+想先看看两段节奏，可在预览请求顶层加 `"full":true`，对照各项的 [`note_preview`](#用毫秒新建或整段替换)。如果刚缩短了第二个框，第一框的旧引用也可能失效。查到范围时，`marine_project_get` 顶层的 `area_ref_hint` 会提醒你这一点。
 
 **改框后重读**　每个引用都绑定同一来源的整组范围。即使 `revision` 不变，移动另一块、改选轨或调整时间选区也可能使相应来源的旧引用失效。遇 `STALE_AREA`、`AREA_CHANGED` 或 `AREA_UNAVAILABLE`，重新查 `areas`，核对来源、轨道、边界和内容后再预览。若已提交，先按原键查结果。`AREA_TRACK_MISMATCH` 要核对目标片段与框是否同轨，`AREA_NOT_EDITABLE` 要检查 `reason`。
 
@@ -904,6 +906,12 @@ result = await a.select(chosen_round)
 固定候选用 `a.hear(clips="pair")`，只看回执可省略 `clips`。等待预算用尽时可能返回待处理状态和空字典。此时用 `a.hear(clips="pair")` 继续等原来的提案，或用 `a.status()` 查询。连接异常时保留 `a.plan_id`、`a.idempotency_key`，先核实现场。选 0 保留原版，放弃任务用 `a.stop()`。原来的 MCP 调用仍可独立使用。
 
 ## 用毫秒新建或整段替换
+
+在 `marine_changes_preview` 顶层传 `"full":true`，`item.insert_midi` 和 `item.replace_midi` 的 `changes[]` 会附带 `note_preview`。这是预览计划。它不会在工程里创建临时音符，写入结果仍要看实际回读。
+
+- `rows` 按起音排列，同刻音保持输入次序。`operation_index` 指原操作，行内的 `note_index` 指该操作中原来的音符，两者从 1 起算。每行给出工程起止秒数 `project_seconds`、`project_end_seconds`，以及 MIDI 原音高 `pitch`、力度 `velocity` 和通道 `channel`（1–16）。
+- 新片段的 `timing="project"` 依据工程速度图，创建音源后才可核实取整。整段替换的 `timing="source_ppq"` 按已有源的精度取整，另有 `start_ppq` 和 `end_ppq`。
+- 每批最多展示 128 颗，多个片段共用额度。`truncated=true` 表示只展示部分或全部省略。总数看同项的 `note_count`。时间无法解析或明细不可用时看 `reason`。没有明细不能推断片段为空。
 
 `item.insert_midi` 可用工程绝对 `start_ms` 和 `duration_ms` 定位新片段，或沿用 `start_tick` 和 `length_ticks`。也可用 [`area_ref`](#框选一段) 直接定位整段。新建和 `item.replace_midi` 的每颗音可以单独选用 `tick` 与 `duration`，或用片段起点起算的 `start_ms` 与 `duration_ms`。毫秒可以带小数，两个端点分别经工程速度映射换算，不需要假定每拍的秒数。音符的两种单位不能在同一颗上混填。重叠的同通道同音高目标会被拒绝。
 

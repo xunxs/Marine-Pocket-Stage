@@ -8,6 +8,7 @@ from jsonschema import Draft202012Validator as Validator
 from check_mcp_note_audition import (g, lua, plan, preview, project, propose, query,
                                      rejected, rename, schema, scope, seed, server, setup_copy, write)
 from check_mcp_relative_notes import Memory, prepare, timeline, track, wire
+from build_lab import assemble_action
 
 
 def stream(*events):
@@ -299,8 +300,68 @@ def setup_new_sources():
     """)
 
 
+def ask(*ops, full=True):
+    result = server.invoke(Memory(), "marine_changes_preview", dict(project_ref=project, operations=ops, full=full))
+    assert "_note_previews" not in result and result["writes_performed"] == 0
+    return result
+
+
+def replacement_details():
+    # A replacement uses the existing source grid. The request itself says
+    # 45.35 ms, the destination is pulse 44 (45.833... ms) in this take.
+    page = seed(480, start=10)
+    before = g.physical()
+    op = replace(page, ms(45.35, 201.73, 65, 55, 3))
+    change, = ask(op)["changes"]
+    view = change["note_preview"]
+    note, = view["rows"]
+    assert view["timing"] == "source_ppq" and not view["truncated"]
+    assert (note["start_ppq"], note["end_ppq"]) == (44, 237)
+    assert isclose(note["project_seconds"], .5 + 44/960) and isclose(note["project_end_seconds"], .5 + 237/960)
+    assert g.physical() == before and not g.sets and not g.blocks
+
+
+def insertion_details():
+    g.empty(960)
+    skip = dict(rename, name="Keys")
+    clip = insert(ms(2400, 125, velocity=64, channel=16), tick(2640, 480), dict(tick(2640, 480), channel=1))
+    brief = ask(skip, clip, full=False)
+    full = ask(skip, clip)
+    assert full["skipped"] == [1] and brief["confirmation_text"] == full["confirmation_text"]
+    item = full["changes"][0].copy()
+    detail = item.pop("note_preview")
+    assert [item] == brief["changes"]
+    assert detail["operation_index"] == 2 and detail["timing"] == "project" and not detail["truncated"]
+    # A tempo change falls inside a tick note. Simultaneous notes keep input order.
+    a, b, c = detail["rows"]
+    assert a == dict(note_index=2, project_seconds=1.875, project_end_seconds=2.25, pitch=60, velocity=70, channel=4)
+    assert b == dict(a, note_index=3, channel=1)
+    assert c == dict(note_index=1, project_seconds=2.9, project_end_seconds=3.025, pitch=60, velocity=64, channel=16)
+    bad = ask(clip, clip)
+    assert bad["error"] == "ITEM_OVERLAP" and "note_preview" not in json.dumps(bad)
+
+    long = insert(*(tick(i, 1) for i in range(129)), start_tick=0, length_ticks=240)
+    short = insert(tick(0, 12), start_tick=240, length_ticks=240)
+    big, small = [x["note_preview"] for x in ask(long, short)["changes"]]
+    assert len(big["rows"]) == 127 and big["truncated"]
+    assert len(small["rows"]) == 1 and not small["truncated"]
+    # Force the byte ceiling without a huge project. Evidence and review must
+    # match verify even when the optional projection cannot fit.
+    bounded = lua.compile(assemble_action().replace("replyLimit=300,512*1024", "replyLimit=300,4096"))
+    command = wire(long)
+    g.request = project[2:] + " 0 prepare " + command
+    bounded()
+    assert len(g.reply.encode()) <= 4096
+    stamp, body, title = g.reply.split("\n", 2)
+    assert "_note_previews" not in json.loads(body)
+    assert query("verify " + stamp + " " + command).split("\n", 2)[2] == title
+    assert g.creates == g.blocks == g.sets == 0
+    print("Whole-note detail, skipped step, tempo change, native timing, bounded replies and identical review OK")
+
+
 def new_sources():
     setup_new_sources()
+    insertion_details()
     for ppq in (480, 960, 3840):
         g.empty(ppq)
         op = insert(ms(1250.125, 250.125), tick(0, 120), start_ms=625.125, duration_ms=2345.875,
@@ -365,4 +426,5 @@ if __name__ == "__main__":
     contract()
     audition()
     grids()
+    replacement_details()
     new_sources()

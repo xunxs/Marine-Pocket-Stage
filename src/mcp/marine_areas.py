@@ -5,6 +5,10 @@ import re
 from marine_schema import AREA_TOKEN, DEFS, PROJECT
 
 
+AREA_REF_HINT = ("Changing one area can invalidate all area_refs from its source even at the same revision. "
+                 "Refresh marine_project_get context=['areas'] after a change and match source, track and bounds.")
+
+
 def _finite(value):
     return type(value) in (int, float) and abs(value) < math.inf
 

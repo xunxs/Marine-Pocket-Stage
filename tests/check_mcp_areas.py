@@ -11,7 +11,7 @@ from mcp.client.stdio import stdio_client
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/mcp"))
 import server
-from marine_areas import valid_areas
+from marine_areas import AREA_REF_HINT, valid_areas
 from marine_phrase import note_pair
 from marine_schema import DECK_POINT, PREVIEW, catalog_for, definition
 
@@ -105,6 +105,9 @@ class Host:
             elif cmd.startswith("batch "):
                 if cmd.startswith("batch M,"):
                     assert cmd == f"batch M,{TR},area,{R},4d494449,00000000000000782460", cmd
+                    result["changes"] = [dict(op=CLIP["op"], track_ref=TR, area_ref=R, note_count=1)]
+                    row = dict(NOTE, note_index=1, channel=1, project_seconds=.125, project_end_seconds=.1875)
+                    result["_note_previews"] = {"1": dict(operation_index=1, timing="project", rows=[row], truncated=False)}
                 elif cmd.startswith("batch w,"):
                     assert cmd == f"batch w,{TR},area,{S}," + "tap.wav".encode().hex(), cmd
                 else:
@@ -121,6 +124,13 @@ def direct():
         return server.invoke(host, GET, dict(context=["areas"]))
     result = get()
     assert result["context"]["areas"] == AREAS
+    assert result["area_ref_hint"] == AREA_REF_HINT
+    empty = dict(state="none", rows=[], total=0)
+    host.mutate = lambda cmd, data: dict(data, context=dict(areas=dict(razor=empty, selection=empty)))
+    assert "area_ref_hint" not in get()
+    assert server._error_next_step({"error": "AREA_CHANGED"})["next_step"] == AREA_REF_HINT
+    partial = server._error_next_step(dict(error="STALE_AREA", state="partial"))
+    assert "Do not replay" in partial["next_step"] and "area_ref" not in partial["next_step"]
     for change in [dict(track_ref=ALT), dict(area_ref=S), dict(start_ms=-100), dict(editable=1), dict(master=True),
                    dict(item_refs=[ITEM]), dict(item_count=1, item_refs=[ALT + "_i_" + "1" * 32]),
                    dict(top=.2), dict(track_mode="free"), dict(kind="envelope"), dict(start_qn=float("nan"))]:
@@ -141,6 +151,10 @@ def direct():
     assert server.invoke(host, DECK_POINT, dict(project_ref=P, area_ref=R))["error"] == "INVALID_RESPONSE"
     assert server._compact_verified(dict(op=CLIP["op"], area_ref=R, item_ref=ITEM))["area_ref"] == R
     assert len(catalog_for(True, deck=True)) == len(catalog_for(True, True, deck=True))
+    for missing in [None, {"1": {"rows": [], "truncated": False}}]:
+        host.mutate = lambda cmd, data: dict(data, _note_previews=missing)
+        details = server.invoke(host, PREVIEW, dict(project_ref=P, operations=[CLIP], full=True))
+        assert details["changes"][0]["note_preview"] == dict(rows=[], truncated=True, reason="unavailable")
 
 
 async def sdk(light):
@@ -155,10 +169,19 @@ async def sdk(light):
 
         tools = {t.name: t for t in (await client.list_tools()).tools}
         assert "areas" in tools[GET].inputSchema["properties"]["context"]["items"]["enum"]
-        assert "context" not in await call(GET, full=True)
+        assert "note_preview" in tools[PREVIEW].description
+        plain = await call(GET, full=True)
+        assert "context" not in plain and "area_ref_hint" not in plain
         result = await call(GET, context=["areas"], definitions=["item.insert_midi"])
         assert result["context"]["areas"] == AREAS
+        assert "same revision" in result["area_ref_hint"]
+        assert (await call(GET, context=["areas"], full=True))["area_ref_hint"] == AREA_REF_HINT
         assert result["definitions"]["item.insert_midi"] == definition("item.insert_midi")
+        short = await call(PREVIEW, operations=[CLIP])
+        detail = await call(PREVIEW, operations=[CLIP], full=True)
+        assert "_note_previews" not in short and "_note_previews" not in detail
+        assert "note_preview" not in short["changes"][0]
+        assert detail["changes"][0]["note_preview"]["rows"][0]["velocity"] == NOTE["velocity"]
         for op in (CLIP, dict(op="item.insert_audio", file="tap.wav", area_ref=S),
                    dict(EDIT, edits=[dict(NOTE, insert=True, offset_tick=0, duration=60)])):
             assert (await call(PREVIEW, operations=[op]))["state"] == "previewed"
@@ -172,6 +195,8 @@ async def sdk(light):
                           "INVALID_NOTE_WINDOW")]:
             failure = await call(PREVIEW, code, operations=[op])
             assert failure["writes_performed"] == 0 and failure["path"][:2] == ["operations", 0], failure
+            if code == "STALE_AREA":
+                assert AREA_REF_HINT in failure["next_step"]
         await call(PREVIEW, "STALE_AREA", listen=dict(position="master", area_ref=wrong))
         await call(DECK_POINT, "INVALID_ARGUMENTS", area_ref=wrong)
         await call(DECK_POINT, "INVALID_ARGUMENTS", area_ref=R, track_ref=ALT)

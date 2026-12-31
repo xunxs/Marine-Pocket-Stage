@@ -579,6 +579,7 @@ def tool(name, description, props, required=(), *, writes=False, **schema):
 PLAN_FIELDS = {"project_ref": PROJECT, "observed_revision": {"type": "string", "pattern": "^r[0-9]{1,12}$"}}
 PLAN_FORM = {"oneOf": exclusive("operations", "listen"), "not": {"required": ["listen", "scope"]}}
 PREVIEW = "marine_changes_preview"
+NOTE_PREVIEW_HELP = "full=true adds changes[].note_preview for insert_midi and replace_midi. Check truncated."
 CONTEXT = ["time_selection", "loop_range", "selected_tracks", "selected_items",
            "edit_cursor", "play_cursor", "focused_fx", "last_touched_param", "deck_point", "deck_moments", "deck_changes", "areas"]
 
@@ -766,7 +767,7 @@ TOOLS = [
          f"Preview only. {WRITE_HELP} Up to {BATCH} operations or {RENAMES} renames. Use local_ref for new tracks. "
          f"Supported operations include {', '.join(OPERATIONS)}. "
          f"Names up to {NAME_BYTES} UTF-8 bytes. Encoded request {MAX_REQUEST//1024} KiB ({MIDI_REQUEST//1024} KiB with MIDI or dense envelope points), reply {MAX_REPLY//1024} KiB. "
-         "Insert in free space. Notes and CC use clip-relative ticks at 960/QN. See edit_notes for raw PPQ or ms. "
+         f"Insert in free space. Notes and CC use clip-relative ticks at 960/QN. See edit_notes for raw PPQ or ms. {NOTE_PREVIEW_HELP} "
          "Envelope [start_ms,end_ms), absolute points with outgoing shapes. "
          "Run initialize (empty project), tempo.write, save_first, save_copy and render separately. "
          "Batch 1-8 media.synthesize only, unique stems. Check exported audio.sample_peak_dbfs/rms_dbfs and warnings. "
@@ -792,7 +793,7 @@ LIGHT_PREVIEW = tool(PREVIEW,
     'Submit directly or see marine_project_get definitions=["fx.set_param","scope"] or other ops and "listen". '
     "Fader target_db is final, delta_db relative. add_send creates, set_send changes level. "
     "Normalized FX values need continuous controls. Use value_display for named options. "
-    "replace_midi replaces all notes. edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
+    f"replace_midi replaces all notes. {NOTE_PREVIEW_HELP} edit_notes patches note_ref or note_refs (shift_ms, velocity_delta). "
     "Use within to limit or replace_within to refill. scope.note_variants branches from completed rounds. "
     "Edit bends by ref or insert. 14 bits do not specify pitch. "
     f"{AUDITION_HELP} Ranges need scope. {TRIAL_COST} {LISTEN_HELP} "

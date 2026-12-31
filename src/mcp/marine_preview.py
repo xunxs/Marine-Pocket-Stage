@@ -843,7 +843,32 @@ def _encode_plan(args, single, metrics_only):
     return command, requested_source
 
 
-def preview(bridge, ref, args):
+def _note_details(data, full):
+    """Project optional planner rows without changing the command or a stored plan."""
+    if not full and "_note_previews" not in data:
+        return data
+    result = data.copy()
+    views = result.pop("_note_previews", {})
+    if not full or "error" in result or result.get("state") != "previewed" or not result.get("changes"):
+        return result
+    # The host keys by the emitted change, not the request index: satisfied
+    # operations have no change row. operation_index keeps the original link.
+    changes = result["changes"] = list(result["changes"])
+    for i, change in enumerate(changes):
+        if change.get("op") not in ("item.insert_midi", "item.replace_midi"):
+            continue
+        # Older hosts and replies at the frame limit may have no supplement.
+        # Never reconstruct a planned note from the caller's input.
+        view = views.get(str(i + 1)) if isinstance(views, dict) else None
+        if not (isinstance(view, dict) and isinstance(view.get("rows"), list)
+                and type(change.get("note_count")) is int and len(view["rows"]) <= change["note_count"]
+                and view.get("truncated") is (len(view["rows"]) < change["note_count"])):
+            view = {"rows": [], "truncated": True, "reason": "unavailable"}
+        changes[i] = dict(change, note_preview=view)
+    return result
+
+
+def preview(bridge, ref, args, *, full=False):
     if "source" in args:
         return {"error": "INVALID_ARGUMENTS", "state": "rejected", "writes_performed": 0, "path": ["source"],
                 "reason": "Set source on listen, scope.render with position or project.render."}
@@ -890,7 +915,7 @@ def preview(bridge, ref, args):
     if isinstance(encoded, dict):
         return encoded
     command, requested_source = encoded
-    data = bridge.query(command, ref)
+    data = _note_details(bridge.query(command, ref), full)
     if args.get("scope", {}).get("note_variants") and "error" not in data:
         scope = data.get("scope")
         if (not isinstance(scope, dict) or scope.get("note_variants") is not True

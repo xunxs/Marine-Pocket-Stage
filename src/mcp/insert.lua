@@ -138,6 +138,52 @@ local function parseNotes(data,step)
   return notes
 end
 
+-- Project a bounded view of the parsed destination, never the input JSON.
+-- A new item has no take yet. An existing take already has rounded endpoints.
+local function plannedNote(step,n)
+  local a,b
+  if step.take then
+    a=r.MIDI_GetProjTimeFromPPQPos(step.take,n.a)
+    b=r.MIDI_GetProjTimeFromPPQPos(step.take,n.b)
+  elseif n.ms then
+    a,b=step.start+n.ms/1000,step.start+(n.ms+n.duration)/1000
+  else
+    a=r.TimeMap2_QNToTime(proj,step.qn+n.pos/960)
+    b=r.TimeMap2_QNToTime(proj,step.qn+n.finish/960)
+  end
+  if not (type(a)=="number" and type(b)=="number" and -math.huge<a and a<b and b<math.huge) then return end
+  return {note_index=n.index,pitch=n.pitch,channel=n.ch+1,velocity=n.vel,
+    project_seconds=a,project_end_seconds=b,start_ppq=n.a,end_ppq=n.b}
+end
+
+local function notePreviews()
+  -- Share one timeline page across the whole batch. Give small clips their
+  -- full share even when a much longer clip comes first.
+  local clips={}
+  for i,step in ipairs(steps) do
+    if step.notes then clips[#clips+1]=i end
+  end
+  if #clips==0 then return end
+  table.sort(clips,function(a,b)
+    local x,y=#steps[a].notes,#steps[b].notes
+    return x<y or x==y and a<b
+  end)
+  local left,views=128,{}
+  for j,i in ipairs(clips) do
+    local step,rows=steps[i],array()
+    local view={operation_index=step.operation,timing=step.take and "source_ppq" or "project",rows=rows}
+    for k=1,math.min(#step.notes,left//(#clips-j+1)) do
+      local ok,row=pcall(plannedNote,step,step.notes[k])
+      if not ok or not row then view.reason="timing_unavailable";break end
+      rows[k]=row
+    end
+    left=left-#rows
+    view.truncated=#rows<#step.notes
+    views[tostring(i)]=view
+  end
+  return views
+end
+
 -- Resolve each absolute project-time endpoint independently. A tempo
 -- transition can change the source length of a note with fixed duration.
 local function sourceTiming(take,step,tail,verify)

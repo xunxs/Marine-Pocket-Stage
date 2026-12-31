@@ -1523,6 +1523,10 @@ for i,step in ipairs(steps) do
   end
 end
 result.operation_index=nil
+-- Keep optional display data out of the operation, approval and replay.
+if noteCount>0 and (op=="batch" or op=="prepare") then
+  result._note_previews=notePreviews()
+end
 check(r.EnumProjects(-1,"")==proj and "r"..r.GetProjectStateChangeCount(proj)==revision,"SNAPSHOT_CHANGED")
 result.writes_performed=0
 if scope then

@@ -1,6 +1,7 @@
 """Explain validation and host errors without changing authorization or replaying actions."""
 import re
 
+from marine_areas import AREA_REF_HINT
 from marine_schema import (
     AUDITION_OPS, BATCH_HELP, DENSE_POINTS, FX_NAMES_PAGE, FX_PAGE, MAX_DISPLAY_AT, MAX_MIDI_ITEMS, MAX_RENDER_TRACKS,
     MEASURE_HELP, MEASURE_SOURCE, MIDI_MS, MIDI_OPTIONS, NOTE_AUDITIONS, NOTE_TIMING_HELP, OPERATIONS, DECK_POINT, PREVIEW,
@@ -122,8 +123,8 @@ ERROR_NEXT_STEPS = {
     "SEND_BELOW_RESOLUTION": "REAPER cannot preserve this send level change as a separate undo step.",
     "STALE_REGION": "Read marine_timeline_get with view=markers. Check the original region still exists before previewing again.",
     "AREA_UNAVAILABLE": "Read marine_project_get with context=['areas'] on matching builds. Unknown does not mean empty.",
-    "STALE_AREA": "Re-read context=['areas']. Compare the track, source and time before previewing again.",
-    "AREA_CHANGED": "The frame changed. Check the user's current frames with context=['areas'] before a new preview.",
+    "STALE_AREA": AREA_REF_HINT,
+    "AREA_CHANGED": AREA_REF_HINT,
     "AREA_TRACK_MISMATCH": "Use the item on the same track as the media area. Check its item_refs in context=['areas'].",
     "AREA_NOT_EDITABLE": "Check editable and reason in context=['areas']. Only full-height ordinary media areas are writable.",
     "AREA_TOO_SHORT": "The whole audio file must fit. Choose a longer area or a shorter file. No automatic trimming.",

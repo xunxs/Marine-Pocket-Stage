@@ -37,7 +37,7 @@ local function encode(x,exact)
   end
   for k,v in pairs(x) do
     local text=encode(v,exact==true or k=="observation" or k=="deck_changes" or k=="note_window"
-      or k=="area" or k=="areas")
+      or k=="area" or k=="areas" or k=="_note_previews")
     if ((x.time_ms and x.shape) or x.curve_id or (x.slot and x.unit) or x.actual_shift_ms or x.actual_start_ms
         or x.revision_changed~=nil or x.area_ref
         or k=="value_normalized")
@@ -485,6 +485,15 @@ local function reply()
     end
   end
   local body=encode(data)
+  -- Give the existing receipt, native plan header, evidence and any shared
+  -- trial results priority over optional MIDI details.
+  if data._note_previews then
+    local reserved=proof and (#proof+2+#data.confirmation_text+256) or 0
+    if data.state~="previewed" or #body+reserved+sharedReplyBytes>replyLimit then
+      data._note_previews=nil
+      body=encode(data)
+    end
+  end
   -- An observation and a shared demonstration can already take most of a
   -- frame. Never return a partial selection. Leave space for auto_approve.
   if data.context and data.context.areas and #body+32>replyLimit then
