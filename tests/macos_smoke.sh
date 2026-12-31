@@ -129,7 +129,8 @@ stop_host() {
 trap stop_host EXIT
 used_system=0
 declined_audio=0
-for i in {1..90}; do
+poll_end=90
+for ((i=1; i<=poll_end; i++)); do
   if [[ -s Profile/probe.log ]]; then
     if grep -q '^FAIL ' Profile/probe.log; then break; fi
     if grep -Fxq 'PASS native REAPER / six tabs' Profile/probe.log; then
@@ -139,16 +140,22 @@ for i in {1..90}; do
     fi
   fi
   if ! kill -0 "$host" 2>/dev/null; then break; fi
-  # On a cold macOS 26 Intel runner the audio question may still be
-  # initializing at 48s. Recheck inside the same 90s limit, with the
-  # identical process, stack and focused dialog requirements.
-  if [[ "$i" == 8 || "$i" == 22 || "$i" == 48 || "$i" == 70 || "$i" == 82 ]]; then
+  if (( i==8 || i==22 || i==48 || i==70 || i==82 || (i>90 && i%30==0) )); then
     echo "Waiting for REAPER UI (poll $i)"
     ps -p "$host" -o stat=,etime=,%cpu=,rss=
     cat Profile/boot.log Profile/probe.log 2>/dev/null || true
     if [[ ! -f Profile/boot.log &&
           "$(ps -ww -p "$host" -o command=)" == *"$app/Contents/MacOS/REAPER "*"$PWD/Profile/reaper.ini"* ]] &&
        sample "$host" 1 -file "$sandbox/startup.txt" && [[ ! -f Profile/boot.log ]]; then
+      # A cold Intel 26 VM can spend the entire first window loading
+      # AppKit's audio question. Waiting for its nib is never permission to click.
+      if (( i==82 && used_system && !declined_audio )) &&
+         grep -Fq 'Init_Audio(' "$sandbox/startup.txt" &&
+         grep -Fq 'NSAlert init]' "$sandbox/startup.txt" &&
+         grep -Fq 'loadNibNamed:' "$sandbox/startup.txt"; then
+        echo "REAPER is still loading the audio dialog; extending startup wait"
+        poll_end=240
+      fi
       if [[ "$MARINE_PROBE_ARCH" == x86_64 ]] &&
          grep -q 'doRewireDeviceInstall' "$sandbox/startup.txt" &&
          grep -q 'AuthorizationCopyRights' "$sandbox/startup.txt"; then
@@ -175,11 +182,13 @@ for i in {1..90}; do
         # Only decline a recognized device setup question on this host.
         if "$sandbox/audio" "$host" "$app/Contents/MacOS/REAPER" --decline; then
           declined_audio=1
+          # Leave time for the actual probe if the prompt appeared late.
+          if (( used_system && i>50 )); then poll_end=$((i+40)); fi
         else
           echo "Could not verify a device question on the focused REAPER window"
         fi
       else
-        awk '/^Call graph:/{n=32} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
+        awk '/^Call graph:/{n=48} n-->0 {print substr($0,1,156)}' "$sandbox/startup.txt"
       fi
     fi
   fi
