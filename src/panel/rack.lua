@@ -594,8 +594,8 @@ function work:rack(tr,now)
   local ink=night:ink(DEEP)
   local dim=dark and night.soft or PLUM
   local line=dark and night.edge or BORDER_LAV
-  local paper=dark and C(30,36,57) or CREAM_L
-  local stripe=dark and C(35,43,66) or CREAM
+  local paper=night.blue and C(16,34,62) or dark and C(31,34,52) or CREAM_L
+  local stripe=night.blue and C(20,41,72) or dark and C(37,40,60) or CREAM
   local bg=dark and night.bg or CREAM_D
   local offsets=self.offsets
   if self.rackWide~=wide then
@@ -735,7 +735,7 @@ function work:chainPane(x,w,top,available,rows,rowH,height,tr,wide,id)
     work=self,k=2,now=self.rackNext or 0,title=ui.byId.CHAIN.title,tr=tr,wide=wide,expanded=false,
     library=false,files=false,x=x,w=w,height=height,top=top,available=available,rows=rows,rowH=rowH,
     ink=night:ink(DEEP),dim=dark and night.soft or PLUM,line=dark and night.edge or BORDER_LAV,
-    paper=dark and C(30,36,57) or CREAM_L,stripe=dark and C(35,43,66) or CREAM,
+    paper=night.blue and C(15,35,64) or dark and C(30,36,57) or CREAM_L,stripe=night.blue and C(21,45,77) or dark and C(35,43,66) or CREAM,
     accent=accents[1],accents=accents,changed=false,id=id or "CHAIN",
     header=function() return false end,
     dropList=self.singlePage or fit.sideTabs~=nil,

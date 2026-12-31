@@ -6,13 +6,20 @@ do
   end
   local function shortRow(w,h,folded)
     local seam=floor(w*.59)
-    if not folded then return {{0,0,513,28,0,0,seam,h},{592,0,334,28,seam,0,w-seam,h}} end
+    -- Snap the last 97 source pixels (wings and their margin) once. The
+    -- focused timer, recording mark and FIND share only the area to the left.
+    local edge=floor(seam*416/513+.5)
+    if not folded then
+      return {{0,0,416,28,0,0,edge,h},{416,0,97,28,edge,0,seam-edge,h},
+        {592,0,334,28,seam,0,w-seam,h}}
+    end
     -- The timer needs at least one pixel per stroke even with the deck
     -- folded. Use the space between it and FIND without moving the wings.
     local clock=floor(seam*.5)
-    local mark=floor(seam*.61)
+    local mark=floor(seam*.60)
     return {{0,0,190,28,0,0,clock,h},{190,0,74,28,clock,0,mark-clock,h},
-      {264,0,249,28,mark,0,seam-mark,h},{592,0,334,28,seam,0,w-seam,h}}
+      {264,0,152,28,mark,0,edge-mark,h},{416,0,97,28,edge,0,seam-edge,h},
+      {592,0,334,28,seam,0,w-seam,h}}
   end
   function fit:pocketLayout(w,h)
     self.tempoWidth=99
@@ -91,7 +98,7 @@ do
     else
       local art=min(112,floor(cut*.35),max(28,floor(upper*.77)))
       -- Leave five full transport targets even on the 340-point rail.
-      if self.portrait then art=min(art,cut-128) end
+      if self.classicPortrait then art=min(art,cut-128) end
       local face=clamp(floor(138*art/upper+.5),48,112)
       put(220,28,224,138,0,0,cut-art,upper)
       put(444+(112-face)//2,28,face,138,cut-art,0,art,upper)
@@ -99,7 +106,7 @@ do
       -- scrub lane each have a separate row and hit area.
       local bpm=clamp(floor(right*.55),88,right-53)
       -- Reserve 38 pixels for the 9px APPLY stamp beside the hundredths.
-      if self.portrait then bpm=max(99,bpm) end
+      if self.classicPortrait then bpm=max(99,bpm) end
       self.tempoWidth=bpm-4
       local tempo=max(17,floor(upper*.265))
       local seek=self.compactSeek and 14 or max(19,floor(upper*.215))
@@ -107,7 +114,7 @@ do
       local beat=upper-tempo-seek-workflow
       put(560,39,99,31,cut+3,2,bpm-4,tempo-2)
       put(560,122,106,40,cut+bpm+1,2,right-bpm-4,tempo-2)
-      if self.portrait then
+      if self.classicPortrait then
         put(671,32,247,42,cut+1,tempo+1,right-3,beat-1)
         put(675,79,236,24,cut+1,tempo+beat,right-3,workflow)
       else
@@ -147,7 +154,7 @@ do
         -- Reclaim the baked margins inside each LCD, never the page below.
         -- Keep the meter and its right rim on the same vertical scale.
         local sy,sh=166,94
-        if self.portrait then
+        if self.classicPortrait then
           sy,sh=167,84
           -- LOOP, MARK and USER need 30 backing pixels at 1x for a 9px
           -- stamp, two units of padding and a three-unit gutter. Share
@@ -159,7 +166,7 @@ do
         put(220,sy,self.meter-6,sh,x,y,span-4,depth)
         put(650,sy,6,sh,x+span-4,y,4,depth)
       end
-      if self.portrait then
+      if self.classicPortrait then
         put(660,171,256,74,cx,cy,cw,ch)
       else
         put(656,166,270,94,cx,cy,cw,ch)
@@ -172,8 +179,17 @@ do
   end
   -- Use the same height for the auto-fold check, the workspace threshold
   -- and the actual blit. A 105-point page must really get all 105 points.
-  function fit:pocketHeight(w)
-    return 2*self:ribbonRow(w)+clamp(floor(232*w/672+.5),137,232)
+  function fit:pocketHeight(w,currentHeight)
+    local head=2*self:ribbonRow(w)
+    local body=clamp(floor(232*w/672+.5),137,232)
+    local h=currentHeight or floor((self.hh or 0)/(self.ratio or 1)+.5)
+    if not onMac and w>=340 and w<720 and h>w and h>=560 and not self.findAll then
+      -- Leave at least the original minimum usable workspace. Never grow with excess screen height.
+      local spare=h-head-math.ceil(self.stackMin*w/max(480,w))
+      local target=min(238,floor(w*.20+119+.5),max(163,163+floor((h-720)*.24+.5)))
+      body=max(body,min(spare,target))
+    end
+    return head+body
   end
 
   -- The narrow header can carry one hint in place of the title. The clock
@@ -196,6 +212,7 @@ do
     for i=1,#self.parts do
       local p=self.parts[i]
       if cx>=p[1] and cx<p[1]+p[3] and cy>=p[2] and cy<p[2]+p[4] then
+        if p.portrait then return true end
         local a,b=max(x,p[1]),min(x+w,p[1]+p[3])
         local sx,sy=p[7]/p[3],p[8]/p[4]
         local l=p[5]+floor((a-p[1])*sx+.5)

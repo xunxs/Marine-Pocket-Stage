@@ -50,6 +50,12 @@ def exercise(tmp, size, minimum):
             assert 0 <= b[2] < b[2]+b[4] <= viewport[3], (size, b[1])
             assert 260 <= b[3] < b[3]+b[5] <= 260+viewport[4], (size, b[1])
 
+    if size == (380, 720):
+        # The taller portrait deck starts the tab row at y=205. Check the
+        # actual action targets, not just the number of logical rows.
+        assert fit.sideTabs[6] == 205 and state.visibleRows == 8
+        assert sum(item[1] == "I/O" for item in work.rackText.values()) == 8
+
     # A filter and the pager should be independent of the adjacent tools.
     h.choice = 5  # WITH FX
     tap("STATE")
@@ -101,5 +107,5 @@ def exercise(tmp, size, minimum):
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         for case in [((340, 250), 3), ((420, 350), 3), ((558, 250), 3),
-                     ((340, 720), 8), ((380, 720), 9), ((558, 720), 8), ((558, 1050), 14)]:
+                     ((340, 720), 8), ((380, 720), 8), ((558, 720), 8), ((558, 1050), 14)]:
             exercise(tmp, *case)

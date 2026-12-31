@@ -132,9 +132,11 @@ def check_files(paths):
                 assert z.read(base + MAC_CANVAS) == mac_canvas()
             else:
                 assert z.read(base + WIN_DECK) == (ROOT / "src/canvas/reaper_marine_deck.dll").read_bytes()
-            for theme in ("MarinePocketStage", "MarinePocketStage_Night"):
+            for theme in ("MarinePocketStage", "MarinePocketStage_Night", "MarinePocketStage_Blue"):
                 filename = theme + ".ReaperThemeZip"
                 assert z.read(base + "ColorThemes/" + filename) == (ROOT / "themes" / filename).read_bytes()
+            for image in ("midnight.png", "midnight_full.png", "blue.png", "blue_full.png"):
+                assert z.read(base + "Scripts/MarineVSTAGE/assets/ui/" + image) == (ROOT / "themes" / image).read_bytes()
             if platform == "Win64":
                 dll = base + "Scripts/MarineVSTAGE/assets/arrange/MarineCanvas.dll"
                 assert z.read(dll) == (ROOT / "src/canvas/MarineCanvas.dll").read_bytes()

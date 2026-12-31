@@ -5,13 +5,16 @@ import re
 import sys
 from zipfile import ZipFile
 
+from theme_art import has_blue
+
 from PIL import Image
 
 from check_piano import ROOT, contrast
 
 
-def check(folder, night):
-    stem = "MarinePocketStage" + ("_Night" if night else "")
+def check(folder, suffix):
+    night = bool(suffix)
+    stem = "MarinePocketStage" + suffix
     with ZipFile(folder / (stem + ".ReaperThemeZip")) as archive:
         assert archive.testzip() is None
         paths = archive.namelist()
@@ -70,5 +73,8 @@ def check(folder, night):
 
 
 if __name__ == "__main__":
-    for dark in (False, True):
-        check(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "themes", dark)
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "themes"
+    for dark in ("", "_Night"):
+        check(folder, dark)
+    if has_blue(folder):
+        check(folder, "_Blue")

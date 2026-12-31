@@ -3,6 +3,8 @@ from configparser import ConfigParser
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
+
+from theme_art import BLUE, accents, check_art, has_blue
 import sys
 
 from PIL import Image
@@ -24,11 +26,12 @@ def contrast(a, b):
     return (hi + .05) / (lo + .05)
 
 
-def check(folder, night):
-    stem = "MarinePocketStage" + ("_Night" if night else "")
+def check(folder, night, *, blue=False):
+    stem = BLUE if blue else "MarinePocketStage" + ("_Night" if night else "")
     raw = (folder / (stem + ".ReaperThemeZip")).read_bytes()
     with ZipFile(BytesIO(raw)) as z:
         assert z.testzip() is None
+        accent = accents(z, stem)
         assert len(set(z.namelist())) == len(z.namelist())
         cfg = ConfigParser(interpolation=None)
         cfg.read_string(z.read(stem + ".ReaperTheme").decode())
@@ -36,7 +39,7 @@ def check(folder, night):
         assert cfg["REAPER"]["ui_img"] == stem
         for filename, expected in piano.assets(night):
             with Image.open(BytesIO(z.read(stem + "/" + filename))) as image:
-                assert image.size == expected.size and image.tobytes() == expected.tobytes()
+                check_art(image, expected, accent, filename)
         lut = Image.open(BytesIO(z.read(stem + "/midi_note_colormap.png")))
         assert lut.size == (157, 130) and lut.mode == "RGB"
 
@@ -78,10 +81,15 @@ def check(folder, night):
         # Warm selection stays distinct even at maximum velocity.
         normal, selected = (lut.getpixel((x, y)) for y in (32, 97))
         assert normal[2] > normal[0] and selected[0] > selected[2], x
-    assert piano.apply(raw, night) == raw
+    # Applying the base artwork to a tinted pack changes its colors.
+    base = piano.apply(raw, night) if accent else raw
+    assert piano.apply(base, night) == base
     print(stem, "PASS, minimum active note body/background contrast %.2f:1" % min(floors))
 
 
 if __name__ == "__main__":
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "themes"
     for dark in (False, True):
-        check(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "themes", dark)
+        check(folder, dark)
+    if has_blue(folder):
+        check(folder, True, blue=True)

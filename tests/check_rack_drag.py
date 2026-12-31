@@ -284,12 +284,18 @@ def exercise():
 
         s = start("mix", size, long=True)
         begin()
-        edge = point("Sub" if small else "Post", "after")
+        # Sub is now the last fully exposed MIX row in the 380px layout.
+        if not small:
+            assert size == (380, 720) and fit.sideTabs[6] == 205
+            assert not any(a[1] == "Post" and a[3] >= 296 for a in work.rackText.values())
+        edge = point("Sub", "after")
         step(*edge, 1)
         assert not s.scroll.mix
         for _ in range(6):
             step(*edge, 1)
         assert s.scroll.mix and not s.viewY
+        if not small:
+            assert point("Post")
         step(*edge, 1, 27)
         release(edge)
         assert not s.scroll.mix and not h.edits and point("Pre")

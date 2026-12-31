@@ -6,6 +6,8 @@ import re
 import sys
 from zipfile import ZipFile
 
+from theme_art import BLUE, accents, check_art, has_blue
+
 from PIL import Image, ImageColor
 
 from check_piano import ROOT, contrast
@@ -18,13 +20,16 @@ def colors_of(image):
     return {color for _, color in image.getcolors(image.width * image.height)}
 
 
-def toolbar_states(png, folder, dark, side):
+def toolbar_states(png, folder, dark, side, accent):
     """Verify the actual latched surface and marquee, including the dark fill."""
     palette = glass.toolbar_palette(dark)
     masks = set()
     for suffix, role in (("off", "tool"), ("on", "on")):
         strip = png(folder + "toolbar_marquee_" + suffix + ".png")
         ink, _, _, foot = map(ImageColor.getrgb, palette[role])
+        if accent:
+            ink = (218, 229, 249) if role == "tool" else (252, 241, 245)
+            foot = (7, 18, 46) if accent == BLUE else (16, 19, 33)
         assert strip.size == (side*3, side)
         for state in range(3):
             cell = strip.crop((side*state, 0, side*(state+1), side))
@@ -41,12 +46,12 @@ def toolbar_states(png, folder, dark, side):
     assert len(masks) == 1, (folder, dark)
 
 
-def controls(png, dark):
+def controls(png, dark, accent):
     # The root track strips carry twice the logical resolution. The toolbar,
     # faders and grooves have discrete scale directories instead.
     def frames(name, reference):
         image = png(name)
-        assert image.size == reference.size and image.tobytes() == reference.tobytes(), name
+        check_art(image, reference, accent, name)
         w, h = image.size
         assert w % 3 == 0
         assert len({image.crop((x, 0, x+w//3, h)).tobytes()
@@ -60,7 +65,7 @@ def controls(png, dark):
         frames(name + ".png", envelope_keys.key(kind, active, dark))
     for dpi in (100, 150, 200):
         folder = "" if dpi == 100 else f"{dpi}/"
-        toolbar_states(png, folder, dark, dpi*30//100)
+        toolbar_states(png, folder, dark, dpi*30//100, accent)
         for name in bt.TOOLBAR:
             frames(folder + name, bt.toolbar_key(name, dpi, dark))
         for name, (kind, active) in piano.toolbar_names():
@@ -108,11 +113,14 @@ def controls(png, dark):
     return lowest
 
 
-def slots(png, dark, config):
+def slots(png, dark, config, accent):
     def color(key):
         return tuple(config.getint(key).to_bytes(3, "little"))
 
     inks = mixer.slot_colors(dark)
+    if accent == BLUE:
+        # Muted sends sit over a lighter blue fill on this palette.
+        inks["mcp_sends_muted"] = (255, 190, 215)
     for key, value in inks.items():
         assert color(key) == value, key
     ratios = [contrast(color("docker_text"), color("docker_unselface")),
@@ -120,7 +128,7 @@ def slots(png, dark, config):
     states = {"norm":"normal", "byp":"bypassed", "off":"offlined", "mute":"muted"}
     for name, reference in mixer.elements(dark):
         image = png(name + ".png")
-        assert image.size == reference.size and image.tobytes() == reference.convert("RGBA").tobytes(), name
+        check_art(image, reference.convert("RGBA"), accent, name)
         if name.endswith("_empty") or image.size != (34,56):
             continue
         _, kind, tag = name.split("_")
@@ -137,12 +145,15 @@ def slots(png, dark, config):
     return min(ratios)
 
 
-def meters(png, dark, config, layout):
+def meters(png, dark, config, layout, accent):
     for name, image in mixer.meter_images(dark).items():
         shipped = png(name)
         assert shipped.size == image.size
-        assert shipped.tobytes() == image.convert("RGBA").tobytes(), name
-    for key, color in mixer.meter_colors(dark).items():
+        check_art(shipped, image.convert("RGBA"), accent, name)
+    expected = mixer.meter_colors(dark)
+    if accent == BLUE:
+        expected.update(col_vubg=(39, 77, 121), col_vuintcol=(12, 28, 53))
+    for key, color in expected.items():
         assert config.getint(key) == int.from_bytes(bytes(color), "little"), key
     for panel in ("tcp", "mcp", "master.mcp"):
         assert layout.count(f"set {panel}.meter.vu.div [2 1]") == 1
@@ -210,8 +221,8 @@ def meters(png, dark, config, layout):
     return min(ratios)
 
 
-def check(dark, folder=ROOT / "themes"):
-    stem = "MarinePocketStage" + ("_Night" if dark else "")
+def check(dark, folder=ROOT / "themes", *, blue=False):
+    stem = BLUE if blue else "MarinePocketStage" + ("_Night" if dark else "")
     with ZipFile(folder / (stem + ".ReaperThemeZip")) as pack:
         def png(name):
             with Image.open(BytesIO(pack.read(stem + "/" + name))) as image:
@@ -219,9 +230,10 @@ def check(dark, folder=ROOT / "themes"):
         config = ConfigParser(interpolation=None)
         config.read_string(pack.read(stem + ".ReaperTheme").decode("utf-8-sig"))
         layout = pack.read(stem + "/rtconfig.txt").decode()
-        keys = controls(png, dark)
-        signal = meters(png, dark, config["color theme"], layout)
-        labels = slots(png, dark, config["color theme"])
+        accent = accents(pack, stem)
+        keys = controls(png, dark, accent)
+        signal = meters(png, dark, config["color theme"], layout, accent)
+        labels = slots(png, dark, config["color theme"], accent)
         print(f"{stem}  minimum ink contrast  key {keys:.2f}  meter {signal:.2f}  slot/tab {labels:.2f}")
 
 
@@ -229,3 +241,5 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1]) if len(sys.argv)>1 else ROOT / "themes"
     check(False, folder)
     check(True, folder)
+    if has_blue(folder):
+        check(True, folder, blue=True)

@@ -1,5 +1,5 @@
 --[[
-  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.2.0)
+  MARINE // POCKET STAGE  —  Interactive Pixel Studio Deck for REAPER (v5.3.0)
   ------------------------------------------------------------------------------
   Theme     : DJMAX RESPECT V · V STAGE · "To. Jealousy (feat. uyu)" by Miiro
   Direction : Tamagotchi / 90s handheld LCD toy  +  soft pastel pixel OS  +  real DAW deck
@@ -108,16 +108,16 @@ function fit:arrange(ww,hh,dock,ratio)
   local width,height=max(1,floor(ww/ratio+.5)),max(1,floor(hh/ratio+.5))
   self:layout(width,height,dock)
   self.pocket=self.singlePage and self.canDock and (width<720 or height<205)
-  self.portrait=self.pocket and height>=width
+  self.portraitRail=self.pocket and height>=width
+  self.classicPortrait=onMac and self.portraitRail
   self.slim,self.thinBar,self.strip,self.nano,self.noMeter=false,false,false,false,false
   self.coverHidden,self.compactSeek=false,false
   if self.canDock and self.singlePage and width<720 and
-      (self.rackH>=260 or self.focused and self:wrapRibbon(width,height)
-       and height-2*self:ribbonRow(width)>=116) then
+      (not self.focused and self.rackH>=260 or self.focused and self:wrapRibbon(width,height)) then
     -- Split the ribbon at the gap after the wings. Both rows keep their
     -- original controls and share the same hit map as the rest of the deck.
     local w=floor(ww/ratio+.5)
-    local h=self:ribbonRow(w)
+    local h=min(self:ribbonRow(w),max(18,(height-130)//2))
     local shift=2*h-self.parts[1][8]
     for i=2,#self.parts do self.parts[i][6]=self.parts[i][6]+shift end
     local rack=self.parts[#self.parts]
@@ -132,7 +132,7 @@ function fit:arrange(ww,hh,dock,ratio)
   if self.pocket then self:pocketLayout(width,height) end
   -- In portrait the second ribbon spans the window. Trim its unused source
   -- margins equally for drawing and input, keeping the 3..23 hit rows.
-  if self.portrait and self.parts[1][3]==513 then
+  if self.portraitRail and self.parts[1][3]==513 then
     local ribbon=self.parts[2]
     ribbon[2],ribbon[4]=2,23
   end
@@ -182,6 +182,8 @@ function fit:arrange(ww,hh,dock,ratio)
       p[7],p[8]=right-p[5],bottom-p[6]
     end
   end
+  self.portrait=nil
+  if not onMac then self:portraitLayout() end
 end
 -- Both temporary search focus and the deck layout need the *unfolded*
 -- capacity. Using the last focused frame here makes resizing oscillate.
@@ -197,23 +199,27 @@ function fit:deckRoom(ww,hh,dock)
     w=clamp(floor(ww/k+.5),926,8192)
   end
   local spare=dock and floor(hh*w/ww+.5)-h or 0
-  if dock and self.singlePage and ww<720 then spare=hh-self:pocketHeight(ww) end
+  if dock and self.singlePage and ww<720 then spare=hh-self:pocketHeight(ww,hh) end
   return spare,w,h,narrow
 end
 function fit:layout(ww,hh,dock)
+  self.portraitExtra=nil
   self.parts={}
   self.drag=nil
   local spare,w,h,narrow=self:deckRoom(ww,hh,dock)
   local rackMin=self.singlePage and 105 or 80
   -- Use the whole mixer row when the workspace cannot open yet. Reflow
   -- at the new logical width without moving the workspace breakpoint.
-  local fillDeck=self.canDock and not self.focused and spare>0 and spare<rackMin
+  -- TOOLS and BACK share the unfolded ribbon, including a stretched mixer row.
+  -- The expanded workspace keeps its own width, independent of that ribbon.
+  local roomW=w
+  local fillDeck=self.canDock and spare>0 and spare<rackMin
   if fillDeck then
     w=clamp(floor(ww*h/hh+.5),672,w)
     narrow=w<926
   end
   if self.canDock and self.singlePage and (ww<720 or hh<205) then
-    w=self.focused and max(ww,672) or 672
+    roomW,w=max(ww,672),672
     narrow=w<926
   end
   -- Keep the portrait aligned by moving tempo under it on a short row.
@@ -228,17 +234,30 @@ function fit:layout(ww,hh,dock)
   -- Keep the same aspect ratio above it, including for Retina hit testing.
   -- The deck header stays anchored. Only the workspace gains height; all
   -- existing pages keep their logical origin, text pass and hit rectangles.
-  local headerH=min(hh,max(1,floor(ww*28/w+.5)))
+  local workspaceW=self.focused and roomW or w
+  local paintedH=min(hh,floor(ww*h/w+.5))
+  local headerH=max(1,floor(paintedH*28/h+.5))
+  local standalone=self.focused and not self.canDock and ww/hh<1.95
+  local nativeScale=standalone and min(ww/W,hh/H)
+  if nativeScale and nativeScale>=1 and nativeScale<1.13 then nativeScale=1 end
   if self.focused then
     if self.canDock and self.singlePage and (ww<720 or hh<205) then
       headerH=clamp(ww//31,20,28)
       spare=max(105,hh-headerH)
-    else spare=max(105,floor((hh-headerH)*w/ww+.5)) end
+    else
+      if standalone then headerH=floor(28*nativeScale+.5)
+      elseif narrow then
+        local scale=min(ww/w,hh/h)
+        if not fillDeck and scale>=1 and scale<1.13 then scale=1 end
+        headerH=floor(28*scale+.5)
+      end
+      spare=max(105,floor((hh-headerH)*workspaceW/ww+.5))
+    end
   end
   self.rackH=spare>=rackMin and min(spare,1600) or 0
   -- The lower workspace has an independent horizontal coordinate map.
   -- Even in a narrow dock its text is rendered at the destination resolution.
-  self.rackW=self.singlePage and self.rackH>=105 and max(w,926) or w
+  self.rackW=self.singlePage and self.rackH>=105 and max(workspaceW,926) or workspaceW
   local vertical=self.canDock and self.singlePage and not self.findAll and self.rackH>0
     and (ww<720 or ww<900 and hh>ww*1.2 and self.rackH>=298)
   self.editorMin=vertical and 552 or 300
@@ -251,9 +270,14 @@ function fit:layout(ww,hh,dock)
     self.sideTabs={0,sh+4,ww,48,0,0,ww,48}
     sh=sh+52
   end
-  if self.bw~=sw or self.bh~=sh then
-    GFX.setimgdim(self.slot,sw,sh)
+  local bufferW=max(sw,self.rackW)
+  if self.bw~=sw or self.bh~=sh or self.bufferW~=bufferW then
+    GFX.setimgdim(self.slot,bufferW,sh)
+    self.bufferW=bufferW
     self.bw,self.bh=sw,sh
+  end
+  if vertical and self.rackH>0 and not self.focused then
+    self.portraitExtra=max(0,self:pocketHeight(ww)-2*self:ribbonRow(ww)-clamp(floor(232*ww/672+.5),137,232))
   end
   local s=min(ww/w,hh/h)
   -- Keep near-native resolutions on the original pixel grid.
@@ -263,18 +287,32 @@ function fit:layout(ww,hh,dock)
   self.ox,self.oy=floor((ww-floor(w*s+.5))/2),floor((hh-floor(h*s+.5))/2)
   if narrow then self.ox=0 end
   if self.canDock or self.rackH>0 then self.oy=0 end
-  self.rectW,self.rectH=w,h
+  self.rectW,self.rectH=workspaceW,h
   self.meter=436+self.middle
   self.tabW=nil
   if self.focused then
-    self.parts={{0,0,sw,28,0,0,ww,headerH},{0,260,self.rackW,self.rackH,0,headerH,ww,max(1,hh-headerH)}}
+    self.parts={{0,0,sw,28,0,0,ww,headerH}}
+    if standalone then
+      -- The 660x462 floating design has a different source width. Reserve
+      -- its native latch span at center; fit the two side groups around it.
+      local mid=sw//2
+      local span=floor(100*nativeScale+.5)
+      local left=(ww-span)//2
+      self.parts={{0,0,mid-50,28,0,0,left,headerH},
+        {mid-50,0,100,28,left,0,span,headerH},
+        {mid+50,0,sw-mid-50,28,left+span,0,ww-left-span,headerH}}
+    end
+    self.parts[#self.parts+1]={0,260,self.rackW,self.rackH,0,headerH,ww,max(1,hh-headerH)}
     return
   end
   if not narrow or w==926 then
     if dock then
-      local paintedH=min(hh,floor(ww*h/w+.5))
       self.ox,self.oy=0,(self.canDock or self.rackH>0) and 0 or floor((hh-paintedH)/2)
-      self.parts[1]={0,0,w,h,0,self.oy,ww,paintedH}
+      if fillDeck and self.singlePage then
+        -- Quantize the same boundary in both modes (including fractional DPI).
+        self.parts={{0,0,w,28,0,0,ww,headerH},
+          {0,28,w,h-28,0,headerH,ww,paintedH-headerH}}
+      else self.parts[1]={0,0,w,h,0,self.oy,ww,paintedH} end
       if self.rackH>0 then self.parts[2]={0,h,w,self.rackH,0,paintedH,ww,hh-paintedH} end
     else
       self:part(0,0,w,h,0,0)
@@ -384,10 +422,12 @@ function fit:show()
   if fit.dark then GFX.set(20/255,24/255,38/255,1,0) else GFX.set(217/255,226/255,246/255,1,0) end
   GFX.rect(0,0,self.ww,self.hh)
   for _,p in ipairs(self.parts) do
+    if not p.portrait then
     -- Integer magnification preserves the original pixel art exactly.
     local crisp=(p[7]%p[3]==0 and p[8]%p[4]==0)
     GFX.set(1,1,1,1,crisp and 6 or 2)
     GFX.blit(self.slot,1,0,table.unpack(p))
+    end
   end
   GFX.set(1,1,1,1,0)
 end
@@ -544,9 +584,66 @@ end
 -- Local variant. The original PNG stays intact. Scale only while rendering.
 local night={on=false,last=-1,art=loadimg(37,A.."/arrange/MidnightStage.png"),
   gold=C(230,200,150),goldHi=C(245,222,186),goldLo=C(173,139,102),
+  blue=false,blueFace=loadimg(40,A.."/ui/blue.png"),blueFull=loadimg(41,A.."/ui/blue_full.png"),
   face=loadimg(38,A.."/ui/midnight.png"),full=loadimg(39,A.."/ui/midnight_full.png"),
   frost=C(225,231,251),soft=C(176,187,220),berry=C(245,158,192),key=C(46,55,81),
-  edge=C(82,96,135),shade=C(24,28,47),bg=C(20,24,38)}
+  edge=C(82,96,135),shade=C(24,28,47),bg=C(20,24,38),
+  warm=C(255,233,197),inkD=C(53,39,51),tint=C(187,135,118),tail=C(126,130,168),
+  playback=C(49,77,75),arm=C(89,57,72),warning=C(237,171,182),
+  wave=C(129,165,191),played=C(188,144,174)}
+-- References captured by the clock, pad banks and LEDs stay valid across a switch.
+night.swatches={
+  {night.frost,C(231,231,241)},{night.soft,C(187,192,213)},
+  {night.berry,C(211,160,177)},{night.gold,C(232,204,157)},
+  {night.key,C(49,54,75)},{night.edge,C(80,87,112)},
+  {night.shade,C(24,26,41)},{night.bg,C(23,25,39)},
+  {YELLOW,night.gold},{YELLOW_L,night.goldHi},{YELLOW_D,night.goldLo},
+  {PINK,night.berry},{PINK_D,C(175,122,144)},{PINK_DD,C(143,94,117)},
+  {PINK_L,C(226,177,190)},{PINK_LL,C(243,207,215)},{CORAL,C(224,144,161)},
+  {MINT,C(162,199,185)},{TEAL,C(112,151,147)},
+  {DEEP,night.inkD},{ICE,C(201,206,226)},{MIST,C(210,213,231)},
+  {PERI,C(172,172,202)},{INDIGO,C(98,97,139)},{INDIGO_L,C(142,143,177)},
+  {LCDBG,C(41,44,66)},{LCDDIM,C(67,71,94)}}
+-- Mutable colours are also referenced by cached labels, key banks and meters.
+night.blueTones={}
+function night:bindBlue(ref,colour)
+  self.blueTones[#self.blueTones+1]={ref,colour}
+end
+do
+  for _,v in ipairs({
+    {night.bg,C(10,21,42)}, {night.shade,C(11,25,49)}, {night.key,C(31,57,93)},
+    {night.edge,C(69,103,146)}, {night.frost,C(228,241,255)}, {night.soft,C(174,200,232)},
+    {night.berry,C(231,150,178)}, {night.gold,C(240,206,150)}, {night.wave,C(101,183,240)},
+    {night.played,C(206,151,194)}, {night.playback,C(29,80,88)}, {night.arm,C(92,48,74)},
+    {night.tail,C(123,162,208)}, {night.warning,C(253,165,184)},
+    {PINK,C(231,150,178)}, {PINK_D,C(188,110,149)}, {PINK_L,C(248,178,198)},
+    {PINK_LL,C(255,210,220)}, {CORAL,C(247,134,156)}, {YELLOW,C(240,206,150)},
+    {MINT,C(139,222,205)}, {TEAL,C(86,172,174)}, {ICE,C(198,222,249)},
+    {MIST,C(207,227,255)}, {PERI,C(160,190,235)}, {INDIGO,C(65,99,153)},
+    {INDIGO_L,C(120,156,211)}, {LCDBG,C(18,40,72)}, {LCDDIM,C(42,68,103)}
+  }) do night:bindBlue(v[1],v[2]) end
+end
+function night:applyD(enabled)
+  for _,v in ipairs(self.blueTones) do
+    if v[3] then
+      v[1][1],v[1][2],v[1][3]=v[3][1],v[3][2],v[3][3]
+      v[3]=nil
+    end
+  end
+  for _,pair in ipairs(self.swatches) do
+    local src=pair[1]
+    if not pair[3] then pair[3]={src[1],src[2],src[3]} end
+    local dst=enabled and pair[2] or pair[3]
+    src[1],src[2],src[3]=dst[1],dst[2],dst[3]
+  end
+  if self.blue then
+    for _,v in ipairs(self.blueTones) do
+      local ref,to=v[1],v[2]
+      v[3]={ref[1],ref[2],ref[3]}
+      ref[1],ref[2],ref[3]=to[1],to[2],to[3]
+    end
+  end
+end
 function night:ink(day) return self.on and self.frost or day end
 -- Only this theme knows the key. Keep the lamp session-local and refresh
 -- on transitions (including a theme reload), never rewrite the user toolbar.
@@ -567,36 +664,49 @@ function night:read(now,visible)
   self.last=now
   if not reaper.GetLastColorThemeFile then return end
   local file=(reaper.GetLastColorThemeFile() or ""):lower()
-  self.marine=file:find("marinepocketstage.reapertheme",1,true)~=nil or
-              file:find("marinepocketstage_night.reapertheme",1,true)~=nil
+  local blue=file:find("marinepocketstage_blue.reapertheme",1,true)~=nil
+  local state=blue or file:find("marinepocketstage_night.reapertheme",1,true)~=nil
+  self.marine=state or file:find("marinepocketstage.reapertheme",1,true)~=nil
   if self.marine then self:deckKey(visible) end
-  local state=file:find("marinepocketstage_night.reapertheme",1,true)~=nil
-  if state~=self.on then
-    self.on=state
-    if state then
-      self.dayGold={YELLOW,YELLOW_L,YELLOW_D}
-      YELLOW,YELLOW_L,YELLOW_D=self.gold,self.goldHi,self.goldLo
-    else
-      YELLOW,YELLOW_L,YELLOW_D=table.unpack(self.dayGold)
+  if self.preferBlue==nil then
+    self.preferBlue=reaper.GetExtState and reaper.GetExtState("MarinePocketStage","preferBlue")=="1" or false
+  end
+  if state~=self.on or blue~=self.blue then
+    self.on,self.blue=state,blue
+    if state and self.preferBlue~=blue then
+      self.preferBlue=blue
+      if reaper.SetExtState then reaper.SetExtState("MarinePocketStage","preferBlue",blue and "1" or "0",true) end
     end
+    self:applyD(state)
     self.new=true
     self.index=1
   end
 end
-function night:toggle()
+function night:toggle(menu,x)
   if (reaper.GetPlayState()&4)~=0 then return end
-  local name=self.on and 'MarinePocketStage' or 'MarinePocketStage_Night'
-  local file=reaper.GetResourcePath()..'/ColorThemes/'..name..'.ReaperThemeZip'
+  local current=self.blue and 3 or self.on and 2 or self.marine and 1 or 0
+  local pick=self.on and 1 or self.preferBlue and 3 or 2
+  if menu then
+    if not GFX.showmenu then return end
+    local choices={"晴空日   /   DAY","午夜   /   MIDNIGHT","澄澈午夜蓝   /   MIDNIGHT BLUE"}
+    if current>0 then choices[current]="!"..choices[current] end
+    GFX.x,GFX.y=fit:point(x+4,20)
+    pick=GFX.showmenu(table.concat(choices,"|"))
+    if not pick or pick<1 or pick>3 or pick==current or (reaper.GetPlayState()&4)~=0 then return end
+  end
+  local root=reaper.GetResourcePath()..'/ColorThemes/MarinePocketStage'
+  local file=root..({"","_Night","_Blue"})[pick]..'.ReaperThemeZip'
+  if not menu and pick==3 and not reaper.file_exists(file) then file=root..'_Night.ReaperThemeZip' end
   if reaper.file_exists(file) then
     reaper.OpenColorThemeFile(file)
     self.last=-1
   else
-    reaper.MB("请将日版和夜版主题都放入 ColorThemes。","Marine // Pocket Stage",0)
+    reaper.MB("找不到所选主题，请检查 ColorThemes 目录。","Marine // Pocket Stage",0)
   end
 end
-function night:switch(x,mx,my,click)
+function night:switch(x,mx,my,click,right,blocked)
   local hot=mx>=x and mx<x+64 and my>=3 and my<24
-  local c=self.on and C(44,45,76) or C(86,62,116)
+  local c=self.blue and C(19,49,88) or self.on and C(44,45,76) or C(86,62,116)
   rect(x+2,5,60,17,hot and self.berry or self.soft,.8)
   rect(x,7,64,13,hot and self.berry or self.soft,.8)
   rect(x+2,6,60,15,c);rect(x+1,7,62,13,c)
@@ -608,10 +718,15 @@ function night:switch(x,mx,my,click)
     if not fit:letter("DAY",x+19,5,41,17,10,WHITE) then px("DAY",x+26,10,1,WHITE) end
   else
     circle_fill(x+12,13,4,YELLOW_L);circle_fill(x+14,11,3,c)
-    local left=fit.portrait and 17 or 19
-    if not fit:letter("NIGHT",x+left,5,fit.portrait and 46 or 41,17,10,WHITE) then px("NIGHT",x+22,10,1,WHITE) end
+    local label=self.preferBlue and "BLUE" or "NIGHT"
+    local narrow=fit.portraitRail
+    if not fit:letter(label,x+(narrow and 17 or 19),5,narrow and 46 or 41,17,10,WHITE) then px(label,x+(self.preferBlue and 25 or 22),10,1,WHITE) end
   end
-  if hot and click then self:toggle() end
+  if hot then
+    rect(x+57,12,5,1,WHITE);rect(x+58,13,3,1,WHITE);rect(x+59,14,1,1,WHITE)
+    if not blocked and (click or right) then self:toggle(right,x) end
+    return "RIGHT: THEME"
+  end
 end
 function night:portrait(x,y,w,h)
   if self.art<0 then return end
@@ -670,7 +785,7 @@ function canvas:init()
     if not self.api[name] then return end
   end
   -- Optional on older installs. The canvas still works without these exports.
-  for _,k in ipairs({"Midnight","Dim","Dusk","Glow","NightCaption","RestoreCaption"}) do self.api[k]=package.loadlib(path,k) end
+  for _,k in ipairs({"Midnight","Dim","Dusk","Glow","NightCaption","BlueCaption","RestoreCaption"}) do self.api[k]=package.loadlib(path,k) end
   self.api.Playback=package.loadlib(path,"Playback")
   self.api.PlaybackEnd=package.loadlib(path,"PlaybackEnd")
   self.api.PianoPlay=package.loadlib(path,"PianoPlay")
@@ -699,7 +814,8 @@ function canvas:update(now,force)
       self.api.RulerOff()
       self.api.Detach()
       if self.api.NightCaption and self.api.RestoreCaption then
-        if night.on then self.api.NightCaption() else self.api.RestoreCaption() end
+        if night.blue and self.api.BlueCaption then self.api.BlueCaption()
+        elseif night.on then self.api.NightCaption() else self.api.RestoreCaption() end
       end
     end
     force=true
@@ -815,7 +931,7 @@ function canvas:control(now,x,mx,my,click,rclick)
   end
   rect(x,6,82,15,DEEP,hot and 0.74 or 0.56)
   rect(x+1,6,80,1,WHITE,0.65)
-  local tag=self.attached and ((fit.portrait and "BG " or "BG 0")..self.art.." "..self.percent[self.level].."%") or "BG OFF"
+  local tag=self.attached and ((fit.portraitRail and "BG " or "BG 0")..self.art.." "..self.percent[self.level].."%") or "BG OFF"
   if not fit:letter(fit.thinBar and "BG" or tag,x+4,6,64,15,10,WHITE) then px(tag,x+7,10,1,WHITE) end
   rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
 end
@@ -927,9 +1043,9 @@ if onMac then
         self:syncMac(now,true)
       end
       local label=self.macError and (self.macImageMissing and "BG FILE?" or "BG WAIT") or
-                  (self.pct==0 and "BG OFF" or (night.on and "BG " or (fit.portrait and "BG " or "BG 0")..self.art.." ")..self.pct.."%")
+                  (self.pct==0 and "BG OFF" or (night.on and "BG " or (fit.portraitRail and "BG " or "BG 0")..self.art.." ")..self.pct.."%")
       rect(x,6,82,15,night.on and night.bg or DEEP,hot and .84 or .62)
-      if not (fit.portrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+7,10,1,WHITE) end
+      if not (fit.classicPortrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+7,10,1,WHITE) end
       rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
     end
   end
@@ -943,7 +1059,7 @@ if onMac then
       end
       rect(x,6,82,15,night.bg,.6)
       local label=glass.enabled and "GLOW ON" or "GLOW OFF"
-      if not (fit.portrait and fit:letter(label,x+3,5,76,17,10,night.frost)) then px(label,x+9,10,1,night.frost) end
+      if not (fit.classicPortrait and fit:letter(label,x+3,5,76,17,10,night.frost)) then px(label,x+9,10,1,night.frost) end
       return
     end
     if hot and rclick then advance_art(1)
@@ -960,8 +1076,8 @@ if onMac then
     end
     rect(x,6,82,15,DEEP,hot and .74 or .56)
     rect(x+1,6,80,1,WHITE,.65)
-    local label=fit.portrait and "ART "..scene_idx.."/4" or "ART 0"..scene_idx.." / 04"
-    if not (fit.portrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+6,10,1,WHITE) end
+    local label=fit.classicPortrait and "ART "..scene_idx.."/4" or "ART 0"..scene_idx.." / 04"
+    if not (fit.classicPortrait and fit:letter(label,x+4,5,64,17,10,WHITE)) then px(label,x+6,10,1,WHITE) end
     rect(x+70,12,5,1,PINK_LL);rect(x+71,13,3,1,PINK_LL);rect(x+72,14,1,1,PINK_LL)
   end
 end
@@ -1330,6 +1446,7 @@ glass.nightLip=C(21,26,45)
 glass.roseLip=C(196,88,132)
 -- Pink digits stay legible on the indigo LCD. The latched LED stays red.
 glass.alarmInk=C(255,180,202)
+night.swatches[#night.swatches+1]={glass.alarmInk,night.warning}
 
 function glass:header()
   -- Preserve the cloud line and wing in the middle of the baked ribbon.
@@ -1346,7 +1463,7 @@ end
 function glass:facet(x,y,w,h,base,amount)
   if not self.enabled or h<15 or w<18 or base==LCDBG then return end
   local dark=base[2]<.46
-  local a=(amount or .68)*(dark and .075 or .23)
+  local a=(amount or .68)*(night.on and .06 or dark and .075 or .23)
   if GFX.gradrect then
     GFX.gradrect(x+2,y+2,w-4,h-5,1,1,1,a,0,0,0,0,0,0,0,-a/(h-5))
   end
@@ -1360,16 +1477,19 @@ end
 local function draw_keycap(x, y, w, h, base, bd, hi, sh, pressed, hovered, gloss)
   if night.on then
     if base==CREAM_L or base==CREAM or base==WHITE or (base[1]>.77 and base[2]>.86 and base[3]>.8) then
-      base=hovered and C(65,70,106) or night.key
-      bd=hovered and PINK_D or night.edge
+      base=hovered and C(65,69,89) or night.key
+      bd=hovered and night.gold or night.edge
       hi=mix(base,night.frost,.12); sh=night.shade
-    else hi=mix(base,hi,.23) end
+    else
+      hi=mix(base,hi,.23)
+      if sh==CREAM_D then sh=night.shade end
+    end
   elseif base==CREAM_L or base==WHITE then
     base=hovered and WHITE or glass.dayKey
     if bd==BORDER_LAV then bd=glass.dayEdge end
     if sh==CREAM_D then sh=glass.dayLip end
   end
-  if base==PINK and not pressed then sh=glass.roseLip end
+  if not night.on and base==PINK and not pressed then sh=glass.roseLip end
   local r = h >= 26 and 4 or 2
   rect(x + r, y, w - 2*r, h, bd)
   rect(x, y + r, w, h - 2*r, bd)
@@ -1390,6 +1510,34 @@ local function draw_keycap(x, y, w, h, base, bd, hi, sh, pressed, hovered, gloss
     rect(x+r, y+1, w-2*r, 2, sh, 0.70)
     rect(x+1, y+r, 1, h-2*r, sh, 0.65)
   end
+end
+
+-- Action keys, selection and signal lamps use separate colours in Midnight.
+night.actions={night.gold,night.goldLo,night.goldHi,night.goldLo,night.inkD}
+night.normalKeys={night.key,night.edge,C(126,131,152),night.shade,night.frost}
+night.hoverKeys={C(64,68,91),night.gold,night.soft,night.shade,night.warm}
+night.dimKeys={C(40,43,62),C(63,69,87),C(69,75,93),night.shade,C(147,151,175)}
+night.roseKeys={night.berry,PINK_D,PINK_LL,PINK_D,night.inkD}
+night.selected={C(76,61,65),C(109,92,91),C(155,136,120),night.gold,night.warm}
+night:bindBlue(night.normalKeys[3],C(110,148,189))
+night:bindBlue(night.hoverKeys[1],C(42,83,130))
+night:bindBlue(night.dimKeys[1],C(21,40,69))
+night:bindBlue(night.dimKeys[2],C(43,69,101))
+night:bindBlue(night.dimKeys[3],C(51,81,118))
+night:bindBlue(night.dimKeys[5],C(138,166,199))
+night:bindBlue(night.selected[1],C(70,56,63))
+night:bindBlue(glass.nightLip,C(9,20,41))
+function night:keys(style,hot,off)
+  if off or style=="dim" then return self.dimKeys end
+  if style=="gold" or style=="mint" then return self.actions end
+  if style=="rose" then return self.roseKeys end
+  if style=="missing" then return self.dimKeys end
+  return hot and self.hoverKeys or self.normalKeys
+end
+function night:paintTab(x,y,w,h,pressed,hot)
+  local a=self.selected
+  draw_keycap(x,y,w,h,a[1],hot and self.gold or a[2],a[3],a[1],pressed,false,.32)
+  rect(x+2,y+h-2,w-4,2,self.gold)
 end
 
 local function draw_winbtn(b, hovered, pressed)
@@ -1436,8 +1584,10 @@ do
   end
   glass.dayBars=palette(C(90,176,247),C(78,215,247),C(135,183,255),C(255,152,193),
     C(255,102,158),C(74,76,124),C(98,65,107))
-  glass.nightBars=palette(C(72,171,239),C(87,232,245),C(134,189,255),C(255,159,206),
-    C(255,117,170),C(54,65,102),C(85,59,91))
+  glass.blueBars=palette(C(81,164,234),C(116,211,210),C(121,182,236),C(235,159,189),
+    C(249,127,153),C(34,62,97),C(81,55,85))
+  glass.nightBars=palette(C(121,155,183),C(159,200,191),C(151,175,194),C(217,166,180),
+    C(230,139,156),C(54,60,83),C(86,61,82))
 end
 
 local function draw_true_vu(bar_x, nseg, seg_w, seg_step, y, dbv, pk_db, clipped, ch_lbl, h)
@@ -1448,7 +1598,7 @@ local function draw_true_vu(bar_x, nseg, seg_w, seg_step, y, dbv, pk_db, clipped
   local norm = meter_db_norm(dbv)
   local pk_n = meter_db_norm(pk_db)
   local zero_n = meter_db_norm(0) -- exact 0 dB position (~0.889)
-  local bars = night.on and glass.nightBars or glass.dayBars
+  local bars = night.blue and glass.blueBars or night.on and glass.nightBars or glass.dayBars
   for i = 1, nseg do
     local p = (i - 0.5) / nseg
     local sx = bar_x + (i - 1) * seg_step
@@ -1498,37 +1648,55 @@ end
 
 -- A single latch in the stage ribbon. This is session UI, never a project
 -- setting, a window resize, or a request to hide the script itself.
+-- Midnight ribbon. Keep the stepped silhouette and the existing input mapping.
+night.fold={wing=C(226,220,229),shadow=C(156,150,172),label=C(240,221,187),
+  edge=C(133,133,157),base=C(41,45,66),warmShade=C(177,154,126),
+  over=C(64,57,68),lit=C(255,235,203),shine=C(255,243,223),
+  back={edge=C(120,140,168),arrow=C(166,191,222),label=C(208,224,242),
+    over=C(48,63,85),lit=C(195,220,247),shine=C(232,244,255)}}
 function fit:foldKey(cx,y,mx,my,click,down)
   if not self.singlePage then return end
   local hot=abs(mx-cx)<44 and my>=y and my<y+25 and not work.cargo
   local lit=self.focused
   local edge=lit and MINT or hot and WHITE or ICE
-  local base=night.on and LCDBG or INDIGO
+  local base=INDIGO
   local ink=lit and MINT or PINK_L
+  local wing,shadow,caption=ICE,PERI,hot and WHITE or ink
+  if night.on then
+    local k=night.fold
+    local tone=lit and k.back or k
+    local arrow=lit and k.back.arrow or night.gold
+    edge=hot and arrow or tone.edge
+    base=hot and tone.over or k.base
+    ink=hot and tone.lit or arrow
+    wing=hot and k.shine or k.wing
+    shadow=hot and (lit and k.back.edge or k.warmShade) or k.shadow
+    caption=hot and tone.shine or tone.label
+  end
   for i=0,3 do
-    local w=44-i*(self.portrait and 4 or 7)
+    local w=44-i*(self.portraitRail and 4 or 7)
     local ty=y+i*6
-    rect(cx-w,ty,2*w,6,edge,hot and 1 or .79)
-    rect(cx-w+1,ty,2*w-2,5,base,hot and .72 or .93)
-    if i<3 then rect(cx-w+8,ty+5,2*w-16,1,base,.95) end
+    rect(cx-w,ty,2*w,6,edge,(night.on or hot) and 1 or .79)
+    rect(cx-w+1,ty,2*w-2,5,base,night.on and 1 or hot and .72 or .93)
+    if i<3 then rect(cx-w+8,ty+5,2*w-16,1,base,night.on and 1 or .95) end
   end
   rect(cx-21,y+23,42,1,ink)
   local cy=y+3+(hot and down and 1 or 0)
   for d=-1,1,2 do
     for j=0,3 do
       local x=cx+d*(12+j*4)
-      rect(x-3,cy+4-j,6,5-j,ICE)
-      rect(x-3,cy+9-2*j,6,1,PERI)
+      rect(x-3,cy+4-j,6,5-j,wing)
+      rect(x-3,cy+9-2*j,6,1,shadow)
     end
     for i=0,4 do
       local dy=lit and 4-i or i
       rect(cx+d*i*2-1,cy-1+dy,3,3,ink)
-      if not self.portrait then rect(cx+d*i*2-1,cy+5+dy,3,2,ink,.84) end
+      if not self.portraitRail then rect(cx+d*i*2-1,cy+5+dy,3,2,ink,.84) end
     end
   end
-  local labelW,labelH=self.portrait and 60 or 50,self.portrait and 17 or 11
-  if not self.thinBar and not self:letter(lit and "BACK" or "TOOLS",cx-labelW//2,cy+14-labelH//2,labelW,labelH,9,hot and WHITE or ink) then
-    px_c(lit and "BACK" or "TOOLS",cx,cy+11,1,hot and WHITE or ink)
+  local labelW,labelH=self.portraitRail and 60 or 50,self.portraitRail and 17 or 11
+  if not self.thinBar and not self:letter(lit and "BACK" or "TOOLS",cx-labelW//2,cy+14-labelH//2,labelW,labelH,9,caption) then
+    px_c(lit and "BACK" or "TOOLS",cx,cy+11,1,caption)
   end
   if hot then
     work.hover=lit and "RESTORE DECK" or "FOCUS WORKSPACE"
@@ -1611,7 +1779,7 @@ local function draw_full(now, dt, key_ch)
   status = work:tempoTip(hot_bpm,st,mx,F_BPM) or work.beatHover or work:hint(status,false,now)
   status = work:truncate(status,340)
 
-  if night.on then blit(night.full,0,0,W,H,0,0,W,H);night:portrait(396,65,115,90)
+  if night.on then blit(night.blue and night.blueFull>=0 and night.blueFull or night.full,0,0,W,H,0,0,W,H);night:portrait(396,65,115,90)
   elseif IMG_BG ~= -1 then blit(IMG_BG, 0, 0, W, H, 0, 0, W, H)
   else rect(0, 0, W, H, BORDER_LAV); rect(1, 1, W - 2, H - 2, CREAM) end
 
@@ -1624,7 +1792,7 @@ local function draw_full(now, dt, key_ch)
   if not fit.singlePage or not (fit.mcp and canvas.wheelTheme) then
     px_sh("// POCKET STAGE", sub_x, 16, 1, WHITE, 1, 1, DEEP, 0.24)
     if not fit.singlePage or not (fit.mcp or canvas.wheelTheme) then
-      px("V5.2.0", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
+      px("V5.3.0", sub_x + px_w("// POCKET STAGE", 1) + 8, 16, 1, WHITE, 0.78)
     end
   end
   local TW = { { 236, 8, 0.0 }, { 254, 18, 1.7 }, { 272, 8, 3.1 }, { 552, 15, 4.3 }, { 120, 6, 2.4 } }
@@ -1640,7 +1808,7 @@ local function draw_full(now, dt, key_ch)
     status=fit:mcp(x,mx,my,clicked,now,right) or status
   end
   if canvas:wheelButton(fit.singlePage and 213 or 315,mx,my,clicked,right) then status="WHEEL / RIGHT: NATIVE" end
-  night:switch(392,mx,my,clicked)
+  status=night:switch(392,mx,my,clicked,right,drag_mode or work.cargo or work.mixCapture or work.sampleSplit or (rdown and down)) or status
   canvas:control(now, 479, mx, my, clicked, rdown and not was_rdown)
   was_rdown = rdown
 
@@ -1688,12 +1856,16 @@ local function draw_full(now, dt, key_ch)
     local base = active and (night.on and YELLOW or PINK) or (night.on and night.key or (hov and WHITE or CREAM_L))
     local edge=night.on and YELLOW_D or PINK_D
     if pressed then base = active and edge or CREAM_D end
-    draw_keycap(t.x, t.y, t.w, t.h, base, active and edge or (hov and PINK_D or BORDER_ROSE),
-                active and (night.on and YELLOW_L or PINK_LL) or WHITE, active and edge or CREAM_D, pressed,hov,.55)
+    if night.on and active then
+      night:paintTab(t.x,t.y,t.w,t.h,pressed,hov)
+    else
+      draw_keycap(t.x, t.y, t.w, t.h, base, night.on and (hov and night.gold or night.edge) or active and edge or (hov and PINK_D or BORDER_ROSE),
+                active and PINK_LL or WHITE, active and edge or CREAM_D, pressed,hov,.55)
+    end
     local tw, iw = px_w(t.label, 2), spr_w(t.icon, 2)
     local cx0 = t.x + floor((t.w - (iw + 6 + tw)) / 2) + (pressed and 1 or 0)
-    spr(t.icon, cx0, t.y + 9 + (pressed and 1 or 0), 2, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
-    px(t.label, cx0 + iw + 6, t.y + 7 + (pressed and 1 or 0), 2, active and DEEP or night:ink(PLUM))
+    spr(t.icon, cx0, t.y + 9 + (pressed and 1 or 0), 2, active and (night.on and PINK or RASPBERRY) or (t.id == "hero" and PERI or PINK_D))
+    px(t.label, cx0 + iw + 6, t.y + 7 + (pressed and 1 or 0), 2, active and (night.on and night.warm or DEEP) or night:ink(PLUM))
   end
   rect(73, 393, 8, 8, DEEP)
   rect(74, 394, 6, 6, MINT, 0.7)
@@ -1733,11 +1905,17 @@ local function draw_full(now, dt, key_ch)
     local base = CREAM_L
     local bd = BORDER_LAV
     if active then
-      if b.id == "play" then base, bd = night.on and C(43,83,87) or C(140,219,200), night.on and C(85,149,149) or C(85,174,161)
+      if b.id == "play" then base, bd = night.on and night.playback or C(140,219,200), night.on and C(94,132,126) or C(85,174,161)
       elseif b.id == "pause" then base, bd = MIST, INDIGO_L
       elseif b.id == "stop" then base, bd = PERI, INDIGO
       else base, bd = PINK, PINK_D end
     elseif hov then base, bd = WHITE, PINK_D end
+    if night.on then
+      if not active then
+        base,bd=hov and night.hoverKeys[1] or night.key,hov and night.gold or night.edge
+      elseif b.id=="rec" then base,bd=night.arm,PINK_D
+      elseif b.id=="pause" or b.id=="stop" then base,bd=C(69,71,99),C(117,117,145) end
+    end
     if pressed then base = mix(base, DEEP, 0.14) end
     draw_keycap(b.x, b.y, b.w, b.h, base, bd, active and mix(base, WHITE, 0.55) or WHITE,
                 active and mix(base, PLUM, 0.25) or CREAM_D, pressed,hov)
@@ -1745,8 +1923,9 @@ local function draw_full(now, dt, key_ch)
     local cx, cy = b.x + 27 + ox, b.y + 22 + oy
     local ink = b.id == "rec" and (active and WHITE or CORAL) or (b.id == "play" and not active and C(43,131,123) or DEEP)
     if night.on then
-      if b.id=="play" then ink=active and C(196,244,229) or MINT
-      elseif not active then ink=b.id=="rec" and PINK or ICE end
+      if b.id=="play" then ink=active and C(197,227,214) or MINT
+      elseif b.id=="rec" then ink=active and night.warning or PINK
+      else ink=active and night.frost or ICE end
     end
     if b.id == "home" then rect(cx - 8, cy - 7, 3, 14, ink); px("\6", cx - 4, cy - 7, 2, ink)
     elseif b.id == "play" then px("\6", cx - 5, cy - 7, 2, ink)
@@ -1811,8 +1990,8 @@ local DK_W, DK_H = 926, 260
 function fit:controls()
   local narrow=self.pocket and self.ww<470*self.ratio
   if self.lastWidth==self.bw and self.lastTabs==self.tabW and self.lastNarrow==narrow
-      and self.lastStrip==self.strip and self.lastPortrait==self.portrait then return end
-  self.lastPortrait=self.portrait
+      and self.lastStrip==self.strip and self.lastPortrait==self.classicPortrait then return end
+  self.lastPortrait=self.classicPortrait
   self.lastWidth,self.lastTabs,self.lastNarrow,self.lastStrip=self.bw,self.tabW,narrow,self.strip
   local a,b,e=self.middle,self.side,self.extra
   for i,k in ipairs(CBTNS) do
@@ -1832,7 +2011,7 @@ function fit:controls()
   SEEK_X,SEEK_W=C_SEEK.x+4,C_SEEK.w-8
   -- All three portrait rows share a 256-unit source strip. Use the edge
   -- insets for previous/next, and leave a gutter either side of PIN/LOCK.
-  if self.portrait then
+  if self.classicPortrait then
     C_TR_PREV.x,C_TR_NEXT.x=662,885
     C_TR_PREV.w,C_TR_NEXT.w=29,29
     C_TR_TITLE.x,C_TR_TITLE.w=694,188
@@ -2055,7 +2234,7 @@ local function draw_compact(now, dt, key_ch)
   local hot_vstage = inside(C_VSTAGE, mx, my)
   local over_seek  = inside(C_SEEK, mx, my) and (not work:hasMap() or my<151)
   local hot_seek   = over_seek and not st.recing and st.projlen>0
-  local pinWidth=fit.portrait and 52 or 39
+  local pinWidth=fit.classicPortrait and 52 or 39
   local pinX=C_TR_TITLE.x+C_TR_TITLE.w-pinWidth
   local hot_pin = mx>=pinX and mx<C_TR_TITLE.x+C_TR_TITLE.w and my>=175 and my<194
   local hot_prev   = inside(C_TR_PREV, mx, my)
@@ -2177,10 +2356,19 @@ local function draw_compact(now, dt, key_ch)
 
   tip = work:tempoTip(hot_bpm,st,mx,C_BPM) or work:hint(work:beatTip(st,work.beatHover or tip),hot_bpm,now)
   tip=work:mixHint() or tip
+  local portrait=fit.portrait
+  if portrait then
+    portrait.st,portrait.tr,portrait.tcol=st,tr,tcol
+    portrait.name,portrait.num=tname,tnum_s
+    portrait.volValue,portrait.panValue,portrait.dual=tr_vol,tr_pan,dual
+    portrait.arm,portrait.mute,portrait.solo,portrait.fx=tr_arm>=.5,tr_mute>=.5,tr_solo>0,tr_fx_n
+    portrait.loop,portrait.click,portrait.dirty,portrait.noUndo=loop_on,click_on,dirty,noUndo
+    portrait.down,portrait.mx=down,mx
+  end
   -- ---------------- backdrop + baked compact bg
   rect(0, 0, cw,fit.focused and 28 or ch, C(217, 226, 246))
   if night.on then
-    fit:backdrop(night.face)
+    fit:backdrop(night.blue and night.blueFace>=0 and night.blueFace or night.face)
     if not fit.focused then
       if not night.alt then night:portrait(410+center,33,150,130)
       else
@@ -2223,7 +2411,7 @@ local function draw_compact(now, dt, key_ch)
       local t2x = 28 + px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!", 2) + 9
       px_sh(fit.mcp and fit.rectW<690 and "POCKET STAGE" or "MARINE // POCKET STAGE", t2x, 11, 1, WHITE, 1, 1, DEEP, 0.24)
       if (not fit.mcp or fit.rectW>=722) and not fit.shortTitle then
-        px("V5.2.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
+        px("V5.3.0", t2x + px_w("MARINE // POCKET STAGE", 1) + 8, 11, 1, WHITE, 0.85)
       end
     end
   end
@@ -2245,14 +2433,14 @@ local function draw_compact(now, dt, key_ch)
     frame(856+extra, 6, 60, 15, ICE, .48, 1)
     if fit.thinBar then spr("heart5",881+extra,9,2,PINK_L)
     else spr("heart5",861+extra,11,1,PINK_L) end
-    local h=fit.portrait and 17 or 15
+    local h=fit.portraitRail and 17 or 15
     if not fit.thinBar and not fit:letter("DECK",869+extra,(27-h)//2,36,h,9,WHITE) then px("DECK", 870+extra, 10, 1, WHITE) end
     if dirty then rect(906+extra, 11, 5, 5, YELLOW) end
   end
 
   if fit.mcp then tip=fit:mcp(531+extra,mx,my,clicked,now,rclicked) or tip end
   if canvas:wheelButton(608+extra,mx,my,clicked,rclicked) then tip="WHEEL / RIGHT: NATIVE" end
-  night:switch(685+extra,mx,my,clicked)
+  tip=night:switch(685+extra,mx,my,clicked,rclicked,drag_mode or work.cargo or work.mixCapture or work.sampleSplit or (rdown and down)) or tip
   canvas:control(now,762+extra,mx,my,clicked,rclicked)
 
   if fit.focused then
@@ -2298,17 +2486,23 @@ local function draw_compact(now, dt, key_ch)
       local base = active and (night.on and YELLOW or PINK) or (night.on and night.key or (hov and WHITE or CREAM_L))
       local edge=night.on and YELLOW_D or PINK_D
       if pressed then base = active and edge or CREAM_D end
-      rect(t.x, t.y, t.w, t.h, active and edge or (hov and PINK_D or BORDER_ROSE))
-      rect(t.x + 1, t.y + 1, t.w - 2, t.h - 2, base)
-      if not fit:letter(t.label,t.x+1,t.y,t.w-2,t.h,9,active and DEEP or night:ink(PLUM)) then
+      if night.on and active then
+        night:paintTab(t.x,t.y,t.w,t.h,pressed,hov)
+      else
+        rect(t.x,t.y,t.w,t.h,night.on and (hov and night.gold or night.edge) or active and edge or (hov and PINK_D or BORDER_ROSE))
+        rect(t.x+1,t.y+1,t.w-2,t.h-2,night.on and night.key or base)
+      end
+      local tabInk=active and (night.on and night.warm or DEEP) or night:ink(PLUM)
+      if not fit:letter(t.label,t.x+1,t.y,t.w-2,t.h,9,tabInk) then
         local tw, iw = px_w(t.label, 1), spr_w(t.icon, 1)
         local cx0 = t.x + floor((t.w - (iw + 4 + tw)) / 2) + (pressed and 1 or 0)
-        spr(t.icon, cx0, t.y + 6 + (pressed and 1 or 0), 1, active and RASPBERRY or (t.id == "hero" and PERI or PINK_D))
-        px(t.label, cx0 + iw + 4, t.y + 5 + (pressed and 1 or 0), 1, active and DEEP or night:ink(PLUM))
+        spr(t.icon, cx0, t.y + 6 + (pressed and 1 or 0), 1, active and (night.on and PINK or RASPBERRY) or (t.id == "hero" and PERI or PINK_D))
+        px(t.label, cx0 + iw + 4, t.y + 5 + (pressed and 1 or 0), 1, tabInk)
       end
     end
   end
 
+  if portrait then portrait.hint=tip end
   glass:clock(224,34,184,44)
   -- ---------------- LCD (222,32,444,84) — TRUE TimeMap2 clock/BAR/TS/BPM!
   if work.point then work.point:momentBox(233,47,197,29) end
@@ -2347,7 +2541,7 @@ local function draw_compact(now, dt, key_ch)
     end
   else work:deckHint(tip,244,39,fit.legends and 185 or 156,YELLOW_L,now) end
   if not tip and not fit.nano then
-    if not fit:letter(fmt_srate(st.srate),246,fit.portrait and 31 or 34,175,fit.portrait and 21 or 14,9,ICE,0) then
+    if not fit:letter(fmt_srate(st.srate),246,fit.classicPortrait and 31 or 34,175,fit.classicPortrait and 21 or 14,9,ICE,0) then
       px("TIME",244,39,1,IVORY,0.95)
       px(fmt_srate(st.srate),279,39,1,ICE,.92)
     end
@@ -2404,7 +2598,15 @@ local function draw_compact(now, dt, key_ch)
     elseif hov then
       base, bd, hi, ink = C(82, 74, 130), WHITE, MIST, WHITE
     end
-    draw_keycap(p.x, p.y, p.w, p.h, base, bd, hi, sh, pressed,hov)
+    if night.on and on then
+      night:paintTab(p.x,p.y,p.w,p.h,pressed,hov)
+      ink=night.warm
+    else
+      if night.on and not save_dirty then
+        base,bd,hi,sh,ink=table.unpack(night:keys("normal",hov,disabled))
+      end
+      draw_keycap(p.x, p.y, p.w, p.h, base, bd, hi, sh, pressed,hov)
+    end
     fit:capLabel(p.label,p,pressed,ink,10)
   end
 
@@ -2418,11 +2620,17 @@ local function draw_compact(now, dt, key_ch)
     elseif b.id == "rec" then base, bd = PINK_LL, PINK_D
     elseif b.id == "pause" then base, bd = C(234,230,255), C(174,163,218) end
     if active then
-      if b.id == "play" then base, bd = night.on and C(43,83,87) or C(140,219,200), night.on and C(85,149,149) or C(85,174,161)
+      if b.id == "play" then base, bd = night.on and night.playback or C(140,219,200), night.on and C(94,132,126) or C(85,174,161)
       elseif b.id == "pause" then base, bd = MIST, INDIGO_L
       elseif b.id == "stop" then base, bd = PERI, INDIGO
       else base, bd = PINK, PINK_D end
     elseif hov then base, bd = WHITE, PINK_D end
+    if night.on then
+      if not active then
+        base,bd=hov and night.hoverKeys[1] or night.key,hov and night.gold or night.edge
+      elseif b.id=="rec" then base,bd=night.arm,PINK_D
+      elseif b.id=="pause" or b.id=="stop" then base,bd=C(69,71,99),C(117,117,145) end
+    end
     if pressed then base = mix(base, DEEP, 0.14) end
     draw_keycap(b.x, b.y, b.w, b.h, base, bd, active and mix(base, WHITE, 0.55) or WHITE,
                 active and mix(base, PLUM, 0.25) or CREAM_D, pressed,hov,.58)
@@ -2430,8 +2638,9 @@ local function draw_compact(now, dt, key_ch)
     local cx, cy = b.x + floor(b.w/2) + ox, b.y + floor(b.h/2) + oy
     local ink = b.id == "rec" and (active and WHITE or CORAL) or (b.id == "play" and not active and C(43,131,123) or DEEP)
     if night.on then
-      if b.id=="play" then ink=active and C(196,244,229) or MINT
-      elseif not active then ink=b.id=="rec" and PINK or ICE end
+      if b.id=="play" then ink=active and C(197,227,214) or MINT
+      elseif b.id=="rec" then ink=active and night.warning or PINK
+      else ink=active and night.frost or ICE end
     end
     if center>=160 then
       local label=b.id:upper()
@@ -2461,7 +2670,7 @@ local function draw_compact(now, dt, key_ch)
     else
       spr("crown", v.x+19+shift, 132+shift, 1, DEEP)
       px_c(tap_msg and "TAP!" or "V STAGE", v.x+59+shift, 133+shift, 1, DEEP)
-      px_c(work.preview and string.format("TAP %.2f",work.preview) or "TAP TEMPO", v.x+53+shift, 146+shift, 1, RASPBERRY, 0.95)
+      px_c(work.preview and string.format("TAP %.2f",work.preview) or "TAP TEMPO", v.x+53+shift, 146+shift, 1, night.on and DEEP or RASPBERRY, 0.95)
       spr("spark", v.x+92, 127, 1, DEEP, 0.54)
     end
   end
@@ -2503,7 +2712,7 @@ local function draw_compact(now, dt, key_ch)
   if not fit:letter(tname,C_TR_TITLE.x+15,174,pinX-C_TR_TITLE.x-21,20,11,night:ink(DEEP),0,true) then
     work:text(tname,699+center,180,149+side,night:ink(DEEP))
   end
-  work:key(pinX,175,fit.portrait and pinWidth or 38,fit.portrait and 19 or 18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
+  work:key(pinX,175,fit.classicPortrait and pinWidth or 38,fit.classicPortrait and 19 or 18,work.lock and "LOCK" or "PIN",work.lock and "gold" or "light",nil,not tr and not work.lock)
   do
     local x=C_TR_FX.x+C_TR_FX.w+4
     if work.mixDrag and not fit.strip then
@@ -2532,7 +2741,7 @@ local function draw_compact(now, dt, key_ch)
   mini_btn(C_TR_MUTE, "M",  tr_mute >= 0.5, INDIGO, C(72, 70, 126), WHITE, hot_mute)
   mini_btn(C_TR_SOLO, "S",  tr_solo > 0,    YELLOW, YELLOW_D, DEEP,  hot_solo)
   mini_btn(C_TR_FX, tr_fx_n==0 and "FX+" or tr_fx_n>99 and "99+" or "FX"..tr_fx_n,
-           tr_fx_n > 0, PERI, INDIGO_L, DEEP, hot_fx)
+           tr_fx_n > 0, night.blue and C(44,65,107) or night.on and C(69,63,91) or PERI, night.blue and C(78,108,154) or night.on and C(97,91,120) or INDIGO_L, night:ink(DEEP), hot_fx)
 
   if not work.mixDrag and not fit.strip then
     local vdb=work.mixDb(tr_vol)
@@ -2787,6 +2996,7 @@ local function loop()
         fit.drag=drag_mode and (fit.drag or fit.hover) or nil
         fit.dark=night.on
         fit:show()
+        if compact and fit.portrait then fit:drawPortrait() end
         if work.point then work.point:finish() end
         if compact and fit.legends then fit:printLegends() end
         if compact and (fit.pageKeysOnly or fit.rackH>=105 and fit.rackW>=926) then work:drawRackText() end
@@ -2816,6 +3026,8 @@ local function loop()
   if sweep and running and not canvas.hidden then sweep:finish(now) end
   if running then reaper.defer(loop) end
 end
+
+--@@PORTRAIT@@
 
 last_draw = reaper.time_precise()
 loop()

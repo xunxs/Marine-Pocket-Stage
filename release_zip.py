@@ -11,6 +11,7 @@ from release_versions import STAGE_VERSION
 BASE = "Profile/Scripts/MarineVSTAGE/"
 DAY = "Profile/ColorThemes/MarinePocketStage.ReaperThemeZip"
 NIGHT = DAY.replace(".ReaperThemeZip", "_Night.ReaperThemeZip")
+BLUE = DAY.replace(".ReaperThemeZip", "_Blue.ReaperThemeZip")
 STARTUP = "Profile/Scripts/__startup.lua"
 ART = BASE + "assets/"
 VERSION = f"MARINE_{STAGE_VERSION}_"
@@ -65,7 +66,8 @@ def mac_canvas():
 
 def mixer_files():
     # Use the exact tested skins, including all high-DPI layouts.
-    keys = (DAY, NIGHT, ART+"ui/midnight.png", ART+"ui/midnight_full.png")
+    keys = (DAY, NIGHT, BLUE, ART+"ui/midnight.png", ART+"ui/midnight_full.png",
+            ART+"ui/blue.png", ART+"ui/blue_full.png")
     return {k: (ROOT/"themes"/PurePosixPath(k).name).read_bytes() for k in keys}
 
 

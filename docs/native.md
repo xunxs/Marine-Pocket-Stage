@@ -1,4 +1,4 @@
-# MARINE 5.2.0 · 安装到正在使用的 REAPER 7
+# MARINE 5.3.0 · 安装到正在使用的 REAPER 7
 
 **只试主题和掌机**　把对应平台的主题包完整解压到新的可写目录。Windows 双击 `Start.cmd`，Mac 双击 `Start.command`。这会打开独立配置，不用运行 `Install.lua`。
 
@@ -13,8 +13,8 @@
 1. 完整解压 ZIP，让 Install.lua 和 Profile 文件夹保持相邻。不要把 ZIP 拖进 REAPER 或导入为配置预设。
 2. 打开你平时用的 REAPER，停止播放或录音。旧掌机正在运行时，先按住 Shift 点掌机画面内的 × 彻底退出。
 3. 选择“动作 → 显示动作列表 → 新建动作 → 加载 ReaScript”（Actions → Show action list → New action → Load ReaScript），选中解压后的 Install.lua。在动作列表中选中它，点击“运行”（Run）。
-4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并立即开启夜场与掌机。选“取消”不安装。
-5. 安装后保存工作并重启一次 REAPER，加载掌机快捷键扩展。看到 MARINE // POCKET STAGE 标签后，点 DAY / NIGHT 检查两套主题。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，点击原生走带栏右侧带向上箭头的翼心掌机图标。安装完成后可从动作列表移除 Install.lua。
+4. 选“是”启用随 MARINE 主题启动掌机，选“否”保留现有启动方式。这两项都会安装并打开掌机，沿用当前 MARINE 配色，首次安装默认午夜。选“取消”不安装。
+5. 安装后保存工作并重启一次 REAPER，加载掌机快捷键扩展。看到 MARINE // POCKET STAGE 标签后，右击掌机顶栏的 DAY / NIGHT / BLUE 选择晴空日、午夜或澄澈午夜蓝。左击在晴空日和上次使用的深色之间切换。如掌机只有一条细带，请向上拖动停靠区的分隔线。若误关掌机，点击原生走带栏右侧带向上箭头的翼心掌机图标。安装完成后可从动作列表移除 Install.lua。
 
 Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。Mac 快捷键、采样试听、拖放预览和壁纸共用 UserPlugins/reaper_marine_canvas.dylib。安装器不会覆盖 reaper-kb.ini。旧版扩展可能仍在运行，安装后请保存工作并完整重启一次 REAPER。
 
@@ -22,7 +22,7 @@ Windows 快捷键和采样试听由 UserPlugins/reaper_marine_deck.dll 提供。
 
 点「收起掌机」保留壁纸。若调音台和原生走带都隐藏了，先在「视图」里显示其中一个。也可用快捷键，Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。试听或拖放采样时，Esc 先停止试听或取消拖放。
 
-收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
+收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随当前配色。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
 
 快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
 

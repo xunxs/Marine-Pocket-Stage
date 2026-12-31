@@ -1,5 +1,5 @@
--- MARINE 5.2.0 • install from the extracted Native package.
-local r, title = reaper, "MARINE // POCKET STAGE 5.2.0"
+-- MARINE 5.3.0 • install from the extracted Native package.
+local r, title = reaper, "MARINE // POCKET STAGE 5.3.0"
 local platform = "@PLATFORM@"
 local files = {
 --@FILES@
@@ -63,12 +63,25 @@ end
 local function merge(old)
   local bom = old:sub(1,3) == "\239\187\191" and old:sub(1,3) or ""
   local body = old:sub(#bom + 1)
-  if body:gsub("\r\n", "\n"):match("^%s*(.-)%s*$") == stock:match("^%s*(.-)%s*$") then
-    return old
-  end
+  local normalized = body:gsub("\r\n", "\n"):match("^%s*(.-)%s*$")
+  local template = stock:match("^%s*(.-)%s*$")
+  if normalized == template then return old end
+  -- Older portable profiles contain exactly one unmarked stock launcher.
+  -- Upgrade only that exact script. A custom startup still uses the marked block.
+  local legacy = template:gsub(' and theme~="marinepocketstage_blue%.reaperthemezip"%s+and', ' and')
+  if normalized == legacy then return bom .. stock end
   local hook = beginTag .. "\n" .. stock:gsub("^%-%-[^\n]*\n", "") .. endTag
   local start = body:find(beginTag, 1, true)
   local last, finish = body:find(endTag, 1, true)
+  -- A local profile can already launch the deck for all three palettes.
+  -- Leave that hook (including its registration ID) alone.
+  if not start and not last
+      and normalized:find("-- MARINE Pocket Stage · local install.", 1, true) == 1
+      and normalized:find(panel, 1, true)
+      and normalized:find('theme~="marinepocketstage_blue.reaperthemezip"', 1, true)
+      and normalized:find("r.defer(open_pocket_stage)", 1, true) then
+    return old
+  end
   if start or last then
     if not (start and last and start < last) or body:find(beginTag, start+1, true)
         or body:find(endTag, last+1, true) then
@@ -107,7 +120,12 @@ local function install()
     end
     queue(path, data)
   end
-  local answer = r.MB("将安装日夜主题和掌机，启用夜间版。保留原有语言、设备和工具栏。\n"
+  local leaf = (r.GetLastColorThemeFile() or ""):lower():match("[^/\\]+$") or ""
+  local choice = "MarinePocketStage_Night"
+  for _,name in ipairs({"MarinePocketStage", "MarinePocketStage_Blue"}) do
+    if leaf == name:lower() .. ".reaperthemezip" then choice = name end
+  end
+  local answer = r.MB("将安装三套主题和掌机。沿用当前 MARINE 配色，首次安装默认午夜。保留原有语言、设备和工具栏。\n"
     .. root .. "\n含掌机快捷键和采样试听扩展。请在安装后保存工作并重启一次 REAPER。"
     .. "\n\n是否同时启用掌机自启动？\n是  ·  合并启动脚本，仅使用 MARINE 主题时启动\n"
     .. "否  ·  安装并打开掌机，不改自启动设置\n取消  ·  不安装\n\n同名旧文件会备份到 MARINE_Backups。", title, 3)
@@ -168,7 +186,7 @@ local function install()
       "\n请检查备份 " .. backup .. "\n" .. table.concat(failed, "\n") or "\n已回退文件更改。"), 0)
   end
 
-  local theme = root .. "ColorThemes/MarinePocketStage_Night.ReaperThemeZip"
+  local theme = root .. "ColorThemes/" .. choice .. ".ReaperThemeZip"
   r.OpenColorThemeFile(theme)
   if r.GetExtState(ns,"firstSessionKey")=="1" and r.ThemeLayout_GetParameter and
       r.ThemeLayout_GetParameter(0)=="marineDeckVisible" then
@@ -183,10 +201,10 @@ local function install()
   local function verify()
     if r.time_precise() - start < 0.8 then return r.defer(verify) end
     local key = mac and "⌘ + Shift + P" or "Ctrl + Shift + P"
-    local notes = {"已安装昼夜主题和掌机文件。点击走带栏右侧的翼心掌机图标即可展开或收起。", "保存工作并重启一次 REAPER 后，按 " .. key ..
+    local notes = {"已安装三套主题和掌机文件。点击走带栏右侧的翼心掌机图标即可展开或收起。", "保存工作并重启一次 REAPER 后，按 " .. key ..
         " 显示或隐藏掌机。原键位优先，可在动作列表搜索 MARINE: Show/hide。隐藏掌机仍保留壁纸。"}
-    if not (r.GetLastColorThemeFile() or ""):lower():match("marinepocketstage_night%.reaperthemezip$") then
-      notes[#notes+1] = "请在主题菜单选择 MarinePocketStage_Night。"
+    if (r.GetLastColorThemeFile() or ""):lower():match("[^/\\]+$") ~= choice:lower() .. ".reaperthemezip" then
+      notes[#notes+1] = "请在主题菜单选择 " .. choice .. "。"
     end
     if r.GetExtState(ns, "deckRunning") ~= "1" then
       notes[#notes+1] = "掌机尚未启动。请从动作列表运行 MARINE_VSTAGE_Panel.lua。"

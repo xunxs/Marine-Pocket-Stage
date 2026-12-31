@@ -1,6 +1,6 @@
 # MARINE // POCKET STAGE · macOS
 
-Mac 提供 `Theme_macOS`，包含日夜主题和掌机。请先安装 REAPER 7 Universal，完整解压后双击 `Start.command`。Full 和 MCP AddOn 仅适用于 Windows x64。
+Mac 提供 `Theme_macOS`，包含三套主题和掌机。请先安装 REAPER 7 Universal，完整解压后双击 `Start.command`。Full 和 MCP AddOn 仅适用于 Windows x64。
 
 **看图操作**　解压后双击同目录的 Guide.html，可离线查看各页面的入口、快捷键和用法。先看“从这里开始”，点目录可直接跳到采样对比、插件编组或路由。
 
@@ -8,7 +8,7 @@ Mac 提供 `Theme_macOS`，包含日夜主题和掌机。请先安装 REAPER 7 U
 
 Windows 按 **Ctrl + Shift + P**，Mac 按 **⌘ + Shift + P**。按一次收起掌机，再按一次唤回。关闭停靠标签、点掌机右上角的 × 或在掌机获得焦点时按 Esc，也会收起窗口。输入 BPM 时，Esc 先取消编辑。试听或拖放采样时，Esc 先停止试听或取消拖放。
 
-收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随日夜主题。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
+收起后，动画、示波器和掌机控件停止刷新，编排区壁纸仍跟随当前配色。想彻底退出时，先唤回掌机，按住 Shift 点击掌机画面内右上角的 ×。只想关壁纸时，在 **BG** 菜单关闭背景。
 
 快捷键随 REAPER 启动时加载。已有同键绑定时，打开主动作列表搜索 `MARINE: Show/hide Pocket Stage`，可自行改键。若找不到此动作，请确认已合并 UserPlugins 并重启。也可运行 `MARINE_VSTAGE_Panel.lua` 重新打开掌机。
 
@@ -20,11 +20,11 @@ REAPER 7 Universal 可从 https://www.reaper.fm/download.php 获取。包中不�
 
 掌机快捷键、试听、拖放预览和编排壁纸共用一个扩展。该扩展面向 macOS 11 及以上版本，包含 Apple 芯片和 Intel 64 位两种架构，使用临时签名，未经 Apple 公证。壁纸仍为实验功能。
 
-在 Apple 芯片和 Intel Mac 上，用 REAPER 7.86 独立配置检查启动、六页绘制、日夜切换、掌机收放和测试音电平。未测试实体声卡和中文输入法。
+在 Apple 芯片和 Intel Mac 上，用 REAPER 7.86 独立配置检查启动、六页绘制、三色切换、掌机收放和测试音电平。未测试实体声卡和中文输入法。
 
 ## 昼夜切换
 
-新独立版从 Midnight Stage 启动。点掌机上沿 DAY 切到日版，点 NIGHT 返回夜场。录音时暂时锁定换肤。原生菜单由 macOS 管理。
+新独立版从 Midnight Stage 启动。右击掌机顶栏的 DAY / NIGHT / BLUE 选择晴空日、午夜或澄澈午夜蓝。左击在晴空日和上次使用的深色之间切换。录音时暂时锁定换肤。原生菜单由 macOS 管理。
 
 ## 启动
 

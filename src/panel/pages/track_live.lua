@@ -207,7 +207,7 @@ local hints={"ALL TRACKS","LIVE L/R / 3 SECOND TAIL","FREEZE ROWS / METERS STAY 
 local filters={"SOURCE","BUS","WITH FX","ARMED","FAV","MUTED","SELECTED","FOLDERS"}
 -- Tiny transport-style symbols for signal modes, never over the legend.
 local function modeIcon(i,x,cy,lit,hold)
-  local c=lit and (hold and focus.amber() or accent()) or soft()
+  local c=lit and ((night.on or hold) and focus.amber() or accent()) or soft()
   if i==1 then
     for j=0,3 do rect(x+j%2*6,cy-5+j//2*6,4,4,c) end
   elseif i==2 then
@@ -486,7 +486,7 @@ local function draw(self,s,c)
     local listening=self.audition and self.audition.track==e
     if selected or hot or listening or picked then
       focus.rowTint(x+3,y,right-x,rh-1,selected,hot)
-      if picked then frame(x+3,y,right-x,rh-1,accent(),.85,1) end
+      if picked then frame(x+3,y,right-x,rh-1,night.on and night.gold or accent(),.85,1) end
     elseif i%2==0 then rect(x+3,y,right-x,rh-1,c.stripe) end
     if not valid then
       label(self,"Track removed",x+20,y,w-50,rh,16,soft())
@@ -530,7 +530,7 @@ local function draw(self,s,c)
       meter(e,meterX,slim and y+rh-6 or cy,meterN,meterStep,meterH,isHist and e.hL or nil,isHist and e.hR or nil)
       if isHist then
         local color=overload and accent() or soft()
-        label(self,e.hAge and string.format("%.1fs",e.hAge) or "-",right-260,byline,40,infoH,14,color,1,true)
+        label(self,e.hAge and string.format("%.1fs",e.hAge) or "-",right-260,byline,40,infoH,14,color,1,true,fit.sideTabs and "readout" or nil)
         if button(self,timeX,by,timeW,bh,e.hPos and fmt_time(e.hPos) or "--:--",
             "SEEK TO OBSERVED PEAK TIME / NOT TRUE PEAK / "..(e.role or "SOURCE"),
             overload and "rose" or "light")==1 and allowed then
@@ -541,7 +541,7 @@ local function draw(self,s,c)
         local peak=(s.mode=="HOT" or s.mode=="RECENT") and e.snap or s.mode=="CLIP" and e.clip or e.peak
         value=peak and peak>0.00001 and work.mixDb(peak) or "-inf"
         color=e.clip and accent() or soft()
-        label(self,value,right-215,byline,56,infoH,16,color,1,true)
+        label(self,value,right-215,byline,56,infoH,16,color,1,true,fit.sideTabs and "readout" or nil)
       end
       local reason=recording and "RECORDING" or e.mute and "TRACK MUTED" or self:routeWriteBlocked(e.tr)
       local listen=button(self,right-147,by,41,bh,"","HOLD TO SOLO / RELEASE TO END",

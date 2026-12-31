@@ -1,4 +1,4 @@
-# MARINE MCP 1.3.1-preview.1 · 操作与限制
+# MARINE MCP 1.3.1 · 操作与限制
 
 请配套使用同一构建的 DLL、Lua 和 Python 服务。无需给 MARINE 提供模型密钥。
 
@@ -308,7 +308,7 @@ READ 可检查预览，不能渲染或写入。上例获准后默认只比较，
 
 #### 掌机正在比较 A 和 B
 
-配套的 Windows 预览版支持按次选择来源。平常省略 `source` 即可。掌机正在播放未应用的 B 时，省略来源会得到 `DECK_COMPARE_ACTIVE`。向 `listen`、指定取音位置的 `scope.render` 或 `project.render` 加上以下一个字段即可，同遍分轨共用这次选择。
+Windows 版支持按次选择来源。平常省略 `source` 即可。掌机正在播放未应用的 B 时，省略来源会得到 `DECK_COMPARE_ACTIVE`。向 `listen`、指定取音位置的 `scope.render` 或 `project.render` 加上以下一个字段即可，同遍分轨共用这次选择。
 
 | 目标 | 字段 | 核对要点 |
 | --- | --- | --- |

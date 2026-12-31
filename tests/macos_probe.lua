@@ -19,7 +19,7 @@
                 assert(path:sub(1,#A+1)==A.."/" and w>0 and h>0,"image "..path)
                 n=n+1
               end
-              assert(n==39 and #IMG_LOOP==24 and #BACKDROPS==4 and #GALLERY==6,"art inventory")
+              assert(n==41 and #IMG_LOOP==24 and #BACKDROPS==4 and #GALLERY==6,"art inventory")
               f:write("gfx ",n," decoded images\n")
             end
             assert(not _G.__mv_err,"panel draw error")
@@ -32,9 +32,11 @@
             assert(compact and (dock&1)~=0 and fit.ww==ww and fit.hh==hh,"dock")
             local bw,bh=GFX.getimgdim(fit.slot)
             assert(bw==fit.bw and bh==fit.bh and #fit.parts>0,"deck surface")
-            local dark=step~=7
-            local theme=root.."/ColorThemes/MarinePocketStage"..(dark and "_Night" or "")..".ReaperThemeZip"
-            assert(night.marine and night.on==dark and fit.dark==dark and r.GetLastColorThemeFile()==theme,
+            local blue=step==9 or step==11
+            local dark=step~=7 and step~=10
+            local base=root.."/ColorThemes/MarinePocketStage"
+            local theme=base..(blue and "_Blue" or dark and "_Night" or "")..".ReaperThemeZip"
+            assert(night.marine and night.on==dark and night.blue==blue and fit.dark==dark and r.GetLastColorThemeFile()==theme,
               "theme "..tostring(r.GetLastColorThemeFile()))
             if step==0 then
               p.proj=proj
@@ -107,8 +109,20 @@
               checkPoint(60,280,"workspace")
               f:write("night restored, workspace focused\n")
               fit:setFocus(false)
-            elseif step==9 then
-              assert(not fit.focused,"unfold")
+              r.OpenColorThemeFile(base.."_Blue.ReaperThemeZip")
+              night.last=-1
+            elseif step==9 or step==10 then
+              assert(night.preferBlue and not fit.focused,"dark preference or unfold")
+              canvas:syncMac(now,true)
+              assert(not canvas.macError and canvas.pct>0,"blue and day canvas")
+              night:toggle()
+            elseif step==11 then
+              assert(night.preferBlue and night.blue,"remembered Blue")
+              f:write("blue theme, day, blue restored\n")
+              r.OpenColorThemeFile(base.."_Night.ReaperThemeZip")
+              night.last=-1
+            elseif step==12 then
+              assert(not night.preferBlue and not fit.focused,"midnight and unfold")
               checkPoint(580+fit.middle,55,"restored BPM")
               closeDeck(false)
               assert(canvas.hidden and r.GetExtState(ns,"deckHidden")=="1","hide")

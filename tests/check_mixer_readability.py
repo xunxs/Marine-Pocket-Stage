@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile
 
+from theme_art import accents, has_blue
+
 from PIL import Image
 
 from check_piano import contrast
@@ -126,18 +128,30 @@ def artwork(strip, mode):
     return min(ratios)
 
 
-def check(night, folder):
-    stem = "MarinePocketStage" + ("_Night" if night else "")
+def check(night, folder, *, blue=False):
+    stem = "MarinePocketStage" + ("_Blue" if blue else "_Night" if night else "")
     source = folder / (stem + ".ReaperThemeZip") if folder else generate(stem, night)
     with ZipFile(source) as z:
         assert len(z.namelist()) == len(set(z.namelist()))
+        accent = accents(z, stem)
         geometry(z.read(stem + "/rtconfig.txt").decode())
         ratios = []
         faces = {}
         for mode in MODES:
             name = "mcp_" + mode + ".png"
             with Image.open(BytesIO(z.read(stem + "/" + name))) as strip:
-                assert strip.tobytes() == mixer_keys.key(name, night).tobytes(), name
+                base = mixer_keys.key(name, night)
+                if accent:
+                    # The two dark skins recolor the same reference artwork.
+                    # Preserve all source geometry, opacity and glyph runs.
+                    assert base.size == strip.size
+                    assert base.getchannel("A").tobytes() == strip.getchannel("A").tobytes()
+                    palette = {}
+                    for x, y in zip(base.get_flattened_data(), strip.get_flattened_data()):
+                        if x[3]:
+                            assert palette.setdefault(x, y) == y, name
+                else:
+                    assert strip.tobytes() == base.tobytes(), name
                 ratios.append(artwork(strip, mode))
                 faces[mode] = [strip.getpixel((i*strip.width//3 + 4, 20)) for i in range(3)]
         for action in ("mute", "solo"):
@@ -147,5 +161,8 @@ def check(night, folder):
 
 
 if __name__ == "__main__":
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     for dark in (False, True):
-        check(dark, Path(sys.argv[1]) if len(sys.argv) > 1 else None)
+        check(dark, folder)
+    if has_blue(folder):
+        check(True, folder, blue=True)

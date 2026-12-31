@@ -170,7 +170,7 @@ function work:plate(st,b,hot,mx,now)
   local ed=self.edit
   local active=ed or a or self.preview
   local tint=ed and ed.bad and CORAL or active and MINT or night.on and YELLOW or night.goldHi
-  rect(x,y,w,h,C(34,28,62))
+  rect(x,y,w,h,night.on and night.bg or C(34,28,62))
   frame(x,y,w,h,(hot and not active) and WHITE or tint,.98,2)
   if ed then
     local tx=x+6
@@ -179,7 +179,7 @@ function work:plate(st,b,hot,mx,now)
     if not ed.select then
       rect(tx+(ed.pos>0 and px_w(ed.s:sub(1,ed.pos),d)+1 or 0),base-1,1,7*d+2,IVORY)
     end
-  elseif fit.portrait and self.preview then
+  elseif fit.classicPortrait and self.preview then
     -- Tap confirmation owns the whole plate. There is no fine/coarse
     -- split until it is applied or cancelled, so stamp one aligned value.
     fit:letter(fmt(self.preview),x+3,y,49,h,16,IVORY)
@@ -280,7 +280,7 @@ local function signatureBox(st)
   local x=fit.middle
   if not fit.legends then return 708+x,49 end
   if fit.nano then return 736+x,70 end
-  return (fit.portrait and 725 or 719)+x,(st.ts_num>=10 and st.ts_den>=10) and 62 or 50
+  return (fit.classicPortrait and 725 or 719)+x,(st.ts_num>=10 and st.ts_den>=10) and 62 or 50
 end
 local function returnPoint(self,st)
   if st.repeatOn and st.loopB>st.loopA then return "LOOP",st.loopA end
@@ -296,6 +296,11 @@ function work:beatInput(st,mx,my,click,right,wheel,shift,full)
   local w=full and 302 or 163+fit.side
   local h=42
   self.beatHover,self.beatIndex,self.wingHot,self.meterHot=nil,nil,nil,nil
+  if fit.portrait and not full and fit.parts[fit.hover]==fit.portrait.beats and my>=52 and my<70 then
+    local n=clamp(st.ts_num,1,32)
+    local step,origin=self:lightSpacing(n,false)
+    mx=origin+step*clamp(floor((mx-676)*n/163),0,n-1)
+  end
   if not full and mx>=839+fit.extra and mx<911+fit.extra and my>=40 and my<70 and not self.dragBpm then
     if st.recing then self.beatHover="LOCKED WHILE RECORDING";return end
     local kind,pos=returnPoint(self,st)
@@ -390,7 +395,7 @@ function work:drawBeat(st)
   local tag=st.ts_num.."/"..st.ts_den
   if fit.legends then
     local left,y,h=x,33,18
-    if fit.portrait then left,y,h=x-4,32,20 end
+    if fit.classicPortrait then left,y,h=x-4,32,20 end
     fit:letter("BEAT",left,y,bx-left-2,h,9,ICE,0)
     rect(bx,33,bw,18,self.meterHot and INDIGO or LCDDIM,.88)
     fit:letter(tag,bx+2,y,bw-14,h,10,IVORY)
@@ -426,7 +431,7 @@ function work:drawBeat(st)
       local ink=hot and MINT or accent and PINK_D or LAV
       circle_fill(lx,60,rad,ink,hot and .95 or .78)
       if rad>=3 then
-        circle_fill(lx,60,rad-1,night.on and C(29,34,59) or C(46,38,84))
+        circle_fill(lx,60,rad-1,night.blue and C(16,34,63) or night.on and C(29,34,59) or C(46,38,84))
         if hot then circle_fill(lx,60,1,ink,.95) end
       end
     end

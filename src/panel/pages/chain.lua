@@ -349,7 +349,7 @@ end
 local function slot(self,x,y,h,index,selected,selectable,hot)
   local over=selectable and hot and not self.cargo and self:hit(x,y,60,h,
     selected and "CLEAR RANGE / DRAG TO RESELECT" or "CLICK FIRST AND LAST FX / DRAG TO SELECT")
-  local ink=selected and focus.accent() or over and focus.primary() or focus.soft()
+  local ink=selected and (night.on and night.gold or focus.accent()) or over and focus.primary() or focus.soft()
   if selectable then
     local cy=y+h//2
     if over then rect(x,y+4,60,h-8,ink,.12) end

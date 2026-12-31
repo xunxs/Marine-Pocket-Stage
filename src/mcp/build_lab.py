@@ -155,7 +155,7 @@ def make_profile(dll, exe, scan_cache=None, qa=False, tracks=7, audio=False):
         # Only seed new interactive labs, never a user's current REAPER profile.
         themes = profile / "ColorThemes"
         themes.mkdir()
-        for suffix in ("", "_Night"):
+        for suffix in ("", "_Night", "_Blue"):
             name = f"MarinePocketStage{suffix}.ReaperThemeZip"
             shutil.copyfile(ROOT / "themes" / name, themes / name)
         pos += "lastthemefn5=ColorThemes\\MarinePocketStage_Night.ReaperThemeZip\n"

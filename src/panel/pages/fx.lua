@@ -3,6 +3,7 @@
 -- status lamp (toggle bypass). Existing right-click bypass and Shift-click
 -- favorites are preserved. GUIDs identify the targeted instance on every hit.
 local function tone(style,hot)
+  if night.on and style~="missing" then return night:keys(style,hot) end
   local a=colors[style or "normal"]
   if night.on and a==colors.light then a={night.key,night.edge,night.edge,night.shade,night.frost}
   elseif night.on and a==colors.gold then a={YELLOW,YELLOW_D,YELLOW_L,YELLOW_D,DEEP}

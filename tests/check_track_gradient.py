@@ -10,9 +10,11 @@ from check_piano import ROOT, contrast
 from src.theme import midnight_theme as night
 
 
-def check(dark):
-    folder = "MarinePocketStage" + ("_Night" if dark else "")
+def check(dark, *, blue=False):
+    folder = "MarinePocketStage_Blue" if blue else "MarinePocketStage" + ("_Night" if dark else "")
     palette = night.colors() if dark else night.light_colors()
+    if blue:
+        palette = dict(col_main_bg=(10, 21, 42), col_seltrack2=(48, 81, 124), col_seltrack=(71, 104, 145))
     with ZipFile(ROOT / "themes" / (folder + ".ReaperThemeZip")) as pack:
         raw = pack.read(folder + ".ReaperTheme")
         config = ConfigParser()
@@ -27,9 +29,9 @@ def check(dark):
             assert v == night.theme_color(key, palette[key]), (folder, key, v)
             assert (v < 0) == (key != "col_seltrack")
             assert (v & 0xffffff) == int.from_bytes(bytes(palette[key]), "little")
-        if dark:
+        if dark and not blue:
             assert f"col_seltrack2={colors['col_seltrack2']}".encode() in night.theme().splitlines()
-        else:
+        elif not dark:
             assert night.day_backgrounds(raw) == raw
             # Re-enable the two existing RGBs exactly once for legacy inputs.
             legacy = re.sub(rb"(?m)^(col_main_bg|col_seltrack2)=(-\d+)",
@@ -55,3 +57,4 @@ def check(dark):
 if __name__ == "__main__":
     check(False)
     check(True)
+    check(True, blue=True)

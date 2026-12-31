@@ -12,12 +12,13 @@ STARTUP = "Scripts/__startup.lua"
 PANEL = "Scripts/MarineVSTAGE/MARINE_VSTAGE_Panel.lua"
 
 
-def install(folder, profile, osname, answer=6, register=42, play=0):
+def install(folder, profile, osname, answer=6, register=42, play=0, theme=""):
     lua = LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     g.mkdir = lambda path, _: Path(path).mkdir(parents=True, exist_ok=True)
     g.exists = lambda path: Path(path).is_file()
     g.profile = profile.as_posix()
+    g.theme = theme
     g.osname, g.answer, g.register, g.play = osname, answer, register, play
     lua.execute("""
         started=false; init=false; first=''; messages={}; pending={}; tick=0
@@ -47,6 +48,7 @@ def install(folder, profile, osname, answer=6, register=42, play=0):
     lua.execute("dofile(...); for _, cb in ipairs(pending) do cb() end", (folder/"Install.lua").as_posix())
     if g.started:
         assert g.refreshed and g.first == "1"
+        assert g.theme == (profile / (theme or NIGHT)).as_posix(), g.theme
     return g.started, lua.eval("table.concat(messages,'\\n')")
 
 
@@ -64,7 +66,8 @@ def test(pack, osname):
         source = folder / pack.stem
         files = snapshot(source/"Profile")
         assert files.pop("reaper-extstate.ini")
-        assert files.pop(STARTUP)
+        stock = files.pop(STARTUP)
+        assert stock.count(b"marinepocketstage_blue.reaperthemezip") == 1
         manifest = json.loads((pack.parent / "BUILD.json").read_bytes())
         stamp = json.loads(files["Scripts/MarineVSTAGE/MARINE_BUILD.json"])
         platform = "Win64" if osname == "Win64" else "macOS"
@@ -72,7 +75,9 @@ def test(pack, osname):
         assert stamp == dict(component="Pocket Stage", version=version, platform=platform,
                              source=manifest["source"], revision=manifest["revision"])
         assert f'_{stamp["revision"]}_' in pack.stem
-        assert files[NIGHT] == (ROOT/"themes"/Path(NIGHT).name).read_bytes()
+        palettes = [NIGHT.replace("_Night", suffix) for suffix in ("", "_Night", "_Blue")]
+        for name in palettes:
+            assert files[name] == (ROOT/"themes"/Path(name).name).read_bytes()
         assert PANEL in files and len([k for k in files if "/marine_loop/" in k]) == 24
         assert not any(k.startswith("LangPack/") or k.endswith((".ini", ".exe", "__startup.lua")) for k in files)
         assert any(k.endswith("MarineCanvas.dll") for k in files) == (osname == "Win64")
@@ -117,6 +122,15 @@ def test(pack, osname):
         for k in modules:
             assert any((d/k).read_bytes()==before[k] for d in backups.iterdir())
         assert install(source,p,osname)[0] and (p/STARTUP).read_bytes()==merged
+        # An unmarked, stock pre-5.3 startup must be replaced, not run twice.
+        legacy = stock.replace(b' and theme~="marinepocketstage_blue.reaperthemezip"\n        and', b' and')
+        assert legacy != stock
+        upgraded = folder/"upgrade"
+        (upgraded/"Scripts").mkdir(parents=True)
+        (upgraded/STARTUP).write_bytes(b"\xef\xbb\xbf" + legacy.replace(b"\n", b"\r\n"))
+        for active in palettes:
+            assert install(source, upgraded, osname, theme=active)[0]
+            assert (upgraded/STARTUP).read_bytes() == b"\xef\xbb\xbf" + stock
         clean=folder/"manual"
         assert install(source,clean,osname,answer=7)[0] and snapshot(clean)==files
         print("PASS",osname, len(files), "installed files, consent, preflight, backup, rollback and reinstall")

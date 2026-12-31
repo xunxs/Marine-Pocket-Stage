@@ -2,16 +2,20 @@
 
 [简体中文](../README.md) · [Packages](#choose-a-package) · [Try the panel](#try-the-panel) · [Connect AI](#connect-ai) · [MIT](../LICENSE) · [Asset notices](../NOTICE.md)
 
-**Day and night themes for REAPER 7, with a dockable pixel-art panel.** Use the themes and panel on [Windows x64 or macOS](../README.md#选择安装包) without Python or AI. MCP is optional on Windows.
+**Three themes for REAPER 7, with a dockable pixel-art panel.** Use the themes and panel on [Windows x64 or macOS](../README.md#选择安装包) without Python or AI. MCP is optional on Windows.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/pocket/night.png">
   <img src="images/pocket/day.png" alt="Pocket Stage with a character display on the left, transport and meters in the middle, and section progress and track controls on the right." width="1150">
 </picture>
 
-[Day · HOT DEBUT !!!](images/pocket/day.png) · [Night · MIDNIGHT](images/pocket/night.png)
+[Day · HOT DEBUT !!!](images/pocket/day.png) · [Night · MIDNIGHT](images/pocket/night.png) · [Midnight Blue with Quiet](images/pocket/blue.png)
 
-**Pocket Stage 5.2.0** · **IN MIX → TRANS** now aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. With [MARINE MCP 1.3.0](mcp.en.md#work-on-a-sound-together), point out a moment or show the change you made by hand. You decide which feedback to share.
+**Pocket Stage 5.3.0** · Choose Midnight Blue from the theme menu. In the portrait **SAMPLES** view, click **A− / A+** beside search for four text sizes. Right-click either key to reset.
+
+**MCP 1.3.1** · A full preview lists the planned notes for new and replacement MIDI clips. Reread the area references when the selection changes.
+
+**IN MIX → TRANS** aligns sample onsets at the source sample rate. Hold Shift and scroll over TRANS to nudge the result by 1 ms per step. On Windows, [read the current selection](mcp.en.md#read-the-current-selection-cursors-and-fx) and check several MIDI clips together. With [MARINE MCP 1.3.1](mcp.en.md#work-on-a-sound-together), point out a moment or show the change you made by hand. You decide which feedback to share.
 
 **“Add drums here. Leave the gaps.”** Draw across empty tracks in REAPER. On Windows, Alt-right-drag makes a Razor Edit area and Shift-Alt-right-drag adds another. Or use [TRACKS → RAZOR](mcp.en.md#work-inside-an-area) to borrow the timing of a few piano items. With Windows MCP, ask to hear the drums with the piano and leave the piano untouched.
 
@@ -19,18 +23,18 @@
 
 **Hear B and keep A.** While comparing a sample in IN MIX on Windows, [choose the source](mcp.en.md) for an MCP audition or export. Confirm B in REAPER to hear its current alignment and MATCH trim. The original take stays in place.
 
-Track names align left in both themes. Mixer titles use centered semibold text. The mixer and portrait panel have larger controls. Choose **Quiet - 静海** for the mixer alone to keep the hearts on the track panel.
+Track names align left in all three themes. Mixer titles use centered semibold text. The mixer and portrait panel have larger controls. Choose **Quiet - 静海** for the mixer alone to keep the hearts on the track panel.
 
 ## Choose a package
 
-Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [5.2.0 release page](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.2.0) and choose a ZIP by its filename ending under **Assets**. Use REAPER 7 Universal on Mac.
+Install [REAPER 7](https://www.reaper.fm/download.php) first. Open the [5.3.0 release page](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.3.0) and choose a ZIP by its filename ending under **Assets**. Use REAPER 7 Universal on Mac.
 
 | Package | What you get |
 | --- | --- |
-| **`Full_Win64`** | Both themes, the panel and optional MCP on Windows x64. No separate AddOn needed. |
-| `Theme_Win64` | Both themes and the panel for Windows x64. |
+| **`Full_Win64`** | All three themes, the panel and optional MCP on Windows x64. No separate AddOn needed. |
+| `Theme_Win64` | All three themes and the panel for Windows x64. |
 | `AddOn_Win64` | MCP for an existing Windows x64 profile. [Install in the target profile](mcp.en.md#addon) before running setup. |
-| `Theme_macOS` | Both themes and the panel for macOS 11 or later. [Mac setup in Chinese](macos.md). |
+| `Theme_macOS` | All three themes and the panel for macOS 11 or later. [Mac setup in Chinese](macos.md). |
 
 Upgrading? Back up your profile and client settings. Keep the panel, native modules and optional MCP service on the same build. The four ZIPs in this [release](https://github.com/xunxs/Marine-Pocket-Stage/releases) share a build ID starting with `R`. Check it against `BUILD.json` and verify the downloads against `SHA256SUMS.txt`. The [root README](../README.md) lists the panel and MCP versions.
 
@@ -44,7 +48,7 @@ The Mac package includes an experimental wallpaper feature. Its extension is not
 
 1. Create two tracks in the blank project. Click a name in **TRACKS** to select that track in REAPER.
 2. Click the wings in the top bar to give the current tool the whole window. Click again to bring the transport back. Use the small window icon next to the wings for a vertical layout.
-3. Switch between **DAY** and **NIGHT**. The button names the theme you will switch to. In REAPER’s main window, press **Ctrl+Shift+P** on Windows or **⌘+Shift+P** on Mac to hide or restore the panel.
+3. Right-click **DAY / NIGHT / BLUE** to choose a palette. Click to switch between day and your last dark theme. In REAPER’s main window, press **Ctrl+Shift+P** on Windows or **⌘+Shift+P** on Mac to hide or restore the panel.
 
 <p align="center">
   <a href="images/pocket/tracks.png"><picture><source media="(min-width: 920px)" srcset="images/pocket/tracks.png" width="208"><img src="images/pocket/tracks.png" width="156" alt="TRACKS · Track list with Kick selected"></picture></a>

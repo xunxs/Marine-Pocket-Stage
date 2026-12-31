@@ -580,13 +580,13 @@ function work:globalEntryButton(mx,my,clicked,down)
   local open=s and s.open
   local t2x=28+px_w(night.on and "MIDNIGHT" or "HOT DEBUT !!!",2)+9
   local endX=t2x+px_w("MARINE // POCKET STAGE",1)
-  if not fit.shortTitle then endX=endX+8+px_w("V5.2.0",1) end
+  if not fit.shortTitle then endX=endX+8+px_w("V5.3.0",1) end
   local bx,by,bw,bh=endX+14,4,80,19
   if self.singlePage then
     bw=min(bw,fit.bw//2-105-endX-8)
     bx=min(bx,fit.bw//2-105-bw)
     if fit.pocket then
-      bw=fit.focused and fit.thinBar and 88 or fit.portrait and 114 or 103
+      bw=fit.focused and fit.thinBar and 88 or fit.classicPortrait and 114 or 103
       bx=fit.bw//2-108-bw
     end
   end
@@ -929,8 +929,8 @@ local function draw(self,s,c)
   local ink=dark and night.frost or DEEP
   local dim=dark and night.soft or PLUM
   local line=dark and night.edge or BORDER_LAV
-  local paper=dark and C(30,36,57) or CREAM_L
-  local stripe=dark and C(35,39,62) or C(245,239,247)
+  local paper=night.blue and C(16,34,62) or dark and C(31,34,52) or CREAM_L
+  local stripe=night.blue and C(20,41,72) or dark and C(37,40,60) or C(245,239,247)
   local accent=dark and PINK or RASPBERRY
   local accent2=dark and MINT or INDIGO
   local gold=dark and YELLOW or C(185,109,28)
@@ -1192,7 +1192,7 @@ local function draw(self,s,c)
       local ry=listY+(ln-1)*rowH
       if line.header then
         local gcol=line.key=="TRACKS" and accent or line.key=="FX" and gold or modern and focus.signal() or accent2
-        rect(listX,ry,rowW,rowH-1,dark and C(44,45,74) or CREAM,modern and .64 or 1)
+        rect(listX,ry,rowW,rowH-1,night.blue and C(26,53,91) or dark and C(44,45,74) or CREAM,modern and .64 or 1)
         if not modern then rect(listX,ry,3,rowH-1,gcol) end
         local cxp=listX+10
         local title
@@ -1295,7 +1295,7 @@ local function draw(self,s,c)
           local fmtW=44
           local fxr=listX+8
           local badgeH=min(16,rowH-1)
-          rect(fxr,ry+(rowH-badgeH)//2,fmtW,badgeH,dark and C(47,46,61) or CREAM)
+          rect(fxr,ry+(rowH-badgeH)//2,fmtW,badgeH,night.blue and C(31,52,80) or dark and C(47,46,61) or CREAM)
           if narrow then
             focus.label(self,row.format or "FX",fxr,ry,fmtW,rowH,13,row.inst and gold or dim,.5,true,"lcd")
           else px_c(row.format or "FX",fxr+fmtW//2,ty(ry),1,row.inst and gold or dim) end
@@ -1350,7 +1350,7 @@ local function draw(self,s,c)
             if modern then
               focus.label(self,row.category or "OTHER",srow,ry,catW,rowH,13,dim,.5,true,"lcd")
             else
-              rect(srow,ry+floor((rowH-16)/2),catW,16,dark and C(47,46,61) or CREAM)
+              rect(srow,ry+floor((rowH-16)/2),catW,16,night.blue and C(31,52,80) or dark and C(47,46,61) or CREAM)
               text(self,row.category or "OTHER",srow,ry,catW,rowH,dim,1)
             end
           end

@@ -89,7 +89,7 @@ function work:paint(st,tr,master,muted)
   for j=1,n do
     local bx,bw=cell(x,w+3,j,n)
     local by,bh=172,18
-    if fit.portrait then
+    if fit.classicPortrait then
       by,bh=168,22
       local edges=fit.lcdTabs
       if n==6 then bx,bw=edges[j],edges[j+1]-edges[j]-3 end
@@ -101,9 +101,10 @@ function work:paint(st,tr,master,muted)
     end
     local active=self.page==p.id
     local title=more and not active and "MORE" or p.title
+    if fit.portrait then fit.portrait.caps[j]={s=title,id=p.id} end
     local k=self:key(bx,by,bw,bh,title,active and "rose" or "tab",more and "MORE PAGES" or p.hint)
     if p.id=="VU" and (clipL or clipR) then
-      if fit.portrait then rect(bx+3,by+1,bw-6,2,CORAL)
+      if fit.classicPortrait then rect(bx+3,by+1,bw-6,2,CORAL)
       else rect(bx+bw-8,175,4,4,CORAL) end
     end
     if k==1 then

@@ -164,6 +164,19 @@ if __name__ == "__main__":
         script = Path(tmp) / build_panel.SCRIPT
         entry = "last_draw = reaper.time_precise()\nloop()"
         code = build_panel.assemble()
+        # Compact value labels may be stamped as pixel runs instead of
+        # drawstr. Count them only after a complete, in-bounds draw.
+        box = "  local top=floor(y-want/2+.5)\n  local box=GFX.rect"
+        end = "  return true\nend\nlocal function legend("
+        assert code.count(box) == code.count(end) == 1
+        code = code.replace(box, """  local top=floor(y-want/2+.5)
+  local x1,x2,y1,y2=1e6,-1,1e6,-1
+  local function box(u,v,a,b)
+    x1,x2,y1,y2=min(x1,u),max(x2,u+a),min(y1,v),max(y2,v+b)
+    GFX.rect(u,v,a,b)
+  end""").replace(end, """  if _G.H.printed and GFX.dest==-1 and x1>=x-.51 and x2<=x+width+.51
+    and y2-y1>=9 and x2-x1>=span+space-3 then _G.H.printed[s]=true end
+""" + end)
         assert entry in code
         script.write_text(code.replace(entry, "_G.H.work,_G.H.fit=work,fit\n" + entry), encoding="utf8")
         for size in SIZES:

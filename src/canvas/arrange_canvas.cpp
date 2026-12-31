@@ -226,12 +226,26 @@ bool loadSource(int index){
     original.clear(); original=tmp; scaled.clear(); choice=index;
     return true;
 }
-// The only match set is the Marine theme's exposed lane colours. Includes
-// selected lanes and time selection fills. Notes, peaks, ticks and grid stay native.
+// Only exposed Marine lane fills. Notes, peaks, ticks and grid stay native.
+bool bluePalette=false;
 inline bool lane(uint32_t c){
+    if(bluePalette){
+        switch(c&0xffffff){
+        // Odd, even and selected. Measured with #091327 on Win64 7.86.
+        case 0x0f1f36: case 0x152542: case 0x213d60: case 0x244366:
+        case 0x0b172c: case 0x0d1930: case 0x11213b: case 0x12233d: return true;
+        default:return false;
+        }
+    }
     switch(c&0xffffff){
     case 0x161a29: case 0x1b2032: case 0x222d43: case 0x27324a:
     case 0xefe9f2: case 0xe7dfee: case 0xe8e1f4: case 0xe1d9f0:
+    // REAPER paints mute_overlay_col over muted and non-solo lanes before
+    // we see them. Match the resulting fills (odd, even, selected) exactly,
+    // and blend over them, not over the unmuted colours.
+    case 0x2d2f42: case 0x2e3145: case 0x31364b: case 0x32374d:
+    case 0xb9abc7: case 0xb6a7c5: case 0xb6a8c7: case 0xb4a5c6:
+    // Time selection fills.
     case 0xe6dae9: case 0xdfd1e5: case 0xdacce7: case 0xe0d4eb:
     case 0xdfd2eb: case 0xdfd3eb: case 0xe0d3eb: case 0xe0d3ea: case 0xe0d4ea: return true;
     default: return false;
@@ -405,13 +419,20 @@ void apply(){
     if(FAILED(DwmGetWindowAttribute(main,background,&savedBg,sizeof(savedBg))))savedBg=0xffffffffu;
     if(FAILED(DwmGetWindowAttribute(main,text,&savedText,sizeof(savedText))))savedText=0xffffffffu;
     target=main;
-    COLORREF bg=RGB(20,24,38),fg=RGB(234,230,245);
+    COLORREF bg=bluePalette?RGB(10,21,42):RGB(20,24,38);
+    COLORREF fg=bluePalette?RGB(228,241,255):RGB(234,230,245);
     if(FAILED(DwmSetWindowAttribute(main,background,&bg,sizeof(bg))) ||
        FAILED(DwmSetWindowAttribute(main,text,&fg,sizeof(fg))))restore();
 }
 }
-ENTRY(NightCaption){(void)L;stagecaption::apply();return 0;}
-ENTRY(RestoreCaption){(void)L;stagecaption::restore();return 0;}
+static void selectNight(bool blue){
+    if(bluePalette!=blue)stagecaption::restore();
+    bluePalette=blue;
+    stagecaption::apply();
+}
+ENTRY(NightCaption){(void)L;selectNight(false);return 0;}
+ENTRY(BlueCaption){(void)L;selectNight(true);return 0;}
+ENTRY(RestoreCaption){(void)L;bluePalette=false;stagecaption::restore();return 0;}
 
 ENTRY(Midnight){return attach(L,4);}
 ENTRY(Dim){return strength(L,15);}

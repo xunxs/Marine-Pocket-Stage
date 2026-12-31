@@ -156,7 +156,7 @@ do
     local portrait=attached or self.floatBox or self:smallWindow(ww,hh,ratio)
     if self.singlePage and portrait and w>=340 and w<720 and
         h>=480 and h*1.2>=w then
-      local room=h-self:pocketHeight(w)
+      local room=h-self:pocketHeight(w,h)
       short=room*max(480,w)<self.stackMin*w
     end
     -- nil outside the small size range, false after an explicit unfold.

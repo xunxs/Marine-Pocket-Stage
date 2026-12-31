@@ -492,7 +492,7 @@ end
 
 local function lamps(p,x,cy,w)
   local count=max(1,w//5)
-  local bars=night.on and glass.nightBars or glass.dayBars
+  local bars=night.blue and glass.blueBars or night.on and glass.nightBars or glass.dayBars
   for i=1,2 do
     local n=p and p[i]>0 and clamp((amp_to_db(p[i])+60)/60,0,1) or 0
     local y=cy+(i==1 and -5 or 1)
@@ -1344,7 +1344,7 @@ local function drawWide(self,s,c)
   local stacked=c.portrait and c.w<610
   c.top=c.short and 350 or c.portrait and 363 or 326
   c.available=c.height-(c.top-260)-10
-  local pitch=stacked and (c.short and 50 or 52) or 38
+  local pitch=stacked and (fit.portrait and 49 or c.short and 50 or 52) or 38
   c.rows=clamp(c.available//pitch,1,60)
   c.rowH=min(stacked and 60 or 42,c.available//c.rows)
   local nameH=stacked and min(26,c.rowH//2-1) or c.rowH

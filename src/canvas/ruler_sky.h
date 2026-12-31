@@ -7,7 +7,7 @@ constexpr UINT_PTR ident=0x4d535432;
 HWND ruler=nullptr;
 HMODULE pin=nullptr;
 void* actor=nullptr;
-bool night=false;
+bool night=false, blue=false;
 bool quiet=false, busy=false;
 Surface art, sample;
 FrameBuffer presentation(&frames);
@@ -90,6 +90,10 @@ struct Sky {
     unsigned background(int x,int y) const {
         // Preserve the flat field behind native marker and tempo captions.
         if(quiet){
+            if(blue){
+                unsigned grad=x*10<w*6?blend(0x284887,0x0f527f,x*2560/(6*w)):blend(0x673e78,0x284887,(10*x-6*w)*256/(4*w));
+                return blend(0x0c1a38,grad,80);
+            }
             if(night){
                 unsigned grad=x*10<w*6?blend(0x504680,0x214c68,x*2560/(6*w)):blend(0x884469,0x504680,(10*x-6*w)*256/(4*w));
                 return blend(0x1e2036,grad,110);
@@ -98,13 +102,13 @@ struct Sky {
             return blend(0xffd5f4,grad,(h-y)*18/h);
         }
         // Two shallow planes near the ends echo the static track headers.
-        unsigned left=night?0x1c4e77:0xce4e87, middle=night?0x424880:0xa270c6;
-        unsigned right=night?0x814368:0x637fd9;
+        unsigned left=blue?0x13466f:night?0x2b4155:0xce4e87, middle=blue?0x263f74:night?0x423e58:0xa270c6;
+        unsigned right=blue?0x503760:night?0x584053:0x637fd9;
         unsigned ramp=x*2<w?blend(middle,left,512*x/w):blend(right,middle,256*(2*x-w)/w);
         int plane=x+3*y/4;
         int lift=plane<w/7 || plane>w-w/8 ? 17 : 0;
         if(plane<w/19 || plane>w-w/19)lift=5;
-        return blend(night?0x90c8ff:0xffeffd,ramp,lift+(h-y)*14/h);
+        return blend(blue?0x9fd7ff:night?0xadc3d8:0xffeffd,ramp,lift+(h-y)*14/h);
     }
     void bake(int height){
         // Match the raspberry to periwinkle title bar of the dock.
@@ -115,10 +119,11 @@ struct Sky {
                 if(y<h) val=background(x,y);
                 else {
                     int q=y-h;
-                    val=night?blend(0x242c49,0x333e61,std::min(245,q*9)):
+                    val=blue?blend(0x112544,0x1c385e,std::min(245,q*9)):
+                              night?blend(0x25283b,0x363b53,std::min(245,q*9)):
                               blend(0x535b9b,0x6c67ac,std::min(238,q*7));
-                    if(q==0)val=night?0x56648e:0x908fcc;
-                    if(q==1)val=night?0x293452:0x615f9e;
+                    if(q==0)val=blue?0x3f6f9e:night?0x56648e:0x908fcc;
+                    if(q==1)val=blue?0x112b4d:night?0x293452:0x615f9e;
                 }
                 art.data[y*w+x]=val;
             }
@@ -207,14 +212,16 @@ void draw(HWND hwnd,HDC dc,RECT dirty,bool publish){
     // Read the actual boundary from the first row of measure colour. Both empty
     // and collapsed lane configurations work without assuming a fixed ruler height.
     int edge=resized?-1:divide;
-    bool previousNight=night;
+    bool previousNight=night,previousBlue=blue;
     if(!r.top && dy>=h-1){
         for(int y=0;y<dy;++y){
             int hits=0;
             auto row=sample.data+y*w+r.left;
             for(int x=0;x<dx;++x) {
                 auto v=row[x]&0xffffff;
-                if(v==0x303653 || v==0x61537a){hits++;night=true;}else if(v==0x7767ae || v==0xac75ad){hits++;night=false;}
+                if(v==0x1a3458 || v==0x444f84){hits++;night=true;blue=true;}
+                else if(v==0x303653 || v==0x61537a){hits++;night=true;blue=false;}
+                else if(v==0x7767ae || v==0xac75ad){hits++;night=false;blue=false;}
             }
             if(hits>dx/3){ edge=y; break; }
         }
@@ -225,7 +232,7 @@ void draw(HWND hwnd,HDC dc,RECT dirty,bool publish){
         divide=-1;
         return;
     }
-    if(resized || divide!=edge || previousNight!=night){
+    if(resized || divide!=edge || previousNight!=night || previousBlue!=blue){
         divide=edge;
         Sky{w,edge}.bake(h);
     }
@@ -235,7 +242,7 @@ void draw(HWND hwnd,HDC dc,RECT dirty,bool publish){
         auto src=art.data+(r.top+j)*w+r.left;
         for(int i=0;i<dx;i++){
             bool onTop=(j+r.top<divide);
-            if(onTop ? !upper(dst[i]) : (dst[i]&0xffffff)!=(night?0x303653u:0x7767aeu))continue;
+            if(onTop ? !upper(dst[i]) : (dst[i]&0xffffff)!=(blue?0x1a3458u:night?0x303653u:0x7767aeu))continue;
             dst[i]=src[i]; change=true;
         }
     }

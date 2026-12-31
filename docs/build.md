@@ -8,7 +8,7 @@
 
 ## 构建 MARINE MCP
 
-Windows 安装 Git、PowerShell 7、64 位 Python 3.12、MinGW-w64、Visual Studio 2022 的 x64 C++ 工具和 Windows SDK。美术输入在 `src/theme/assets/pocket-art.zip`，构建时检查固定摘要。日夜主题和两张界面图从 `themes/` 直接读取。无需下载往期发行包。
+Windows 安装 Git、PowerShell 7、64 位 Python 3.12、MinGW-w64、Visual Studio 2022 的 x64 C++ 工具和 Windows SDK。美术输入在 `src/theme/assets/pocket-art.zip`，构建时检查固定摘要。晴空日、午夜、澄澈午夜蓝三套主题和四张界面图从 `themes/` 直接读取。无需下载往期发行包。
 
 ```powershell
 py -3.12 -m venv build/venv
@@ -114,14 +114,16 @@ python -m pip install -r requirements-dev.txt
 & $py tests/check_deck_context.py
 & $py tests/check_fx_identity.py
 & $py tests/check_sample_controls.py
-python src/theme/build_theme.py
+& $py tests/check_sample_size.py
+& $py tests/check_palette_switch.py
+& $py src/theme/build_theme.py
 & $py tests/check_theme_type.py build/theme
 & $py tests/check_quiet_layout.py build/theme
 & $py tests/check_mixer_readability.py build/theme
 & $py tests/check_portrait_readability.py
 ```
 
-主题生成到 `build/theme`。核对日夜两份后，同步到 `themes/` 再检查实际打包输入。实机用短轨与展开轨混排，检查中英文轨名、静音与独奏的点击边界。分别切换全局和单面板的 **Quiet - 静海**，确认短轨文字没有压线，切回后原布局恢复。竖屏在有、无 MCP 的情况下都要检查顶栏。模拟缩放与实机结果分开记录。
+`build/theme` 里生成的是晴空日和深色基础稿。发行版的午夜、澄澈午夜蓝另有精调的配色、装饰和 WALTER 布局。请保留 `themes/` 中的正式输入，不要用生成的基础稿覆盖。实机用短轨与展开轨混排，检查中英文轨名、静音与独奏的点击边界。分别切换全局和单面板的 **Quiet - 静海**，确认短轨文字没有压线，切回后原布局恢复。竖屏在有、无 MCP 的情况下都要检查顶栏。模拟缩放与实机结果分开记录。
 
 ```powershell
 & $py tests/check_theme_type.py themes
@@ -155,13 +157,13 @@ python src/theme/build_theme.py
 
 小窗测试从成品脚本取得实际绘制与命中区域，覆盖折叠、浮窗、跨页拖动和分数缩放。原生机架测试 `tests/fx_rack_native.lua` 仅在可丢弃的隔离配置中运行。它要求资源目录有 `marine_test_only.flag`，使用 Dummy Audio，走带停止且主输出静音。测试会在隔离目录创建 JSFX 和临时预设，核对分频引脚、嵌套和自定义总线回滚，以及 ReaComp 辅助输入改接后的撤销和重做。
 
-check_folders.py 核对 themes 目录中日夜主题的折叠控件和图标。check_track_finder.py 同时验证嵌套、跨级闭合、搜索和 LIVE 监看。实机检查时建立两层文件夹，逐次点击父轨箭头，检查三档高度、内层状态、相邻录音键及调音台独立收放。
+check_folders.py 核对 themes 目录中三套主题的折叠控件和图标。check_track_finder.py 同时验证嵌套、跨级闭合、搜索和 LIVE 监看。实机检查时建立两层文件夹，逐次点击父轨箭头，检查三档高度、内层状态、相邻录音键及调音台独立收放。
 
-日间和夜间主题分别输出到 `build/theme/MarinePocketStage.ReaperThemeZip` 和 `build/theme/MarinePocketStage_Night.ReaperThemeZip`。两者共用初始布局，分别生成一次混音台和电平表。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。试用包读取的是 `themes` 下的两份主题，核对后再同步。
+日间和夜间主题分别输出到 `build/theme/MarinePocketStage.ReaperThemeZip` 和 `build/theme/MarinePocketStage_Night.ReaperThemeZip`。两者共用初始布局，分别生成一次混音台和电平表。素材预览输出到 `build/previews`。比较不同构建时请核对压缩包内各文件的内容，ZIP 时间戳可能变化。发行包直接读取 `themes/` 下的三份主题。
 
-两张原生小头像位于 `src/theme/assets/marine_cards/Marine_Day.png` 和 `Marine_Night.png`，只用于选中轨道和总线。日夜主题的轨道、电平表和工具栏由同一套脚本生成。`check_materials.py` 校验三档缩放资源、三种按键状态、双声道分隔、蓝粉渐变、峰值保持和刻度字色。检查发送名称时会模拟音量条叠色，实际效果还需在宿主里核对。混音台实测时可用隔离工程分别检查左右过载、弱信号、静音及停止后的保持与复位。
+两张原生小头像位于 `src/theme/assets/marine_cards/Marine_Day.png` 和 `Marine_Night.png`，只用于选中轨道和总线。两套基础稿的轨道、电平表和工具栏由同一套脚本生成。`check_materials.py` 校验三档缩放资源、三种按键状态、双声道分隔、蓝粉渐变、峰值保持和刻度字色。检查发送名称时会模拟音量条叠色，实际效果还需在宿主里核对。混音台实测时可用隔离工程分别检查左右过载、弱信号、静音及停止后的保持与复位。
 
-`check_strip_controls.py` 检查滚动条的拉伸标记和媒体片段按键。`check_deck_materials.py` 加载组装后的掌机脚本，检查高光开关、按下反馈、滚动条滑块、双色电平和左右独立过载灯。日夜均需用宿主复核单行包络的负号、插件参数、发送静音和 MIDI 编辑器当前模式。
+`check_strip_controls.py` 检查滚动条的拉伸标记和媒体片段按键。`check_deck_materials.py` 加载组装后的掌机脚本，检查高光开关、按下反馈、滚动条滑块、双色电平和左右独立过载灯。三套配色均需用宿主复核单行包络的负号、插件参数、发送静音和 MIDI 编辑器当前模式。
 
 Windows 可在编译背景模块后用隐藏的测试窗口检查时间尺。程序在日夜两版下分别切换横幅、标记模式及关闭状态，检查标题、选区和刻度像素。
 
@@ -219,13 +221,15 @@ g++.exe -std=c++17 -O2 -static tests/wheel_windows.cpp -o build/testwheelwin.exe
 .\build\testwheelwin.exe
 ```
 
-交付构建器检查输入 ZIP 的 SHA-256，使用当前仓库的脚本、Windows 模块和已保存的主题。夜版颜色与静态底板见 src/theme/midnight_theme.py。各包按明确的文件清单构建，运行后的个人目录不参与打包。
+交付构建器检查输入 ZIP 的 SHA-256，使用当前仓库的脚本、Windows 模块和已保存的主题。深色基础稿见 `src/theme/midnight_theme.py`。各包按明确的文件清单构建，运行后的个人目录不参与打包。
 
-日夜钢琴窗由 `src/theme/piano.py` 生成。同步主题包后，运行 `python tests/check_piano.py` 检查两套主题的 MIDI 色图、音符与底色对比度、网格层次及重复构建结果。
+基础钢琴窗由 `src/theme/piano.py` 生成。调整配色后，运行 `python tests/check_piano.py` 检查三套主题的 MIDI 色图、音符与底色对比度、网格层次及重复构建结果。
 
-运行 `python tests/check_items.py` 检查两套主题的片段选中底色、波形、内外标签和两种分辨率的片段音量旋钮。在 REAPER 中用同一轨的相邻片段比较默认音量、衰减和增益，再压低轨道高度检查短切片多选。Windows 版另需拖动底部水平滚动条，检查上方横幅是否稳定、刻度是否跟随。加入标记、区域和时间选区后重复一次。
+运行 `python tests/check_items.py` 检查三套主题的片段选中底色、波形、内外标签和两种分辨率的片段音量旋钮。在 REAPER 中用同一轨的相邻片段比较默认音量、衰减和增益，再压低轨道高度检查短切片多选。Windows 版另需拖动底部水平滚动条，检查上方横幅是否稳定、刻度是否跟随。加入标记、区域和时间选区后重复一次。
 
-日夜混音台共用 `src/theme/mixer.py`。修改主题后，将经过检查的两份主题和 midnight.png、midnight_full.png 同步到 `themes/`。两平台的主题包和全家桶共用这些文件。
+混音台的基础布局见 `src/theme/mixer.py`。两平台共用 `themes/` 的三份主题、`midnight.png`、`midnight_full.png`、`blue.png` 和 `blue_full.png`。午夜蓝的 `mcp_sends_muted` 使用 #FFBED7，在音量填充叠加后仍能保持 4.5∶1 以上的文字对比度。
+
+`tests/theme_art.py` 按归档内路径排序，逐项核对深色定稿的内容摘要，不计压缩方式和时间戳。调整定稿时先逐项检查实际差异，再更新对应的摘要。几何、文字对比度、按键状态和控制范围仍需独立验证。
 
 Windows 的 `tests/check_mcp_fx_budget.py` 默认使用离线模型。实机和计时模式要由隔离测试入口持有共享的 `REAPER.lock`，设置 `MARINE_TEST_LOCK` 绝对路径和对应的 `MARINE_TEST_ROOT`、`MARINE_TEST_OWNER`、`MARINE_TEST_PID`。实机默认查找 `%ProgramFiles%\REAPER (x64)\reaper.exe`，可用 `MARINE_TEST_EXE` 指定其他绝对路径。
 
@@ -238,7 +242,7 @@ python3 build_release.py --platform macOS --out build/mac-candidate
 python3 build_release.py --platform macOS --out build/mac-candidate --verify
 ```
 
-手动运行 [四包构建与 Mac 测试](../.github/workflows/macos.yml) 时，Mac 先编译一份通用模块，Windows 用同一提交生成完整四包。各台 Mac 重新核对整套文件，再从同一个 Theme_macOS ZIP 检查 Cocoa 绘制、点击穿透、签名、启动参数与配置复用。可选的宿主测试需在分派时确认接受 REAPER 的许可协议。它只在临时副本中运行，记录空白工程、六页绘制、日夜切换和测试音的电平。工作流只生成测试产物，不会发布版本。
+手动运行 [四包构建与 Mac 测试](../.github/workflows/macos.yml) 时，Mac 先编译一份通用模块，Windows 用同一提交生成完整四包。各台 Mac 重新核对整套文件，再从同一个 Theme_macOS ZIP 检查 Cocoa 绘制、点击穿透、签名、启动参数与配置复用。可选的宿主测试需在分派时确认接受 REAPER 的许可协议。它只在临时副本中运行，记录空白工程、六页绘制、三色切换和测试音的电平。工作流只生成测试产物，不会发布版本。
 
 宿主测试仅在 GitHub 提供的一次性 Mac 上运行。若 REAPER 启动时询问是否选择音频设备，脚本只在确认本次实例停在音频初始化、前台有唯一聚焦的模态窗，且两次核对英文问句和按钮均通过时，才会选择 No 或 Cancel。它不会授予系统权限或更改设备设置。测试音只检查离线读数，不验证外放或声卡延迟。
 

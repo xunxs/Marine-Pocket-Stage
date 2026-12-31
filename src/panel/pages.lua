@@ -211,10 +211,14 @@ function work:key(x,y,w,h,s,style,tip,off,hitH)
     style=glass.enabled and not hot and (night.on and "nightTab" or "dayTab") or "normal"
   end
   local a=colors[off and "dim" or style or "normal"]
-  if night.on and a==colors.gold then a={YELLOW,YELLOW_D,YELLOW_L,YELLOW_D,DEEP} end
-  if night.on and a==colors.light then a={night.key,night.edge,night.edge,night.shade,night.frost} end
-  if hot and (not style or style=="normal") then a=colors.indigo end
-  draw_keycap(x,y,w,h,a[1],a[2],a[3],a[4],active,hot)
+  if night.on and not off and style=="rose" and y==172 then
+    a=night.selected
+    night:paintTab(x,y,w,h,active,hot)
+  else
+    if night.on and style~="missing" then a=night:keys(style,hot,off)
+    elseif hot and (not style or style=="normal") then a=colors.indigo end
+    draw_keycap(x,y,w,h,a[1],a[2],a[3],a[4],active,hot)
+  end
   local press=active and 1 or 0
   if not (fit.legends and y<260 and fit:letter(s,x+1+press,y+press,w-2,h,9,a[5])) then
     self:text(s,x+3+press,y+floor((h-7)/2)+press,w-6,a[5],true)

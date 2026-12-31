@@ -106,7 +106,7 @@ do
     end
     if r.MarineRead_Point then fit.pointMode=current end
     function fit:mcp(x,mx,my,click,now,right)
-      local w=self.portrait and 74 or 68
+      local w=self.portraitRail and 74 or 68
       x=x+68-w
       local hot=mx>=x and mx<x+w and my>=3 and my<24
       if not self.mcpPoll or now>=self.mcpPoll or (hot and click) then
@@ -121,7 +121,7 @@ do
       rect(x+2,6,w-4,15,fill);rect(x+1,7,w-2,13,fill)
       -- Always show the exact permission mode, even on a narrow dock.
       local title="MCP "..modes[mode]
-      if not (self.portrait and self:letter(title,x+1,4,w-2,19,10,ink)) then
+      if not (self.portraitRail and self:letter(title,x+1,4,w-2,19,10,ink)) then
         spr(mode==4 and "heart" or "heart_o",x+5,10,1,mode==4 and RASPBERRY or accent)
         px_c(title,x+39,10,1,ink)
       end

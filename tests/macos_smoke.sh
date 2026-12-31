@@ -22,7 +22,7 @@ shasum -a 256 -c SHA256SUMS.txt
 test ! -e Profile/LangPack
 test ! -e Profile/reaper-kb.ini
 if grep -qi '^[[:space:]]*langpack[[:space:]]*=' Profile.ini; then exit 1; fi
-for f in Profile/ColorThemes/MarinePocketStage{,_Night}.ReaperThemeZip; do unzip -tq "$f"; done
+for f in Profile/ColorThemes/MarinePocketStage{,_Night,_Blue}.ReaperThemeZip; do unzip -tq "$f"; done
 for art in wings.jpg stage.jpg sing.jpg wink.png MidnightStage.png; do
   test -s "Profile/Scripts/MarineVSTAGE/assets/arrange/$art"
 done

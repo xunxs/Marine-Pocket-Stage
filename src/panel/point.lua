@@ -435,7 +435,7 @@ if fit.pointMode then
       end
     end
     for _,box in pairs(boxes) do
-      local ink=night.on and MINT or INDIGO
+      local ink=night.on and C(140,235,209) or INDIGO
       local t=max(1,floor(fit.ratio*2))
       frame(box.x,box.y,box.w,box.h,ink,1,t)
       rect(box.x,box.y+t,2*t,box.h-2*t,ink)

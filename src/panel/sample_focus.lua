@@ -9,16 +9,32 @@ local function accent() return night.on and PINK or RASPBERRY end
 local function soft() return night.on and night.soft or C(74,81,127) end
 local function primary() return night.on and night.frost or C(54,43,78) end
 local function detailSize(self) return focus.sizes[self.sampleSize]-2 end
-local function label(self,str,x,y,w,h,sz,c,align,bold,role,compact)
+local function label(self,str,x,y,w,h,sz,c,align,bold,role,compact,filter)
   if not str or w<5 then return end
   local list=self.rackText or {}
   self.rackText=list
-  list[#list+1]={str,x,y,w,h,sz,c,align,bold,role,compact}
+  list[#list+1]={str,x,y,w,h,sz,c,align,bold,role,compact,filter}
+  return list[#list]
 end
-local function shorten(s,width)
+local function shorten(s,width,caret)
   -- Keep both ends of a filename (especially pitch, extension, take number).
   local n=utf8.len(s)
   if not n then return "..." end
+  -- A query needs the caret and its neighbours, even in the middle of
+  -- a UTF-8 name. The editor stores a byte offset before its inserted bar.
+  if caret then
+    local pos=(utf8.len(s,1,caret) or 0)+1
+    local lo,hi,best=1,n-1,"|"
+    while lo<=hi do
+      local k=(lo+hi)//2
+      local first=clamp(pos-k//2,1,n-k+1)
+      local part=(first>1 and "..." or "")..
+        s:sub(utf8.offset(s,first),utf8.offset(s,first+k)-1)..
+        (first+k<=n and "..." or "")
+      if GFX.measurestr(part)<=width then lo=k+1;best=part else hi=k-1 end
+    end
+    return best
+  end
   local lo,hi,best=1,n-1,"..."
   while lo<=hi do
     local k=(lo+hi)//2
@@ -35,39 +51,161 @@ end
 -- Cache only the fixed glyph geometry at the current dock scale. No
 -- project names, search strings or off-screen surfaces are retained.
 local stamps={}
-local function stamp(font,g,d)
+local function stamp(font,g,d,dy,filter)
   local runs={}
+  -- In compact capitals, keep the upright stems and the gap between
+  -- characters. Ordinary rounding would fuse some 5-column glyphs at 8/7.
+  local grid=filter and g.w==5 and (
+    d>7 and d<=9 and {0,2,3,4,5,6} or d==10 and {0,2,3,4,5,7})
   for _,v in ipairs(g.runs) do
-    local a,b=(v[1]*d+3)//7,(v[2]*d+3)//7
-    runs[#runs+1]={a,b,((v[1]+v[3])*d+3)//7-a,((v[2]+1)*d+3)//7-b}
+    local a,b=(v[1]*d+3)//7,(v[2]*dy+3)//7
+    local right=((v[1]+v[3])*d+3)//7
+    if grid then a,right=grid[v[1]+1],grid[v[1]+v[3]+1] end
+    runs[#runs+1]={a,b,right-a,((v[2]+1)*dy+3)//7-b}
   end
   font[g]=runs
   return runs
 end
-local function legend(s,x,y,width,height,want,c,align)
+-- Optical sizes for the portrait sample browser. Do not rescale the
+-- 5 x 7 face into uneven columns on the narrowest keys.
+local sampleInk=C(44,39,72)
+local sampleFace={
+  ["i"]=parse_pattern("11/11/00/00/11/11/11/11/11/11/11"),
+  ["n"]=parse_pattern("000000/000000/000000/111110/111111/110011/110011/110011/110011/110011/110011"),
+  ["f"]=parse_pattern("00111/01111/01100/11111/11111/01100/01100/01100/01100/01100/01100"),
+  ["d"]=parse_pattern("00011/00011/00011/01111/11111/11011/11011/11011/11011/11111/01111"),
+  ["s"]=parse_pattern("000000/000000/000000/011111/111111/110000/011110/001111/000011/111111/111110"),
+  ["/"]=parse_pattern("000011/000011/000110/000110/001100/001100/001100/011000/011000/110000/110000"),
+  [">"]=parse_pattern("110000/111000/011100/001110/000111/000011/000111/001110/011100/111000/110000"),
+  ["<"]=parse_pattern("000011/000111/001110/011100/111000/110000/111000/011100/001110/000111/000011"),
+  [":"]=parse_pattern("00/00/11/11/00/00/00/11/11/00/00"),
+  ["%"]=parse_pattern("01100011/11110011/11110110/01100110/00001100/00011000/00110000/01100110/01101111/11001111/11000110"),
+  ["#"]=parse_pattern("0010010/0010010/1111111/1111111/0010010/0010010/0010010/1111111/1111111/0010010/0010010"),
+  ["A"]=parse_pattern("0111110/1111111/1100011/1100011/1100011/1111111/1100011/1100011/1100011/1100011/1100011"),
+  ["B"]=parse_pattern("111110/111111/110011/110011/110011/111110/110011/110011/110011/111111/111110"),
+  ["C"]=parse_pattern("0111110/1111111/1100011/1100000/1100000/1100000/1100000/1100000/1100011/1111111/0111110"),
+  ["D"]=parse_pattern("1111100/1111110/1100111/1100011/1100011/1100011/1100011/1100011/1100111/1111110/1111100"),
+  ["E"]=parse_pattern("111111/111111/110000/110000/110000/111110/110000/110000/110000/111111/111111"),
+  ["F"]=parse_pattern("111111/111111/110000/110000/110000/111110/110000/110000/110000/110000/110000"),
+  ["G"]=parse_pattern("0111110/1111111/1100011/1100000/1100000/1101111/1101111/1100011/1100011/1111111/0111110"),
+  ["H"]=parse_pattern("1100011/1100011/1100011/1100011/1100011/1111111/1100011/1100011/1100011/1100011/1100011"),
+  ["I"]=parse_pattern("1111/0110/0110/0110/0110/0110/0110/0110/0110/0110/1111"),
+  ["J"]=parse_pattern("001111/001111/000011/000011/000011/000011/000011/000011/110011/111111/011110"),
+  ["K"]=parse_pattern("1100011/1100011/1100110/1101100/1111000/1110000/1111000/1101100/1100110/1100011/1100011"),
+  ["L"]=parse_pattern("11000/11000/11000/11000/11000/11000/11000/11000/11000/11111/11111"),
+  ["M"]=parse_pattern("11000011/11000011/11100111/11100111/11011011/11011011/11000011/11000011/11000011/11000011/11000011"),
+  ["N"]=parse_pattern("1100011/1100011/1110011/1110011/1101011/1101011/1101011/1100111/1100111/1100011/1100011"),
+  ["O"]=parse_pattern("0111110/1111111/1100011/1100011/1100011/1100011/1100011/1100011/1100011/1111111/0111110"),
+  ["P"]=parse_pattern("1111110/1111111/1100011/1100011/1100011/1111110/1100000/1100000/1100000/1100000/1100000"),
+  ["Q"]=parse_pattern("0111110/1111111/1100011/1100011/1100011/1100011/1100011/1101011/1100111/1111110/0111101"),
+  ["R"]=parse_pattern("1111110/1111111/1100011/1100011/1100011/1111110/1101100/1100110/1100110/1100011/1100011"),
+  ["S"]=parse_pattern("011111/111111/110000/110000/111000/011110/000111/000011/000011/111111/111110"),
+  ["T"]=parse_pattern("111111/111111/001100/001100/001100/001100/001100/001100/001100/001100/001100"),
+  ["U"]=parse_pattern("1100011/1100011/1100011/1100011/1100011/1100011/1100011/1100011/1100011/1111111/0111110"),
+  ["V"]=parse_pattern("1100011/1100011/1100011/1100011/1100011/1100011/0110110/0110110/0110110/0011100/0001000"),
+  ["W"]=parse_pattern("11000011/11000011/11000011/11000011/11011011/11011011/11111111/11100111/11100111/11000011/11000011"),
+  ["X"]=parse_pattern("1100011/1100011/0110110/0110110/0011100/0011100/0011100/0110110/0110110/1100011/1100011"),
+  ["Y"]=parse_pattern("11000011/11000011/11000011/01100110/01100110/00111100/00011000/00011000/00011000/00011000/00011000"),
+  ["Z"]=parse_pattern("1111111/1111111/0000011/0000110/0001100/0011000/0110000/1100000/1100000/1111111/1111111"),
+  ["0"]=parse_pattern("0111110/1111111/1100011/1100011/1100111/1101011/1110011/1100011/1100011/1111111/0111110"),
+  ["1"]=parse_pattern("00110/01110/11110/00110/00110/00110/00110/00110/00110/11111/11111"),
+  ["2"]=parse_pattern("0111110/1111111/1100011/0000011/0000110/0001100/0011000/0110000/1100000/1111111/1111111"),
+  ["3"]=parse_pattern("1111110/1111111/0000011/0000011/0011110/0011110/0000011/0000011/0000011/1111111/1111110"),
+  ["4"]=parse_pattern("0000110/0001110/0001110/0011110/0110110/0110110/1100110/1111111/1111111/0000110/0000110"),
+  ["5"]=parse_pattern("1111111/1111111/1100000/1100000/1111110/1111111/0000011/0000011/1100011/1111111/0111110"),
+  ["6"]=parse_pattern("0011110/0111110/1100000/1100000/1111110/1111111/1100011/1100011/1100011/1111111/0111110"),
+  ["7"]=parse_pattern("1111111/1111111/0000011/0000011/0000110/0000110/0001100/0001100/0011000/0011000/0011000"),
+  ["8"]=parse_pattern("0111110/1111111/1100011/1100011/0111110/0111110/1100011/1100011/1100011/1111111/0111110"),
+  ["9"]=parse_pattern("0111110/1111111/1100011/1100011/1100011/1111111/0111111/0000011/0000011/0111110/0111100"),
+  [" "]=parse_pattern("000/000/000/000/000/000/000/000/000/000/000"),
+  ["+"]=parse_pattern("000000/000000/001100/001100/111111/111111/001100/001100/001100/000000/000000"),
+  ["-"]=parse_pattern("0000/0000/0000/0000/0000/1111/1111/0000/0000/0000/0000"),
+  ["."]=parse_pattern("00/00/00/00/00/00/00/00/00/11/11"),
+}
+local function sampleLegend(s,x,y,width,height,want,c,align)
+  if want<9 or height<want+2 then return false end
+  local unit=want/11
+  local span=0
+  for j=1,#s do
+    local g=sampleFace[s:sub(j,j)]
+    if not g then return false end
+    span=span+floor(g.w*unit+.5)
+  end
+  local count=#s-1
+  local space=min(floor(2*unit*count+.5),floor(width-3*unit)-span)
+  if space<count then
+    if span+count>floor(width+.5)-(s=="dB" and 0 or 1) then return false end
+    space=count
+  end
+  local left=floor(x+(width-span-space)*(align or .5)+.5)
+  local top=floor(y-want/2+.5)
+  local box=GFX.rect
+  local pen=left
+  GFX.set(c[1],c[2],c[3],1)
+  for j=1,#s do
+    local g=sampleFace[s:sub(j,j)]
+    local slot=g[want]
+    local size=floor(g.w*unit+.5)
+    if not slot then
+      slot={}
+      g[want]=slot
+      local column={}
+      for _,v in ipairs(g.runs) do
+        local a,b=floor(v[1]*size/g.w+.5),floor(v[2]*unit+.5)
+        local right=floor((v[1]+v[3])*size/g.w+.5)
+        local bottom=floor((v[2]+1)*unit+.5)
+        local previous=column[a]
+        if previous and previous[2]+previous[4]==b and previous[3]==right-a then
+          previous[4]=bottom-previous[2]
+        else
+          local part={a,b,right-a,bottom-b}
+          column[a]=part
+          slot[#slot+1]=part
+        end
+      end
+    end
+    local gx=pen+floor((j-1)*space/max(1,count)+.5)
+    for k=1,#slot do
+      local v=slot[k]
+      box(gx+v[1],top+v[2],v[3],v[4])
+    end
+    pen=pen+size
+  end
+  return true
+end
+local function legend(s,x,y,width,height,want,c,align,filter,rail)
   if #s==0 or #s>23 then return false end
+  if filter and sampleLegend(s,x,y,width,height,want,c,align) then return true end
   local n=-1
   for i=1,#s do
     local g=GR[s:sub(i,i)]
     if not g then return false end
     n=n+g.w+1
   end
-  local d=min(want,floor(height-3),floor(width*7/n))
+  -- A narrow sample filter can keep its full cap height while the
+  -- columns fit the key. All edges still land on physical pixels.
+  local room=filter and max(width-3*fit.ratio,n) or width
+  local d=min(want,floor(height-3),floor(min(width,room)*7/n))
   -- At narrow dock widths the native 5x7 stamp stays legible where
   -- rounding a larger system font would truncate even a short tab name.
   if d<7 then return false end
-  if d<9 then d=7 end
+  if not filter and d<9 then d=7 end
+  -- Six ink columns and one clear column at the smallest expanded step.
+  if filter and d==8 then d=room>=math.ceil(n*7/6) and 49/6 or 7 end
+  local dy=filter and min(want,floor(height-4*fit.ratio),floor(d*1.6)) or d
+  if rail then dy=min(floor(height-5),floor(12*fit.ratio+.5)) end
   local left=floor(x+(width-n*d/7)*(align or .5)+.5)
-  local top=floor(y-d/2+.5)
-  local font=stamps[d]
-  if not font then font={};stamps[d]=font end
+  local top=floor(y-dy/2+.5)
+  local slot=rail and (dy*256+d) or not filter and d or -(dy*256+d)
+  local font=stamps[slot]
+  if not font then font={};stamps[slot]=font end
   GFX.set(c[1],c[2],c[3],1)
   local advance=0
   local box=GFX.rect
   for i=1,#s do
     local g=GR[s:sub(i,i)]
     local gx=left+(advance*d+3)//7
-    local runs=font[g] or stamp(font,g,d)
+    local runs=font[g] or stamp(font,g,d,dy,filter)
     for k=1,#runs do
       local v=runs[k]
       box(gx+v[1],top+v[2],v[3],v[4])
@@ -100,21 +238,35 @@ function work:drawRackText()
     local main=role=="pad" or role=="key" or nav
     local lcd=sz==0 or role and role~="dropName" and role~="readout" and self.singlePage
     local height=main and mainH or smallH
-    if bar then height=floor(14*sy+.5)
+    if a[12] then height=floor(11*fit.ratio+.5) end
+    if bar then
+      -- Fit the four legends as a set. Text alone gets an inset, so the
+      -- entire key (including the padding) still accepts a click.
+      local cap=bar[3]<432 and 11 or 12
+      local pad=bar[3]<368 and 4 or 6
+      x,w=x+pad,w-2*pad
+      height=floor(cap*sy+.5)
     elseif nav and fit.rackW<1120 then height=smallH end
     if fit.navPart and p==viewport and (y<p[2]-1 or y+h>p[2]+p[4]+1) then
       -- Text is drawn in physical coordinates, after the clipped blit.
     elseif role~="drop" and role~="dropName" and y<(self.singlePage and 292 or 285) and
         (self.resultLeft and x+w>self.resultLeft or self.cargo and self.cargo.moved) then
       -- The drop target temporarily owns the top line.
+    elseif fit.sideTabs and not bar and not a[12] and #s<=20 and (lcd or role=="readout") and
+      (sampleLegend(s,p[5]+(x-p[1])*sx,p[6]+(y-p[2]+h*.5)*sy,w*sx,h*sy,floor(11*fit.ratio+.5),c,sz==0 and .5 or align)
+       or sampleLegend(s,p[5]+(x-p[1])*sx,p[6]+(y-p[2]+h*.5)*sy,w*sx,h*sy,floor(10*fit.ratio+.5),c,sz==0 and .5 or align)
+       or sampleLegend(s,p[5]+(x-p[1])*sx,p[6]+(y-p[2]+h*.5)*sy,w*sx,h*sy,floor(9*fit.ratio+.5),c,sz==0 and .5 or align)) then
+      -- Caption already stamped in its own box, independent of the user's name font.
     elseif not (lcd and legend(s,p[5]+(x-p[1])*sx,p[6]+(y-p[2]+h*.5)*sy,
-        w*sx,h*sy,max(9,height),c,sz==0 and .5 or align)) then
+        w*sx,h*sy,max(9,height),c,sz==0 and .5 or align,a[12],bar)) then
       if sz==0 then sz=14;align=.5 end
       local pxSize=floor(sz*sy+.5)
       -- At low heights avoid scaling names, search fields and readouts
       -- down twice. The actual row still bounds the final font.
       if not bar and (role=="dropName" or self.sampleMini or (fit.sideTabs or fit.pocket and fit.findAll) and sy<fit.ratio) then
-        local readable=((sz>=18 or role=="dropName") and 14 or 12)*fit.ratio
+        -- Short portrait rows compress the dock, but each size choice
+        -- must still change the name. The row height remains the limit.
+        local readable=(a.nameFloor or ((sz>=18 or role=="dropName") and 14 or 12))*fit.ratio
         pxSize=max(pxSize,floor(min(h*sy-2,readable)+.5))
       end
       local face=onMac and "PingFang SC" or unicode(s) and "Microsoft YaHei UI" or "Segoe UI"
@@ -142,7 +294,11 @@ function work:drawRackText()
         until role~="readout" or tw<=w*sx or adjusted==minSize
         last=nil
       end
-      if tw>w*sx then s=shorten(s,w*sx);tw=GFX.measurestr(s) end
+      if tw>w*sx then
+        if a.nameTip and self.hover==a.nameTip then self.hover=a.nameTip.." / "..s end
+        s=shorten(s,w*sx,a.caret)
+        tw=GFX.measurestr(s)
+      end
       GFX.x=floor(p[5]+(x-p[1])*sx+(align or 0)*(w*sx-tw)+.5)
       GFX.y=floor(p[6]+(y-p[2]+h*.5)*sy-th*.5+.5)
       GFX.set(c[1],c[2],c[3],1)
@@ -223,19 +379,24 @@ function focus.expandButton(self,x,y,full,hint)
   end end
   return hot and self.left
 end
-local function button(self,x,y,w,h,name,hint,style,off,sz)
+local function button(self,x,y,w,h,name,hint,style,off,sz,filter)
   local hot=not off and not self.cargo and self:hit(x,y,w,h,hint)
   local a=colors[style or "light"]
   local clear=a==colors.light or off
   local key=not clear and a[1] or nil
   local ink=clear and primary() or a==colors.normal and WHITE or a[5]
-  if off then ink=mix(soft(),night.on and night.bg or CREAM_D,.32) end
+  if night.on and not off and style~="missing" then
+    local d=night:keys(style,hot)
+    key,ink=d[1],d[5]
+  end
+  if filter and not night.on and clear then ink=sampleInk end
+  if off then ink=mix(soft(),night.on and night.bg or CREAM_D,filter and .20 or .32) end
   local pressed=hot and self.down
   -- Inactive controls keep their footprint without the raised key or sheen.
   if off then rect(x+1,y+1,w-2,h-2,ink,.07)
   else focus.cap(x,y,w,h,key,pressed,hot) end
   if sz then
-    label(self,name,x+3,y+(pressed and 1 or 0),w-6,h,sz,ink,.5,true,"key")
+    label(self,name,x+3,y+(pressed and 1 or 0),w-6,h,sz,ink,.5,true,"key",nil,filter)
   else label(self,name,x,y+(pressed and 1 or 0),w,h,0,ink) end
   if hot then return self.left and 1 or self.right and 2 or nil end
 end
@@ -263,18 +424,24 @@ end
 
 -- Keep the hardware bevel for the next action. Nav links, filters and
 -- switches have their own silhouettes, with a full rectangular hit area.
-local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style)
+local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style,filter)
   local hot=not off and not self.cargo and self:hit(x,y,w,h,tip)
   local active=on and not off
   local dim,ink=soft(),primary()
-  local mark=style=="gold" and focus.amber() or style=="mint" and focus.signal() or accent()
+  local mark=style=="gold" and focus.amber() or style=="mint" and focus.signal() or night.on and role=="tab" and night.gold or accent()
   local bg=night.on and night.bg or CREAM_D
-  local fg=active and mark or hot and ink or dim
+  local fg=active and mark or (hot or filter) and ink or dim
+  if filter and not active and not off and not night.on then fg=sampleInk end
   local pressed=hot and self.down
   local nav=type(icon)=="number"
   if nav then
-    focus.cap(x,y+1,w-1,h-2,active and PINK or nil,pressed,hot)
-    fg=active and C(54,43,78) or primary()
+    if night.on and active then
+      night:paintTab(x,y+1,w-1,h-2,pressed,hot)
+      fg=night.warm
+    else
+      focus.cap(x,y+1,w-1,h-2,active and PINK or nil,pressed,hot)
+      fg=active and C(54,43,78) or primary()
+    end
     if style=="icons" then
       local pad=fit.sideTabs and clamp((w-95)//3,6,26) or 6
       navIcon(icon,x+pad,y+h//2-5+(pressed and 1 or 0),active and fg or night.on and ICE or glass.dayInk)
@@ -308,7 +475,7 @@ local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style)
     if active then rect(x+9,cy-2,4,4,lit) end
     x,w,icon=x+16,w-16,nil
   end
-  if off then fg=mix(dim,bg,.32) end
+  if off then fg=mix(dim,bg,filter and .20 or .32) end
   local cy=y+h//2
   if icon=="up" then
     local cx=x+w//2
@@ -324,9 +491,9 @@ local function flat(self,x,y,w,h,text,tip,role,on,off,sz,icon,style)
       for i=-1,1,2 do rect(a+i*4,cy-4,1,1,fg);rect(a+i*4,cy+4,1,1,fg) end
       rect(a,cy-3,1,4,fg);rect(a,cy,3,1,fg)
     elseif icon=="folder" then folderIcon(x+5,cy-4,night.on) end
-    local inset=icon=="mode" and 28 or icon and (icon=="folder" and 22 or 17) or 0
+    local inset=icon=="mode" and 28 or icon and (icon=="folder" and (filter and 21 or 22) or 17) or 0
     local pad=role=="tab" and 0 or 2
-    label(self,text,x+inset+pad,y+(hot and self.down and 1 or 0),w-inset-pad*2,h,sz or 14,fg,icon=="mode" and 0 or .5,true,role)
+    label(self,text,x+inset+pad,y+(hot and self.down and 1 or 0),w-inset-pad*2,h,sz or 14,fg,icon=="mode" and 0 or .5,true,role,nil,filter)
   end
   if hot then return self.left and 1 or self.right and 2 or nil end
 end
@@ -359,7 +526,13 @@ function focus.searchField(self,target,value,placeholder,x,w,tip,off)
     frame(x+8,271,9,9,lamp,1,2)
     for i=0,4 do rect(x+15+i,278+i,2,2,lamp) end
   end
-  label(self,self:searchDisplay(target,value,placeholder),x+inset,265,w-inset-10,25,17+2*delta,ink)
+  local field=label(self,self:searchDisplay(target,value,placeholder),x+inset,265,w-inset-10,25,17+2*delta,ink)
+  if field and target=="samples" then
+    if editing then
+      field.caret=clamp(self.search.pos or #self.search.text,0,#self.search.text)
+      if self.search.text=="" then field[11]="|Find..." end
+    elseif not value or value=="" then field[11]="Find..." end
+  end
   return k
 end
 local function pagePair(self,x,y,h,at,last,unit)
@@ -471,7 +644,7 @@ local function gain(self,x,y,w)
   local fill=floor((db+49)*sw/37+.5)
   label(self,"VOL",x,y,36,24,14,soft(),0,true,"lcd")
   focus.rail(sx,y+12,sw,fill,PINK,hot or self.listenDrag)
-  label(self,db<=-49 and "MUTE" or db.." dB",sx+sw+3,y,56,24,14,primary(),.5,true)
+  label(self,db<=-49 and "MUTE" or db.." dB",sx+sw+3,y,56,24,14,primary(),.5,true,fit.sideTabs and "readout" or nil)
   if flat(self,x+w-56,y,56,24,"AUTO","PREVIEW ONLY / TAME LOUD SAMPLES","switch",auto)==1 then
     self:setListen(db,not auto)
   end
@@ -664,6 +837,7 @@ function focus.sampleLayout(self,p,width,height)
     width,height=narrow,tall
     p[3],p[4]=width,height
     key,base,lo,hi,pos="samplePaneHeight",190,164,min(436,height-266),260+height-3-self.y
+    if fit.portraitExtra then base=max(lo,base-fit.portraitExtra) end
   else
     key="samplePaneWidth"
     base=self.singlePage and focus.toolLeft() or clamp(floor(width*.265),258,390)
@@ -1165,7 +1339,19 @@ local function compareBar(self,x,w,y)
   end
   if flat(self,x+w-86,y,80,26,"CANCEL","RESTORE ORIGINAL / ESC","ghost")==1 then self:cancelMix();return true end
 end
-local function tools(self,x,w,y)
+local function portraitSamples(self)
+  return self.singlePage and fit.ww and fit.hh and fit.hh>fit.ww
+end
+local function changeSize(self,step,key)
+  if not key or self.cargo or self.scrollGrab or self.sampleSplit or drag_mode then return end
+  local nextSize=key==2 and 2 or clamp(self.sampleSize+step,1,#focus.sizes)
+  if nextSize==self.sampleSize then return end
+  self.sampleSize=nextSize
+  r.SetExtState(ns,"sampleSize",tostring(nextSize),true)
+  self.rackNext=nil
+  self.keepSample=true
+end
+local function tools(self,x,w,y,direct)
   local u=x+6
   local function item(bw,text,tip,on)
     if w<490 then bw=bw-4 end
@@ -1179,28 +1365,30 @@ local function tools(self,x,w,y)
   local _,_,_,unk=self:metaLabels()
   local k=item(64,unk,"INCLUDE UNKNOWN TAGS / RIGHT RESET",self.metaUnknown==false)
   if k then self:metaButtonAction("unknown",k==2);return true end
-  for i=-1,1,2 do
-    k=item(38,i<0 and "A-" or "A+","TEXT SIZE / RIGHT RESET")
-    if k then
-      self.sampleSize=k==2 and 2 or clamp(self.sampleSize+i,1,#focus.sizes)
-      r.SetExtState(ns,"sampleSize",tostring(self.sampleSize),true)
-      self.rackNext=nil;self.keepSample=true
-      return true
+  if direct then
+    -- REFRESH keeps its old target. The size controls stay beside search.
+    local span=w<490 and 80 or 88
+    label(self,"SIZE "..self.sampleSize.."/"..#focus.sizes,u,y,span-6,26,14,soft(),.5,true,"readout")
+    u=u+span
+  else
+    for i=-1,1,2 do
+      k=item(38,i<0 and "A-" or "A+","TEXT SIZE / RIGHT RESET")
+      changeSize(self,i,k)
     end
   end
   if item(84,"REFRESH","REFRESH CURRENT LIBRARY")==1 then self:fileAction("pick",true);return true end
 end
 
-local function breadcrumbs(self,x,space,dir,y)
+local function breadcrumbs(self,x,space,dir,y,filter)
   local home=self.libraryHome
-  local k=flat(self,x,y,108,26,"LIBRARIES","BROWSE ALL LIBRARIES / RIGHT: REFRESH","tab",home,false,14,"folder")
+  local k=flat(self,x,y,108,26,"LIBRARIES","BROWSE ALL LIBRARIES / RIGHT: REFRESH","tab",home,false,14,"folder",nil,filter)
   if k then self:fileAction(k==2 and "pick" or "libraries",k==2);return true end
-  if flat(self,x+111,y,31,26,"+","REGISTER A SAMPLE FOLDER","switch",false,false,21)==1 then
+  if flat(self,x+111,y,31,26,"+","REGISTER A SAMPLE FOLDER","switch",false,false,21,nil,nil,filter)==1 then
     self:openLibrary();return true
   end
   if not dir or home and not self.returnSearch then return end
   local back=self.returnSearch
-  if flat(self,x+146,y,back and 51 or 27,26,back and "BACK" or "UP","BACK TO RESULTS OR PARENT","ghost",false,false,13,not back and "up")==1 then
+  if flat(self,x+146,y,back and 51 or 27,26,back and "BACK" or "UP","BACK TO RESULTS OR PARENT","ghost",false,false,13,not back and "up",nil,filter)==1 then
     self:fileAction("up");return true
   end
   local first=not self.fileDeep and self.fileRows[self.offsets[3]+1]
@@ -1260,18 +1448,32 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   rect(x+2,262,w-4,31,stripe)
   focus.marquee(x+2,w-4)
   rect(x+4,tray-3,w-8,1,line)
-  if tall and (m or self.sampleTools) then
-    rect(x+4,tray-36,w-8,1,line)
-    if m then
-      if compareBar(self,x,w,tray-32) then return true end
-    elseif tools(self,x,w,tray-32) then return true end
-  end
   local clear=self.fileQuery~="" or self.fileType or self.fileKind or self.fileCategory or self:metaFilterActive()
   local edge=x+w-6-focus.compactSpace
   local below=packed or self.sampleWrap and not stack
   local search=min(floor(w*.4),edge-x-(below and 270 or tight and 416 or 515))
   local sx=stack and not packed and (fit.sideTabs and x+6 or self.sampleNavEnd) or edge-search
   search=edge-sx
+  -- Keep the search and clear targets separate from a fixed size pair.
+  -- In a shallow side dock share the line with the path. BACK needs
+  -- 24 more points than UP. Keep a usable editor after Clear appears.
+  local portrait=portraitSamples(self)
+  local sizeW=stack and clamp(w//14,36,42) or 33
+  local span=2*sizeW+10
+  if portrait and packed then
+    sx=max(x+(self.returnSearch and 260 or 236),min(sx,edge-span-148))
+    search=edge-sx
+  end
+  local direct=portrait and search>=span+104
+  -- This frame's row count and font travel together. A press schedules
+  -- the resized list without clearing the frame under the pointer.
+  self.rackFontSize=focus.sizes[self.sampleSize]
+  if tall and (m or self.sampleTools) then
+    rect(x+4,tray-36,w-8,1,line)
+    if m then
+      if compareBar(self,x,w,tray-32) then return true end
+    elseif tools(self,x,w,tray-32,direct) then return true end
+  end
   -- The page controls sit by the range counter, outside the search editor.
   self.samplePageEdge,self.samplePageY=(self.sampleWrap and edge or sx)-4,below and mixY or pathY
   self.sampleCountEdge=self.samplePageEdge-(#self.fileRows>self.sampleRows and 72 or stack and 0 or 8)
@@ -1281,8 +1483,10 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   self.sampleStatusW=statusW
   self.sampleTaskX=nil
   local room=below and sx-x or self.sampleCountEdge-x-statusW
-  if breadcrumbs(self,x+5,room-7,dir,pathY) then return true end
-  local sw=search-(clear and 32 or 0)
+  local filter=self.singlePage and stack and fit.sideTabs and twoLines
+  if breadcrumbs(self,x+5,room-7,dir,pathY,filter) then return true end
+  local fieldEnd=edge-(direct and span or 0)
+  local sw=fieldEnd-sx-(clear and 32 or 0)
   local k=focus.searchField(self,"samples",self.fileQuery,self.libraryHome and "Search all libraries..." or "Find samples...",sx,sw,"SEARCH / SHIFT: DIALOG",locked)
   if k then
     if k==2 then self:fileFilter("")
@@ -1295,8 +1499,16 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
     end
     return true
   end
-  if clear and flat(self,edge-28,265,28,25,"X","CLEAR SEARCH AND FILTERS","ghost")==1 then
+  if clear and flat(self,fieldEnd-28,265,28,25,"X","CLEAR SEARCH AND FILTERS","ghost")==1 then
     self:fileAction("clear");return true
+  end
+  if direct then
+    local hint="TEXT SIZE "..self.sampleSize.."/"..#focus.sizes.." / RIGHT RESET"
+    for i=-1,1,2 do
+      local bx=i<0 and fieldEnd+6 or edge-sizeW
+      k=button(self,bx,265,sizeW,25,i<0 and "A-" or "A+",hint,"light")
+      changeSize(self,i,k)
+    end
   end
   local u=x+5
   -- Both lines share column centres. Keep the fourth key clear of KEEP
@@ -1306,6 +1518,9 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   local function column(i,bw)
     if not aligned then return bw end
     local base=i==2 and 76 or i==1 and 62 or i==3 and 57 or 62
+    if filter then
+      if i==2 then base=79 elseif i==3 then base=66 elseif i==4 then base=56 end
+    end
     return base+extra-(packed and 6 or 0)
   end
   local index=0
@@ -1314,7 +1529,7 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
     index=index+1
     bw=column(index,twoLines and bw+12 or bw)
     if aligned and index==3 then rect(u-2,rowY+6,1,14,line,.62) end
-    local key=flat(self,u,rowY,bw,26,text,tip,"tab",on,off,tight and 12 or 14,icon)
+    local key=flat(self,u,rowY,bw,26,text,tip,"tab",on,off,tight and 12 or 14,icon,nil,filter)
     u=u+bw+(aligned and 3 or 2)
     return key
   end
@@ -1337,7 +1552,7 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
     bw=column(index,twoLines and bw+10 or bw)
     if aligned and index==2 then rect(u-2,mixY+6,1,14,line,.62) end
     local k=flat(self,u,mixY,bw,26,name,tip,"tab",on,false,tight and 12 or 14,
-      pick and not tight and not on and "pick" or nil)
+      pick and not tight and not on and "pick" or nil,nil,filter)
     u=u+bw+3
     return k
   end
@@ -1354,7 +1569,8 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
      meta(tight and 37 or 51,key,"key",self.metaKey) or
      meta(tight and 43 or 59,bars,"bars",self.metaBars) then return true end
   if tall and not m then
-    k=flat(self,u,mixY,32,26,"...","MORE / MEDIA, TEXT SIZE, UNKNOWN TAGS, REFRESH","tab",self.sampleTools or self.metaUnknown==false,false,18)
+    local hint=direct and "MORE / LOCATE, MEDIA, PROJECT, TAGS, REFRESH" or "MORE / MEDIA, TEXT SIZE, UNKNOWN TAGS, REFRESH"
+    k=flat(self,u,mixY,32,26,"...",hint,"tab",self.sampleTools or self.metaUnknown==false,false,18,nil,nil,filter)
     if k then self.sampleTools=not self.sampleTools;self.rackNext=nil;return true end
   end
   if not tall then return end
@@ -1378,7 +1594,7 @@ function focus.header(self,x,w,height,ink,dim,line,stripe)
   local function basket(bw,name,tip,style,off)
     local keep=name=="+ KEEP"
     if tight then bw=keep and 68 or 95 end
-    local k=button(self,u,rowY,bw,26,name,tip,keep and not off and "mint" or style,off,tight and 13 or 15)
+    local k=button(self,u,rowY,bw,26,name,tip,keep and not off and "mint" or style,off,tight and 13 or 15,filter)
     u=u+bw+4
     return k==1
   end
@@ -1406,7 +1622,13 @@ function focus.range(self,at,rows,n)
     local st=self.sampleIdx
     local recovery=st and st.event=="cache" and (badge=="CACHE REBUILT" or st.idx and st.idx.build)
     local tx=self.sampleTaskX
-    if count and tx and self.sampleTaskEnd-tx>=65 and (not warning or self.sampleTaskEnd-tx>=106) then
+    local separate=count and tx and self.sampleTaskEnd-tx>=65 and (not warning or self.sampleTaskEnd-tx>=106)
+    if fit.sideTabs and badge:match("^STALE") and not self.cargo then
+      local edge=separate and self.sampleTaskEnd or self.sampleCountEdge
+      local width=separate and min(142,edge-tx) or bw
+      self:hit(edge-width,separate and self.sampleTaskY or y,width,26,"INDEX CHANGED / RIGHT CLICK LIBRARIES TO REFRESH")
+    end
+    if separate then
       label(self,badge,tx,self.sampleTaskY,self.sampleTaskEnd-tx,26,13,taskInk,1,false,"readout",compactBadge)
     elseif not count or warning or recovery or self.searchBusy or self:hit(x,y,bw,26,badge) then
       count,compact,ink=badge,compactBadge,taskInk
@@ -1414,10 +1636,17 @@ function focus.range(self,at,rows,n)
   end
   label(self,count,x,y,bw-3,26,14,ink,1,false,"readout",compact)
 end
+local function sampleName(self,s,x,y,w,h,sz,ink,bold,tip)
+  local a=label(self,s,x,y,w,h,sz,ink,0,bold)
+  if a and fit.sideTabs then
+    if portraitSamples(self) then a.nameFloor=12+2*((sz-focus.sizes[1])//3) end
+    if tip and self.x>=x and self.x<x+w then a.nameTip=tip end
+  end
+end
 function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
   local n=#self.fileRows
   local dark=night.on
-  local sz=focus.sizes[self.sampleSize]
+  local sz=self.rackFontSize or focus.sizes[self.sampleSize]
   if n==0 then
     local settled=self.fileDeep and not self.searchBusy
     local badge=not settled and self:sampleIndexBadge(0)
@@ -1476,7 +1705,7 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
       if row.library then
         local state=row.disabled and "DISABLED" or row.offline and "EMPTY / OFFLINE" or "BROWSE"
         local tw=min(245,(w-200)//2)
-        label(self,row.name,bx+39,y,tw,rh,sz,c,0,true)
+        sampleName(self,row.name,bx+39,y,tw,rh,sz,c,true,hot and tip)
         label(self,row.path,bx+tw+50,y,right-bx-tw-242,rh,14,soft())
         label(self,state,right-185,y,130,rh,14,row.offline and CORAL or soft(),1,true)
         local menu="RENAME / "..(row.disabled and "ENABLE" or "DISABLE").." / REFRESH / REMOVE"
@@ -1485,8 +1714,13 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
         end
         if hot and self.left then self:libraryPick(row);return end
       else
-        label(self,row.name,bx+39,y,right-bx-126,rh,sz,c,0,true)
-        label(self,row.reading and "..." or row.open and tostring(#row.children) or "FOLDER",right-89,y,75,rh,14,c,1,true)
+        -- The disclosure arrow and icon already identify a closed folder.
+        -- Keep live counts and the reading indicator at every width.
+        local status=row.reading and "..." or row.open and tostring(#row.children)
+          or not (fit.sideTabs and w<540 and portraitSamples(self)) and "FOLDER"
+        local nameW=right-bx-(status and 126 or 51)
+        sampleName(self,row.name,bx+39,y,nameW,rh,sz,c,true,hot and tip)
+        if status then label(self,status,right-89,y,75,rh,14,c,1,true,fit.sideTabs and "readout" or nil) end
         if hot and self.right then self:fileFolder(row.path);return end
         if hot and self.left then self:toggleFolder(row,i);return end
       end
@@ -1525,10 +1759,10 @@ function focus.list(self,x,w,top,available,at,rh,rows,ink,dim,line,stripe)
         cut=cut-col
       elseif self.fileDeep and row.rel and row.rel~="" then
         local col=min(metaX and 110 or 360,floor(w*.25))
-        label(self,row.rel:gsub("[/\\]$",""):gsub("[/\\]"," / "),cut-col,y,col-12,rh,detailSize(self),soft())
+        label(self,row.rel:gsub("[/\\]$",""):gsub("[/\\]"," / "),cut-col,y,col-12,rh,sz-2,soft())
         cut=cut-col
       end
-      label(self,row.name,bx+39,y,cut-bx-48,rh,sz,c,0,active)
+      sampleName(self,row.name,bx+39,y,cut-bx-48,rh,sz,c,active,hot and tip)
       if overMeta and (self.left or self.right) and self:same() then
         if self.right then self:metaTagMenu(row) else self:editSampleMeta(row) end
         return

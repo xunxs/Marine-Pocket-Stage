@@ -110,7 +110,7 @@ function reaper.SetCurrentBPM(_,v) H.tempo=v end
 
         if (width, height) in ((558, 1050), (380, 720)):
             tabs = fit.sideTabs
-            expected = 255 if width == 558 else 179
+            expected = (255 if width == 558 else 179) if ratio == 2 else (293 if width == 558 else 205)
             assert tabs and point(tabs[1], tabs[2])[1] == expected * ratio, size
             keys = [t for t in work.rackText.values() if t[10] == "tab"]
             assert {t[1] for t in keys} >= {"TRACKS", "FX RACK", "ROUTING", "SAMPLES"}, size

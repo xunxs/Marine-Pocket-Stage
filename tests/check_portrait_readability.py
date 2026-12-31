@@ -229,7 +229,7 @@ function reaper.MarineDeck_Wheel(mode) return mode end
             p.step(.35)
             h.canvas.wheelMode = (mode-1) % 3
             p.step(.32)
-            assert not h.err and h.fit.portrait and h.fit.mcpMode == mode
+            assert not h.err and h.fit.portraitRail and h.fit.classicPortrait and not h.fit.portrait and h.fit.mcpMode == mode
             ink = {v[1]: tuple(v[i] for i in range(2, 6)) for v in h.ink.values()}
             labels = ("MCP " + label, ("WHEEL", "PRECISE", "FLOW")[(mode-1) % 3],
                       "DAY" if dark else "NIGHT", "BG 10%" if dark else "BG 1 28%", "DECK")

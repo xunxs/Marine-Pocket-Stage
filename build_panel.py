@@ -50,6 +50,7 @@ def assemble():
         ("FX_INPUTS", "fx_inputs.lua"),
         ("POCKET", "pocket.lua"),
         ("TEMPO", "tempo.lua"),
+        ("PORTRAIT", "portrait.lua"),
     ):
         slot = "--@@" + tag + "@@"
         if src.count(slot) != 1:

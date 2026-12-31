@@ -12,8 +12,15 @@ end
 
 local day={bed=C(217,226,246),panel=C(249,251,255),side=C(238,245,255),
   trim=C(165,181,219),lip=PINK_L,rail=C(194,226,255),lcdTop=C(68,70,123),lcdBase=LCDBG}
-local midnight={bed=night.bg,panel=C(29,34,55),side=C(33,41,65),
-  trim=C(78,93,133),lip=C(155,99,136),rail=C(47,69,111),lcdTop=C(37,44,73),lcdBase=C(24,29,50)}
+local midnight={bed=night.bg,panel=C(30,33,51),side=C(35,38,57),
+  trim=C(69,74,97),lip=C(134,102,121),rail=C(46,50,72),lcdTop=C(39,43,65),lcdBase=C(24,26,43)}
+night:bindBlue(midnight.panel,C(15,32,59))
+night:bindBlue(midnight.side,C(19,40,72))
+night:bindBlue(midnight.trim,C(49,82,123))
+night:bindBlue(midnight.lip,C(115,98,136))
+night:bindBlue(midnight.rail,C(27,51,86))
+night:bindBlue(midnight.lcdTop,C(22,49,86))
+night:bindBlue(midnight.lcdBase,C(10,24,49))
 
 -- Bright lamps sit on dark keycaps. Text and fine lines need darker ink
 -- on the cream faceplate. Shape carries state even without colour.
@@ -51,7 +58,8 @@ end
 local selectTail=C(141,192,252)
 -- The FX destination and the current rack lane share a cool wash. Keep
 -- the reflection at the leading edge, away from the controls on the right.
-local fxNight=C(58,85,136)
+local fxNight=C(76,83,111)
+night:bindBlue(fxNight,C(52,99,153))
 function focus.fxTint(x,y,w,h)
   if not glass.enabled or w<8 or h<6 then return end
   local dark=night.on
@@ -64,8 +72,8 @@ function focus.rowTint(x,y,w,h,selected,hot)
     -- Keep focus at the name. Cool the tint behind the value columns so
     -- it doesn't compete with live levels, clipping and routing colours.
     local a=night.on and .24 or .32
-    wash(x,y,w,h,PINK,selectTail,hot and a+.06 or a,night.on and .14 or .22,true)
-    rect(x,y,3,h,focus.accent())
+    wash(x,y,w,h,night.on and night.tint or PINK,night.on and night.tail or selectTail,hot and a+.06 or a,night.on and .14 or .22,true)
+    rect(x,y,3,h,night.on and night.gold or focus.accent())
   elseif hot then
     local ink=night.on and ICE or INDIGO
     wash(x,y,w,h,ink,ink,.105,.045,true)
@@ -110,7 +118,7 @@ function focus.pane(x,y,w,h,side)
   local p=dark and midnight or day
   local body=side and p.side or p.panel
   local edge=dark and PERI or WHITE
-  local rim=side and (dark and C(91,101,148) or C(144,170,221)) or p.trim
+  local rim=side and (night.blue and C(77,118,173) or dark and C(91,101,148) or C(144,170,221)) or p.trim
   rect(x+1,y+1,w-2,h-2,body)
   rect(x+4,y,w-8,1,rim)
   rect(x,y+4,1,h-8,rim)
@@ -167,7 +175,8 @@ function focus.bank(x,y,w,cols,rows,step)
   end
 end
 
-local signalSky,signalNight=C(27,50,92),C(33,52,87)
+local signalSky,signalNight=C(27,50,92),C(41,45,68)
+night:bindBlue(signalNight,C(20,50,87))
 
 -- The upper LCD is already part of the painted skin. Tint it in place
 -- without enclosing every readout in another frame. The full reflection
@@ -204,7 +213,8 @@ end
 
 -- One continuous fill and a solid, high-contrast playhead at every size.
 -- The marker lane below the trough is reserved for project colours.
-local seekBlue,seekNight=C(81,155,236),C(109,189,248)
+local seekBlue,seekNight=C(81,155,236),C(144,167,198)
+night:bindBlue(seekNight,C(114,181,237))
 function glass:progress(x,y,w,h,f,headH,hover)
   local n=floor(w*f+.5)
   if self.enabled then
@@ -256,7 +266,7 @@ end
 local waveBase,playedBase=C(117,192,249),C(211,150,237)
 function focus.waveSpan(x,y,w,h,ink)
   if h<=2 then rect(x,y,w,h,ink,.76);return end
-  local base=ink==PINK and playedBase or waveBase
+  local base=night.on and (ink==PINK and night.played or night.wave) or ink==PINK and playedBase or waveBase
   wash(x,y,w,h,ink,base,.87,.72)
   rect(x,y,w,1,ink)
   rect(x,y+h-1,w,1,base)
@@ -266,8 +276,8 @@ end
 function focus.inlay(x,y,w,h,lit)
   if w<8 or h<6 then return end
   local dark=night.on
-  local shade=dark and C(10,17,38) or C(85,117,179)
-  local tint=dark and C(14,23,44) or C(225,239,255)
+  local shade=dark and C(13,15,30) or C(85,117,179)
+  local tint=dark and C(16,18,33) or C(225,239,255)
   rect(x+2,y,w-4,1,lit or shade,lit and 1 or .52)
   wash(x+1,y+1,w-2,h-2,tint,tint,dark and .76 or .9,dark and .45 or .44)
   rect(x,y+2,1,h-4,lit or shade,lit and 1 or .4)
@@ -277,7 +287,7 @@ function focus.inlay(x,y,w,h,lit)
 end
 
 -- Keep the grip in the same place as its drag target in every view.
-local handleDay,handleNight=C(100,126,182),C(122,146,199)
+local handleDay,handleNight=C(100,126,182),C(125,132,160)
 function focus.scroll(x,y,w,h,top,thumb,tint)
   if w<3 or h<1 then return end
   rect(x,y,w,h,night.on and night.bg or glass.dayRail)
@@ -294,15 +304,16 @@ end
 function focus.cap(x,y,w,h,color,pressed,hot)
   if w<9 or h<8 then return end
   if color or hot then
-    local fill=color or (night.on and C(56,70,102) or WHITE)
-    local rim=hot and (night.on and night.berry or PINK_D) or mix(fill,DEEP,.33)
+    local fill=color or (night.blue and C(42,83,130) or night.on and C(64,68,91) or WHITE)
+    local rim=hot and (night.on and night.gold or PINK_D) or mix(fill,DEEP,.33)
     local shadow=mix(fill,DEEP,night.on and not color and .65 or .2)
+    if night.on and fill==night.key then rim=hot and night.gold or night.edge;shadow=night.shade end
     draw_keycap(x,y,w,h,fill,rim,mix(fill,WHITE,.51),shadow,pressed,false,hot and .72 or .45)
     return
   end
   local dark=night.on
   local base=dark and night.key or glass.dayKey
   draw_keycap(x,y,w,h,base,dark and night.edge or glass.dayEdge,
-    dark and C(127,149,192) or WHITE,dark and glass.nightLip or glass.dayLip,pressed,false,.66)
+    night.blue and C(109,147,189) or dark and C(125,130,151) or WHITE,dark and glass.nightLip or glass.dayLip,pressed,false,.66)
 end
 end)()

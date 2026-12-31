@@ -4,6 +4,8 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile
 
+from theme_art import BLUE, accents, check_art, has_blue
+
 from PIL import Image
 
 from check_piano import contrast, luminance
@@ -78,24 +80,28 @@ def check_scrollbar(im):
     assert len(keys) == len(thumbs) == 3
 
 
-def check(night, folder=None):
-    stem = "MarinePocketStage" + ("_Night" if night else "")
+def check(night, folder=None, *, blue=False):
+    stem = BLUE if blue else "MarinePocketStage" + ("_Night" if night else "")
     images = strip_controls.item_buttons(night)
     check_items(images, night)
     images["scrollbar.png"] = strip_controls.scrollbar(night)
     check_scrollbar(images["scrollbar.png"])
     if folder:
         with ZipFile(folder / (stem+".ReaperThemeZip")) as z:
+            accent = accents(z, stem)
             for name, expected in images.items():
                 path = stem+"/"+name
                 assert z.namelist().count(path) == 1, name
                 with Image.open(BytesIO(z.read(path))) as actual:
                     assert actual.mode == expected.mode and actual.size == expected.size
-                    assert actual.tobytes() == expected.tobytes(), name
+                    check_art(actual, expected, accent, name)
     print(stem, "PASS: scrollbar guides, grips, key contrast and item states",
           "(packaged)" if folder else "(generated)")
 
 
 if __name__ == "__main__":
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     for dark in (False, True):
-        check(dark, Path(sys.argv[1]) if len(sys.argv) > 1 else None)
+        check(dark, folder)
+    if has_blue(folder):
+        check(True, folder, blue=True)

@@ -89,13 +89,13 @@ def exercise(tmp, width, height):
         # A previously visible selection stays in view as the deck unfolds.
         click(fit.bw//2, 12)
         step()
-        assert not fit.focused and tracks.visibleRows == 9
-        assert tracks.offsets[1] == 4
+        assert not fit.focused and tracks.visibleRows == 8 and fit.sideTabs[6] == 205
+        assert tracks.offsets[1] == 5 and tracks.offsets[1] + tracks.visibleRows == 13
         # Once scrolled out of view it must not drag the list back.
         last = entry("Stem 13")
         wheel(120, last[2]+8, last[3]+8)
         tap("A+")
-        assert tracks.offsets[1] == 3 and h.sel == 13
+        assert tracks.offsets[1] == 4 and h.sel == 13
         tap("A-")
         click(fit.bw//2, 12)
         step()

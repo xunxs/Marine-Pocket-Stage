@@ -2,14 +2,14 @@
 
 [English](docs/README.en.md)　·　[选包与启动](#选择安装包)　·　[掌机图解](docs/guide.md)　·　[快捷键](#快捷键速查)　·　[连接 AI](#连接-ai)　·　[常见问题](#常见问题)　·　[MIT](LICENSE) / [素材](NOTICE.md)
 
-**Pocket Stage 5.2.0 · MARINE MCP 1.3.1-preview.1**　｜　REAPER 7 · Windows x64 / macOS
+**Pocket Stage 5.3.0 · MARINE MCP 1.3.1**　｜　REAPER 7 · Windows x64 / macOS
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pocket/night.png">
   <img src="docs/images/pocket/day.png" alt="MARINE 横屏掌机。左侧是角色画面，中间是时间、播放键和电平表，右侧是段落进度和当前轨道。" width="1150">
 </picture>
 
-[日间 · HOT DEBUT !!!](docs/images/pocket/day.png)　·　[夜间 · MIDNIGHT](docs/images/pocket/night.png)
+[日间 · HOT DEBUT !!!](docs/images/pocket/day.png)　·　[午夜 · MIDNIGHT](docs/images/pocket/night.png)　·　[澄澈午夜蓝 × 静海实机图](docs/images/pocket/blue.png)
 
 MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一台可停靠的像素掌机。
 
@@ -25,20 +25,24 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 **想自己试，把鼓换一换。** 打开 [IN MIX → TRANS](docs/guide.md#替换策略与临时循环)，按住 Shift 滚动，每格微调 1 毫秒。比较 A 和 B 时保留原片段。Windows MCP 还能[分别取工程原声和当前候选](docs/mcp-primitives.md#掌机正在比较-a-和-b)，或[只取电平](docs/mcp-primitives.md#单次试听)。
 
-日夜轨道名统一靠左，调音台和 MASTER 标题半粗居中。竖屏掌机与调音台的按键更大了。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留爱心推子。
+**5.3 新增澄澈午夜蓝。** 右击掌机顶栏的配色键选晴空日、午夜或澄澈午夜蓝。左击在晴空日和上次选用的深色之间切换。可单独给调音台选 [Quiet - 静海](docs/guide.md#静海布局)，轨道面板保留爱心推子。
+
+**竖屏找采样**　搜索框旁的 **A− / A+** 直接调四档字号，右击任一键还原。调大字号时，列表会尽量保留正在看的选中项。
+
+**MCP 1.3.1**　框好几段空白，再问“准备在哪几拍加鼓？”[完整预览](docs/mcp-primitives.md#框选一段)可以列出新建或整段替换的音符。同一组里有框变动时，请重新读取范围再继续。
 
 <a name="本地预览选包"></a>
 
 ## 选择安装包
 
-先装好 [REAPER 7](https://www.reaper.fm/download.php)，再到 [5.2.0 下载页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.2.0) 的 **Assets** 按文件名末尾选择 ZIP。只用主题和掌机无需 Python，也无需连接 AI。
+先装好 [REAPER 7](https://www.reaper.fm/download.php)，再到 [5.3.0 下载页](https://github.com/xunxs/Marine-Pocket-Stage/releases/tag/v5.3.0) 的 **Assets** 按文件名末尾选择 ZIP。只用主题和掌机无需 Python，也无需连接 AI。
 
 | 选择 | 包含内容 |
 | --- | --- |
-| **`Full_Win64`** | Windows x64 全家桶，含日夜主题、掌机和可选的 MCP，无需另下 AddOn |
-| `Theme_Win64` | Windows x64 日夜主题和掌机，可独立启动或装到日常 REAPER |
+| **`Full_Win64`** | Windows x64 全家桶，含三套主题、掌机和可选的 MCP，无需另下 AddOn |
+| `Theme_Win64` | Windows x64 三套主题和掌机，可独立启动或装到日常 REAPER |
 | `AddOn_Win64` | 为已有的 Windows x64 配置添加 MCP。按[安装说明](docs/mcp.md#addon-安装)复制文件后，在目标配置运行设置脚本 |
-| `Theme_macOS` | Mac 日夜主题和掌机。使用 macOS 11 或以上版本和 REAPER 7 Universal，详见 [Mac 启动说明](docs/macos.md) |
+| `Theme_macOS` | Mac 三套主题和掌机。使用 macOS 11 或以上版本和 REAPER 7 Universal，详见 [Mac 启动说明](docs/macos.md) |
 
 **升级时**　请用同一次构建的掌机、原生扩展和 MCP，先[备份并核对版本](docs/upgrade.md)，保留个人工程、键位和客户端配置。
 
@@ -61,7 +65,7 @@ MARINE 是为 REAPER 制作的 DJMAX RESPECT V 非官方同人主题，配有一
 
 [TRACKS](#tracks-轨道) · [FX RACK](#fx-rack-插件编组) · [ROUTING](#routing-路由) · [SAMPLES](#samples-采样库)
 
-依次是轨道、机架、路由和采样页。点图放大，点页名查看操作。日间的 **NIGHT** 和夜间的 **DAY** 都表示点下去会切到哪一套配色。演示图来自掌机 28 和 Windows 版发布前的测试工程，部分电平、时间和播放状态使用模拟数据。包内不含示例工程或歌曲。
+依次是轨道、机架、路由和采样页。点图放大，点页名查看操作。**DAY / NIGHT / BLUE** 显示左击会切到的配色。演示图来自掌机 28 和 Windows 版发布前的测试工程，部分电平、时间和播放状态使用模拟数据。包内不含示例工程或歌曲。
 
 **查找**　掌机有焦点时按 `/`，可同时查轨道、插件和采样。方向键只预选。选中插件时，按 `Enter` 会把它加到目标轨，先核对 **TARGET**。[查看 FIND ALL](#跨栏查找)
 
@@ -113,7 +117,7 @@ MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高�
 | 安装、升级、单独换皮肤 | [选择安装包](#选择安装包) · [启动与升级](#启动与升级) |
 | 找到推子、插入效果、发送和原生播放条 | [编排区与轨道卡片](#编排区与轨道卡片) · [调音台与总线](#调音台与总线) · [原生走带](#原生走带) |
 | 看清音符、拍线、三连音和控制器 | [钢琴窗与量化网格](#钢琴窗与量化网格) |
-| 切换日夜、调壁纸、保留背景 | [外观与壁纸](#外观与壁纸) · [停靠与浮窗](#停靠与浮窗) |
+| 换配色、调壁纸、保留背景 | [外观与壁纸](#外观与壁纸) · [停靠与浮窗](#停靠与浮窗) |
 | 改 BPM、拍号、跳段落、锁定轨道 | [掌机走带](#掌机走带) · [速度与拍号](#速度与拍号) · [轨道控制卡](#轨道控制卡) |
 | 查看波形、循环、收藏、旁通、打点、绑定动作 | [掌机六页](#掌机六页) |
 | 找刚才响过的轨、查找底鼓或插件 | [FIND ALL](#跨栏查找) · [TRACK FINDER](#tracks-轨道) · [FX LIBRARY](#fx-chain-和-fx-library) |
@@ -137,11 +141,11 @@ MCP 仅支持 Windows x64。用 Full 时，准备 64 位 Python 3.11 或更高�
 
 1. 完整解压主题包，保留 `Install.lua` 旁边的 `Profile` 文件夹。打开目标 REAPER，停止播放或录音。若旧掌机正在运行，先按住 Shift 点掌机画面内的 **×** 彻底退出。
 2. 在 **动作 → 显示动作列表 → 新建动作 → 加载 ReaScript** 选择 `Install.lua`，再选中脚本点 **运行**。英文界面为 **Actions → Show action list → New action → Load ReaScript → Run**。
-3. “是”和“否”都会安装并打开夜场主题与掌机。“是”还会启用随 MARINE 主题启动掌机，“否”保留原启动方式。选“取消”退出安装。保存工作，完整退出并重开一次 REAPER，加载快捷键和采样试听扩展。之后切换日夜无需重启。
+3. “是”和“否”都会安装并打开掌机，沿用当前 MARINE 配色。首次安装默认午夜。“是”还会启用随 MARINE 主题启动掌机，“否”保留原启动方式。选“取消”退出安装。保存工作，完整退出并重开一次 REAPER，加载快捷键和采样试听扩展。之后换配色无需重启。
 
 [Windows 独立版](docs/windows.md) · [安装到现有配置](docs/native.md) · [升级与回退](docs/upgrade.md) · [Mac 启动与安装](docs/macos.md)
 
-**只换外观**　同一份源码内可查看[日间主题](themes/MarinePocketStage.ReaperThemeZip)和[夜间主题](themes/MarinePocketStage_Night.ReaperThemeZip)。在本次解压的 Theme 或 Full 中，它们位于 `Profile/ColorThemes`。只换主题文件时，掌机、试听和编排区壁纸保持原状。[取出五张壁纸](docs/wallpapers.md)
+**只换外观**　同一份源码内可查看[晴空日](themes/MarinePocketStage.ReaperThemeZip)、[午夜](themes/MarinePocketStage_Night.ReaperThemeZip)和[澄澈午夜蓝](themes/MarinePocketStage_Blue.ReaperThemeZip)。在本次解压的 Theme 或 Full 中，它们位于 `Profile/ColorThemes`。只换主题文件时，掌机、试听和编排区壁纸保持原状。[取出五张壁纸](docs/wallpapers.md)
 
 </details>
 
@@ -268,12 +272,12 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 </details>
 
 <details>
-<summary><strong>外观与停靠 · 日夜配色、壁纸、竖窗与专注模式</strong></summary>
+<summary><strong>外观与停靠 · 三套配色、壁纸、竖窗与专注模式</strong></summary>
 
 ## 外观与壁纸
 
-- **DAY / NIGHT**　按钮显示将要切换到的配色。两套主题共用布局，点击即可切换，工程保持打开。录音期间暂时锁定换肤。
-- **WHEEL · Windows x64**　昼夜按钮左侧可选 **PRECISE** 精准定位或 **FLOW** 连续浏览。默认沿用原生滚轮，右击这个按钮随时恢复。详见[平滑滚轮](docs/guide.md#平滑滚轮)。
+- **DAY / NIGHT / BLUE**　右击选配色。左击在日间和上次使用的深色之间切换，工程保持打开。录音期间暂时锁定换肤。
+- **WHEEL · Windows x64**　配色按钮左侧可选 **PRECISE** 精准定位或 **FLOW** 连续浏览。默认沿用原生滚轮，右击这个按钮随时恢复。详见[平滑滚轮](docs/guide.md#平滑滚轮)。
 - **BG**　调整编排区壁纸。日间可选四张图，强度为 17%、28%、39% 或关闭。夜间可选 6%、10%、15% 或关闭，默认 10%。右击 BG 在日间轮换图片，在夜间轮换强度。
 - **DEBUT / HERO**　左屏点 DEBUT 看动画。点 HERO 或屏幕切到图库，再点可逐张浏览。横向掌机中间的走带插画可以单独点按切换，右击在日间回到上一张，在夜间恢复持麦原图。
 - **Windows**　BG 菜单还能开关星空标尺、静态玻璃高光和“宽屏优先显示混音台”。工程有标记或变速点时标尺装饰会简化。系统菜单与第三方插件可能保留自己的配色。更改 REAPER 实验性深色界面设置后需重启一次。
@@ -571,7 +575,7 @@ Windows 上拖动底部水平滚动条时，上方的星空横幅保持稳定，
 | 日间或夜间音符颜色不同 | 先检查 **颜色映射 → 力度** 和外部色图。打开[钢琴窗说明](#钢琴窗与量化网格)逐项对照 |
 | Mac 上显示 **BG FILE?** 或 **BG WAIT** | 前者请核对五张图片，后者请打开可见的编排区。详见[壁纸排查](docs/wallpapers.md) |
 
-**平台差异**　Mac 仅提供 Theme，扩展未经 Apple 公证。MCP、星空标尺、自动调整混音台分隔线和平滑滚轮仅适用于 Windows x64。在 Apple 芯片和 Intel Mac 上，用 REAPER 7.86 独立配置检查启动、六页绘制、日夜切换、掌机收放和测试音电平。未测试实体声卡和中文输入法。
+**平台差异**　Mac 仅提供 Theme，扩展未经 Apple 公证。MCP、星空标尺、自动调整混音台分隔线和平滑滚轮仅适用于 Windows x64。在 Apple 芯片和 Intel Mac 上，用 REAPER 7.86 独立配置检查启动、六页绘制、三色切换、掌机收放和测试音电平。未测试实体声卡和中文输入法。
 
 [返回选包与启动](#选择安装包) · [快捷键速查](#快捷键速查) · [掌机详细操作](docs/guide.md)
 

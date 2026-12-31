@@ -250,9 +250,9 @@ function R.draw(s,now)
   local D=night.on
   local ink,dim,rose=focus.primary(),focus.soft(),focus.accent()
   local edge=D and night.edge or BORDER_LAV
-  local card=D and C(30,36,57) or CREAM_L
-  local rail=D and C(36,44,68) or CREAM
-  local active=D and C(64,48,75) or C(255,226,235)
+  local card=D and C(31,34,52) or CREAM_L
+  local rail=D and C(37,40,60) or CREAM
+  local active=D and C(72,57,64) or C(255,226,235)
   local gold,aqua=focus.amber(),focus.signal()
   local lilac=D and PERI or INDIGO
   local lcd=D and C(21,27,46) or C(55,50,94)
